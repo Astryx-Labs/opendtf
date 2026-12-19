@@ -77,7 +77,7 @@ cargo build --release                    # the core crates and the `opendtf` CLI
      sudo cp packaging/linux/70-opendtf.rules /etc/udev/rules.d/ && sudo udevadm control --reload
      ```
 - **macOS:** no driver or permission is needed.
-- **Windows:** OpenDTF uses the generic WinUSB driver. Switch the printer to it with [Zadig](https://zadig.akeo.ie). While it's switched, the vendor software can't reach the printer. See `packaging/windows/README-windows.txt`. The Windows installer isn't code-signed yet, so SmartScreen may warn the first time (More info → Run anyway).
+- **Windows:** OpenDTF uses WinUSB, Windows' own generic USB driver. The installer sets it up for the printer (a checkbox, on by default), with [libwdi](https://github.com/pbatard/libwdi), the library behind Zadig. A printer that already uses the vendor's driver keeps it; switch it with [Zadig](https://zadig.akeo.ie) to use OpenDTF, and the vendor software can't reach it while it's switched. See `packaging/windows/README-windows.txt`. The Windows installer isn't code-signed yet, so SmartScreen may warn the first time (More info → Run anyway).
 - **Packages:** `packaging/macos/build.sh` builds `OpenDTF.app` and a `.dmg`; `packaging/linux/build.sh` builds an AppImage-ready folder and a tarball; `packaging/windows/build.ps1` builds the installer (with [Inno Setup](https://jrsoftware.org/isinfo.php) 6) and the zip. See [packaging/README.md](packaging/README.md). How releases are built: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Printer start-up script and color profile

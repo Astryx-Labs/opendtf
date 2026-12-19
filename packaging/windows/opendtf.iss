@@ -1,8 +1,9 @@
 ; Inno Setup script for the OpenDTF Windows installer.
 ; Built by packaging/windows/build.ps1, which passes:
 ;   /DAppVersion=<x.y.z>  /DStage=<folder with the files>  /DOutDir=<output folder>
-; Per-user install by default (no administrator prompt); "Install for all
-; users" is offered when the user has admin rights.
+; Installs for all users and asks for administrator rights once: Windows
+; needs them to install the printer's USB driver (WinUSB, through libwdi's
+; wdi-simple, the library behind Zadig), which the installer does by default.
 
 #ifndef AppVersion
   #error AppVersion is required
@@ -20,14 +21,13 @@ AppUpdatesURL=https://github.com/Astryx-Labs/opendtf/releases
 DefaultDirName={autopf}\OpenDTF
 DefaultGroupName=OpenDTF
 DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ; The license page: the disclaimer first, then the Apache License. The user
 ; must accept it to install.
 LicenseFile={#Stage}\LICENSE-AND-DISCLAIMER.txt
-; WinUSB driver steps, shown after the install.
+; What the driver step does and how to redo it, shown after the install.
 InfoAfterFile={#Stage}\README.txt
 SetupIconFile={#Stage}\OpenDTF.ico
 UninstallDisplayIcon={app}\OpenDTF.exe
@@ -41,6 +41,9 @@ WizardStyle=modern
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
+#ifexist Stage + "\driver\wdi-simple.exe"
+Name: "usbdriver"; Description: "Install the printer's USB driver (WinUSB, needed to print)"; GroupDescription: "Printer:"
+#endif
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
@@ -49,7 +52,16 @@ Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 [Icons]
 Name: "{autoprograms}\OpenDTF"; Filename: "{app}\OpenDTF.exe"; IconFilename: "{app}\OpenDTF.ico"
 Name: "{autoprograms}\OpenDTF README"; Filename: "{app}\README.txt"
+#ifexist Stage + "\driver\wdi-simple.exe"
+Name: "{autoprograms}\Install OpenDTF printer driver"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\driver\install-driver.ps1"""; WorkingDir: "{app}\driver"; IconFilename: "{app}\OpenDTF.ico"; Comment: "Install the printer's WinUSB driver (asks for administrator rights)"
+#endif
 Name: "{autodesktop}\OpenDTF"; Filename: "{app}\OpenDTF.exe"; IconFilename: "{app}\OpenDTF.ico"; Tasks: desktopicon
 
 [Run]
+; The printer's USB driver: switches a plugged-in printer that has no driver to
+; WinUSB, or pre-installs it for when the printer is connected. A printer that
+; already uses the vendor's driver keeps it.
+#ifexist Stage + "\driver\wdi-simple.exe"
+Filename: "{app}\driver\wdi-simple.exe"; Parameters: "--name ""DTF printer (OpenDTF)"" --manufacturer ""OpenDTF"" --vid 0x04B4 --pid 0x00F1 --type 0 --inf opendtf_printer.inf --dest ""{tmp}\usb_driver"" --timeout 120000 --progressbar={wizardhwnd}"; StatusMsg: "Installing the printer's USB driver (this can take a minute)..."; Flags: runhidden waituntilterminated; Tasks: usbdriver
+#endif
 Filename: "{app}\OpenDTF.exe"; Description: "{cm:LaunchProgram,OpenDTF}"; Flags: nowait postinstall skipifsilent

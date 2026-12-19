@@ -27,7 +27,7 @@ Releases are built by GitHub Actions (`.github/workflows/release.yml`) when a [S
       | Platform | Files |
       |---|---|
       | macOS | A universal `.dmg` and `.zip` (Apple silicon and Intel) |
-      | Windows | An Inno Setup installer (`-setup.exe`: per-user, Start menu entry, uninstaller, a license page with the disclaimer that must be accepted) and a portable `.zip`, each holding `OpenDTF.exe`, `opendtf.exe`, the disclaimer and a WinUSB driver note |
+      | Windows | An Inno Setup installer (`-setup.exe`: Start menu entries, uninstaller, a license page with the disclaimer that must be accepted, and the printer's WinUSB driver through `wdi-simple` from [libwdi](https://github.com/pbatard/libwdi) 1.5.1, built in the workflow) and a portable `.zip`, each holding `OpenDTF.exe`, `opendtf.exe`, the disclaimer and a WinUSB driver note |
       | Linux | An `.AppImage`, a `.deb` and a `.tar.gz`, each for x86_64 and aarch64 |
    4. It publishes a GitHub release with all of them, a `SHA256SUMS.txt`, and notes generated from the merged pull requests.
 

@@ -14,16 +14,22 @@ opendtf.exe   the command-line tool (run "opendtf --help")
 
 USB driver (required to print)
 ------------------------------
-OpenDTF talks to the printer through Windows' generic WinUSB driver, not the
-printer vendor's driver. To switch the printer (USB 04b4:00f1) to WinUSB:
+OpenDTF talks to the printer (USB 04B4:00F1) through WinUSB, Windows' own
+generic USB driver. The installer sets it up ("Install the printer's USB
+driver", on by default), whether or not the printer is plugged in.
 
-  1. Download Zadig from https://zadig.akeo.ie
-  2. Options > List All Devices, pick the printer (04B4 00F1).
-  3. Choose "WinUSB" and click "Replace Driver".
+  * Installed with the printer unplugged? Just plug it in.
+  * Skipped the step, or using the zip? Start menu > "Install OpenDTF printer
+    driver", or run driver\install-driver.ps1 (right-click > Run with
+    PowerShell). It asks for administrator rights once.
+  * The printer already uses the vendor's driver (the vendor's software is
+    installed)? It keeps it, so that software keeps working. To use OpenDTF
+    instead, switch it with Zadig (https://zadig.akeo.ie): Options > List All
+    Devices, pick 04B4 00F1, WinUSB, Replace Driver. To go back, open Device
+    Manager, right-click the printer > Uninstall device (tick "delete the
+    driver"), then reinstall the vendor driver.
 
-While the printer uses WinUSB, the vendor's own software can't reach it. To go
-back, open Device Manager, right-click the printer > Uninstall device (tick
-"delete the driver"), then reinstall the vendor driver.
+See driver\README-driver.txt for details.
 
 Settings are kept in %APPDATA%\OpenDTF. To uninstall, use Settings > Apps >
 OpenDTF (installer), or delete the folder (zip). See DISCLAIMER.txt.

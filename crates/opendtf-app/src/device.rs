@@ -183,6 +183,14 @@ pub fn probe_printer() -> Option<String> {
         })
 }
 
+/// Why the printer can't be opened although it is on USB. On Windows that is
+/// usually the driver: OpenDTF needs WinUSB, which the installer sets up.
+pub const NO_ACCESS: &str = if cfg!(windows) {
+    "OpenDTF can't open the printer: it needs the OpenDTF printer driver (Start menu → Install OpenDTF printer driver), or another program is using it."
+} else {
+    "The printer is in use by another program (the opendtf CLI?)."
+};
+
 /// What a check found.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Check {
@@ -518,7 +526,7 @@ impl Service {
         let result = (|| -> Result<std::time::Duration, String> {
             let mut p = open().map_err(|c| match c {
                 Check::Absent => "The printer isn't on USB.".to_string(),
-                _ => "The printer is in use by another program (the opendtf CLI?).".to_string(),
+                _ => NO_ACCESS.to_string(),
             })?;
             let mut shown = 0;
             let report =

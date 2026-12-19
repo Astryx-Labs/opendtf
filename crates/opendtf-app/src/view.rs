@@ -143,6 +143,7 @@ fn link_chip(s: &State) -> (u32, String) {
         Link::Unverified { r400f, r40c0 } => {
             (0xe0a030, format!("{name} · status {r400f:02X}/{r40c0:02X}"))
         }
+        Link::InUse if cfg!(windows) => (0xe0a030, format!("{name} · needs the printer driver?")),
         Link::InUse => (0x9aa1ad, format!("{name} · in use elsewhere")),
         Link::Busy => (
             0xd9a441,

@@ -10,6 +10,11 @@ endorsed by, or sponsored by any printer manufacturer or RIP vendor. Product
 names are used only to describe compatibility and remain the property of
 their owners.
 
+The Windows packages include wdi-simple.exe, built unmodified from libwdi
+(https://github.com/pbatard/libwdi, LGPL-3.0-or-later) to install the printer's
+WinUSB driver. It is a separate program under its own license; see
+driver\README-driver.txt in those packages.
+
 EXPERIMENTAL SOFTWARE, USE AT YOUR OWN RISK. OpenDTF controls printer
 hardware through a reverse-engineered protocol. It can damage printers, print
 heads, ink systems, cutters, media and other property, and can void

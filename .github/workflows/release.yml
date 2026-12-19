@@ -171,7 +171,40 @@ jobs:
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup -y --no-progress
           }
+      # The printer driver installer: wdi-simple from libwdi (LGPL-3.0, the
+      # library behind Zadig), built unmodified from its release tag with its
+      # own recipe (libwdi's .github/workflows/vs2022.yml).
+      - uses: actions/checkout@v4
+        with:
+          repository: pbatard/libwdi
+          ref: v1.5.1
+          path: libwdi
+          submodules: recursive
+      - name: libwdi support files
+        shell: cmd
+        working-directory: libwdi
+        run: |
+          curl -L https://go.microsoft.com/fwlink/p/?LinkID=253170 -o wdk-redist.msi
+          curl -L https://github.com/mcuee/libusb-win32/releases/download/release_1.4.0.0/libusb-win32-bin-1.4.0.0.zip -o libusb0-redist.zip
+          curl -L https://github.com/mcuee/libusbk/releases/download/V3.1.0.0/libusbK-3.1.0.0-bin.7z -o libusbk-redist.7z
+          msiexec /a wdk-redist.msi /qn TARGETDIR=%CD%\wdk
+          7z x libusb0-redist.zip
+          7z x libusbk-redist.7z
+          del *.zip
+          del *.7z
+          move libusb-win32* libusb0
+          move libusbK* libusbk
+      - uses: microsoft/setup-msbuild@v2
+      - name: build wdi-simple
+        shell: cmd
+        working-directory: libwdi
+        run: |
+          msbuild libwdi.sln /m /p:Configuration=Release,Platform=x64,BuildMacros="WDK_DIR=\"../wdk/Windows Kits/8.0\";LIBUSB0_DIR=\"../libusb0\";LIBUSBK_DIR=\"../libusbk/bin\""
+          certutil -hashfile x64\Release\examples\wdi-simple.exe SHA256
       - run: pwsh packaging/windows/build.ps1
+        env:
+          OPENDTF_WDI_SIMPLE: ${{ github.workspace }}\libwdi\x64\Release\examples\wdi-simple.exe
+          OPENDTF_LIBWDI_DIR: ${{ github.workspace }}\libwdi
       - shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
@@ -198,7 +231,7 @@ jobs:
           body: |
             **Downloads**
             - **macOS** (Apple silicon and Intel): `OpenDTF-…-macos-universal.dmg`. Signed and notarized by Apple when the release was built with signing credentials; otherwise right-click the app → Open the first time.
-            - **Windows**: `OpenDTF-…-windows-x86_64-setup.exe` (installer, no admin needed), or the portable `OpenDTF-…-windows-x86_64.zip`. The printer needs the WinUSB driver; the installer shows how at the end (also in README.txt). The installer isn't code-signed yet, so Windows SmartScreen may warn: click More info → Run anyway.
+            - **Windows**: `OpenDTF-…-windows-x86_64-setup.exe` (installer; it also installs the printer's USB driver, so it asks for administrator rights), or the portable `OpenDTF-…-windows-x86_64.zip` (run `driver\install-driver.ps1` once). The installer isn't code-signed yet, so Windows SmartScreen may warn: click More info → Run anyway.
             - **Linux**: the `.AppImage`, the `.deb`, or the tarball. The `.deb` and the tarball's `install.sh` add the udev rule for USB access.
 
             `SHA256SUMS.txt` lists the checksum of every file.

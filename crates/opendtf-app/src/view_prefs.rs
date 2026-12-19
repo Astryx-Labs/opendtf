@@ -391,7 +391,7 @@ fn printer(s: &State, k: &Kit) -> El {
         Link::Starting { percent } => format!("Starting… {percent}%"),
         Link::Failed(e) => format!("Start-up failed: {e}"),
         Link::Checking => "Checking…".to_string(),
-        Link::InUse => "In use by another program".to_string(),
+        Link::InUse => crate::device::NO_ACCESS.to_string(),
         Link::Busy => "Busy with its own routine".to_string(),
         Link::Unverified { r400f, r40c0 } => format!("Status {r400f:02X}/{r40c0:02X} (unverified)"),
     };
