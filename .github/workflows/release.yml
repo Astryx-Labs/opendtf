@@ -54,8 +54,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with: { toolchain: "${{ env.TOOLCHAIN }}" }
+      # The action's ref names the toolchain (keep it equal to TOOLCHAIN).
+      - uses: dtolnay/rust-toolchain@1.99.1
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libudev-dev libxkbcommon-dev libwayland-dev
       - uses: Swatinem/rust-cache@v2
@@ -75,9 +75,8 @@ jobs:
       SIGNING: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.APPLE_API_KEY_P8 != '' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@1.99.1
         with:
-          toolchain: "${{ env.TOOLCHAIN }}"
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - name: import the Developer ID certificate
@@ -133,8 +132,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with: { toolchain: "${{ env.TOOLCHAIN }}" }
+      # The action's ref names the toolchain (keep it equal to TOOLCHAIN).
+      - uses: dtolnay/rust-toolchain@1.99.1
       - run: |
           sudo apt-get update
           sudo apt-get install -y libudev-dev libxkbcommon-dev libwayland-dev libfuse2 file desktop-file-utils
@@ -163,8 +162,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with: { toolchain: "${{ env.TOOLCHAIN }}" }
+      # The action's ref names the toolchain (keep it equal to TOOLCHAIN).
+      - uses: dtolnay/rust-toolchain@1.99.1
       - uses: Swatinem/rust-cache@v2
       - name: install Inno Setup
         shell: pwsh
