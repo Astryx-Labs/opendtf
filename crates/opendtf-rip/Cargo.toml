@@ -1,0 +1,38 @@
+[package]
+name = "opendtf-rip"
+description = "RIP pipeline: separation, white underbase, halftoning"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+image.workspace = true
+thiserror.workspace = true
+opendtf-protocol.workspace = true
+# LittleCMS (MIT), built from its bundled C source (no system library needed).
+lcms2 = { version = "6.3", features = ["static"] }
+roxmltree = "0.21"
+miniz_oxide = "0.8"
+# Reads TIFF extra samples (spot white channels) that `image` drops.
+tiff = "0.11"
+serde = { workspace = true, optional = true }
+# SVG import (pure Rust; Apache-2.0 OR MIT). Text in SVGs uses system fonts.
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images", "svgz"] }
+# PDF import, first page (pure Rust; Apache-2.0 OR MIT).
+hayro = { version = "0.10", optional = true }
+# HEIC/HEIF import (pure Rust; MIT OR Apache-2.0). HEVC is patent-encumbered
+# in some countries: the `heic` feature lets a distributor leave it out.
+heic-decoder = { version = "0.1", optional = true }
+
+[features]
+default = ["pdf", "heic"]
+pdf = ["dep:hayro"]
+heic = ["dep:heic-decoder"]
+# Serialize the edit stack and halftone settings (OpenDTF project files).
+serde = ["dep:serde"]
+# Synthetic ICC profiles (color::synthetic) for other crates' tests.
+test-support = []

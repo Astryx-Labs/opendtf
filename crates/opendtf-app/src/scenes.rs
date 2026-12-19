@@ -1,0 +1,1350 @@
+//! Headless scenes (`--snap app.png --scene NAME`): each sets up a state,
+//! renders previews synchronously and never touches the printer.
+
+use std::path::Path;
+
+use crate::edit::BgMode;
+use crate::media::MediaKind;
+use crate::{Help, Item, PrintFlow, State, Tool, device, print, render};
+use image::RgbaImage;
+use opendtf_protocol::weave::{PrintDirection, WeaveStep, WhiteVolume};
+
+/// Your printer's profile package (never in the repo): the profile scenes
+/// load it from `OPENDTF_PMM` and fall back to the built-in conversion.
+fn scene_pmm() -> std::path::PathBuf {
+    std::env::var_os("OPENDTF_PMM")
+        .map(Into::into)
+        .unwrap_or_default()
+}
+
+/// Headless scene: two artworks placed on the sheet, rendered synchronously.
+fn scene_sheet(s: &mut State) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-images");
+    s.add(&[
+        root.join("gradient-circle.png"),
+        root.join("patches-kcmyrgw-1cm.png"),
+    ]);
+    s.items[0].w_mm = 120.0;
+    s.items[1].w_mm = 150.0;
+    s.auto_arrange();
+    render_all_now(s);
+    s.select(Some(0));
+}
+
+/// Headless: render every item's preview synchronously.
+pub fn render_all_now(s: &mut State) {
+    for it in &mut s.items {
+        it.process_now();
+    }
+    s.processing = false;
+    s.proc_job.cancel();
+    s.live_inflight = false;
+    s.live_job.cancel();
+    s.settle.cancel();
+    s.queue.clear();
+    s.inflight = false;
+    for i in 0..s.items.len() {
+        let st = s.settings_for(&s.items[i]);
+        let img = s.items[i].image.clone();
+        let r = render::render(&img, st);
+        let w = s.items[i].w_mm;
+        s.apply((i, w, img, r));
+    }
+}
+
+fn scene_halftone(s: &mut State) {
+    scene_sheet(s);
+    s.tool = Tool::Halftone;
+}
+
+/// Headless: the circle halftoned with 20 LPI dots, synchronously.
+fn scene_halftoned(s: &mut State) {
+    scene_sheet(s);
+    s.tool = Tool::Halftone;
+    s.halftone.pattern = 0;
+    s.halftone.lpi = 20.0;
+    s.apply_halftone();
+    render_all_now(s);
+    s.zoom = 3.0;
+}
+
+/// A dark, colorful night scene (a lit bridge over water), made procedurally
+/// so no photo has to live in the repo. Smooth gradients show grain; the
+/// near-black sky and water show how much white lifts the shadows.
+pub fn night_photo(w: u32, h: u32) -> RgbaImage {
+    let (wf, hf) = (w as f32, h as f32);
+    let horizon = 0.55 * hf;
+    // Lights along the bridge deck: (x, color).
+    let lamps: Vec<(f32, [f32; 3])> = (0..9)
+        .map(|i| {
+            let x = (0.08 + 0.105 * i as f32) * wf;
+            let c = match i % 3 {
+                0 => [255.0, 190.0, 90.0],
+                1 => [255.0, 120.0, 60.0],
+                _ => [120.0, 200.0, 255.0],
+            };
+            (x, c)
+        })
+        .collect();
+    let deck = horizon - 0.06 * hf;
+    RgbaImage::from_fn(w, h, |x, y| {
+        let (xf, yf) = (x as f32, y as f32);
+        let t = yf / horizon;
+        // Sky: deep navy at the top to dusky purple/teal near the horizon.
+        let mut c = if yf < horizon {
+            [
+                6.0 + 50.0 * t * t,
+                8.0 + 22.0 * t + 30.0 * (xf / wf) * t,
+                22.0 + 60.0 * t,
+            ]
+        } else {
+            // Water: darker, with a little gradient.
+            let u = (yf - horizon) / (hf - horizon);
+            [
+                4.0 + 10.0 * (1.0 - u),
+                10.0 + 20.0 * (1.0 - u),
+                18.0 + 30.0 * (1.0 - u),
+            ]
+        };
+        // Bridge: deck and towers in near-black silhouette.
+        let tower = [0.25, 0.75]
+            .iter()
+            .any(|&tx| (xf - tx * wf).abs() < 0.018 * wf && yf > 0.12 * hf && yf < horizon);
+        let on_deck = (yf - deck).abs() < 0.012 * hf;
+        // Suspension cables: parabolas between the towers.
+        let cable = {
+            let (a, b) = (0.25 * wf, 0.75 * wf);
+            let mid = (a + b) / 2.0;
+            let half = (b - a) / 2.0;
+            let k = ((xf - mid) / half).clamp(-1.6, 1.6);
+            let cy = 0.12 * hf + (deck - 0.12 * hf) * (1.0 - k * k).max(0.0);
+            (yf - cy).abs() < 0.003 * hf && yf < deck
+        };
+        if tower || on_deck || cable {
+            c = [10.0, 10.0, 14.0];
+        }
+        // Lamp glows (sky) and their streaky reflections (water).
+        for (lx, lc) in &lamps {
+            let dy = if yf < horizon {
+                yf - (deck - 0.02 * hf)
+            } else {
+                // Stretch vertically on water: a streak.
+                (yf - (2.0 * horizon - deck + 0.02 * hf)) * 0.15
+            };
+            let d2 = ((xf - lx) / (0.03 * wf)).powi(2) + (dy / (0.03 * hf)).powi(2);
+            let g = (-d2).exp() * if yf < horizon { 1.0 } else { 0.55 };
+            for i in 0..3 {
+                c[i] += (lc[i] - c[i]).max(0.0) * g;
+            }
+        }
+        // A faint moon.
+        let md = ((xf - 0.85 * wf).powi(2) + (yf - 0.15 * hf).powi(2)).sqrt() / (0.035 * hf);
+        let moon = (1.0 - md).clamp(0.0, 1.0).powf(0.3);
+        for v in &mut c {
+            *v += (230.0 - *v).max(0.0) * moon;
+        }
+        image::Rgba([c[0] as u8, c[1] as u8, c[2] as u8, 255])
+    })
+}
+
+/// Load the procedural night photo as the only item on the sheet.
+pub fn add_photo(s: &mut State) {
+    let mut it = Item::new("night-bridge (procedural)", night_photo(1200, 800), 240.0);
+    it.x_mm = 5.0;
+    it.y_mm = 5.0;
+    s.items.push(it);
+    s.select(Some(s.items.len() - 1));
+}
+
+/// Headless: dark photo with the default (photo) settings. Ink volume and
+/// White are expanded so their photo controls show.
+fn scene_photo(s: &mut State) {
+    s.collapsed[1] = false;
+    s.collapsed[2] = false;
+    add_photo(s);
+    render_all_now(s);
+    s.set_preview(1);
+}
+
+/// Headless: the same photo with the earlier settings (small drops only, 60 % cap).
+fn scene_photo_old(s: &mut State) {
+    s.print.large_drops = false;
+    s.print.dot_max = 0.6;
+    scene_photo(s);
+}
+
+/// Headless: the photo in the Original view.
+fn scene_photo_original(s: &mut State) {
+    scene_photo(s);
+    s.original_view = true;
+}
+
+/// Headless: dark-shirt mode on (full reduction, 10 % knockout).
+fn scene_photo_dark(s: &mut State) {
+    s.print.dark_reduce = 1.0;
+    scene_photo(s);
+}
+
+/// Headless: dark-shirt mode, White layer.
+fn scene_photo_dark_white(s: &mut State) {
+    scene_photo_dark(s);
+    s.set_preview(2);
+}
+
+/// Two small artworks near the carriage's home edge, so the sheet fits the
+/// carriage range that prints today.
+fn scene_small_sheet(s: &mut State) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-images");
+    s.add(&[
+        root.join("gradient-circle.png"),
+        root.join("patches-kcmyrgw-1cm.png"),
+    ]);
+    let home_right = print::home_side(s.print.mirror) == "right";
+    let roll = s.roll_mm;
+    let (w0, w1) = (30.0, 32.0);
+    s.items[0].w_mm = w0;
+    s.items[1].w_mm = w1;
+    s.items[0].y_mm = 5.0;
+    s.items[1].y_mm = 5.0;
+    if home_right {
+        s.items[0].x_mm = roll - 5.0 - w0;
+        s.items[1].x_mm = roll - 10.0 - w0 - w1;
+    } else {
+        s.items[0].x_mm = 5.0;
+        s.items[1].x_mm = 10.0 + w0;
+    }
+    render_all_now(s);
+    s.select(None);
+}
+
+/// Headless: "Print sheet" pressed; the plan prepared synchronously.
+fn scene_print_confirm(s: &mut State) {
+    scene_small_sheet(s);
+    s.print_flow = match print::prepare(
+        &s.sheet_items(),
+        s.roll_mm,
+        s.print.mirror,
+        s.print.margin_mm,
+        s.print.weave(),
+    ) {
+        Ok(mut p) => {
+            p.set_auto_cut(s.print.auto_cut);
+            PrintFlow::Confirm(Box::new(p))
+        }
+        Err(e) => PrintFlow::Refused(e),
+    };
+}
+
+/// Headless: "Print sheet" with feather Fine, unidirectional, and the
+/// automatic cutter on: passes, time and film in the plan.
+fn scene_print_confirm_fine(s: &mut State) {
+    s.print.feather = WeaveStep::Fine;
+    s.print.direction = PrintDirection::Unidirectional;
+    s.print.auto_cut = true;
+    scene_print_confirm(s);
+}
+
+/// Headless: the Output section with Feather Fine, Unidirectional and the
+/// automatic cutter on.
+fn scene_output_feather_dir_cutter(s: &mut State) {
+    scene_small_sheet(s);
+    s.print.feather = WeaveStep::Fine;
+    s.print.direction = PrintDirection::Unidirectional;
+    s.print.auto_cut = true;
+    s.select(Some(0));
+    // Only Output open, so the new controls are on screen.
+    s.collapsed = [true, true, true, true, false, true];
+}
+
+/// Headless: "Cut film now" chosen in the maintenance panel.
+fn scene_cut_confirm(s: &mut State) {
+    scene_small_sheet(s);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
+    s.request_maint(print::MaintOp::Cut);
+}
+
+/// Headless: "Print sheet" with White ink volume set to Double.
+fn scene_print_confirm_double(s: &mut State) {
+    s.print.white_volume = WhiteVolume::Double;
+    scene_print_confirm(s);
+}
+
+/// Headless: the White section with White ink volume set to Double.
+fn scene_white_double(s: &mut State) {
+    scene_small_sheet(s);
+    s.print.white_volume = WhiteVolume::Double;
+    s.select(Some(0));
+    // Only White open, so the new control is on screen.
+    s.collapsed = [true, true, false, true, true, true];
+}
+
+/// Headless: the White section's mode list, with Gradient (negative) and a
+/// 4 px spread, so the conditional controls show.
+fn scene_white_modes(s: &mut State) {
+    s.print.white_mode = 3;
+    s.print.inflate_px = 4;
+    scene_small_sheet(s);
+    s.select(Some(0));
+    s.collapsed = [true, true, false, true, true, true];
+    s.preview_folded = true;
+}
+
+/// Headless: the White mode menu open (each mode with its description).
+fn scene_white_mode_menu(s: &mut State) {
+    scene_white_modes(s);
+    s.open = Some("white-mode");
+}
+
+/// Headless: Ink volume open, the channels moved (bipolar sliders).
+fn scene_ink_volume(s: &mut State) {
+    scene_small_sheet(s);
+    s.select(Some(0));
+    s.print.ink_volume = [10, -15, 0, 5];
+    s.print.large_drops = true;
+    s.collapsed = [true, false, true, true, true, true];
+    s.preview_folded = true;
+}
+
+/// A test card for the white modes: a black → white ramp on top; below, a
+/// hue band with pure-white squares; a transparent margin all round.
+fn white_card() -> RgbaImage {
+    RgbaImage::from_fn(1200, 440, |x, y| {
+        let (in_x, in_y) = ((20..1180).contains(&x), (20..420).contains(&y));
+        if !(in_x && in_y) {
+            return image::Rgba([0, 0, 0, 0]);
+        }
+        let u = (x - 20) as f32 / 1159.0;
+        if y < 210 {
+            let g = (u * 255.0).round() as u8;
+            return image::Rgba([g, g, g, 255]);
+        }
+        if (x / 100) % 2 == 1 && (260..370).contains(&y) && (x % 100) > 20 && (x % 100) < 80 {
+            return image::Rgba([255, 255, 255, 255]);
+        }
+        let h = u * 6.0;
+        let f = |n: f32| {
+            let k = (n + h) % 6.0;
+            ((1.0 - k.min(4.0 - k).clamp(0.0, 1.0)) * 200.0) as u8
+        };
+        image::Rgba([f(5.0), f(3.0), f(1.0), 255])
+    })
+}
+
+/// The white test card in `mode`, White layer shown.
+fn white_preview(s: &mut State, mode: usize) {
+    s.print.white_mode = mode;
+    let mut it = Item::new("white-card (generated)", white_card(), 300.0);
+    it.x_mm = 5.0;
+    it.y_mm = 5.0;
+    s.items.push(it);
+    render_all_now(s);
+    s.select(Some(0));
+    s.collapsed = [true, true, false, true, true, true];
+    s.set_preview(2);
+}
+
+/// Headless: Gradient (positive): darker colors get more white.
+fn scene_white_gradient(s: &mut State) {
+    white_preview(s, 2);
+}
+
+/// Headless: White inverse: white only on the 100 %-white patch.
+fn scene_white_inverse(s: &mut State) {
+    white_preview(s, 5);
+}
+
+/// A generated RGB TIFF with a "W1" spot channel: a color wheel disc on
+/// transparency whose spot white is only a ring and a bar (not the disc).
+pub fn spot_demo_tiff(path: &Path) {
+    let (w, h) = (360u32, 360u32);
+    let mut px = Vec::with_capacity((w * h * 5) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let (dx, dy) = (x as f32 - 180.0, y as f32 - 180.0);
+            let r = (dx * dx + dy * dy).sqrt();
+            let a = if r < 160.0 { 255u8 } else { 0 };
+            let hue = (dy.atan2(dx) / std::f32::consts::TAU + 0.5) * 6.0;
+            let f = |n: f32| {
+                let k = (n + hue) % 6.0;
+                ((1.0 - k.min(4.0 - k).clamp(0.0, 1.0)) * 255.0) as u8
+            };
+            let ring = (100.0..140.0).contains(&r);
+            let bar = dx.abs() < 20.0 && r < 100.0;
+            px.extend([f(5.0), f(3.0), f(1.0), a, if ring || bar { 255 } else { 0 }]);
+        }
+    }
+    let tif = opendtf_rip::spot::write_tiff(w, h, 5, &[2, 0], &px, Some(b"R\0G\0B\0A\0W1\0"), None);
+    std::fs::write(path, tif).expect("write the demo TIFF");
+}
+
+/// Headless: a TIFF with a spot white channel in Spot channel mode, White
+/// layer shown (white only on the ring and bar).
+fn scene_white_spot(s: &mut State) {
+    let path = std::env::temp_dir().join("opendtf-spot-white-demo.tif");
+    spot_demo_tiff(&path);
+    s.print.white_mode = 4;
+    s.add(&[path]);
+    s.items[0].w_mm = 80.0;
+    s.items[0].x_mm = 5.0;
+    s.items[0].y_mm = 5.0;
+    render_all_now(s);
+    s.select(Some(0));
+    s.collapsed = [true, true, false, true, true, true];
+    s.set_preview(2);
+    // Room for the panel's spot notes; the canvas shows the White layer.
+    s.preview_folded = true;
+}
+
+/// Headless: the wide two-item sheet, which can't print yet.
+fn scene_print_too_wide(s: &mut State) {
+    scene_sheet(s);
+    s.print_flow = match print::prepare(
+        &s.sheet_items(),
+        s.roll_mm,
+        s.print.mirror,
+        s.print.margin_mm,
+        s.print.weave(),
+    ) {
+        Ok(mut p) => {
+            p.set_auto_cut(s.print.auto_cut);
+            PrintFlow::Confirm(Box::new(p))
+        }
+        Err(e) => PrintFlow::Refused(e),
+    };
+}
+
+/// Headless: a job mid-way (fake progress, no USB).
+fn scene_printing(s: &mut State) {
+    scene_small_sheet(s);
+    let plan = print::Plan::example(100);
+    s.print_flow = PrintFlow::Printing {
+        progress: print::Progress {
+            done: 37,
+            total: plan.passes,
+            last: "pass 37/100: -> 2944 cols, first fire at Some(3011) (window 3008..5952), 13.0 s"
+                .into(),
+            finished: None,
+            ..Default::default()
+        },
+        plan,
+    };
+}
+
+/// Headless: the job paused after pass 37 (fake progress, no USB).
+fn scene_paused(s: &mut State) {
+    scene_printing(s);
+    s.usb = Some("M1630 Pro".into());
+    if let Some(p) = s.print_flow.printing() {
+        p.control.pause();
+        p.control.set_phase(print::Phase::Paused);
+    }
+}
+
+/// Headless: cancel confirmed, the safe stop running (fake, no USB).
+fn scene_canceling(s: &mut State) {
+    scene_printing(s);
+    s.usb = Some("M1630 Pro".into());
+    if let Some(p) = s.print_flow.printing() {
+        p.control.cancel();
+    }
+}
+
+/// Headless: ⊗ pressed: "Cancel printing?".
+fn scene_cancel_confirm(s: &mut State) {
+    scene_printing(s);
+    s.usb = Some("M1630 Pro".into());
+    s.request_cancel_print();
+}
+
+/// Headless: the carriage & film panel open from the toolbar.
+fn scene_jog_menu(s: &mut State) {
+    scene_small_sheet(s);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
+    s.jog_open = true;
+}
+
+/// Headless: a failed job's error banner.
+fn scene_print_error(s: &mut State) {
+    scene_small_sheet(s);
+    s.banner = Some(print::explain(
+        "check failed: printer is not idle (run `opendtf init` first)",
+    ));
+}
+
+/// Headless: the printer starting up (fake progress, no USB).
+fn scene_starting(s: &mut State) {
+    scene_small_sheet(s);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Starting { percent: 40 };
+}
+
+/// Headless: the printer needs starting and no start-up script is saved.
+fn scene_need_script(s: &mut State) {
+    scene_small_sheet(s);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::NeedScript;
+}
+
+fn scene_nozzle_confirm(s: &mut State) {
+    s.request_nozzle_check();
+}
+
+/// Headless: the maintenance panel open on the tool rail.
+fn scene_maintenance(s: &mut State) {
+    scene_small_sheet(s);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
+    s.maint_open = true;
+}
+
+/// Headless: "Head cleaning" chosen: the confirmation dialog.
+fn scene_clean_confirm(s: &mut State) {
+    scene_small_sheet(s);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
+    s.request_maint(print::MaintOp::Clean);
+}
+
+/// Headless: "Load ink" chosen: the confirmation dialog.
+fn scene_load_ink_confirm(s: &mut State) {
+    scene_small_sheet(s);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
+    s.request_maint(print::MaintOp::LoadInk);
+}
+
+/// Headless: a head cleaning mid-way (fake progress, no USB).
+fn scene_cleaning(s: &mut State) {
+    scene_small_sheet(s);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
+    s.print_flow = PrintFlow::Maintaining {
+        op: print::MaintOp::Clean,
+        progress: print::Progress {
+            done: 375,
+            total: 1000,
+            last: "carriage away 3470 steps: 1561 -> ≈3404 (wipe, tray at 1550)".into(),
+            finished: None,
+            ..Default::default()
+        },
+    };
+}
+
+/// The photo with the Adjust tool: +1.45 EV, warmer, punchier, sharpened.
+/// The right panel shows the Light / Color / Detail / Transform groups.
+fn scene_adjust(s: &mut State) {
+    adjust_with(s, 1.45);
+}
+
+/// Adjust with Light / Color / Detail folded: the Transform icon row
+/// (rotate, flip, invert) with Flip H on.
+fn scene_adjust_transform(s: &mut State) {
+    adjust_with(s, 1.45);
+    s.edit_selected(|e| e.flip_horizontal());
+    render_all_now(s);
+    s.folded = vec!["Light", "Color", "Detail"];
+}
+
+/// The same edits at 0 EV, to compare with `adjust`.
+fn scene_adjust_ev0(s: &mut State) {
+    adjust_with(s, 0.0);
+}
+
+/// Adjust with Before held: the untouched photo.
+fn scene_adjust_before(s: &mut State) {
+    adjust_with(s, 1.45);
+    s.before_view = true;
+}
+
+fn adjust_with(s: &mut State, ev: f32) {
+    add_photo(s);
+    s.set_tool(Tool::Adjust);
+    s.edit_selected(|e| {
+        e.adjust.exposure = ev;
+        e.adjust.contrast = 25.0;
+        e.adjust.vibrance = 40.0;
+        e.adjust.temperature = 30.0;
+        e.adjust.sharpen = 80.0;
+    });
+    render_all_now(s);
+}
+
+/// The crop tool with a box drawn on the photo.
+fn scene_crop(s: &mut State) {
+    add_photo(s);
+    s.set_tool(Tool::Crop);
+    s.crop = [0.18, 0.1, 0.6, 0.7];
+    s.sync_crop_fields();
+    render_all_now(s);
+}
+
+/// The crop tool with the 16:9 preset.
+fn scene_crop_aspect(s: &mut State) {
+    add_photo(s);
+    s.set_tool(Tool::Crop);
+    s.set_crop_aspect(4);
+    render_all_now(s);
+}
+
+/// Overview: the select tool and the print panel (Arrange, Ink volume, …).
+fn scene_overview(s: &mut State) {
+    add_photo(s);
+    s.edit_selected(|e| e.adjust.exposure = 1.45);
+    render_all_now(s);
+    s.set_tool(Tool::Select);
+    s.collapsed = [false, false, true, true, true, true];
+}
+
+/// A logo on white with the white removed (flood from the border), choked 1 px.
+fn scene_remove_bg(s: &mut State) {
+    let logo = RgbaImage::from_fn(900, 600, |x, y| {
+        let (dx, dy) = (x as f32 - 450.0, y as f32 - 300.0);
+        let d = (dx * dx + dy * dy).sqrt();
+        if (170.0..230.0).contains(&d) {
+            image::Rgba([220, 40, 60, 255])
+        } else if d < 120.0 {
+            image::Rgba([30, 90, 200, 255])
+        } else {
+            image::Rgba([255, 255, 255, 255])
+        }
+    });
+    let mut it = Item::new("logo-on-white.png", logo, 150.0);
+    it.x_mm = 5.0;
+    it.y_mm = 5.0;
+    s.items.push(it);
+    s.select(Some(0));
+    s.set_tool(Tool::RemoveBg);
+    s.bg.mode = BgMode::Flood;
+    s.remove_color([255, 255, 255]);
+    s.edit_selected(|e| e.choke_px = 1);
+    s.message = None;
+    render_all_now(s);
+    s.set_preview(2); // the White layer shows the cleared background (after Done)
+}
+
+/// The magic wand on the logo.
+fn scene_wand(s: &mut State) {
+    scene_remove_bg(s);
+    s.set_tool(Tool::Wand);
+}
+
+/// The halftone tool's panel with the circle halftoned.
+fn scene_halftone_panel(s: &mut State) {
+    scene_halftoned(s);
+    s.zoom = crate::ZOOM_100;
+}
+
+/// The eyedropper with a color picked.
+fn scene_eyedropper(s: &mut State) {
+    add_photo(s);
+    s.set_tool(Tool::Eyedropper);
+    s.pick_color(0, 0.1, 0.1);
+    render_all_now(s);
+}
+
+/// The text tool after adding a text item.
+fn scene_text(s: &mut State) {
+    scene_sheet(s);
+    s.set_tool(Tool::Text);
+    s.text.color = [249, 214, 0];
+    s.text.size_pt = 60.0;
+    s.text_edit = rune::TextEdit::new("BIG SALE");
+    s.add_text();
+    render_all_now(s);
+}
+
+fn scene_rulers_off(s: &mut State) {
+    scene_sheet(s);
+    s.rulers = false;
+}
+
+/// The sheet zoomed in and panned right and down with the hand tool: the
+/// rulers' numbers follow it (0 sits past the ruler's start).
+fn scene_panned(s: &mut State) {
+    scene_sheet(s);
+    s.set_tool(crate::Tool::Pan);
+    s.zoom = 3.0;
+    s.pan = [-180.0, -120.0];
+}
+
+/// The in-window menu bar with the View menu open.
+fn scene_menu_view(s: &mut State) {
+    scene_sheet(s);
+    s.menubar.set_open_menu(Some("menubar-menu-View"));
+}
+
+fn scene_menu_printer(s: &mut State) {
+    scene_sheet(s);
+    s.menubar.set_open_menu(Some("menubar-menu-Printer"));
+}
+
+fn scene_shortcuts(s: &mut State) {
+    scene_sheet(s);
+    s.help = Some(Help::Shortcuts);
+}
+
+fn scene_about(s: &mut State) {
+    s.help = Some(Help::About);
+}
+
+fn scene_getting_started(s: &mut State) {
+    s.help = Some(Help::GettingStarted);
+}
+
+/// Media: a 24 in roll with a fixed 1.5 m length, nested.
+fn scene_media_roll(s: &mut State) {
+    scene_sheet(s);
+    s.collapsed = [true, true, true, true, true, false];
+    s.set_media(|m| {
+        m.roll_preset = 2;
+        m.roll_length_mm = Some(1500.0);
+    });
+    s.zoom_fit();
+}
+
+/// Media: an A3 landscape cut sheet.
+fn scene_media_sheet(s: &mut State) {
+    scene_sheet(s);
+    s.collapsed = [true, true, true, true, true, false];
+    s.set_media(|m| {
+        m.kind = MediaKind::Sheet;
+        m.sheet_preset = 1;
+        m.landscape = true;
+    });
+    s.auto_arrange();
+}
+
+/// ⌘A: everything selected.
+fn scene_select_all(s: &mut State) {
+    scene_sheet(s);
+    s.select_all();
+}
+
+/// The user's layout: two 12.5 in photos stacked at the left edge of the
+/// 13 in roll, both selected (⌘A), ready to align.
+pub fn two_photos(s: &mut State) {
+    let w = 12.5 * 25.4;
+    let mut a = Item::new("night-bridge.jpg", night_photo(1500, 840), w);
+    let mut b = Item::new("harbour-lights.jpg", night_photo(1500, 1000), w);
+    b.edits.adjust.hue = 140.0;
+    b.edits.adjust.vibrance = 30.0;
+    a.x_mm = 0.0;
+    a.y_mm = 0.0;
+    b.x_mm = 0.0;
+    b.y_mm = a.h_mm() + s.spacing_mm;
+    s.items.push(a);
+    s.items.push(b);
+}
+
+/// Two photos selected: the group box, "2 items selected", the align row.
+fn scene_multi_select(s: &mut State) {
+    two_photos(s);
+    render_all_now(s);
+    s.select_all();
+}
+
+/// After Align center: the stacked photos are already lined up with each
+/// other, so the group is centered on the roll.
+fn scene_align_centered(s: &mut State) {
+    scene_multi_select(s);
+    s.align(crate::Align::HCenter);
+}
+
+/// A marquee being dragged across two of three items.
+fn scene_marquee(s: &mut State) {
+    scene_sheet(s);
+    let mut it = Item::new("night-bridge.jpg", night_photo(900, 600), 110.0);
+    it.x_mm = 0.0;
+    it.y_mm = s
+        .items
+        .iter()
+        .map(|i| i.y_mm + i.h_mm())
+        .fold(0.0, f32::max)
+        + 8.0;
+    s.items.push(it);
+    render_all_now(s);
+    s.select(None);
+    s.marquee_drag(rune::Phase::Down, [100.0, 40.0], [100.0, 40.0], false);
+    s.marquee_drag(rune::Phase::Move, [100.0, 40.0], [40.0, 160.0], false);
+}
+
+/// The overall look: three items, one selected, Arrange and Media open.
+fn scene_polish_sheet(s: &mut State) {
+    scene_sheet(s);
+    let mut it = Item::new("night-bridge.jpg", night_photo(1200, 800), 150.0);
+    it.x_mm = 0.0;
+    it.y_mm = s
+        .items
+        .iter()
+        .map(|i| i.y_mm + i.h_mm())
+        .fold(0.0, f32::max)
+        + 5.0;
+    s.items.push(it);
+    render_all_now(s);
+    s.select(Some(2));
+    s.collapsed = [false, true, true, true, true, false];
+}
+
+/// ⌘0 on a tall job: a 13 × 40 in fixed-length roll fits whole, centered.
+fn scene_fit_tall(s: &mut State) {
+    two_photos(s);
+    s.set_media(|m| m.roll_length_mm = Some(40.0 * 25.4));
+    render_all_now(s);
+    s.select(None);
+    // The canvas size the window measures at 1440 × 900 (the headless
+    // frame doesn't report it before drawing).
+    s.view_size = [820.0, 700.0];
+    s.zoom_fit();
+}
+
+type Scene = (&'static str, fn(&mut State));
+
+pub const SCENES: &[Scene] = &[
+    ("color", scene_color),
+    ("color-builtin", scene_color_builtin),
+    ("color-reference", scene_color_reference),
+    ("photo-profile", scene_photo_profile),
+    ("sheet", scene_sheet),
+    ("halftone", scene_halftone),
+    ("halftoned", scene_halftoned),
+    ("photo", scene_photo),
+    ("photo-old", scene_photo_old),
+    ("photo-original", scene_photo_original),
+    ("photo-dark", scene_photo_dark),
+    ("photo-dark-white", scene_photo_dark_white),
+    ("print-confirm", scene_print_confirm),
+    ("print-confirm-double", scene_print_confirm_double),
+    ("print-confirm-fine", scene_print_confirm_fine),
+    ("output-feather-dir-cutter", scene_output_feather_dir_cutter),
+    ("cut-confirm", scene_cut_confirm),
+    ("white-double", scene_white_double),
+    ("white-modes", scene_white_modes),
+    ("white-mode-menu", scene_white_mode_menu),
+    ("ink-volume", scene_ink_volume),
+    ("white-gradient", scene_white_gradient),
+    ("white-inverse", scene_white_inverse),
+    ("white-spot", scene_white_spot),
+    ("print-too-wide", scene_print_too_wide),
+    ("printing", scene_printing),
+    ("paused", scene_paused),
+    ("canceling", scene_canceling),
+    ("cancel-confirm", scene_cancel_confirm),
+    ("jog-menu", scene_jog_menu),
+    ("print-error", scene_print_error),
+    ("starting", scene_starting),
+    ("need-script", scene_need_script),
+    ("nozzle-confirm", scene_nozzle_confirm),
+    ("maintenance", scene_maintenance),
+    ("clean-confirm", scene_clean_confirm),
+    ("load-ink-confirm", scene_load_ink_confirm),
+    ("cleaning", scene_cleaning),
+    ("adjust", scene_adjust),
+    ("adjust-ev0", scene_adjust_ev0),
+    ("adjust-before", scene_adjust_before),
+    ("adjust-transform", scene_adjust_transform),
+    ("crop", scene_crop),
+    ("crop-aspect", scene_crop_aspect),
+    ("overview", scene_overview),
+    ("wand", scene_wand),
+    ("halftone-panel", scene_halftone_panel),
+    ("remove-bg", scene_remove_bg),
+    ("eyedropper", scene_eyedropper),
+    ("text", scene_text),
+    ("rulers-off", scene_rulers_off),
+    ("panned", scene_panned),
+    ("menu-view", scene_menu_view),
+    ("menu-printer", scene_menu_printer),
+    ("shortcuts", scene_shortcuts),
+    ("about", scene_about),
+    ("getting-started", scene_getting_started),
+    ("media-roll", scene_media_roll),
+    ("media-sheet", scene_media_sheet),
+    ("select-all", scene_select_all),
+    ("multi-select", scene_multi_select),
+    ("align-centered", scene_align_centered),
+    ("marquee", scene_marquee),
+    ("polish-sheet", scene_polish_sheet),
+    ("fit-tall", scene_fit_tall),
+    ("histogram-image", scene_histogram_image),
+    ("histogram-luma", scene_histogram_luma),
+    ("histogram-sheet", scene_histogram_sheet),
+    ("histogram-print", scene_histogram_print),
+    ("histogram-channel", scene_histogram_channel),
+    ("histogram-editing", scene_histogram_editing),
+    ("navigator", scene_navigator),
+    ("projects-menu", scene_projects_menu),
+    ("preset-menu", scene_preset_menu),
+    ("preset-save", scene_preset_save),
+    ("print-confirm-cost", scene_print_confirm_cost),
+    ("cost-popover", scene_cost_popover),
+    ("light-sheet", scene_light_sheet),
+    ("light-adjust", scene_light_adjust),
+    ("light-print-confirm", scene_light_print_confirm),
+    ("light-cost", scene_light_cost),
+    ("prefs", scene_prefs),
+    ("prefs-light", scene_prefs_light),
+    ("prefs-printer", scene_prefs_printer),
+    ("prefs-behavior", scene_prefs_behavior),
+    ("prefs-costs", scene_prefs_costs),
+    ("project-unsaved", scene_project_unsaved),
+    ("project-relink", scene_project_relink),
+    ("project-recovery", scene_project_recovery),
+    ("white-off", scene_white_off),
+    ("curves", scene_curves),
+    ("levels", scene_levels),
+    ("color-replace", scene_color_replace),
+    ("denoise", scene_denoise),
+    ("upscale", scene_upscale),
+    ("upscale-adjust", scene_upscale_adjust),
+    ("svg-item", scene_svg_item),
+    ("copies", crate::gang::scene_copies),
+    ("step-repeat", crate::gang::scene_step_repeat),
+    ("nest-shapes-before", crate::gang::scene_nest_before),
+    ("nest-shapes", crate::gang::scene_nest_shapes),
+    ("nest-boxes", crate::gang::scene_nest_boxes),
+    ("nest-dialog", crate::gang::scene_nest_dialog),
+];
+
+// ── projects, presets, cost ───────────────────────────────────────────
+
+/// A saved project with unsaved edits and a few recent projects.
+fn edited_project(s: &mut State) {
+    scene_sheet(s);
+    s.project.path = Some("/Users/me/Prints/Spring order.odtf".into());
+    s.project.mark_saved(0);
+    s.project.recent = [
+        "Spring order.odtf",
+        "Team shirts · back.odtf",
+        "Logo gang sheet.odtf",
+        "Test prints.odtf",
+    ]
+    .iter()
+    .map(|n| std::path::Path::new("/Users/me/Prints").join(n))
+    .collect();
+}
+
+/// The File menu: New, Open, Open recent, Save, Save As, Embed images.
+fn scene_projects_menu(s: &mut State) {
+    edited_project(s);
+    s.menubar.set_open_menu(Some("menubar-menu-File"));
+}
+
+/// The Output section's preset menu, with one preset of the user's own.
+fn scene_preset_menu(s: &mut State) {
+    scene_sheet(s);
+    s.set_print(|p| p.ink_volume = [0, 5, 5, 0]);
+    let _ = s.save_preset("Polyester · low bleed");
+    s.collapsed = [true, true, true, true, false, true];
+    s.presets.menu = true;
+}
+
+/// Naming a new preset.
+fn scene_preset_save(s: &mut State) {
+    scene_preset_menu(s);
+    s.start_naming(crate::presets::Naming::New);
+    s.presets.name_edit = rune::TextEdit::new("Hoodies · heavy white");
+}
+
+/// The print dialog with ink per channel, film, time and cost.
+fn scene_print_confirm_cost(s: &mut State) {
+    s.prices.per_channel = true;
+    s.prices.channel_per_l = [55.0, 55.0, 55.0, 55.0, 75.0];
+    s.prices.film_per_m = 1.2;
+    scene_print_confirm(s);
+}
+
+/// The status bar's estimate opened: ink, film, time, cost and the prices.
+fn scene_cost_popover(s: &mut State) {
+    edited_project(s);
+    s.cost_open = true;
+}
+
+// ── preferences, light theme ──────────────────────────────────────────
+
+fn light(s: &mut State) {
+    s.prefs.prefs.theme = crate::theme::Theme::Light;
+}
+
+fn scene_light_sheet(s: &mut State) {
+    scene_sheet(s);
+    light(s);
+}
+
+fn scene_light_adjust(s: &mut State) {
+    scene_adjust(s);
+    light(s);
+}
+
+fn scene_light_print_confirm(s: &mut State) {
+    scene_print_confirm(s);
+    light(s);
+}
+
+fn scene_light_cost(s: &mut State) {
+    scene_cost_popover(s);
+    light(s);
+}
+
+fn scene_prefs(s: &mut State) {
+    scene_sheet(s);
+    s.open_prefs();
+}
+
+fn scene_prefs_light(s: &mut State) {
+    scene_prefs(s);
+    light(s);
+    s.prefs.tab = 1;
+}
+
+fn scene_prefs_printer(s: &mut State) {
+    scene_prefs(s);
+    s.prefs.tab = 3;
+}
+
+fn scene_prefs_behavior(s: &mut State) {
+    scene_prefs(s);
+    s.prefs.tab = 2;
+}
+
+fn scene_prefs_costs(s: &mut State) {
+    scene_prefs(s);
+    s.prefs.tab = 4;
+}
+
+fn scene_project_unsaved(s: &mut State) {
+    edited_project(s);
+    s.project.prompt = Some(crate::project::After::New);
+}
+
+/// Opened a project whose images moved.
+fn scene_project_relink(s: &mut State) {
+    scene_sheet(s);
+    s.project.path = Some("/Users/me/Prints/Spring order.odtf".into());
+    for (i, n) in ["front-logo.png", "sleeve-text.tif"].iter().enumerate() {
+        s.project.relink.push(crate::project::Missing {
+            index: i,
+            item: crate::project::ItemFile {
+                name: n.to_string(),
+                path: Some(std::path::Path::new("/Volumes/Art drive/Spring").join(n)),
+                ..Default::default()
+            },
+        });
+    }
+}
+
+/// Launch after a crash: the recovery offer.
+fn scene_project_recovery(s: &mut State) {
+    scene_sheet(s);
+    let mut f = s
+        .project_file(None, crate::project::Embed::Never)
+        .expect("project");
+    f.recovered_from = Some("/Users/me/Prints/Spring order.odtf".into());
+    s.new_project();
+    s.message = None;
+    s.project.recovery = Some(crate::project::Recovery {
+        file: f,
+        saved_at: Some(std::time::SystemTime::now() - std::time::Duration::from_secs(240)),
+    });
+}
+
+/// The White section with white switched off (light garments).
+fn scene_white_off(s: &mut State) {
+    scene_sheet(s);
+    s.set_print(|p| p.white_off = true);
+    render_all_now(s);
+    s.collapsed = [true, true, false, true, true, true];
+    s.set_preview(1);
+}
+
+// ── image tools (curves, levels, color replace, denoise, upscale, SVG) ──
+
+/// The photo with an S-curve on RGB and a lifted blue channel: the
+/// Curves group with its graph over the histogram (Light and Levels folded).
+fn scene_curves(s: &mut State) {
+    use opendtf_rip::edit::Curve;
+    add_photo(s);
+    s.set_tool(Tool::Adjust);
+    s.edit_selected(|e| {
+        e.adjust.exposure = 1.0;
+        e.adjust.curves[0] =
+            Curve::from_points(&[[0.0, 0.0], [0.25, 0.17], [0.62, 0.74], [1.0, 1.0]]);
+        e.adjust.curves[3] = Curve::from_points(&[[0.0, 0.06], [0.5, 0.58], [1.0, 1.0]]);
+    });
+    s.tools.curve_ch = 0;
+    s.tools.curve_grab = Some(2);
+    s.preview_folded = true;
+    s.folded = vec!["Light", "Levels"];
+    render_all_now(s);
+}
+
+/// Levels on the photo: input range tightened, midtones lifted, the red
+/// channel's output capped (Light folded).
+fn scene_levels(s: &mut State) {
+    add_photo(s);
+    s.set_tool(Tool::Adjust);
+    s.edit_selected(|e| {
+        e.adjust.levels[0].in_black = 12.0;
+        e.adjust.levels[0].in_white = 150.0;
+        e.adjust.levels[0].gamma = 1.35;
+        e.adjust.levels[1].out_white = 235.0;
+    });
+    s.tools.levels_ch = 0;
+    s.preview_folded = true;
+    s.folded = vec!["Light"];
+    render_all_now(s);
+}
+
+/// A logo whose red ring is replaced with green through a soft mask (its
+/// anti-aliased edge blends); the Replace color group open.
+fn scene_color_replace(s: &mut State) {
+    let logo = RgbaImage::from_fn(900, 600, |x, y| {
+        let (dx, dy) = (x as f32 - 450.0, y as f32 - 300.0);
+        let d = (dx * dx + dy * dy).sqrt();
+        // Anti-aliased ring and disc on white.
+        let ring = (1.0 - ((d - 200.0).abs() - 30.0).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        let disc = (120.0 - d).clamp(0.0, 1.0);
+        let mut c = [255.0f32, 255.0, 255.0];
+        for (i, v) in c.iter_mut().enumerate() {
+            *v = *v * (1.0 - ring) + [220.0, 40.0, 60.0][i] * ring;
+            *v = *v * (1.0 - disc) + [30.0, 90.0, 200.0][i] * disc;
+        }
+        image::Rgba([c[0] as u8, c[1] as u8, c[2] as u8, 255])
+    });
+    let mut it = Item::new("logo-red-ring.png", logo, 150.0);
+    it.x_mm = 5.0;
+    it.y_mm = 5.0;
+    s.items.push(it);
+    s.select(Some(0));
+    s.set_tool(Tool::Adjust);
+    s.tools.pick = crate::tools::Pick::ReplaceFrom;
+    s.pick_replace(0, 0.5 + 200.0 / 900.0, 0.5);
+    s.edit_selected(|e| {
+        if let Some(r) = &mut e.color_replace {
+            r.to = Some([40, 170, 90]);
+            r.fuzz = 35.0;
+        }
+    });
+    s.message = None;
+    s.preview_folded = true;
+    s.folded = vec!["Light", "Levels", "Curves", "Color"];
+    s.zoom = 3.0;
+    render_all_now(s);
+}
+
+/// Denoise on a grainy photo (Detail group open).
+fn scene_denoise(s: &mut State) {
+    let mut seed = 7u32;
+    let mut img = night_photo(1200, 800);
+    for p in img.pixels_mut() {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        let n = ((seed >> 16) % 41) as i32 - 20;
+        for c in &mut p.0[..3] {
+            *c = (*c as i32 + n).clamp(0, 255) as u8;
+        }
+    }
+    let mut it = Item::new("grainy-night.png", img, 240.0);
+    it.x_mm = 5.0;
+    it.y_mm = 5.0;
+    s.items.push(it);
+    s.select(Some(0));
+    s.set_tool(Tool::Adjust);
+    s.edit_selected(|e| {
+        e.denoise = Some(opendtf_rip::edit::Denoise {
+            strength: 70.0,
+            radius: 3.0,
+        })
+    });
+    s.preview_folded = true;
+    s.folded = vec!["Light", "Levels", "Curves", "Color", "Replace color"];
+    s.zoom = 4.0;
+    render_all_now(s);
+}
+
+/// Low-resolution art (240 × 160 px at 100 mm, 61 dpi): hard-edged
+/// shapes that print jagged without an upscale.
+fn low_res_art() -> RgbaImage {
+    RgbaImage::from_fn(240, 160, |x, y| {
+        let (fx, fy) = (x as f32, y as f32);
+        let d = ((fx - 80.0).powi(2) + (fy - 80.0).powi(2)).sqrt();
+        if d < 55.0 {
+            image::Rgba([230, 60, 40, 255])
+        } else if (fx - 150.0).abs() + (fy - 80.0).abs() < 60.0 && fx > 120.0 {
+            image::Rgba([250, 200, 30, 255])
+        } else if fy > 135.0 && fx > 20.0 && fx < 220.0 {
+            image::Rgba([30, 70, 160, 255])
+        } else {
+            image::Rgba([0, 0, 0, 0])
+        }
+    })
+}
+
+fn add_low_res(s: &mut State) {
+    let mut it = Item::new("low-res-logo.png", low_res_art(), 100.0);
+    it.x_mm = 5.0;
+    it.y_mm = 5.0;
+    s.items.push(it);
+    s.select(Some(0));
+}
+
+/// The item panel's Upscale: "To 300 dpi" on 61 dpi art (61 → 300 dpi),
+/// zoomed in on the smooth enlarged edges.
+fn scene_upscale(s: &mut State) {
+    add_low_res(s);
+    s.upscale_to_target();
+    s.message = None;
+    render_all_now(s);
+    s.set_tool(Tool::Select);
+    s.collapsed = [false, true, true, true, true, true];
+    s.zoom = 5.0;
+    s.set_preview(0);
+}
+
+/// The Adjust panel's Resolution group with a 4× upscale.
+fn scene_upscale_adjust(s: &mut State) {
+    add_low_res(s);
+    s.set_upscale(4.0);
+    s.message = None;
+    s.set_tool(Tool::Adjust);
+    s.preview_folded = true;
+    s.folded = vec![
+        "Light",
+        "Levels",
+        "Curves",
+        "Color",
+        "Replace color",
+        "Detail",
+    ];
+    s.zoom = 5.0;
+    render_all_now(s);
+}
+
+/// The SVG the svg-item scene loads (a badge with text).
+pub const SCENE_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="288" height="144" viewBox="0 0 288 144">
+  <rect x="6" y="6" width="276" height="132" rx="22" fill="#1e5ac8"/>
+  <circle cx="72" cy="72" r="44" fill="#f9d600" stroke="#111" stroke-width="3"/>
+  <path d="M52 72 l14 14 l28 -30" fill="none" stroke="#111" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="132" y="86" font-family="Helvetica, Arial, sans-serif" font-size="40" font-weight="bold" fill="#ffffff">DTF</text>
+</svg>"##;
+
+/// An SVG loaded through the normal Add path, then resized to 2.5× its
+/// natural width: re-rasterized at 600 dpi, so it's sharp at the new size.
+fn scene_svg_item(s: &mut State) {
+    let dir = std::env::temp_dir().join("opendtf-scenes");
+    std::fs::create_dir_all(&dir).ok();
+    let p = dir.join("badge.svg");
+    std::fs::write(&p, SCENE_SVG).ok();
+    s.add(&[p]);
+    if s.items.is_empty() {
+        return;
+    }
+    let w = s.items[0].w_mm * 2.5;
+    s.set_width(w, true);
+    s.message = None;
+    render_all_now(s);
+    s.set_tool(Tool::Select);
+    s.collapsed = [false, true, true, true, true, true];
+    s.zoom = 3.0;
+    s.set_preview(0);
+}
+
+/// The canvas size the window measures at 1440 × 900 (the headless frame
+/// doesn't report it before drawing): the navigator's rectangle needs it.
+const VIEW: [f32; 2] = [820.0, 792.0];
+
+/// The edited night photo selected, Image mode (the default): the Preview
+/// panel's RGB histogram with its luminance outline and clipping readouts.
+fn scene_histogram_image(s: &mut State) {
+    add_photo(s);
+    s.edit_selected(|e| {
+        e.adjust.exposure = 1.2;
+        e.adjust.contrast = 20.0;
+        e.adjust.vibrance = 30.0;
+    });
+    render_all_now(s);
+    s.view_size = VIEW;
+    s.zoom_fit();
+}
+
+/// The same with the histogram in Luminance.
+fn scene_histogram_luma(s: &mut State) {
+    scene_histogram_image(s);
+    s.hist_mode = crate::HistMode::Luma;
+}
+
+/// Nothing selected: the whole sheet's histogram (three items).
+fn scene_histogram_sheet(s: &mut State) {
+    scene_polish_sheet(s);
+    s.select(None);
+    s.view_size = VIEW;
+    s.zoom_fit();
+}
+
+/// Print mode: the ink bars, total and max ink against the limit.
+fn scene_histogram_print(s: &mut State) {
+    scene_histogram_image(s);
+    s.set_preview(1);
+}
+
+/// The Magenta channel view: its bar is highlighted.
+fn scene_histogram_channel(s: &mut State) {
+    scene_histogram_image(s);
+    s.set_preview(5);
+}
+
+/// The Adjust tool: After / Before and the histogram atop the tool groups.
+fn scene_histogram_editing(s: &mut State) {
+    adjust_with(s, 1.45);
+    s.view_size = VIEW;
+    s.zoom_fit();
+}
+
+/// Zoomed in and panned: the navigator's rectangle shows the visible part.
+fn scene_navigator(s: &mut State) {
+    scene_polish_sheet(s);
+    s.view_size = VIEW;
+    s.zoom = 4.8;
+    let it = &s.items[2];
+    let c = [it.x_mm + it.w_mm * 0.6, it.y_mm + it.h_mm() * 0.45];
+    s.center_view_on(c);
+}
+
+/// Headless: the sheet with the printer profile loaded (if it's present) and
+/// the Color section open.
+fn scene_color(s: &mut State) {
+    s.color.load_printer(&scene_pmm());
+    scene_sheet(s);
+    s.set_preview(1);
+    s.preview_folded = true;
+    s.collapsed = [true, true, true, false, true, true];
+}
+
+/// Headless: the Color section with the reference chain (like Colorbox):
+/// the package from `OPENDTF_PMM`, the CMYK reference from
+/// `OPENDTF_REF_ICC` (neither is in the repo).
+fn scene_color_reference(s: &mut State) {
+    s.color.load_printer(&scene_pmm());
+    if let Some(r) = std::env::var_os("OPENDTF_REF_ICC") {
+        s.color.load_reference(std::path::Path::new(&r));
+    }
+    s.color.use_reference = true;
+    scene_sheet(s);
+    s.set_preview(1);
+    s.preview_folded = true;
+    s.collapsed = [true, true, true, false, true, true];
+}
+
+/// Headless: the same sheet with the built-in conversion, for A/B.
+fn scene_color_builtin(s: &mut State) {
+    scene_sheet(s);
+    s.set_preview(1);
+    s.preview_folded = true;
+    s.collapsed = [true, true, true, false, true, true];
+}
+
+/// Headless: the night photo through the printer profile.
+fn scene_photo_profile(s: &mut State) {
+    s.color.load_printer(&scene_pmm());
+    scene_photo(s);
+}

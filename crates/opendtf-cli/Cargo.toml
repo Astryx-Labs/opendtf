@@ -1,0 +1,25 @@
+[package]
+name = "opendtf-cli"
+description = "opendtf command-line tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "opendtf"
+path = "src/main.rs"
+
+[dependencies]
+opendtf-usb.workspace = true
+opendtf-capture.workspace = true
+opendtf-rip.workspace = true
+opendtf-head.workspace = true
+opendtf-protocol.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+image.workspace = true
+encoding_rs = "0.8"

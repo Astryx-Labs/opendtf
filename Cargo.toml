@@ -1,0 +1,74 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# The desktop app is heavy to build; `cargo build` at the root skips it by default.
+default-members = [
+    "crates/opendtf-usb",
+    "crates/opendtf-capture",
+    "crates/opendtf-protocol",
+    "crates/opendtf-head",
+    "crates/opendtf-rip",
+    "crates/opendtf-cli",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/Astryx-Labs/opendtf"
+homepage = "https://github.com/Astryx-Labs/opendtf"
+rust-version = "1.99.1"
+publish = false
+
+[workspace.dependencies]
+opendtf-usb = { path = "crates/opendtf-usb" }
+opendtf-capture = { path = "crates/opendtf-capture" }
+opendtf-protocol = { path = "crates/opendtf-protocol" }
+opendtf-head = { path = "crates/opendtf-head" }
+opendtf-rip = { path = "crates/opendtf-rip" }
+anyhow = "1"
+thiserror = "2"
+clap = { version = "4", features = ["derive"] }
+nusb = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "tiff", "jpeg", "webp", "gif"] }
+# Rune is pre-release: pin a rev of `dev` (never rewritten). https://github.com/anomalyco/rune
+rune = { git = "https://github.com/anomalyco/rune", rev = "92819f25cdc4095386f09e4dc01f67701f904b90", features = ["native-file-dialog"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "92819f25cdc4095386f09e4dc01f67701f904b90", default-features = false }
+# Pure-Rust font reader (outlines for the text tool); same pinned rev as rune.
+rune-font = { git = "https://github.com/anomalyco/rune", rev = "92819f25cdc4095386f09e4dc01f67701f904b90" }
+
+# Build profile used by `rune dev` hot patching.
+[profile.rune-hot]
+inherits = "dev"
+debug = 0
+incremental = true
+
+[profile.rune-hot.package.png]
+opt-level = 3
+
+[profile.rune-hot.package.fdeflate]
+opt-level = 3
+
+# Pixel work (edits, previews, the RIP) is 20–60× slower unoptimised: a
+# slider step on a 4K photo took ~5.5 s in the hot-reload build. Only the
+# app crate (the part `rune dev` patches) stays at opt-level 0.
+[profile.rune-hot.package."*"]
+opt-level = 3
+
+[profile.rune-hot.package.opendtf-rip]
+opt-level = 3
+
+[profile.rune-hot.package.opendtf-protocol]
+opt-level = 3
+
+[profile.dev.package.opendtf-rip]
+opt-level = 3
+
+[profile.dev.package.opendtf-protocol]
+opt-level = 3
+
+[profile.dev.package.image]
+opt-level = 3

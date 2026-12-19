@@ -1,0 +1,14 @@
+id = "000"
+slug = "printfile-bmp"
+date = "2026-12-18"
+rig = "A"
+software_version = "Colorbox-M1630 Pro V1.2"
+operation = "User ran 'Print to file'; output saved as printFile.bmp (exact dialog choice not recorded)"
+source_image = "user artwork (not stored; third-party art)"
+result = """
+24-bit uncompressed RGB BMP, 639x639, 1000 px/m (25.4 dpi) header, 1,226,934 bytes.
+Image is horizontally MIRRORED (mirror is on by default, manual p8). Background flattened to
+near-white (254,254,254); no alpha, no separate white or CMYK channels, no halftoning.
+=> This is a composited RGB preview, NOT the halftoned job stream sent to :9100.
+"""
+next = "Find the real job output: check the Print dialog's file type/path, or capture loopback TCP :9100."

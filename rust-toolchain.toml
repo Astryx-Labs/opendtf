@@ -1,0 +1,4 @@
+[toolchain]
+# Rune (desktop app) pins 1.99.1; using the same toolchain keeps one compiler for the whole workspace.
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]

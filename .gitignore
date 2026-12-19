@@ -1,0 +1,34 @@
+/target
+.DS_Store
+rip-out/
+
+# Clean room: never commit vendor material or raw captures (see docs/CLEAN_ROOM.md)
+*.exe
+*.dll
+*.sys
+*.msi
+*.icc
+*.icm
+*.img
+*.bin
+captures/*.pcap
+captures/*.pcapng
+vendor/
+captures/*.job
+tools/pass_analysis/*.json
+__pycache__/
+
+# Packaging outputs (scripts write them under target/; never commit them)
+*.dmg
+*.AppImage
+*.iconset/
+*.icns
+
+# Never publish captures, vendor profiles or analysis caches
+*.pkl
+*.pmm
+*.pcap
+*.pcapng
+captures-data/
+# Analysis-tool caches
+.cache/

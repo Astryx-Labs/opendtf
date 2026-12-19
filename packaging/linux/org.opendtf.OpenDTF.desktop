@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=OpenDTF
+GenericName=DTF Printer RIP
+Comment=Lay out, RIP and print DTF transfers
+Exec=opendtf-app %U
+Icon=org.opendtf.OpenDTF
+Terminal=false
+Categories=Graphics;Printing;2DGraphics;
+Keywords=DTF;RIP;print;transfer;film;halftone;
+MimeType=application/x-opendtf-project;image/png;image/jpeg;image/tiff;
+StartupNotify=true
+StartupWMClass=org.opendtf.OpenDTF

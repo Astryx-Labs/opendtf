@@ -1,0 +1,15 @@
+[package]
+name = "opendtf-usb"
+description = "Userspace USB transport for FX3-based printer boards (macOS IOKit / Linux usbfs via nusb)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+nusb.workspace = true
+thiserror.workspace = true
+opendtf-protocol.workspace = true

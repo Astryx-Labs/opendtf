@@ -1,0 +1,14 @@
+id = "002"
+slug = "ripjob-solid-k-1cm"
+date = "2026-12-18"
+method = "TCP sink on 127.0.0.1:9100; Colorbox 'Print to device' (sent twice, identical)"
+source_image = "test-images/solid-k-1cm.png (118x118 px @ 300 dpi, RGBA opaque black)"
+files = ["job-20261218-113514.bin", "job-20261218-113712.bin"]
+size = 204168
+sha256 = "17525652D5C08C6CB8D4B2C72E2474022542BE70E63146C738028613758658B1"
+result = """
+Header: 720x1440, 72 B/row, 567 rows, 284 px (exactly 1.0 cm), width 0.010019 m, 5 ch, 2 bpp, 8 passes,
++0x28 = 2 (same as capture 001; likely VSD mode). Job is cropped to the image bounds (no page/offset field).
+ALL DATA BYTES ZERO: Colorbox emitted no ink for pure RGB black, not even white. Cause unknown
+(black-removal setting? white mode?). Follow-up: capture 003 patch strip.
+"""

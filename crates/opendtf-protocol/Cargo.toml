@@ -1,0 +1,13 @@
+[package]
+name = "opendtf-protocol"
+description = "Board protocol: pure encode/decode, no I/O. see docs/protocol/PROTOCOL.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true

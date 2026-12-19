@@ -1,0 +1,425 @@
+//! State for the image tools of the Adjust panel (curves, levels, color
+//! replace, denoise) and the item's Upscale action, plus vector artwork
+//! (SVG / PDF) that is re-rasterized when its item is resized.
+
+use std::sync::Arc;
+
+use opendtf_rip::edit::{ColorReplace, Curve, Denoise, Upscale};
+use opendtf_rip::vector::VectorArt;
+
+use crate::{Item, State, edit};
+
+/// What a click on the artwork picks while the Adjust tool is active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Pick {
+    #[default]
+    None,
+    /// The color to replace.
+    ReplaceFrom,
+    /// The color it becomes.
+    ReplaceTo,
+}
+
+/// Panel state of the image tools (not part of the edit stack).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ToolState {
+    /// Curves channel: 0 = RGB, 1 = red, 2 = green, 3 = blue.
+    pub curve_ch: usize,
+    /// Levels channel, same numbering.
+    pub levels_ch: usize,
+    /// The curve point being dragged.
+    pub curve_grab: Option<usize>,
+    /// The dragged point left the graph: it goes on release.
+    pub curve_drop: bool,
+    pub pick: Pick,
+}
+
+/// Channel names for the curves and levels selectors.
+pub const CHANNELS: [&str; 4] = ["RGB", "R", "G", "B"];
+
+/// A curve point within this distance (normalized) of a press is grabbed.
+pub const CURVE_HIT: f32 = 0.045;
+/// Dragging a point this far outside the graph removes it.
+const CURVE_OUT: f32 = 0.08;
+
+/// Target resolution of "Upscale to 300 dpi".
+pub const UPSCALE_TARGET_DPI: f32 = 300.0;
+
+impl State {
+    /// The selected item's curve for the panel's channel.
+    pub fn curve(&self) -> Curve {
+        self.item()
+            .map(|it| it.edits.adjust.curves[self.tools.curve_ch.min(3)])
+            .unwrap_or_default()
+    }
+
+    /// A press, drag or release on the curve graph at `(u, v)` (0…1, `v`
+    /// up). Press: grab the point under it, or add one; a double press on
+    /// an inner point removes it. Drag: move it; out of the graph: remove.
+    pub fn curve_drag(&mut self, phase: rune::Phase, u: f32, v: f32, clicks: u32) {
+        let ch = self.tools.curve_ch.min(3);
+        if self.primary().is_none() {
+            return;
+        }
+        match phase {
+            rune::Phase::Down => {
+                let mut c = self.curve();
+                let hit = c.hit(u, v, CURVE_HIT);
+                self.tools.curve_drop = false;
+                if clicks >= 2
+                    && let Some(i) = hit
+                {
+                    self.tools.curve_grab = None;
+                    if c.remove(i) {
+                        self.edit(|e| e.adjust.curves[ch] = c);
+                    }
+                    return;
+                }
+                let grab = match hit {
+                    Some(i) => Some(i),
+                    None => match c.insert(u, v) {
+                        Ok(i) => Some(i),
+                        Err(i) => i,
+                    },
+                };
+                self.tools.curve_grab = grab;
+                self.edit_live(false, |e| e.adjust.curves[ch] = c);
+            }
+            rune::Phase::Move => {
+                let Some(i) = self.tools.curve_grab else {
+                    return;
+                };
+                let mut c = self.curve();
+                let inner = i > 0 && i + 1 < c.len();
+                let out = !(-CURVE_OUT..=1.0 + CURVE_OUT).contains(&u)
+                    || !(-CURVE_OUT..=1.0 + CURVE_OUT).contains(&v);
+                if out && inner {
+                    // Shown as removed while outside; dropped on release.
+                    self.tools.curve_drop = true;
+                    return;
+                }
+                self.tools.curve_drop = false;
+                c.move_point(i, u, v);
+                self.edit_live(false, |e| e.adjust.curves[ch] = c);
+            }
+            rune::Phase::Up => {
+                let mut c = self.curve();
+                if self.tools.curve_drop
+                    && let Some(i) = self.tools.curve_grab
+                {
+                    c.remove(i);
+                }
+                self.tools.curve_grab = None;
+                self.tools.curve_drop = false;
+                self.edit_live(true, |e| e.adjust.curves[ch] = c);
+            }
+        }
+    }
+
+    /// The curve as drawn: without a point that's being dragged out.
+    pub fn shown_curve(&self) -> Curve {
+        let mut c = self.curve();
+        if self.tools.curve_drop
+            && let Some(i) = self.tools.curve_grab
+        {
+            c.remove(i);
+        }
+        c
+    }
+
+    /// Start or stop picking a color for color replace.
+    pub fn toggle_pick(&mut self, p: Pick) {
+        self.tools.pick = if self.tools.pick == p { Pick::None } else { p };
+    }
+
+    /// A click on item `i` at `(u, v)` while picking: sample the artwork
+    /// without the color replace itself (so re-picking finds the original).
+    pub fn pick_replace(&mut self, i: usize, u: f32, v: f32) {
+        let Some(it) = self.items.get(i) else { return };
+        let e = it.edits.without_color_replace();
+        let img = edit::apply_scaled(&it.proxy, &e, it.proxy_scale());
+        let Some(c) = edit::sample(&img, u, v) else {
+            return;
+        };
+        self.select(Some(i));
+        let pick = self.tools.pick;
+        self.tools.pick = Pick::None;
+        self.edit(|e| {
+            let mut r = e.color_replace.unwrap_or_default();
+            match pick {
+                Pick::ReplaceTo => r.to = Some(c),
+                _ => {
+                    if e.color_replace.is_none() {
+                        r = ColorReplace {
+                            from: c,
+                            ..Default::default()
+                        };
+                    } else {
+                        r.from = c;
+                    }
+                }
+            }
+            e.color_replace = Some(r);
+        });
+        self.message = Some(format!(
+            "{} #{:02X}{:02X}{:02X}.",
+            if pick == Pick::ReplaceTo {
+                "Replace with"
+            } else {
+                "Replacing"
+            },
+            c[0],
+            c[1],
+            c[2]
+        ));
+    }
+
+    /// Change the color replace settings (live while a slider moves).
+    pub fn edit_replace(&mut self, done: bool, f: impl FnOnce(&mut ColorReplace)) {
+        self.edit_live(done, |e| {
+            if let Some(r) = &mut e.color_replace {
+                f(r);
+            }
+        });
+    }
+
+    /// Denoise on / off.
+    pub fn toggle_denoise(&mut self) {
+        self.edit(|e| {
+            e.denoise = match e.denoise {
+                Some(_) => None,
+                None => Some(Denoise::default()),
+            }
+        });
+    }
+
+    /// The selected item's resolution without its upscale.
+    pub fn base_dpi(&self) -> Option<f32> {
+        let it = self.item()?;
+        Some(it.dpi() / it.edits.upscale_factor())
+    }
+
+    /// Upscale the selected item by `factor` (≤ 1 removes the upscale);
+    /// it keeps its print size, so its resolution goes up.
+    pub fn set_upscale(&mut self, factor: f32) {
+        let Some(it) = self.item() else { return };
+        if it.vector.is_some() {
+            return;
+        }
+        let keep = it.edits.upscale.unwrap_or_default();
+        self.edit(|e| {
+            e.upscale = (factor > 1.0).then_some(Upscale { factor, ..keep });
+        });
+        let dpi = self.base_dpi().unwrap_or(0.0);
+        self.message = Some(if factor > 1.0 {
+            format!(
+                "Upscaled {factor:.2}×: {dpi:.0} → {:.0} dpi (non-destructive).",
+                dpi * factor
+            )
+        } else {
+            "Upscale removed.".into()
+        });
+    }
+
+    /// Upscale to [`UPSCALE_TARGET_DPI`] at the current print size.
+    pub fn upscale_to_target(&mut self) {
+        if let Some(dpi) = self.base_dpi() {
+            let f = Upscale::factor_for(dpi, UPSCALE_TARGET_DPI);
+            self.set_upscale((f * 100.0).round() / 100.0);
+        }
+    }
+
+    /// Upscale options (smoothing, sharpening), live while a slider moves.
+    pub fn edit_upscale(&mut self, done: bool, f: impl FnOnce(&mut Upscale)) {
+        self.edit_live(done, |e| {
+            if let Some(u) = &mut e.upscale {
+                f(u);
+            }
+        });
+    }
+
+    /// Vector items: re-rasterize item `i` when its print size changed
+    /// enough that the raster isn't [`opendtf_rip::vector::VECTOR_DPI`]
+    /// anymore. Returns whether the source changed.
+    pub fn refresh_vector(&mut self, i: usize) -> bool {
+        let Some(it) = self.items.get(i) else {
+            return false;
+        };
+        let Some(want) = vector_width(it) else {
+            return false;
+        };
+        let have = it.source.width().max(1);
+        if (want as f32 / have as f32 - 1.0).abs() < 0.05 {
+            return false;
+        }
+        let Some(v) = it.vector.clone() else {
+            return false;
+        };
+        match v.rasterize(want) {
+            Ok(img) => {
+                self.items[i].set_source(img);
+                true
+            }
+            Err(e) => {
+                self.message = Some(format!("Couldn't re-rasterize {}: {e}", it.name));
+                false
+            }
+        }
+    }
+}
+
+/// The raster width a vector item needs at its current print size.
+pub fn vector_width(it: &Item) -> Option<u32> {
+    let v = it.vector.as_ref()?;
+    let e = &it.edits;
+    // The crop is normalized to the oriented drawing; with an odd number
+    // of quarter turns the item's width runs along the drawing's height.
+    let frac = e.crop.map_or(1.0, |c| c[2]).max(1e-3);
+    let along = it.w_mm / frac;
+    let src_w_mm = if e.quarter_turns % 2 == 1 {
+        along / v.aspect()
+    } else {
+        along
+    };
+    Some(v.raster_width(src_w_mm))
+}
+
+/// Open a vector file as an item at its natural size (within `max_w_mm`).
+pub fn vector_item(v: VectorArt, max_w_mm: f32) -> Result<Item, String> {
+    let w_mm = v.size_mm[0].clamp(5.0, max_w_mm.max(5.0));
+    let img = v.rasterize(v.raster_width(w_mm))?;
+    let name = v
+        .path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut it = Item::new(name, img, w_mm);
+    it.vector = Some(Arc::new(v));
+    Ok(it)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="192" height="96">
+  <rect x="4" y="4" width="184" height="88" rx="12" fill="#1e5ac8"/>
+  <circle cx="96" cy="48" r="30" fill="#dc2832"/>
+</svg>"##;
+
+    fn svg_state() -> State {
+        let dir = std::env::temp_dir().join(format!("opendtf-svg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("badge.svg");
+        std::fs::write(&p, SVG).unwrap();
+        let mut s = State::default();
+        s.add(&[p]);
+        s
+    }
+
+    #[test]
+    fn svg_loads_at_its_size_and_rerasterizes_on_resize() {
+        let mut s = svg_state();
+        assert_eq!(s.items.len(), 1, "{:?}", s.message);
+        let it = &s.items[0];
+        assert!(it.vector.is_some());
+        assert!((it.w_mm - 50.8).abs() < 0.1);
+        assert_eq!(it.source.width(), 1200, "2 in at 600 dpi");
+        let before = it.source.clone();
+        // Twice as wide: a fresh raster at twice the pixels, still 600 dpi.
+        s.set_width(101.6, true);
+        let it = &s.items[0];
+        assert!(!Arc::ptr_eq(&before, &it.source));
+        assert_eq!(it.source.width(), 2400);
+        assert_eq!(it.source.height(), 1200);
+        // A tiny change keeps the raster.
+        let now = it.source.clone();
+        s.set_width(102.0, true);
+        assert!(Arc::ptr_eq(&now, &s.items[0].source));
+        // The working image follows, sharp at the new size.
+        for it in &mut s.items {
+            it.process_now();
+        }
+        assert_eq!(s.items[0].image.width(), 2400);
+        assert!((s.items[0].dpi() - 597.6).abs() < 5.0);
+    }
+
+    #[test]
+    fn upscale_raises_the_dpi_and_keeps_the_size() {
+        let mut s = State::default();
+        let img = image::RgbaImage::from_pixel(300, 200, image::Rgba([90, 120, 160, 255]));
+        // 300 px over 100 mm: 76 dpi.
+        s.items.push(Item::new("low.png", img, 100.0));
+        s.select(Some(0));
+        let dpi = s.base_dpi().unwrap();
+        assert!((dpi - 76.2).abs() < 0.1);
+        s.set_upscale(3.0);
+        s.items[0].process_now();
+        assert_eq!(s.items[0].image.dimensions(), (900, 600));
+        assert_eq!(s.items[0].w_mm, 100.0);
+        assert!((s.items[0].dpi() - 228.6).abs() < 0.5);
+        assert!((s.base_dpi().unwrap() - dpi).abs() < 0.01);
+        s.upscale_to_target();
+        s.items[0].process_now();
+        assert!(
+            (s.items[0].dpi() - 300.0).abs() < 3.0,
+            "{}",
+            s.items[0].dpi()
+        );
+        s.set_upscale(1.0);
+        assert!(s.items[0].edits.upscale.is_none());
+        assert!(s.undo.len() >= 3, "each upscale is one undo step");
+    }
+
+    #[test]
+    fn curve_graph_adds_drags_and_removes_points() {
+        let mut s = State::default();
+        crate::scenes::add_photo(&mut s);
+        s.tools.curve_ch = 1;
+        use rune::Phase::*;
+        s.curve_drag(Down, 0.5, 0.5, 1);
+        s.curve_drag(Move, 0.5, 0.7, 1);
+        s.curve_drag(Up, 0.5, 0.7, 1);
+        let c = s.items[0].edits.adjust.curves[1];
+        assert_eq!(c.len(), 3);
+        assert!((c.eval(0.5) - 0.7).abs() < 1e-4);
+        assert!(s.items[0].edits.adjust.curves[0].is_identity(), "only red");
+        // Drag it out of the graph: gone on release.
+        s.curve_drag(Down, 0.5, 0.7, 1);
+        s.curve_drag(Move, 0.5, 1.3, 1);
+        assert_eq!(s.shown_curve().len(), 2);
+        s.curve_drag(Up, 0.5, 1.3, 1);
+        assert!(s.items[0].edits.adjust.curves[1].is_identity());
+        // Double press removes.
+        s.curve_drag(Down, 0.3, 0.2, 1);
+        s.curve_drag(Up, 0.3, 0.2, 1);
+        assert_eq!(s.curve().len(), 3);
+        s.curve_drag(Down, 0.3, 0.2, 2);
+        assert_eq!(s.curve().len(), 2);
+        // Endpoints move but never go away.
+        s.curve_drag(Down, 0.0, 0.0, 1);
+        s.curve_drag(Move, 0.1, -0.5, 1);
+        s.curve_drag(Up, 0.1, -0.5, 1);
+        assert_eq!(s.curve().len(), 2);
+        assert_eq!(s.curve().points()[0], [0.1, 0.0]);
+    }
+
+    #[test]
+    fn picking_sets_the_replace_colors() {
+        let mut s = State::default();
+        crate::scenes::add_photo(&mut s);
+        s.toggle_pick(Pick::ReplaceFrom);
+        s.pick_replace(0, 0.5, 0.2);
+        let r = s.items[0].edits.color_replace.expect("replace on");
+        assert_eq!(s.tools.pick, Pick::None);
+        s.toggle_pick(Pick::ReplaceTo);
+        s.pick_replace(0, 0.9, 0.9);
+        let r2 = s.items[0].edits.color_replace.unwrap();
+        assert_eq!(r2.from, r.from, "source kept");
+        assert!(r2.to.is_some());
+        // Re-picking samples the original, not the replaced result.
+        s.toggle_pick(Pick::ReplaceFrom);
+        s.pick_replace(0, 0.5, 0.2);
+        assert_eq!(s.items[0].edits.color_replace.unwrap().from, r.from);
+    }
+}

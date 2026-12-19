@@ -1,0 +1,14 @@
+# OpenDTF: let the logged-in (seat) user open the M1630 Pro printer board
+# without sudo. Board: 04b4:00f1 (Cypress FX3).
+#
+# TAG+="uaccess" makes systemd-logind grant the active local session an ACL
+# on the device node. The GROUP/MODE line keeps the older "plugdev" way
+# working on systems without logind.
+#
+# Install:  sudo install -m 644 70-opendtf.rules /etc/udev/rules.d/
+#           sudo udevadm control --reload && sudo udevadm trigger
+# (A .deb installs it to /usr/lib/udev/rules.d/ by itself.) Unplug and
+# replug the printer afterwards.
+#
+# The number must stay below 73: uaccess tags are applied by 73-seat-late.rules.
+SUBSYSTEM=="usb", ATTR{idVendor}=="04b4", ATTR{idProduct}=="00f1", TAG+="uaccess", MODE="0660", GROUP="plugdev"

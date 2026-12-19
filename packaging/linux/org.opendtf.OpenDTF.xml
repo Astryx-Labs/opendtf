@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- OpenDTF project files. Install to /usr/share/mime/packages/ and run
+     update-mime-database /usr/share/mime (packages do this for you). -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-opendtf-project">
+    <comment>OpenDTF project</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.odtf"/>
+    <icon name="org.opendtf.OpenDTF"/>
+  </mime-type>
+</mime-info>

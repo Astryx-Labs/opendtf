@@ -1,0 +1,34 @@
+name: Printer report
+description: Tell us how OpenDTF works (or doesn't) with your printer
+labels: [printer-support]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! Please **don't attach** vendor files (software, firmware, profiles, start-up scripts or raw captures). Describe what you observed instead. See docs/CLEAN_ROOM.md.
+  - type: input
+    id: model
+    attributes:
+      label: Printer model and board
+      placeholder: e.g. Lancelot M1630 Pro, Cypress FX3, USB 04b4:00f1
+    validations: { required: true }
+  - type: input
+    id: usb
+    attributes:
+      label: Output of `opendtf probe`
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works
+      options:
+        - label: Start-up and capping
+        - label: Nozzle check
+        - label: Printing (color)
+        - label: Printing (white)
+        - label: Head cleaning
+        - label: Film feed / jog
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything that went wrong, with the command you ran.

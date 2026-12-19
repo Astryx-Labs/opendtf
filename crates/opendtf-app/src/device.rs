@@ -1,0 +1,550 @@
+//! The printer service thread: notices the printer, starts it up when it
+//! needs it, and keeps the front panel alive while the app is idle.
+//!
+//! * **Probe** (every 3 s): read-only USB descriptors, no interface claimed.
+//! * **Check** (on launch and whenever the printer (re)appears): open the
+//!   device, read `0x400F` and `0x40C0` (read-only), close it, and decide
+//!   with [`needs_startup`]. Only verified values act: power-on state runs the
+//!   saved start-up script; anything unrecognized only offers "Start printer".
+//! * **Start-up**: replays the user's saved script (`opendtf_usb::startup`,
+//!   which refuses print data and windows past 12.5 s). Never while a print
+//!   job runs, and print jobs wait while it runs ([`starting`]).
+//! * **Keep-alive and panel keys**: while ready and idle (and the panel
+//!   keep-alive preference is on), the service **holds the device open**
+//!   and runs [`crate::panel::PanelKeys`] every [`crate::panel::TICK`]:
+//!   the Film Cutting Switch every tick, the keys (with the vendor's
+//!   acknowledge) every 80 ms, the ready screen (with its "Menu" / "Home"
+//!   labels) every 1.5 s, the session heartbeat every 3 s. A key or switch
+//!   press becomes a [`crate::panel::PanelAction`] handed to the UI, which
+//!   runs it through its usual checked action under the busy flag. The
+//!   device is let go the moment the busy flag is set (the print worker
+//!   retries its open for 2 s, `print::open_printer`); it is skipped
+//!   quietly when another program (the CLI) has it. Quit the app (or turn
+//!   the keep-alive off) to use the CLI.
+//!
+//! Nothing here runs under `--snap`.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use opendtf_protocol::startup::{DEFAULT_DEVICE, DEFAULT_FROM_S, DEFAULT_TO_S};
+use opendtf_usb::UsbError;
+use opendtf_usb::printer::{Printer, PrinterError};
+use opendtf_usb::startup::{
+    Decision, Event, RunOptions, Script, default_script_path, needs_startup, read_status, validate,
+};
+
+use crate::panel::{self, PanelAction, PanelKeys};
+use crate::print;
+
+/// The printer must be idle this long before the app starts it up (a
+/// cleaning sits still for up to ~8 s while its pump runs).
+const STARTUP_IDLE: Duration = Duration::from_secs(20);
+
+/// How often the probe looks for the printer.
+pub const PROBE_EVERY: Duration = Duration::from_secs(3);
+const TICK: Duration = Duration::from_millis(250);
+/// While busy, look again this often (to take the panel back quickly).
+const BUSY_TICK: Duration = Duration::from_millis(50);
+/// A panel action not taken up by the UI within this is forgotten.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// What the app knows about the printer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Link {
+    /// Not on USB.
+    Absent,
+    /// On USB, status not read yet.
+    Checking,
+    /// Started up; the panel is kept alive.
+    Ready,
+    /// Needs start-up, but no start-up script is saved yet.
+    NeedScript,
+    /// Status values we haven't verified: don't start on our own.
+    Unverified {
+        r400f: u8,
+        r40c0: u8,
+    },
+    /// Another program (e.g. the `opendtf` CLI) has the device open.
+    InUse,
+    /// The printer is busy with its own routine (power-on homing or
+    /// cleaning): wait, never interrupt it.
+    Busy,
+    /// Start-up running.
+    Starting {
+        percent: u32,
+    },
+    Failed(String),
+}
+
+impl Link {
+    pub fn present(&self) -> bool {
+        !matches!(self, Link::Absent)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Request {
+    /// Run the saved start-up script.
+    Start,
+    /// Extract the script from this capture, save it, then run it.
+    StartFrom(PathBuf),
+}
+
+/// Shared between the UI and the service thread.
+#[derive(Debug)]
+pub struct Shared {
+    pub link: Link,
+    /// Product name from the probe (`None` = not on USB).
+    pub name: Option<String>,
+    /// Current print start margin, for the ready screen.
+    pub margin_mm: f32,
+    pub request: Option<Request>,
+    /// A one-off status line for the UI.
+    pub note: Option<String>,
+    /// Something changed since the UI last looked.
+    pub changed: bool,
+    /// Keep the panel on the ready screen while idle (Preferences); the
+    /// panel keys and the cut switch are read only while it is on.
+    pub keep_alive: bool,
+    /// Preferences → "Manual cutter (Film Cutting Switch)" (off by default).
+    pub manual_cutter: bool,
+    /// The jog and feed steps (mm) the panel arrows use.
+    pub jog_mm: f64,
+    pub feed_mm: f64,
+    /// A panel key or the cut switch asks the UI to run this.
+    pub panel_request: Option<PanelAction>,
+    /// The UI asks the panel to show this briefly (e.g. why it refused).
+    pub panel_note: Option<String>,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            link: Link::Checking,
+            name: None,
+            margin_mm: 105.0,
+            request: None,
+            note: None,
+            changed: false,
+            keep_alive: true,
+            manual_cutter: false,
+            jog_mm: opendtf_usb::jog::JOG_STEPS_MM[1],
+            feed_mm: opendtf_usb::jog::FEED_STEPS_MM[1],
+            panel_request: None,
+            panel_note: None,
+        }
+    }
+}
+
+pub type Handle = Arc<Mutex<Shared>>;
+
+/// The start-up is running (process-wide).
+static STARTING: AtomicBool = AtomicBool::new(false);
+
+pub fn starting() -> bool {
+    STARTING.load(Ordering::SeqCst)
+}
+
+/// Claim the start-up slot unless a print job is running. Pairs with
+/// `print::start`, which sets its flag first and then waits for this one:
+/// with SeqCst on both sides at least one of the two sees the other.
+fn begin_startup() -> Option<StartGuard> {
+    if STARTING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return None;
+    }
+    if print::busy() {
+        STARTING.store(false, Ordering::SeqCst);
+        return None;
+    }
+    Some(StartGuard)
+}
+
+struct StartGuard;
+impl Drop for StartGuard {
+    fn drop(&mut self) {
+        STARTING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Is the M1630 Pro board (04b4:00f1) on the bus? Read-only.
+pub fn probe_printer() -> Option<String> {
+    opendtf_usb::probe(opendtf_usb::CYPRESS_VID)
+        .ok()
+        .and_then(|devs| {
+            devs.iter()
+                .find(|d| d.product_id == 0x00f1)
+                .map(|_| "M1630 Pro".to_string())
+        })
+}
+
+/// What a check found.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Check {
+    Absent,
+    InUse,
+    Status(Decision),
+}
+
+fn open() -> Result<Printer, Check> {
+    match Printer::open() {
+        Ok(p) => Ok(p),
+        Err(PrinterError::Usb(UsbError::NotFound(..))) => Err(Check::Absent),
+        Err(_) => Err(Check::InUse),
+    }
+}
+
+/// Open, read the two status registers, close.
+fn check() -> Check {
+    let mut p = match open() {
+        Ok(p) => p,
+        Err(c) => return c,
+    };
+    match read_status(&mut p) {
+        Ok((a, b)) => Check::Status(needs_startup(a, b)),
+        Err(_) => Check::InUse,
+    }
+}
+
+/// Load the saved script, or extract it from `capture` and save it.
+pub fn load_or_extract(capture: Option<&Path>) -> Result<Option<Script>, String> {
+    let path = default_script_path().ok_or("no home directory to keep the start-up script in")?;
+    match capture {
+        Some(cap) => {
+            let script = opendtf_capture::startup::script_from_file(
+                cap,
+                DEFAULT_DEVICE,
+                DEFAULT_FROM_S,
+                DEFAULT_TO_S,
+            )
+            .map_err(|e| format!("Couldn't read the capture {}: {e}", cap.display()))?;
+            validate(&script).map_err(|e| e.to_string())?;
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)
+                    .map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+            }
+            std::fs::write(&path, script.to_bytes())
+                .map_err(|e| format!("Couldn't save {}: {e}", path.display()))?;
+            Ok(Some(script))
+        }
+        None => match std::fs::read(&path) {
+            Ok(b) => Script::from_bytes(&b)
+                .map(Some)
+                .map_err(|e| format!("{}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        },
+    }
+}
+
+pub fn script_saved() -> bool {
+    default_script_path().is_some_and(|p| p.exists())
+}
+
+/// Start the service thread.
+pub fn spawn(shared: Handle, wake: rune::Waker) {
+    let _ = std::thread::Builder::new()
+        .name("opendtf-printer".into())
+        .spawn(move || Service::new(shared, wake).run());
+}
+
+struct Service {
+    shared: Handle,
+    wake: rune::Waker,
+    last_probe: Option<Instant>,
+    /// When the printer was first seen idle in a row (start-up waits for 10 s).
+    idle_since: Option<Instant>,
+    last_check: Option<Instant>,
+    check_needed: bool,
+    panel_session: bool,
+    /// The device, held while idle and Ready (panel keys).
+    held: Option<Printer>,
+    keys: PanelKeys,
+    /// When this service last asked the UI for an action (a busy period
+    /// that starts soon after is that action).
+    asked: Option<Instant>,
+    /// The current busy period runs an action the panel asked for.
+    ours: bool,
+}
+
+impl Service {
+    fn new(shared: Handle, wake: rune::Waker) -> Self {
+        Self {
+            shared,
+            wake,
+            last_probe: None,
+            idle_since: None,
+            last_check: None,
+            check_needed: true,
+            panel_session: false,
+            held: None,
+            keys: PanelKeys::new(),
+            asked: None,
+            ours: false,
+        }
+    }
+
+    fn update(&self, f: impl FnOnce(&mut Shared)) {
+        if let Ok(mut s) = self.shared.lock() {
+            f(&mut s);
+            s.changed = true;
+        }
+        (self.wake)();
+    }
+
+    fn set_link(&self, link: Link) {
+        let same = self.shared.lock().map(|s| s.link == link).unwrap_or(false);
+        if !same {
+            self.update(|s| s.link = link);
+        }
+    }
+
+    fn link(&self) -> Link {
+        self.shared
+            .lock()
+            .map(|s| s.link.clone())
+            .unwrap_or(Link::Checking)
+    }
+
+    /// Let go of the device (busy, start-up, a check, keep-alive off).
+    fn release(&mut self) {
+        if self.held.take().is_some() {
+            self.keys.lost(self.ours);
+        }
+    }
+
+    fn run(mut self) {
+        loop {
+            // A print job, maintenance or a manual action owns the printer
+            // (and its panel) until it ends.
+            if print::busy() {
+                if !self.ours && self.asked.is_some_and(|t| t.elapsed() < REQUEST_TIMEOUT) {
+                    self.ours = true;
+                }
+                self.asked = None;
+                self.release();
+                self.panel_session = false;
+                std::thread::sleep(BUSY_TICK);
+                continue;
+            }
+            self.ours = false;
+            let request = self.shared.lock().ok().and_then(|mut s| s.request.take());
+            if let Some(r) = request {
+                self.release();
+                match r {
+                    Request::Start => self.start_up(None),
+                    Request::StartFrom(p) => self.start_up(Some(p)),
+                }
+                continue;
+            }
+            if self.last_probe.is_none_or(|t| t.elapsed() >= PROBE_EVERY) {
+                self.last_probe = Some(Instant::now());
+                self.probe();
+            }
+            let retry = self.last_check.is_none_or(|t| t.elapsed() >= PROBE_EVERY);
+            if self.check_needed && retry && self.link() != Link::Absent {
+                self.release();
+                self.last_check = Some(Instant::now());
+                self.check();
+            }
+            if self.link() == Link::Ready && self.panel_tick() {
+                std::thread::sleep(panel::TICK);
+            } else {
+                self.release();
+                std::thread::sleep(TICK);
+            }
+        }
+    }
+
+    /// One panel tick on the held device (opened if needed). `false` = not
+    /// possible now (keep-alive off, start-up, the device in use).
+    fn panel_tick(&mut self) -> bool {
+        let Some(cfg) = self.shared.lock().ok().map(|s| {
+            (
+                s.keep_alive,
+                panel::Config {
+                    margin_mm: s.margin_mm,
+                    jog_mm: s.jog_mm,
+                    feed_mm: s.feed_mm,
+                    manual_cutter: s.manual_cutter,
+                    max_target: 0,
+                },
+            )
+        }) else {
+            return false;
+        };
+        let (keep_alive, mut cfg) = cfg;
+        if !keep_alive || starting() {
+            return false;
+        }
+        if self.held.is_none() {
+            // Busy (the CLI has it) or gone: skip quietly.
+            let Ok(mut p) = Printer::open() else {
+                return false;
+            };
+            if self.panel_session {
+                p.assume_panel_session();
+            }
+            self.held = Some(p);
+        }
+        if let Some(note) = self
+            .shared
+            .lock()
+            .ok()
+            .and_then(|mut s| s.panel_note.take())
+            && let Some(p) = &self.held
+        {
+            self.keys.note(&note, p.now());
+        }
+        let Some(p) = self.held.as_mut() else {
+            return false;
+        };
+        cfg.max_target = p.limits().max_target;
+        match self.keys.tick(p, &cfg) {
+            Ok(action) => {
+                self.panel_session = true;
+                if let Some(a) = action {
+                    self.asked = Some(Instant::now());
+                    self.update(|s| s.panel_request = Some(a));
+                }
+                true
+            }
+            Err(_) => {
+                self.panel_session = false;
+                self.release();
+                false
+            }
+        }
+    }
+
+    fn probe(&mut self) {
+        let now = probe_printer();
+        let before = self.shared.lock().ok().and_then(|s| s.name.clone());
+        if now == before {
+            return;
+        }
+        if now.is_some() {
+            // (Re)appeared: read its state.
+            self.check_needed = true;
+            self.last_check = None;
+            self.update(|s| {
+                s.name = now;
+                s.link = Link::Checking;
+            });
+        } else {
+            self.release();
+            self.panel_session = false;
+            self.update(|s| {
+                s.name = None;
+                s.link = Link::Absent;
+            });
+        }
+    }
+
+    fn check(&mut self) {
+        match check() {
+            Check::Absent => {
+                self.check_needed = false;
+                self.set_link(Link::Absent);
+            }
+            // Retry on the next probe tick.
+            Check::InUse => self.set_link(Link::InUse),
+            Check::Status(d) => {
+                self.check_needed = false;
+                match d {
+                    // Blocking states (safety / end stop): show, never act.
+                    Decision::Unknown { r400f, r40c0 } if r400f & 0x24 != 0 => {
+                        self.idle_since = None;
+                        self.set_link(Link::Unverified { r400f, r40c0 })
+                    }
+                    // Busy (power-on homing 0x10, moving 0x18, …): the printer
+                    // runs its own power-on routine, including a cleaning after
+                    // an ink refill; the app once interrupted it (2026-12-18).
+                    // Wait and look again.
+                    Decision::NotStarted | Decision::Unknown { .. } => {
+                        self.idle_since = None;
+                        self.check_needed = true;
+                        self.set_link(Link::Busy);
+                    }
+                    // Like Colorbox: run the start-up every time the app opens
+                    // and whenever the printer reappears (re-plugged or power
+                    // cycled). A freshly powered printer settles to 0x19 by
+                    // itself, so the status can't tell "started by us" apart
+                    // (seen 2026-12-18); re-running it on a started printer is
+                    // harmless. Blocking states (safety/end stop) stay Unknown.
+                    // Idle (0x13 / 0x19): only after STARTUP_IDLE idle in a row.
+                    Decision::Started => {
+                        let since = *self.idle_since.get_or_insert_with(Instant::now);
+                        if since.elapsed() < STARTUP_IDLE {
+                            self.check_needed = true;
+                            self.set_link(Link::Busy);
+                            return;
+                        }
+                        self.idle_since = None;
+                        if script_saved() {
+                            self.start_up(None);
+                        } else {
+                            self.set_link(Link::NeedScript);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Run the start-up (extracting the script from `capture` first if given).
+    fn start_up(&mut self, capture: Option<PathBuf>) {
+        if capture.is_some() {
+            self.update(|s| s.note = Some("Reading the start-up capture…".into()));
+        }
+        let script = match load_or_extract(capture.as_deref()) {
+            Ok(Some(s)) => s,
+            Ok(None) => return self.set_link(Link::NeedScript),
+            Err(e) => return self.set_link(Link::Failed(e)),
+        };
+        let Some(_guard) = begin_startup() else {
+            self.update(|s| {
+                s.note = Some("Start-up waits until the print job has finished.".into())
+            });
+            self.check_needed = true;
+            return;
+        };
+        self.set_link(Link::Starting { percent: 0 });
+        let result = (|| -> Result<std::time::Duration, String> {
+            let mut p = open().map_err(|c| match c {
+                Check::Absent => "The printer isn't on USB.".to_string(),
+                _ => "The printer is in use by another program (the opendtf CLI?).".to_string(),
+            })?;
+            let mut shown = 0;
+            let report =
+                opendtf_usb::startup::run(&mut p, &script, RunOptions::default(), &mut |e| {
+                    if let Event::Step { fraction, .. } = e {
+                        let pct = (fraction * 100.0).floor().min(100.0) as u32;
+                        if pct != shown {
+                            shown = pct;
+                            self.update(|s| s.link = Link::Starting { percent: pct });
+                        }
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+            Ok(report.elapsed)
+        })();
+        match result {
+            Ok(t) => {
+                self.panel_session = false;
+                self.keys.lost(false);
+                self.check_needed = false;
+                self.update(|s| {
+                    s.link = Link::Ready;
+                    s.note = Some(format!("Printer started in {:.0} s.", t.as_secs_f64()));
+                });
+            }
+            Err(e) => self.set_link(Link::Failed(e)),
+        }
+    }
+}

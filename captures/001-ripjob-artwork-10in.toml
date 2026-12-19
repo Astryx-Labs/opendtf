@@ -1,0 +1,15 @@
+id = "001"
+slug = "ripjob-artwork-10in"
+date = "2026-12-18"
+rig = "A (Windows 11 PC, Colorbox Pro V1.2 with file license)"
+method = "Our TCP sink on 127.0.0.1:9100 stood in for C_M1630 Pro_Driver.exe; Colorbox 'Print to device'"
+sender = "RIPServer.exe (PrintFactory engine under Colorbox)"
+operation = "Intended: solid-k-1cm.png. Actually printed: the layout already loaded (user artwork, scaled to 10x10 in, mirrored)"
+file = "job-20261218-112817.bin (kept on NAS opendtf-test/captures, not in git)"
+size = 129897068
+sha256 = "20E95C6EFFCDFED566FCC07E22827C335CE9CA4C0EFAC201C2EA1C36DD2885B0"
+result = """
+48-byte header (magic 0x5555, 720x1440 dpi, 1804 B/row, 14401 rows, 7201 px, width 0.254035 m,
+5 ch, 2 bpp, 8 passes) + row-interleaved KCMYW 2bpp halftone. Values used: 0, 2, 3 only.
+Data is not pass-split. Decoded with `opendtf job`.
+"""

@@ -1,0 +1,60 @@
+[package]
+name = "opendtf-app"
+description = "OpenDTF desktop app (Rune)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "opendtf-app"
+path = "src/main.rs"
+
+[dependencies]
+rune.workspace = true
+rune-kit = { workspace = true, features = ["menu"] }
+rune-font.workspace = true
+opendtf-usb.workspace = true
+opendtf-capture.workspace = true
+opendtf-rip = { workspace = true, features = ["serde"] }
+opendtf-protocol.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+
+[features]
+# Live hot-patching of src/view.rs under `rune dev`.
+hot = ["rune/hot"]
+
+# `cargo deb -p opendtf-app` (Linux). Build the CLI first:
+# `cargo build --release -p opendtf-cli`. See packaging/README.md.
+[package.metadata.deb]
+name = "opendtf"
+maintainer = "OpenDTF contributors"
+section = "graphics"
+priority = "optional"
+extended-description = "Open-source driver and RIP for DTF printers: lay out artwork, RIP it (white underbase, halftoning) and print over USB."
+depends = "$auto"
+assets = [
+    ["target/release/opendtf-app", "usr/bin/", "755"],
+    ["target/release/opendtf", "usr/bin/", "755"],
+    ["../../packaging/linux/org.opendtf.OpenDTF.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/linux/org.opendtf.OpenDTF.xml", "usr/share/mime/packages/", "644"],
+    ["../../packaging/linux/70-opendtf.rules", "usr/lib/udev/rules.d/", "644"],
+    ["../../packaging/icon/opendtf.svg", "usr/share/icons/hicolor/scalable/apps/org.opendtf.OpenDTF.svg", "644"],
+    ["../../packaging/icon/opendtf-16.png", "usr/share/icons/hicolor/16x16/apps/org.opendtf.OpenDTF.png", "644"],
+    ["../../packaging/icon/opendtf-24.png", "usr/share/icons/hicolor/24x24/apps/org.opendtf.OpenDTF.png", "644"],
+    ["../../packaging/icon/opendtf-32.png", "usr/share/icons/hicolor/32x32/apps/org.opendtf.OpenDTF.png", "644"],
+    ["../../packaging/icon/opendtf-48.png", "usr/share/icons/hicolor/48x48/apps/org.opendtf.OpenDTF.png", "644"],
+    ["../../packaging/icon/opendtf-64.png", "usr/share/icons/hicolor/64x64/apps/org.opendtf.OpenDTF.png", "644"],
+    ["../../packaging/icon/opendtf-128.png", "usr/share/icons/hicolor/128x128/apps/org.opendtf.OpenDTF.png", "644"],
+    ["../../packaging/icon/opendtf-256.png", "usr/share/icons/hicolor/256x256/apps/org.opendtf.OpenDTF.png", "644"],
+    ["../../packaging/icon/opendtf-512.png", "usr/share/icons/hicolor/512x512/apps/org.opendtf.OpenDTF.png", "644"],
+]
+
+[dev-dependencies]
+opendtf-rip = { workspace = true, features = ["serde", "test-support"] }

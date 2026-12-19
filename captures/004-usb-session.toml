@@ -1,0 +1,31 @@
+id = "004"
+slug = "usb-session"
+date = "2026-12-18"
+rig = "Windows 11 PC; printer 04b4:00f1 on \\\\.\\USBPcap1 (device 4); USBPcapCMD -A -s 65535"
+files = ["usb-004-20261218-123115.pcap (USB, still recording at 12:57, ~118 MB)", "tap-21005/conn-1-20261218-123227.log (Colorbox<->driver control channel)"]
+notes = "USB capture started before any vendor software ran, so it includes driver start-up / board init."
+
+[[events]] # times are local (CST), PC clock
+t = "12:32:16"; what = "Colorbox + driver + RIPServer start"
+[[events]]
+t = "12:33:23"; what = "JOB ours strip v1 (Mac -> :9100), done 12:35:02"
+[[events]]
+t = "12:38:06"; what = "JOB ours strip v2 (white aligned), done 12:39:07"
+[[events]]
+t = "12:40:05"; what = "C2S 23 01 (maintenance panel? query)"
+[[events]]
+t = "12:46:30"; what = "NOZZLE CHECK #1: C2S 2C then 0B; idle 12:46:43"
+[[events]]
+t = "12:47:37"; what = "HEAD CLEAN #1: C2S 0C; idle 12:48:12"
+[[events]]
+t = "12:48:21"; what = "HEAD CLEAN #2: C2S 0C; idle 12:48:56"
+[[events]]
+t = "12:49:14"; what = "NOZZLE CHECK #2: C2S 2C then 0B; idle 12:49:25"
+[[events]]
+t = "12:50:14"; what = "JOB J-a vendor capture-003 bytes (A/B); done 12:50:43. User: no white offset"
+[[events]]
+t = "12:52:14"; what = "JOB J-b vendor capture-003 bytes (resend); done 12:52:42"
+[[events]]
+t = "12:53:15"; what = "JOB J-c ours strip v2; done 12:53:44. User: white offset present"
+[[events]]
+t = "12:55:53"; what = "JOB J-d ours strip v3 (DotMax 0.6); done 12:56:21"

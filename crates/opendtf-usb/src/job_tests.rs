@@ -1,0 +1,889 @@
+//! Print-path, pause/cancel, jog and feed tests on the simulated board
+//! behind the real wire protocol ([`crate::sim_wire`]). The simulator checks
+//! its own rules (tray-down interlock, travel range, pump with moving
+//! motors, arming, data on the board, flash, …) independently of the code
+//! under test. No test opens USB.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use opendtf_protocol::motion::Direction;
+use opendtf_protocol::pass::{DEFAULT_ORIGIN, Pass};
+
+use crate::control::{JobControl, Phase};
+use crate::jog::mm_to_counts;
+use crate::maint::is_flash;
+use crate::maint::sim::{Armed, Sim};
+use crate::one_pass::PassError;
+use crate::printer::Printer;
+use crate::sim_wire::{SimHandle, sim_printer};
+
+type Job = Vec<(Pass, Vec<u8>)>;
+
+fn job(n: usize) -> Job {
+    (0..n)
+        .map(|k| {
+            let p = Pass {
+                x0: 0,
+                x1: 400 + 16 * k as u32,
+                direction: if k % 2 == 0 {
+                    Direction::Away
+                } else {
+                    Direction::Toward
+                },
+                origin: DEFAULT_ORIGIN,
+            };
+            let b = p.empty_buffer();
+            (p, b)
+        })
+        .collect()
+}
+
+fn expected(passes: &[(Pass, Vec<u8>)]) -> Vec<Armed> {
+    passes
+        .iter()
+        .map(|(p, _)| Armed {
+            fire_start: p.fire_start(),
+            columns: p.columns(),
+            away: p.direction == Direction::Away,
+        })
+        .collect()
+}
+
+/// Run `n` passes with `ctl`; `on_line` sees every log line and may act on
+/// `ctl` (and on the simulator), as the UI would between two driver steps.
+fn run(
+    n: usize,
+    ctl: &Arc<JobControl>,
+    mut on_line: impl FnMut(&str, &JobControl, &SimHandle),
+) -> (Result<(), PassError>, Vec<String>, SimHandle, Job) {
+    let (mut p, sim) = sim_printer(13_000);
+    let passes = job(n);
+    let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
+    let mut it = passes.clone().into_iter();
+    let mut next = || it.next();
+    let mut lines = Vec::new();
+    let c = ctl.clone();
+    let s = sim.clone();
+    let r = p.print_stream_ctl(
+        &geometry,
+        &vec![202; n],
+        &mut next,
+        &mut |l| {
+            lines.push(l.to_string());
+            on_line(l, &c, &s);
+        },
+        ctl,
+    );
+    drop(p);
+    (r, lines, sim, passes)
+}
+
+/// Safe at rest + no flash ever written + the travel range held.
+fn assert_safe(s: &Sim, lines: &[String]) {
+    if let Err(e) = s.safe_at_rest() {
+        panic!("{e}\n{}", lines.join("\n"));
+    }
+    assert!(s.writes.iter().all(|w| !is_flash(w.addr)), "flash written");
+    assert!(
+        s.x_min >= -50.0 && s.x_max <= 13_000.0,
+        "{}..{}",
+        s.x_min,
+        s.x_max
+    );
+}
+
+#[test]
+fn a_plain_job_prints_every_pass_once_and_ends_capped() {
+    let ctl = Arc::new(JobControl::new());
+    let (r, lines, sim, passes) = run(6, &ctl, |_, _, _| {});
+    let s = sim.lock().unwrap();
+    assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+    assert_eq!(s.passes_done, expected(&passes));
+    assert_eq!(s.feeds, vec![202; 6]);
+    assert_eq!(ctl.phase(), Phase::Ended);
+    assert_safe(&s, &lines);
+    assert!(s.panel.iter().any(|l| l.starts_with("Print 100.00%")));
+}
+
+#[test]
+fn cancel_at_every_pass_boundary_ends_safe() {
+    let n = 6;
+    for b in 1..n {
+        let ctl = Arc::new(JobControl::new());
+        let tag = format!("pass {b}/{n}:");
+        let (r, lines, sim, passes) = run(n, &ctl, |l, c, _| {
+            if l.starts_with(&tag) {
+                c.cancel();
+            }
+        });
+        let s = sim.lock().unwrap();
+        assert!(
+            matches!(r, Err(PassError::Canceled)),
+            "boundary {b}: {r:?}\n{}",
+            lines.join("\n")
+        );
+        // Exactly the passes before the boundary, none after.
+        assert_eq!(s.passes_done, expected(&passes[..b]), "boundary {b}");
+        assert_safe(&s, &lines);
+        assert_eq!(ctl.phase(), Phase::Ended);
+        assert!(lines.iter().any(|l| l.starts_with("canceled: pump off")));
+        // The panel said so, in order.
+        let i = s.panel.iter().position(|l| l.contains("Canceling..."));
+        let j = s.panel.iter().position(|l| l.starts_with("Canceled"));
+        assert!(i.is_some() && j > i, "{:?}", s.panel);
+        // After the cancel, nothing was armed again.
+        let at = s
+            .events
+            .iter()
+            .position(|e| e.contains("Canceling"))
+            .unwrap();
+        assert!(
+            !s.events[at..].iter().any(|e| e.starts_with("arm ")),
+            "armed after cancel"
+        );
+    }
+}
+
+#[test]
+fn cancel_on_the_last_pass_lets_the_job_finish_normally() {
+    let ctl = Arc::new(JobControl::new());
+    let (r, lines, sim, passes) = run(3, &ctl, |l, c, _| {
+        if l.starts_with("pass 3/3:") {
+            c.cancel();
+        }
+    });
+    let s = sim.lock().unwrap();
+    // Nothing left to stop: the job ends with its own park and cap.
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(s.passes_done, expected(&passes));
+    assert_safe(&s, &lines);
+}
+
+#[test]
+fn cancel_during_the_job_start_pump_window_switches_the_pump_off_first() {
+    let ctl = Arc::new(JobControl::new());
+    let (r, lines, sim, _) = run(4, &ctl, |l, c, _| {
+        if l.starts_with("head-board set-up") {
+            c.cancel();
+        }
+    });
+    let s = sim.lock().unwrap();
+    assert!(matches!(r, Err(PassError::Canceled)), "{r:?}");
+    assert!(s.passes_done.is_empty());
+    assert_eq!(s.pump_runs.len(), 1);
+    assert!(s.pump_runs[0] < 500, "pump ran {} ms", s.pump_runs[0]);
+    // The head block (410B=DE) was left before anything moved.
+    assert!(s.events.iter().any(|e| e.starts_with("head block left")));
+    assert_safe(&s, &lines);
+}
+
+#[test]
+fn cancel_before_the_start_moves_nothing() {
+    let ctl = Arc::new(JobControl::new());
+    ctl.cancel();
+    let (r, _lines, sim, _) = run(3, &ctl, |_, _, _| {});
+    let s = sim.lock().unwrap();
+    assert!(matches!(r, Err(PassError::Canceled)));
+    // Only the connection's pump-off (Drop guard) reached the board.
+    assert!(
+        s.writes
+            .iter()
+            .all(|w| w.addr == 0x401E || w.addr == 0x401F),
+        "{:?}",
+        s.writes
+    );
+    assert!(s.events.is_empty(), "{:?}", s.events);
+}
+
+#[test]
+fn pause_and_resume_prints_every_pass_exactly_once() {
+    let n = 6;
+    for b in 1..n {
+        let ctl = Arc::new(JobControl::new());
+        ctl.set_park_after(None);
+        let tag = format!("pass {b}/{n}:");
+        let mut seen_paused = false;
+        let (r, lines, sim, passes) = run(n, &ctl, |l, c, s| {
+            if l.starts_with(&tag) {
+                c.pause();
+                assert_eq!(c.phase(), Phase::Pausing);
+            }
+            if l.starts_with("paused after") {
+                assert_eq!(c.phase(), Phase::Paused);
+                // The safe point: nothing armed, feed idle, carriage still.
+                let s = s.lock().unwrap();
+                assert!(s.armed.is_none() && !s.feeding() && !s.moving() && !s.pump_on());
+                drop(s);
+                seen_paused = true;
+                c.resume();
+            }
+        });
+        assert!(seen_paused, "boundary {b}");
+        let s = sim.lock().unwrap();
+        assert!(r.is_ok(), "boundary {b}: {r:?}\n{}", lines.join("\n"));
+        assert_eq!(s.passes_done, expected(&passes), "boundary {b}");
+        assert_eq!(s.feeds.len(), n);
+        assert_safe(&s, &lines);
+        assert!(s.panel.iter().any(|l| l.contains("Paused")));
+        assert_eq!(ctl.phase(), Phase::Ended);
+    }
+}
+
+#[test]
+fn a_long_pause_parks_and_caps_then_resumes_every_pass_exactly_once() {
+    let n = 6;
+    let ctl = Arc::new(JobControl::new());
+    ctl.set_park_after(Some(Duration::from_secs(60)));
+    let mut capped_state = None;
+    let (r, lines, sim, passes) = run(n, &ctl, |l, c, s| {
+        if l.starts_with("pass 3/6:") {
+            c.pause();
+        }
+        if l == "paused: head capped" {
+            capped_state = Some(c.phase());
+            assert!(s.lock().unwrap().capped_now());
+            assert!(!s.lock().unwrap().head_enabled());
+            c.resume();
+        }
+    });
+    let s = sim.lock().unwrap();
+    assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+    assert_eq!(capped_state, Some(Phase::PausedCapped));
+    assert_eq!(s.passes_done, expected(&passes));
+    assert_safe(&s, &lines);
+    // It really capped in between (tray up 3350 at the pause and at the job
+    // end), then uncapped before the remaining 3 passes were armed.
+    let ups: Vec<usize> = s
+        .events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| *e == "tray up 3350")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(ups.len(), 2, "{:#?}", s.events);
+    let arms_after_cap = s.events[ups[0]..]
+        .iter()
+        .filter(|e| e.starts_with("arm "))
+        .count();
+    assert_eq!(arms_after_cap, 3);
+    // Waited the 60 s before capping.
+    let paused = lines
+        .iter()
+        .find(|l| l.starts_with("paused for "))
+        .expect("park line");
+    let secs: f64 = paused["paused for ".len()..]
+        .split(' ')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(secs >= 60.0, "{paused}");
+}
+
+#[test]
+fn cancel_while_paused_ends_safe_both_uncapped_and_capped() {
+    for park in [None, Some(Duration::from_secs(60))] {
+        let ctl = Arc::new(JobControl::new());
+        ctl.set_park_after(park);
+        let (r, lines, sim, passes) = run(5, &ctl, |l, c, _| {
+            if l.starts_with("pass 2/5:") {
+                c.pause();
+            }
+            if (park.is_none() && l.starts_with("paused after")) || l == "paused: head capped" {
+                c.cancel();
+            }
+        });
+        let s = sim.lock().unwrap();
+        assert!(matches!(r, Err(PassError::Canceled)), "{park:?}: {r:?}");
+        assert_eq!(s.passes_done, expected(&passes[..2]));
+        assert_safe(&s, &lines);
+    }
+}
+
+#[test]
+fn resume_refuses_when_the_carriage_moved_while_paused() {
+    let ctl = Arc::new(JobControl::new());
+    ctl.set_park_after(None);
+    let (r, lines, sim, _) = run(4, &ctl, |l, c, s| {
+        if l.starts_with("pass 1/4:") {
+            c.pause();
+        }
+        if l.starts_with("paused after") {
+            // Someone pushed the carriage by hand while paused.
+            s.lock().unwrap().x -= 300.0;
+            c.resume();
+        }
+    });
+    let s = sim.lock().unwrap();
+    let e = r.unwrap_err().to_string();
+    assert!(e.contains("moved while paused"), "{e}");
+    assert_eq!(s.passes_done.len(), 1, "no pass after the refusal");
+    assert_safe(&s, &lines);
+}
+
+#[test]
+fn a_usb_failure_at_every_point_of_a_paused_job_never_leaves_the_pump_on() {
+    // Count the ops of a full pause/resume job, then fail each in turn.
+    let ctl = Arc::new(JobControl::new());
+    ctl.set_park_after(Some(Duration::from_secs(60)));
+    let script = |l: &str, c: &JobControl, _: &SimHandle| {
+        if l.starts_with("pass 1/3:") {
+            c.pause();
+        }
+        if l == "paused: head capped" {
+            c.resume();
+        }
+    };
+    let (r, _, sim, _) = run(3, &ctl, script);
+    assert!(r.is_ok());
+    let total = sim.lock().unwrap().ops();
+    for at in (0..total).step_by(3) {
+        let ctl = Arc::new(JobControl::new());
+        ctl.set_park_after(Some(Duration::from_secs(60)));
+        let (mut p, sim) = sim_printer(13_000);
+        sim.lock().unwrap().fail_op = Some(at);
+        let passes = job(3);
+        let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
+        let mut it = passes.clone().into_iter();
+        let mut next = || it.next();
+        let c = ctl.clone();
+        let s = sim.clone();
+        let mut lines = Vec::new();
+        let _ = p.print_stream_ctl(
+            &geometry,
+            &[202; 3],
+            &mut next,
+            &mut |l| {
+                lines.push(l.to_string());
+                script(l, &c, &s)
+            },
+            &ctl,
+        );
+        drop(p);
+        let s = sim.lock().unwrap();
+        assert!(!s.pump_on(), "pump on after a failure at op {at}");
+        assert!(
+            s.armed.is_none(),
+            "armed after a failure at op {at}\n{}\n{:#?}",
+            lines.join("\n"),
+            s.events
+        );
+        assert!(
+            s.violations.is_empty(),
+            "op {at}: {:?}\n{}\n{:#?}",
+            s.violations,
+            lines.join("\n"),
+            s.events
+        );
+    }
+}
+
+#[test]
+fn a_failed_idle_strobe_never_re_runs_the_previous_move() {
+    // The `n`th `400B=40` (the idle strobe right after a home-ward move's
+    // start strobe `41`) fails, for each of the job's first 8: `400B` keeps
+    // `41`, which the next move must not write back.
+    for n in 0..8 {
+        let (mut p, sim) = sim_printer(13_000);
+        sim.lock().unwrap().fail_write = Some((0x400B, 0x40, n));
+        let passes = job(4);
+        let refs: Vec<(Pass, &[u8])> = passes.iter().map(|(p, b)| (*p, b.as_slice())).collect();
+        let mut lines = Vec::new();
+        let _ = p.print_passes(&refs, &[202; 4], &mut |l| lines.push(l.to_string()));
+        drop(p);
+        let s = sim.lock().unwrap();
+        assert!(
+            s.violations.is_empty(),
+            "n={n}: {:?}\n{}",
+            s.violations,
+            lines.join("\n")
+        );
+        assert!(s.x_min >= -20.0, "n={n}: carriage reached {}", s.x_min);
+        s.safe_at_rest().unwrap();
+    }
+}
+
+// ── jog, feed, home & cap ───────────────────────────────────────────────
+
+fn manual() -> (Printer, SimHandle) {
+    sim_printer(13_000)
+}
+
+#[test]
+fn jog_lowers_the_tray_first_and_checks_the_arrival() {
+    let (mut p, sim) = manual();
+    let mut lines = Vec::new();
+    let got = p
+        .jog(mm_to_counts(20.0), &mut |l| lines.push(l.to_string()))
+        .unwrap();
+    assert!((got - (2 + 567)).abs() <= 15, "{got}");
+    let s = sim.lock().unwrap();
+    assert!(s.violations.is_empty(), "{:?}", s.violations);
+    let tray = s.events.iter().position(|e| e.starts_with("tray down"));
+    let x = s.events.iter().position(|e| e.starts_with("x away"));
+    assert!(tray.is_some() && x > tray, "{:?}", s.events);
+    assert!(!s.pump_on() && !s.head_enabled() && s.armed.is_none());
+}
+
+#[test]
+fn jog_never_exceeds_the_travel_limits() {
+    let (mut p, sim) = manual();
+    let mut log = |_: &str| {};
+    // March out in 50 mm steps until refused at the far limit.
+    let mut refused = None;
+    for _ in 0..20 {
+        if let Err(e) = p.jog(mm_to_counts(50.0), &mut log) {
+            refused = Some(e.to_string());
+            break;
+        }
+    }
+    assert!(refused.unwrap().contains("limit"));
+    {
+        let s = sim.lock().unwrap();
+        assert!(s.x_max <= 13_000.0 + 15.0, "x_max {}", s.x_max);
+        assert!(s.x_max >= 12_980.0, "reached the limit: {}", s.x_max);
+        assert!(s.violations.is_empty(), "{:?}", s.violations);
+    }
+    // And back toward home until refused at the home-side limit (40).
+    let mut refused = None;
+    for _ in 0..20 {
+        if let Err(e) = p.jog(-mm_to_counts(50.0), &mut log) {
+            refused = Some(e.to_string());
+            break;
+        }
+    }
+    assert!(refused.unwrap().contains("limit"));
+    let s = sim.lock().unwrap();
+    assert!(
+        (40.0 - 15.0..=40.0 + 15.0).contains(&s.x),
+        "stopped at {}",
+        s.x
+    );
+    assert!(s.violations.is_empty(), "{:?}", s.violations);
+}
+
+#[test]
+fn jog_refuses_implausible_starts_blocking_states_and_a_stuck_tray() {
+    let mut log = |_: &str| {};
+    // Position not trusted.
+    let (mut p, sim) = manual();
+    sim.lock().unwrap().x = 20_000.0;
+    let e = p.jog(142, &mut log).unwrap_err().to_string();
+    assert!(e.contains("not plausible"), "{e}");
+    assert!(
+        !sim.lock()
+            .unwrap()
+            .events
+            .iter()
+            .any(|e| e.starts_with("x "))
+    );
+    // Blocking state (safety stop).
+    let (mut p, sim) = manual();
+    sim.lock().unwrap().set_status(0x37);
+    assert!(
+        p.jog(142, &mut log)
+            .unwrap_err()
+            .to_string()
+            .contains("blocking")
+    );
+    assert!(
+        !sim.lock()
+            .unwrap()
+            .events
+            .iter()
+            .any(|e| e.starts_with("x "))
+    );
+    // A stuck tray: the carriage never moves with the tray up.
+    let (mut p, sim) = manual();
+    sim.lock().unwrap().tray_stuck = true;
+    assert!(p.jog(142, &mut log).is_err());
+    let s = sim.lock().unwrap();
+    assert!(
+        !s.events.iter().any(|e| e.starts_with("x ")),
+        "{:?}",
+        s.events
+    );
+    assert!(s.violations.is_empty(), "{:?}", s.violations);
+}
+
+#[test]
+fn home_and_cap_after_jogs_ends_capped() {
+    let (mut p, sim) = manual();
+    let mut log = |_: &str| {};
+    p.jog(mm_to_counts(50.0), &mut log).unwrap();
+    p.jog(mm_to_counts(50.0), &mut log).unwrap();
+    p.home_and_cap(&mut log).unwrap();
+    drop(p);
+    sim.lock().unwrap().safe_at_rest().unwrap();
+}
+
+#[test]
+fn feed_runs_moves_of_at_most_5_mm_each_confirmed() {
+    let (mut p, sim) = manual();
+    let steps = p.feed_film(12.0, &mut |_| {}).unwrap();
+    {
+        let s = sim.lock().unwrap();
+        assert_eq!(s.feeds.len(), 3, "{:?}", s.feeds);
+        assert!(s.feeds.iter().all(|&f| f <= 1_434));
+        assert_eq!(s.feeds.iter().sum::<u32>(), steps);
+        assert!(s.violations.is_empty(), "{:?}", s.violations);
+        // Nothing else moved.
+        assert!(
+            !s.events
+                .iter()
+                .any(|e| e.starts_with("x ") || e.starts_with("tray"))
+        );
+    }
+    // Reverse and oversize feeds are refused before any I/O.
+    let n = sim.lock().unwrap().writes.len();
+    assert!(p.feed_film(-5.0, &mut |_| {}).is_err());
+    assert!(p.feed_film(500.0, &mut |_| {}).is_err());
+    assert_eq!(sim.lock().unwrap().writes.len(), n);
+}
+
+// ── unidirectional printing (CAPTURE009 §2) ─────────────────────────────
+
+use opendtf_protocol::weave::PrintDirection;
+
+/// A unidirectional job: every pass away from home, varying widths.
+fn uni_job(n: usize) -> Job {
+    (0..n)
+        .map(|k| {
+            let p = Pass {
+                x0: 16 * (k as u32 % 3),
+                x1: 400 + 16 * k as u32,
+                direction: Direction::Away,
+                origin: DEFAULT_ORIGIN,
+            };
+            let b = p.empty_buffer();
+            (p, b)
+        })
+        .collect()
+}
+
+fn run_uni(
+    n: usize,
+    ctl: &Arc<JobControl>,
+    fail_op: Option<usize>,
+    mut on_line: impl FnMut(&str, &JobControl, &SimHandle),
+) -> (Result<(), PassError>, Vec<String>, SimHandle, Job) {
+    let (mut p, sim) = sim_printer(13_000);
+    sim.lock().unwrap().fail_op = fail_op;
+    let passes = uni_job(n);
+    let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
+    let mut it = passes.clone().into_iter();
+    let mut next = || it.next();
+    let mut lines = Vec::new();
+    let c = ctl.clone();
+    let s = sim.clone();
+    let r = p.print_stream_dir(
+        &geometry,
+        &vec![202; n],
+        &mut next,
+        &mut |l| {
+            lines.push(l.to_string());
+            on_line(l, &c, &s);
+        },
+        ctl,
+        PrintDirection::Unidirectional,
+    );
+    drop(p);
+    (r, lines, sim, passes)
+}
+
+/// Every home-ward X move happens with nothing armed (the last pass event
+/// before it is a completed pass). Returns the number of return moves
+/// (divider 13 649 366 written to 405C..405F).
+fn assert_returns_never_fire(s: &Sim) -> usize {
+    let mut armed = false;
+    for e in &s.events {
+        if e.starts_with("arm ") {
+            armed = true;
+        } else if e.starts_with("pass done") || e.starts_with("arm cleared") {
+            armed = false;
+        } else if e.starts_with("x home") {
+            assert!(!armed, "home-ward move with a pass armed: {:#?}", s.events);
+        }
+    }
+    s.writes
+        .windows(4)
+        .filter(|w| w[0].addr == 0x405C && w[3].addr == 0x405F)
+        .map(|w| u32::from_le_bytes([w[0].val, w[1].val, w[2].val, w[3].val]))
+        .filter(|&d| d == 13_649_366)
+        .count()
+}
+
+#[test]
+fn a_unidirectional_job_prints_every_pass_away_with_returns_in_between() {
+    let n = 6;
+    let ctl = Arc::new(JobControl::new());
+    let (r, lines, sim, passes) = run_uni(n, &ctl, None, |_, _, _| {});
+    let s = sim.lock().unwrap();
+    assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+    assert_eq!(s.passes_done, expected(&passes), "same passes, same order");
+    assert!(s.passes_done.iter().all(|a| a.away));
+    assert_eq!(s.feeds, vec![202; n]);
+    let returns = assert_returns_never_fire(&s);
+    assert_eq!(returns, n - 1, "a return before every pass but the first");
+    assert_safe(&s, &lines);
+}
+
+#[test]
+fn the_same_passes_print_in_the_same_order_bi_and_uni() {
+    // Same weave n sequence: only the direction (and the returns) differ.
+    let ctl = Arc::new(JobControl::new());
+    let (r, _, sim, bi) = run(5, &ctl, |_, _, _| {});
+    assert!(r.is_ok());
+    let bi_n = sim.lock().unwrap().passes_done.len();
+    let (r, _, sim, uni) = run_uni(5, &ctl, None, |_, _, _| {});
+    assert!(r.is_ok());
+    let s = sim.lock().unwrap();
+    assert_eq!(s.passes_done.len(), bi_n);
+    assert_eq!(bi.len(), uni.len());
+    assert_eq!(s.feeds, vec![202; 5]);
+}
+
+#[test]
+fn a_unidirectional_job_with_a_toward_pass_is_refused_before_any_io() {
+    let (mut p, sim) = sim_printer(13_000);
+    let passes = job(3); // alternating directions
+    let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
+    let mut it = passes.into_iter();
+    let mut next = || it.next();
+    let e = p
+        .print_stream_dir(
+            &geometry,
+            &[202; 3],
+            &mut next,
+            &mut |_| {},
+            &JobControl::new(),
+            PrintDirection::Unidirectional,
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("toward home"), "{e}");
+    assert!(sim.lock().unwrap().writes.is_empty());
+}
+
+#[test]
+fn unidirectional_cancel_and_pause_at_every_boundary_are_safe() {
+    let n = 5;
+    for b in 1..n {
+        // Cancel.
+        let ctl = Arc::new(JobControl::new());
+        let tag = format!("pass {b}/{n}:");
+        let (r, lines, sim, passes) = run_uni(n, &ctl, None, |l, c, _| {
+            if l.starts_with(&tag) {
+                c.cancel();
+            }
+        });
+        let s = sim.lock().unwrap();
+        assert!(matches!(r, Err(PassError::Canceled)), "{b}: {r:?}");
+        assert_eq!(s.passes_done, expected(&passes[..b]));
+        assert_returns_never_fire(&s);
+        assert_safe(&s, &lines);
+        drop(s);
+        // Pause, then resume (short and capped).
+        for park in [None, Some(Duration::from_secs(60))] {
+            let ctl = Arc::new(JobControl::new());
+            ctl.set_park_after(park);
+            let (r, lines, sim, passes) = run_uni(n, &ctl, None, |l, c, _| {
+                if l.starts_with(&tag) {
+                    c.pause();
+                }
+                if l.starts_with("paused after") && park.is_none() || l == "paused: head capped" {
+                    c.resume();
+                }
+            });
+            let s = sim.lock().unwrap();
+            assert!(r.is_ok(), "{b} {park:?}: {r:?}\n{}", lines.join("\n"));
+            assert_eq!(s.passes_done, expected(&passes));
+            assert!(s.passes_done.iter().all(|a| a.away));
+            assert_returns_never_fire(&s);
+            assert_safe(&s, &lines);
+        }
+    }
+}
+
+#[test]
+fn a_usb_failure_at_every_point_of_a_unidirectional_job_is_safe() {
+    let ctl = Arc::new(JobControl::new());
+    let (r, _, sim, _) = run_uni(3, &ctl, None, |_, _, _| {});
+    assert!(r.is_ok());
+    let total = sim.lock().unwrap().ops();
+    for at in (0..total).step_by(2) {
+        let ctl = Arc::new(JobControl::new());
+        let (_, lines, sim, _) = run_uni(3, &ctl, Some(at), |_, _, _| {});
+        let s = sim.lock().unwrap();
+        assert!(!s.pump_on() && !s.cutter_on(), "op {at}");
+        assert!(s.armed.is_none(), "armed after a failure at op {at}");
+        assert!(
+            s.violations.is_empty(),
+            "op {at}: {:?}\n{}",
+            s.violations,
+            lines.join("\n")
+        );
+        assert!(s.x_max <= 13_000.0 && s.x_min >= -50.0);
+    }
+}
+
+#[test]
+fn a_job_followed_by_the_automatic_cut_ends_safe() {
+    let (mut p, sim) = sim_printer(13_000);
+    let passes = uni_job(4);
+    let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
+    let mut it = passes.clone().into_iter();
+    let mut next = || it.next();
+    let mut lines = Vec::new();
+    let ctl = JobControl::new();
+    p.print_stream_dir(
+        &geometry,
+        &[202; 4],
+        &mut next,
+        &mut |l| lines.push(l.to_string()),
+        &ctl,
+        PrintDirection::Unidirectional,
+    )
+    .unwrap();
+    let rep = p.cut(&mut |l| lines.push(l.to_string()), &ctl).unwrap();
+    drop(p);
+    let s = sim.lock().unwrap();
+    assert_eq!(s.passes_done, expected(&passes));
+    assert_eq!(rep.fed_steps, 28_665);
+    assert_eq!(s.feeds, vec![202, 202, 202, 202, 28_665]);
+    assert_eq!(s.reverse_feeds, vec![17_199]);
+    assert!(s.x_max <= 12_000.0);
+    assert_safe(&s, &lines);
+}
+
+// ── front-panel keys during a job (CAPTURE010) ──────────────────────
+
+#[test]
+fn panel_return_then_enter_cancels_the_job_safely() {
+    let n = 6;
+    let ctl = Arc::new(JobControl::new());
+    let (r, lines, sim, passes) = run(n, &ctl, |l, _, s| {
+        // RETURN pressed during pass 2, ENTER once the question is up.
+        if l.starts_with("pass 2/6:") {
+            s.lock().unwrap().press_key(0x7E);
+        }
+        if l.starts_with("panel RETURN: cancel print?") {
+            s.lock().unwrap().press_key(0x71);
+        }
+    });
+    let s = sim.lock().unwrap();
+    assert!(
+        matches!(r, Err(PassError::Canceled)),
+        "{r:?}\n{}",
+        lines.join("\n")
+    );
+    // Asked at the boundary after pass 2, confirmed at the next one.
+    assert_eq!(s.passes_done, expected(&passes[..3]));
+    assert!(lines.iter().any(|l| l == "panel ENTER: cancel confirmed"));
+    assert!(lines.iter().any(|l| l.starts_with("canceled: pump off")));
+    assert_safe(&s, &lines);
+    let q = s.panel.iter().position(|l| l.contains("Cancel print?"));
+    let c = s.panel.iter().position(|l| l.starts_with("Canceled"));
+    assert!(q.is_some() && c > q, "{:?}", s.panel);
+    assert_eq!(s.key_acks, 2);
+    assert_eq!(ctl.phase(), Phase::Ended);
+}
+
+#[test]
+fn panel_return_twice_keeps_printing_and_other_keys_are_ignored() {
+    let ctl = Arc::new(JobControl::new());
+    let (r, lines, sim, passes) = run(6, &ctl, |l, _, s| {
+        if l.starts_with("pass 1/6:") {
+            s.lock().unwrap().press_key(0x79); // LEFT: ignored in a job
+        }
+        if l.starts_with("pass 2/6:") {
+            s.lock().unwrap().press_key(0x7E);
+        }
+        if l.starts_with("panel RETURN: cancel print?") {
+            s.lock().unwrap().press_key(0x7E);
+        }
+        if l.starts_with("pass 5/6:") {
+            s.lock().unwrap().press_key(0x71); // ENTER without the question
+        }
+    });
+    let s = sim.lock().unwrap();
+    assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+    assert_eq!(s.passes_done, expected(&passes));
+    assert!(lines.iter().any(|l| l == "panel RETURN: printing on"));
+    assert!(!ctl.cancel_requested() && !ctl.cancel_prompt());
+    assert_eq!(s.key_acks, 4);
+    assert_safe(&s, &lines);
+    // Nothing moved for the LEFT key: every carriage target in range.
+    assert!(s.x_max <= 13_000.0);
+}
+
+#[test]
+fn panel_cancel_while_paused_and_an_app_dismissal_redraw_the_panel() {
+    // Paused, then RETURN + ENTER from the panel: canceled from the pause.
+    let ctl = Arc::new(JobControl::new());
+    ctl.set_park_after(None);
+    let (r, lines, sim, passes) = run(5, &ctl, |l, c, s| {
+        if l.starts_with("pass 2/5:") {
+            c.pause();
+        }
+        if l.starts_with("paused after") {
+            s.lock().unwrap().press_key(0x7E);
+        }
+        if l.starts_with("panel RETURN: cancel print?") {
+            s.lock().unwrap().press_key(0x71);
+        }
+    });
+    let s = sim.lock().unwrap();
+    assert!(matches!(r, Err(PassError::Canceled)), "{r:?}");
+    assert_eq!(s.passes_done, expected(&passes[..2]));
+    assert_safe(&s, &lines);
+    drop(s);
+    // The app answers "keep printing": the panel shows the job again.
+    let ctl = Arc::new(JobControl::new());
+    let (r, lines, sim, _) = run(5, &ctl, |l, c, s| {
+        if l.starts_with("pass 1/5:") {
+            s.lock().unwrap().press_key(0x7E);
+        }
+        if l.starts_with("pass 3/5:") {
+            assert!(c.cancel_prompt());
+            c.dismiss_cancel_prompt();
+        }
+    });
+    let s = sim.lock().unwrap();
+    assert!(r.is_ok(), "{r:?}");
+    let q = s
+        .panel
+        .iter()
+        .position(|l| l.contains("Cancel print?"))
+        .unwrap();
+    assert!(
+        s.panel[q + 1..].iter().any(|l| l.contains("Print ")),
+        "{:?}",
+        s.panel
+    );
+    assert_safe(&s, &lines);
+}
+
+/// Flash status `0x40D6` reads 0x02 from power-on until the vendor's start-up
+/// runs its flash read (seen live 2026-12-19). We never touch flash, so a job
+/// starts in that state, and is refused only while flash is busy (0x11).
+#[test]
+fn flash_status_after_power_on_does_not_block_a_job_but_busy_does() {
+    for (v, ok) in [(0x02u8, true), (0x00, true), (0x11, false)] {
+        let (mut p, sim) = sim_printer(13_000);
+        sim.lock().unwrap().set(0x40D6, v);
+        let passes = job(3);
+        let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
+        let mut it = passes.clone().into_iter();
+        let mut next = || it.next();
+        let ctl = JobControl::new();
+        let r = p.print_stream_ctl(&geometry, &[202; 3], &mut next, &mut |_| {}, &ctl);
+        drop(p);
+        assert_eq!(r.is_ok(), ok, "40d6={v:#04x}: {r:?}");
+        if !ok {
+            let s = sim.lock().unwrap();
+            assert!(s.passes_done.is_empty(), "nothing printed while flash busy");
+        }
+    }
+}

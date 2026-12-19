@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a safety or security problem privately
+    url: https://github.com/Astryx-Labs/opendtf/security/advisories/new
+    about: Anything that could move the printer unexpectedly, leave the pump on, or write board flash.

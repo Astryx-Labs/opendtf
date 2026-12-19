@@ -1,0 +1,45 @@
+OpenDTF: DISCLAIMER. PLEASE READ BEFORE INSTALLING OR USING.
+
+OpenDTF is EXPERIMENTAL software. You use it entirely at your own risk.
+
+1. Real hardware. OpenDTF controls printer hardware (carriage, print head,
+   capping station, ink pump, film feed and cutter) through a
+   reverse-engineered protocol that no manufacturer documents or supports.
+   It can damage your printer, print head, ink system, cutter, control board,
+   film, garments or other property, waste ink and media, and void your
+   manufacturer's or dealer's warranty.
+
+2. No warranty. OpenDTF is provided "AS IS", without warranties or conditions
+   of any kind, express or implied, including fitness for a particular
+   purpose, merchantability and non-infringement (Apache License 2.0,
+   section 7). Version numbers, including 1.0 and later, are not a promise of
+   stability, completeness or safety.
+
+3. No liability. To the maximum extent permitted by law, the authors,
+   contributors and maintainers are not liable for any direct, indirect,
+   incidental, special, consequential or other damages arising from the use
+   of, or inability to use, OpenDTF, including damage to hardware, lost
+   materials, lost production or profit, lost data, voided warranties, injury
+   or damage to property (Apache License 2.0, section 8).
+
+4. Your responsibility. You alone decide whether to run OpenDTF on your
+   printer. Stay at the printer while it runs, keep a hand near the power
+   switch, never leave it running unattended, and stop immediately if
+   anything behaves unexpectedly. Check your output before production runs.
+
+5. Things change. Features, settings, defaults, file formats and the user
+   interface may change or be removed in any release without notice.
+
+6. Not affiliated. OpenDTF is not made, endorsed, supported or approved by any
+   printer manufacturer, dealer, print-head maker or RIP vendor. Product and
+   company names are used only to describe compatibility and remain the
+   property of their owners.
+
+Where the law doesn't allow some of these exclusions or limitations, they
+apply to the fullest extent the law permits. If you don't accept these terms,
+don't install or use OpenDTF.
+
+The full license follows.
+
+================================================================================
+

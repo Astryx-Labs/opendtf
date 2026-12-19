@@ -1,0 +1,14 @@
+id = "003"
+slug = "ripjob-patch-strip"
+date = "2026-12-18"
+method = "TCP sink on 127.0.0.1:9100; Colorbox 'Print to device', defaults"
+source_image = "test-images/patches-kcmyrgw-1cm.png (1066x178 @300dpi; black,cyan,magenta,yellow,red,gray50,white on transparent)"
+file = "job-20261218-113957.bin"
+size = 2736048
+sha256 = "A522183A34735C28564A312DAFBEA7FC741EB2D34D9B0144D34652EF21A849A9"
+result = """
+2559 x 855 px (9.03 x 1.51 cm), 640 B/row. Per-patch coverage confirms channel order K C M Y W
+and horizontal mirroring. Black patch: K36 C47 M30 Y22 (rich black, all level-2 drops).
+W = 100% large drops under every patch incl. opaque white. Yellow is the only CMYK using level 3.
+Implies capture 002's blank output came from Colorbox removing the (all-black) background.
+"""

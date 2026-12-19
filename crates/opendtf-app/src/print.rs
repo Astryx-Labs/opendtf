@@ -1,0 +1,1434 @@
+//! Printing a sheet through the direct USB driver.
+//!
+//! The same pipeline as `opendtf print-weave` (the CLI's `print_weave`), fed
+//! from the canvas instead of a test pattern:
+//!
+//! canvas items → one layer-A job for the whole sheet ([`compose_sheet`]) →
+//! white registration shift → 8-pass weave geometry → [`Plan`] (checked
+//! against the calibrated carriage travel and the feed limits) →
+//! `Printer::print_stream` on a worker thread ([`start`]), which encodes the
+//! pass buffers as it prints (only a handful are ever in memory, so the
+//! sheet length is limited by the film, not by RAM for pass buffers).
+//!
+//! Memory for long sheets: the composed layer-A job itself stays in memory
+//! (5 channels × 2 bits at 720 × 1440 dpi = 1.8 bytes per device pixel). A
+//! 13" × 159" sheet is 9 360 × 228 960 px → 2 340 bytes per channel row,
+//! 11 700 per row, **≈ 2.68 GB**. Before streaming, the pass buffers of such
+//! a sheet were another ≈ 41 GB (≈ 5 700 passes × 7.2 MB, normal white).
+//! The RIP of a single item that big is larger still (RGBA + CMYK + white +
+//! halftone planes at device resolution, ≈ 25–30 GB): long sheets should be
+//! made of items of ordinary size. Making the compositor banded would need
+//! the weaver to read rows from a band source instead of one `Job` slice
+//! (it needs ≈ 1 450 rows around each pass) and a banded RIP for large
+//! items; see `SHEET_MAX_BYTES`.
+//!
+//! Everything up to the plan is pure and runs without a printer; only
+//! [`start`] touches USB, and it opens the device for the job and closes it
+//! when the job ends.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use image::RgbaImage;
+use opendtf_protocol::job::{DEFAULT_WHITE_SHIFT_ROWS, Job, JobHeader, shift_channel_up};
+use opendtf_protocol::motion::{Y_MAX_PASS_FEED_STEPS, Y_STEPS_PER_MM, print_limits};
+use opendtf_protocol::pass::Pass;
+use opendtf_protocol::profile::PrinterProfile;
+use opendtf_protocol::weave::{self, PrintDirection, WeaveParams, WeaveStep, WhiteVolume};
+use opendtf_rip::job::build_job;
+pub use opendtf_usb::control::{JobControl, Phase};
+
+use crate::render::{Settings, job_options};
+
+/// Device grid: 720 dpi across the film, 1440 dpi along it.
+pub const DPI_X: u32 = 720;
+pub const DPI_Y: u32 = 1440;
+/// Layer-A channels, wire order K C M Y W.
+pub const CHANNELS: u32 = 5;
+const W: u32 = 4;
+/// Measured on the printer 2026-12-18: about 0.35 s per pass.
+pub const SECS_PER_PASS: f64 = 0.35;
+/// Job start, head set-up pause, seek and park around the passes.
+pub const SETUP_SECS: f64 = 12.0;
+/// Unidirectional printing takes this much longer per pass (CAPTURE009
+/// §2.1: 0.728–0.737 s vs 0.415 s arm to arm, 36.0 vs 20.7 s per job).
+pub const UNI_FACTOR: f64 = 1.75;
+
+/// Seconds per pass in a print direction.
+pub fn secs_per_pass(direction: PrintDirection) -> f64 {
+    match direction {
+        PrintDirection::Bidirectional => SECS_PER_PASS,
+        PrintDirection::Unidirectional => SECS_PER_PASS * UNI_FACTOR,
+    }
+}
+/// Refuse to even allocate a sheet job above this.
+const SHEET_MAX_BYTES: u64 = 12_000_000_000;
+
+/// One artwork placed on the sheet, with the settings it renders with.
+#[derive(Clone)]
+pub struct SheetItem {
+    pub image: Arc<RgbaImage>,
+    pub x_mm: f32,
+    pub y_mm: f32,
+    pub w_mm: f32,
+    pub settings: Settings,
+}
+
+/// Sheet column (720 dpi; 0 = the sheet's left edge as the canvas shows it)
+/// → job column.
+///
+/// Verified on the printer 2026-12-18: a job prints the right way round as
+/// seen from the print side (an "F" in job coordinates reads as a normal F on
+/// the film; job column 0 is at the carriage's home end). So:
+/// * `mirror` off: identity, the film shows the canvas as-is (print side).
+/// * `mirror` on: flipped left-to-right, so the film reads mirrored and the
+///   transfer, pressed face-down, reads correctly on the garment.
+///
+/// This is the one place to change if orientation ever needs flipping.
+pub fn sheet_x_to_job_x(sheet_x: u32, sheet_w: u32, mirror: bool) -> u32 {
+    debug_assert!(sheet_x < sheet_w);
+    if mirror {
+        sheet_w - 1 - sheet_x
+    } else {
+        sheet_x
+    }
+}
+
+/// Which side of the canvas maps to job column 0 (the carriage's home end,
+/// where the reachable print width is measured from).
+pub fn home_side(mirror: bool) -> &'static str {
+    if sheet_x_to_job_x(0, 2, mirror) == 0 {
+        "left"
+    } else {
+        "right"
+    }
+}
+
+fn mm_px(mm: f32, dpi: u32) -> i64 {
+    (mm as f64 / 25.4 * dpi as f64).round() as i64
+}
+
+/// Device-pixel size of an item, computed exactly as `build_job` does.
+fn item_px(img: &RgbaImage, w_mm: f32) -> (u32, u32) {
+    let w = ((w_mm / 25.4) * DPI_X as f32).round().max(1.0) as u32;
+    let h_in = w_mm / 25.4 * img.height() as f32 / img.width() as f32;
+    (w, (h_in * DPI_Y as f32).round().max(1.0) as u32)
+}
+
+/// The composited sheet: a layer-A job (no white shift yet).
+pub struct SheetJob {
+    pub header: JobHeader,
+    pub data: Vec<u8>,
+    /// Composed mirrored (see [`sheet_x_to_job_x`]).
+    #[allow(dead_code)]
+    pub mirror: bool,
+}
+
+/// Composite every item at its sheet position into one job.
+///
+/// Leading and trailing empty rows are cropped and [`DEFAULT_WHITE_SHIFT_ROWS`]
+/// empty rows are put on top, so the white shift has room and nothing is lost.
+/// The job is as wide as the furthest job column any item covers.
+pub fn compose_sheet(items: &[SheetItem], roll_mm: f32, mirror: bool) -> Result<SheetJob, String> {
+    if items.is_empty() {
+        return Err("The sheet is empty: add artwork first.".into());
+    }
+    let sheet_w = mm_px(roll_mm, DPI_X).max(1) as u32;
+    // Geometry: rows spanned and the widest job column.
+    let mut top = i64::MAX;
+    let mut bottom = 0i64;
+    let mut width = 0u32;
+    // Like Colorbox, the job is cropped to the artwork across the film too:
+    // where items sit left/right on the canvas doesn't add carriage travel,
+    // only their spacing relative to each other is kept (2026-12-18: a
+    // 12.5 in photo placed 0.24 in in from the edge needed 13 605 counts).
+    let mut left = u32::MAX;
+    for it in items {
+        if it.image.width() == 0 || it.image.height() == 0 {
+            continue;
+        }
+        let (w, h) = item_px(&it.image, it.w_mm);
+        let (x0, y0) = (mm_px(it.x_mm, DPI_X).max(0), mm_px(it.y_mm, DPI_Y).max(0));
+        top = top.min(y0);
+        bottom = bottom.max(y0 + h as i64);
+        let x1 = (x0 + w as i64).min(sheet_w as i64);
+        if x0 < x1 {
+            let a = sheet_x_to_job_x(x0 as u32, sheet_w, mirror);
+            let b = sheet_x_to_job_x((x1 - 1) as u32, sheet_w, mirror);
+            width = width.max(a.max(b) + 1);
+            left = left.min(a.min(b));
+        }
+    }
+    let left = if left == u32::MAX { 0 } else { left };
+    let width = width.saturating_sub(left);
+    if width == 0 || bottom <= top {
+        return Err("Nothing on the sheet is inside the roll.".into());
+    }
+    let rows = (bottom - top) as u32;
+    let row_bytes = JobHeader::row_bytes_for(width, 2);
+    let stride = (row_bytes * CHANNELS) as usize;
+    let bytes = stride as u64 * rows as u64;
+    if bytes > SHEET_MAX_BYTES {
+        return Err(format!(
+            "The sheet job would need {:.1} GB of memory; print it in shorter sheets.",
+            bytes as f64 / 1e9
+        ));
+    }
+    let mut data = vec![0u8; bytes as usize];
+
+    for it in items {
+        if it.image.width() == 0 || it.image.height() == 0 {
+            continue;
+        }
+        let mut opt = job_options(&it.settings, DPI_X, DPI_Y);
+        opt.width_mm = it.w_mm;
+        let bytes = build_job(&it.image, &opt);
+        let job = Job::parse(&bytes).map_err(|e| e.to_string())?;
+        let (x0, y0) = (mm_px(it.x_mm, DPI_X).max(0), mm_px(it.y_mm, DPI_Y).max(0));
+        let dy = (y0 - top) as u32;
+        for y in 0..job.header.rows {
+            let sy = dy + y;
+            if sy >= rows {
+                break;
+            }
+            for c in 0..CHANNELS {
+                let src = job.row(c, y);
+                let at = sy as usize * stride + (c * row_bytes) as usize;
+                let dst = &mut data[at..at + row_bytes as usize];
+                for (bi, &byte) in src.iter().enumerate() {
+                    if byte == 0 {
+                        continue;
+                    }
+                    for k in 0..4u32 {
+                        let v = (byte >> (6 - 2 * k)) & 3;
+                        let x = bi as u32 * 4 + k;
+                        if v == 0 || x >= job.header.width_px {
+                            continue;
+                        }
+                        let sx = x0 + x as i64;
+                        if sx >= sheet_w as i64 {
+                            continue;
+                        }
+                        let jx = sheet_x_to_job_x(sx as u32, sheet_w, mirror);
+                        if jx < left || jx - left >= width {
+                            continue;
+                        }
+                        let jx = jx - left;
+                        let (b, sh) = ((jx / 4) as usize, 6 - 2 * (jx % 4));
+                        dst[b] = (dst[b] & !(3 << sh)) | (v << sh);
+                    }
+                }
+            }
+        }
+    }
+
+    // Crop to the inked rows, then pad the top for the white shift.
+    let inked = |y: usize| data[y * stride..(y + 1) * stride].iter().any(|&b| b != 0);
+    let Some(first) = (0..rows as usize).find(|&y| inked(y)) else {
+        return Err(
+            "Nothing on the sheet would print (the artwork is fully transparent). \
+             Empty jobs are refused: they hang the printer."
+                .into(),
+        );
+    };
+    let last = (0..rows as usize)
+        .rev()
+        .find(|&y| inked(y))
+        .unwrap_or(first);
+    let pad = DEFAULT_WHITE_SHIFT_ROWS as usize;
+    let new_rows = last - first + 1 + pad;
+    if new_rows * stride > data.len() {
+        data.resize(new_rows * stride, 0);
+    }
+    data.copy_within(first * stride..(last + 1) * stride, pad * stride);
+    data[..pad * stride].fill(0);
+    data.truncate(new_rows * stride);
+    data.shrink_to_fit();
+
+    let header = JobHeader {
+        dpi_x: DPI_X,
+        dpi_y: DPI_Y,
+        row_bytes,
+        rows: new_rows as u32,
+        width_px: width,
+        width_m: (width as f64 / DPI_X as f64 * 0.0254) as f32,
+        channels: CHANNELS,
+        bits: 2,
+        passes: 8,
+        vsd: 2,
+    };
+    Ok(SheetJob {
+        header,
+        data,
+        mirror,
+    })
+}
+
+/// What a print will do, shown before anything moves.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub passes: usize,
+    pub est_secs: f64,
+    /// Film advanced during the job (sum of the weave feeds).
+    pub film_mm: f64,
+    /// Length of the printed area.
+    pub print_mm: f64,
+    /// Width of the job from the home end to its furthest inked column.
+    pub ink_width_mm: f64,
+    /// Lowest and highest carriage target of any pass (encoder counts).
+    pub min_target: i32,
+    pub max_target: i32,
+    /// The carriage limit this plan was checked against: the printer's
+    /// calibrated travel (`printer.toml`), never above 13 900.
+    pub max_travel: i32,
+    /// Peak memory while printing: the sheet job plus the few pass buffers
+    /// alive at once (streamed, see `opendtf_usb::one_pass::PEAK_HOST_PASSES`).
+    pub buffer_bytes: u64,
+    /// Why this sheet can't print (printing is disabled), if so.
+    pub blocker: Option<String>,
+    pub warnings: Vec<String>,
+    /// This job is the nozzle check, not a sheet.
+    pub nozzle_check: bool,
+    /// White ink volume the passes were woven with.
+    pub white_volume: WhiteVolume,
+    /// Feather (weave step) the passes were woven with.
+    pub feather: WeaveStep,
+    /// Print direction.
+    pub direction: PrintDirection,
+    /// Cut the film after printing (feed 100 mm, cut, pull back 60 mm).
+    pub auto_cut: bool,
+    /// Drops in the composed job, by channel and size (ink estimate).
+    pub drops: crate::cost::Drops,
+}
+
+impl Plan {
+    pub fn printable(&self) -> bool {
+        self.blocker.is_none()
+    }
+
+    /// A plan for the headless scenes and tests.
+    pub fn example(passes: usize) -> Self {
+        Plan {
+            passes,
+            est_secs: passes as f64 * SECS_PER_PASS + SETUP_SECS,
+            film_mm: 61.8,
+            print_mm: 50.0,
+            ink_width_mm: 65.0,
+            min_target: 2_126,
+            max_target: 6_380,
+            max_travel: opendtf_protocol::motion::DEFAULT_MAX_TRAVEL,
+            buffer_bytes: 360_000_000,
+            blocker: None,
+            warnings: Vec::new(),
+            nozzle_check: false,
+            white_volume: WhiteVolume::Normal,
+            feather: WeaveStep::Standard,
+            direction: PrintDirection::Bidirectional,
+            auto_cut: false,
+            drops: Default::default(),
+        }
+    }
+
+    /// The weave these passes were made with.
+    pub fn weave(&self) -> WeaveParams {
+        WeaveParams::new(self.feather, self.white_volume, self.direction)
+    }
+
+    /// Steps of the weave (16 with Fine or double white, else 40).
+    pub fn step_rows(&self) -> i64 {
+        self.weave().step_rows()
+    }
+}
+
+/// The nozzle check as a ready-to-print job: one 6 880-column away pass
+/// testing all 180 nozzles of every ink row (same as `opendtf nozzle-check`).
+pub fn nozzle_check_job() -> Prepared {
+    let (pass, buf) = opendtf_protocol::pass::nozzle_check();
+    let plan = Plan {
+        passes: 1,
+        est_secs: SECS_PER_PASS + SETUP_SECS,
+        film_mm: 0.0,
+        print_mm: 25.4,
+        ink_width_mm: 221.0,
+        min_target: pass.pre_roll(),
+        max_target: pass.run_out(),
+        max_travel: PrinterProfile::load().0.effective_max_travel(),
+        buffer_bytes: buf.len() as u64,
+        blocker: None,
+        warnings: Vec::new(),
+        nozzle_check: true,
+        white_volume: WhiteVolume::Normal,
+        feather: WeaveStep::Standard,
+        direction: PrintDirection::Bidirectional,
+        auto_cut: false,
+        drops: Default::default(),
+    };
+    Prepared {
+        source: Source::Single { buf },
+        passes: vec![(0, pass)],
+        feeds: vec![0],
+        plan,
+    }
+}
+
+/// Where the pass buffers come from when the job runs.
+enum Source {
+    /// A sheet: the weave re-encodes each pass while printing.
+    Sheet {
+        header: JobHeader,
+        /// White shift already applied.
+        data: Vec<u8>,
+        volume: WeaveParams,
+        origin: i32,
+    },
+    /// One ready-made pass (the nozzle check).
+    Single { buf: Vec<u8> },
+    /// Blocked: nothing kept.
+    None,
+}
+
+/// A sheet ready to print: the pass geometry (no buffers), feeds and plan.
+pub struct Prepared {
+    source: Source,
+    /// Weave index n and geometry of every pass, in print order.
+    pub passes: Vec<(u32, Pass)>,
+    pub feeds: Vec<u32>,
+    pub plan: Plan,
+}
+
+impl Prepared {
+    /// Cut the film after printing (or not): updates the plan's time and
+    /// film. Never for the nozzle check.
+    pub fn set_auto_cut(&mut self, on: bool) {
+        let on = on && !self.plan.nozzle_check && self.plan.printable();
+        if on == self.plan.auto_cut {
+            return;
+        }
+        let cut = opendtf_usb::cutter::CUT_SECS;
+        let mm = opendtf_usb::cutter::CUT_NET_MM;
+        let sign = if on { 1.0 } else { -1.0 };
+        self.plan.est_secs += sign * cut;
+        self.plan.film_mm += sign * mm;
+        self.plan.auto_cut = on;
+    }
+}
+
+impl std::fmt::Debug for Prepared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Prepared")
+            .field("plan", &self.plan)
+            .finish()
+    }
+}
+
+/// Apply the white shift and the weave exactly as `opendtf print-weave`
+/// does (at the given white ink volume), then plan and check the job against
+/// the carriage travel `max_travel` (clamped to the 13 900 ceiling). Only
+/// the pass geometry is computed; buffers are encoded while printing.
+pub fn weave_sheet(
+    mut sheet: SheetJob,
+    origin: i32,
+    weave: impl Into<WeaveParams>,
+    max_travel: i32,
+) -> Prepared {
+    let weave: WeaveParams = weave.into();
+    let white_volume = weave.white;
+    let limits = print_limits(max_travel);
+    let header = sheet.header;
+    shift_channel_up(&header, &mut sheet.data, W, DEFAULT_WHITE_SHIFT_ROWS);
+    let job = Job {
+        header,
+        data: &sheet.data,
+    };
+    // Rightmost inked column: the ink width shown in the plan.
+    let xmax = (0..header.rows)
+        .flat_map(|y| (0..CHANNELS).map(move |c| (c, y)))
+        .filter_map(|(c, y)| {
+            let row = job.row(c, y);
+            row.iter()
+                .rposition(|&b| b != 0)
+                .map(|bi| bi as u32 * 4 + 3 - row[bi].trailing_zeros() / 2)
+        })
+        .max()
+        .unwrap_or(0);
+
+    let geometry: Vec<(u32, Pass)> = weave::Weaver::with_volume(&job, weave)
+        .geometry()
+        .into_iter()
+        .map(|(n, mut p)| {
+            p.origin = origin;
+            (n, p)
+        })
+        .collect();
+    let ns: Vec<u32> = geometry.iter().map(|g| g.0).collect();
+    let feeds = weave::feed_steps_for(weave, &ns);
+    let (mut lo, mut hi) = (i32::MAX, i32::MIN);
+    for (_, p) in &geometry {
+        for t in [p.pre_roll(), p.run_out()] {
+            lo = lo.min(t);
+            hi = hi.max(t);
+        }
+    }
+    let largest_pass: u64 = geometry
+        .iter()
+        .map(|(_, p)| p.columns() as u64 * 720)
+        .max()
+        .unwrap_or(0);
+    let mm = |px: u32, dpi: u32| px as f64 / dpi as f64 * 25.4;
+    let mut plan = Plan {
+        passes: geometry.len(),
+        est_secs: geometry.len() as f64 * secs_per_pass(weave.direction) + SETUP_SECS,
+        film_mm: feeds.iter().map(|&f| f as f64).sum::<f64>() / Y_STEPS_PER_MM,
+        print_mm: mm(header.rows, DPI_Y),
+        ink_width_mm: mm(xmax + 1, DPI_X),
+        min_target: if geometry.is_empty() { 0 } else { lo },
+        max_target: if geometry.is_empty() { 0 } else { hi },
+        max_travel: limits.max_target,
+        buffer_bytes: sheet.data.len() as u64
+            + largest_pass * opendtf_usb::one_pass::PEAK_HOST_PASSES as u64,
+        blocker: None,
+        warnings: Vec::new(),
+        nozzle_check: false,
+        white_volume,
+        feather: weave.step,
+        direction: weave.direction,
+        auto_cut: false,
+        drops: crate::cost::Drops::count(&header, &sheet.data),
+    };
+    let limit = limits.max_target;
+    if geometry.is_empty() {
+        plan.blocker = Some("Nothing to print: the weave produced no passes.".into());
+    } else if hi > limit || lo < limits.min_target {
+        // Toward-home pre-roll = X1 + origin + 574 + 850, so X1 ≤ limit − that.
+        let max_mm = mm((limit - origin - 574 - 850).max(0) as u32, DPI_X);
+        let calibrate = if limit < opendtf_protocol::motion::TRAVEL_CEILING {
+            " (the printer's calibrated carriage travel; `opendtf travel-test` measures it)"
+        } else {
+            ""
+        };
+        plan.blocker = Some(format!(
+            "Too wide to print: the artwork spans {:.0} mm across the film, which needs \
+             carriage target {hi} (limit {limit}{calibrate}). At this margin about \
+             {max_mm:.0} mm can print: narrow the artwork, lower the start margin, or run \
+             the travel calibration.",
+            plan.ink_width_mm,
+        ));
+    } else if let Some(k) = feeds
+        .iter()
+        .position(|&f| f != 0 && !(2..=Y_MAX_PASS_FEED_STEPS).contains(&f))
+    {
+        plan.blocker = Some(format!(
+            "A gap of {:.0} mm with no ink between pass {} and {} needs one film feed \
+             longer than the {:.1} mm allowed. Move items closer together vertically.",
+            feeds[k] as f64 / Y_STEPS_PER_MM,
+            k + 1,
+            k + 2,
+            Y_MAX_PASS_FEED_STEPS as f64 / Y_STEPS_PER_MM
+        ));
+    }
+    let source = if plan.printable() {
+        Source::Sheet {
+            header,
+            data: sheet.data,
+            volume: weave,
+            origin,
+        }
+    } else {
+        Source::None
+    };
+    Prepared {
+        source,
+        passes: geometry,
+        feeds,
+        plan,
+    }
+}
+
+/// Compose, shift and weave the sheet (runs on a worker: large sheets take
+/// seconds and hundreds of MB).
+/// The carriage travel comes from the printer profile (`printer.toml`).
+pub fn prepare(
+    items: &[SheetItem],
+    roll_mm: f32,
+    mirror: bool,
+    margin_mm: f32,
+    weave: impl Into<WeaveParams>,
+) -> Result<Prepared, String> {
+    let (profile, warning) = PrinterProfile::load();
+    let mut prep = prepare_with(
+        items,
+        roll_mm,
+        mirror,
+        margin_mm,
+        weave,
+        profile.effective_max_travel(),
+    )?;
+    if let Some(w) = warning {
+        prep.plan.warnings.push(w);
+    }
+    Ok(prep)
+}
+
+/// [`prepare`] with an explicit carriage travel.
+pub fn prepare_with(
+    items: &[SheetItem],
+    roll_mm: f32,
+    mirror: bool,
+    margin_mm: f32,
+    weave: impl Into<WeaveParams>,
+    max_travel: i32,
+) -> Result<Prepared, String> {
+    let origin = opendtf_protocol::pass::margin_mm_to_origin(margin_mm as f64);
+    Ok(weave_sheet(
+        compose_sheet(items, roll_mm, mirror)?,
+        origin,
+        weave,
+        max_travel,
+    ))
+}
+
+// ── the print job ──────────────────────────────────────────────────────
+
+/// Progress of a running job, shared between the worker and the UI.
+#[derive(Debug, Clone, Default)]
+pub struct Progress {
+    /// Passes printed so far.
+    pub done: usize,
+    pub total: usize,
+    /// Latest driver log line.
+    pub last: String,
+    /// Set once the job has ended (and the USB device is closed).
+    pub finished: Option<Result<f64, String>>,
+    /// Pause / cancel requests to the driver and the phase it reports.
+    pub control: Arc<JobControl>,
+}
+
+/// The error text of a job the user canceled (`PassError::Canceled`).
+pub const CANCELED: &str = "canceled";
+
+impl Progress {
+    pub fn percent(&self) -> u32 {
+        (100 * self.done).checked_div(self.total).unwrap_or(0) as u32
+    }
+}
+
+/// Only one job at a time, process-wide.
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+/// A print job (or the start-up phase of one) is running.
+pub fn busy() -> bool {
+    BUSY.load(Ordering::SeqCst)
+}
+
+struct BusyGuard;
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        BUSY.store(false, Ordering::SeqCst);
+    }
+}
+
+/// "pass k/N: …" → k.
+fn pass_done(line: &str) -> Option<usize> {
+    let rest = line.trim_start().strip_prefix("pass ")?;
+    let (k, _) = rest.split_once('/')?;
+    k.parse().ok()
+}
+
+/// Add a hint to driver errors the user can act on.
+pub fn explain(err: &str) -> String {
+    if err.contains("not idle") || err.contains("opendtf init") {
+        format!(
+            "{err}\nThe printer hasn't been started up. Press \"Start printer\" next to the \
+             printer status (or run `opendtf init` in a terminal), then press Print again."
+        )
+    } else if err.contains("opendtf park") {
+        format!(
+            "{err}\nThe carriage isn't at home. Run `opendtf park` in a terminal, then print again."
+        )
+    } else if err.contains("no device") {
+        format!("{err}\nThe printer isn't on USB. Check the cable and that it's switched on.")
+    } else {
+        err.to_string()
+    }
+}
+
+/// Start printing `prep` on a worker thread. The worker opens the printer,
+/// runs `print_passes` (which validates everything before moving and aborts
+/// safely on any failure), and closes the device when it returns. Each driver
+/// log line updates the shared [`Progress`] and wakes the UI.
+///
+/// The job can be paused and canceled through `Progress::control`; the
+/// driver acts on it only at safe points (`opendtf_usb::control`).
+pub fn start(prep: Prepared, wake: Option<rune::Waker>) -> Result<Arc<Mutex<Progress>>, String> {
+    if !prep.plan.printable() {
+        return Err(prep.plan.blocker.unwrap_or_default());
+    }
+    let total = prep.passes.len();
+    spawn_job(
+        "opendtf-print",
+        total,
+        wake,
+        |p, line| {
+            if let Some(k) = pass_done(line) {
+                p.done = k;
+            }
+        },
+        move |log, ctl| {
+            let r = run(&prep, log, ctl);
+            drop(prep);
+            r
+        },
+    )
+}
+
+/// One job on the print worker: claims [`BUSY`] (one job at a time; the
+/// panel keep-alive pauses while it is set), waits for a running start-up,
+/// runs `job` with a log that updates the shared [`Progress`] (through
+/// `on_line`) and wakes the UI, catches panics, and releases [`BUSY`].
+fn spawn_job(
+    name: &str,
+    total: usize,
+    wake: Option<rune::Waker>,
+    on_line: impl Fn(&mut Progress, &str) + Send + 'static,
+    job: impl FnOnce(&mut dyn FnMut(&str), &JobControl) -> Result<(), String> + Send + 'static,
+) -> Result<Arc<Mutex<Progress>>, String> {
+    // SeqCst pairs with `device::begin_startup`: a start-up never begins
+    // once this flag is set, and the worker below waits for one in progress.
+    if BUSY
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("A print job is already running.".into());
+    }
+    let control = Arc::new(JobControl::new());
+    let progress = Arc::new(Mutex::new(Progress {
+        total,
+        last: "Opening the printer…".into(),
+        control: control.clone(),
+        ..Default::default()
+    }));
+    let shared = progress.clone();
+    let spawned = std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            let _busy = BusyGuard;
+            let wake = || {
+                if let Some(w) = &wake {
+                    w()
+                }
+            };
+            let mut log = |line: &str| {
+                if let Ok(mut p) = shared.lock() {
+                    on_line(&mut p, line);
+                    p.last = line.trim().to_string();
+                }
+                wake();
+            };
+            // Never run while the printer is starting up: wait for it.
+            if crate::device::starting() {
+                log("waiting for the printer to finish starting up");
+                while crate::device::starting() {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+            let t = Instant::now();
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut log, &control)))
+                    .unwrap_or_else(|_| {
+                        Err("The print worker crashed. Switch the printer off.".into())
+                    });
+            control.set_phase(Phase::Ended);
+            if let Ok(mut p) = shared.lock() {
+                p.finished = Some(result.map(|()| t.elapsed().as_secs_f64()));
+            }
+            wake();
+        });
+    if let Err(e) = spawned {
+        BUSY.store(false, Ordering::SeqCst);
+        return Err(format!("Couldn't start the print worker: {e}"));
+    }
+    Ok(progress)
+}
+
+// ── maintenance ────────────────────────────────────────────────────────
+
+/// A maintenance operation run on the print worker (the nozzle check is a
+/// print job and goes through [`start`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaintOp {
+    Clean,
+    LoadInk,
+    /// "Cut film now": the automatic cutter's sequence on request.
+    Cut,
+}
+
+impl MaintOp {
+    pub fn title(self) -> &'static str {
+        match self {
+            MaintOp::Clean => "Head cleaning",
+            MaintOp::LoadInk => "Load ink",
+            MaintOp::Cut => "Cut film now",
+        }
+    }
+    /// One line for the maintenance menu.
+    pub fn summary(self) -> &'static str {
+        match self {
+            MaintOp::Clean => "Suction, wipe and head flush; ends capped",
+            MaintOp::LoadInk => "Draws ink into the head through the cap",
+            MaintOp::Cut => "Feeds 100 mm, cuts across the film, pulls back 60 mm",
+        }
+    }
+    pub fn duration(self) -> &'static str {
+        match self {
+            MaintOp::Clean => "≈ 40 s",
+            MaintOp::LoadInk => "≈ 6 s",
+            MaintOp::Cut => "≈ 25 s",
+        }
+    }
+    /// Status-bar verb while it runs.
+    pub fn running(self) -> &'static str {
+        match self {
+            MaintOp::Clean => "Cleaning",
+            MaintOp::LoadInk => "Loading ink",
+            MaintOp::Cut => "Cutting the film",
+        }
+    }
+    /// What happens, for the confirmation dialog.
+    pub fn steps(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            MaintOp::Clean => &[
+                (
+                    "1 · Capped pulse",
+                    "0.3 s of suction through the cap, then a 4 s soak",
+                ),
+                (
+                    "2 · Wipe",
+                    "Cap lowers; the carriage moves ≈ 55 mm out, sweeps ≈ 65 mm across the raised wiper, then returns home",
+                ),
+                ("3 · Drain", "4 s of pump with the cap open"),
+                (
+                    "4 · Flush",
+                    "Cap rises part-way, 8 s of pump while the head is held still (no firing)",
+                ),
+                (
+                    "5 · Drain, cap",
+                    "Cap lowers, 6 s of pump, then the head is capped",
+                ),
+            ],
+            MaintOp::LoadInk => &[
+                (
+                    "1 · Cap",
+                    "The head stays capped (it is capped first if it isn't)",
+                ),
+                (
+                    "2 · Suction",
+                    "5 s of pump through the sealed cap draws ink into the head",
+                ),
+                ("3 · Done", "Pump off; nothing else moves"),
+            ],
+            MaintOp::Cut => &[
+                ("1 · Feed", "Cap lowers; the film moves 100 mm forward"),
+                (
+                    "2 · Cut",
+                    "The cutter goes on and the carriage crosses the film once, away from home (≈ 5 s, stops before 12 000 counts)",
+                ),
+                (
+                    "3 · Return",
+                    "Cutter off first, then the carriage returns home and parks",
+                ),
+                (
+                    "4 · Pull back",
+                    "The film moves 60 mm back (never more than it was fed), then the head is capped",
+                ),
+            ],
+        }
+    }
+    /// Ink drawn into the waste tank, as a hint.
+    pub fn pump_note(self) -> &'static str {
+        match self {
+            MaintOp::Clean => "Pump time 18.3 s (limit 20 s); the waste tank fills a little",
+            MaintOp::LoadInk => "Pump time 5 s (limit 20 s)",
+            MaintOp::Cut => "No pump; the cutter is on for ≈ 5 s (limit 8 s)",
+        }
+    }
+}
+
+/// Run `op` on the print worker; progress is the operation's percentage
+/// (`Progress::done` in tenths of a percent, `total` = 1000).
+pub fn start_maint(op: MaintOp, wake: Option<rune::Waker>) -> Result<Arc<Mutex<Progress>>, String> {
+    spawn_job(
+        "opendtf-maint",
+        1000,
+        wake,
+        |p, line| {
+            if let Some(pct) = opendtf_usb::maint::progress_percent(line) {
+                p.done = (pct * 10.0).round() as usize;
+            }
+        },
+        move |log, _| {
+            log("opening the printer");
+            let mut printer = open_printer()?;
+            let r = match op {
+                MaintOp::Clean => printer.clean(log).map_err(|e| e.to_string()),
+                MaintOp::LoadInk => printer.load_ink(log).map_err(|e| e.to_string()),
+                MaintOp::Cut => printer
+                    .cut(log, &JobControl::new())
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
+            };
+            drop(printer);
+            r
+        },
+    )
+}
+
+// ── jog, feed, home & cap ─────────────────────────────────────────────
+
+/// A manual printer action from the toolbar arrows / Printer menu, run on
+/// the print worker like a job (one at a time, never during a print,
+/// maintenance or start-up). The device is opened for the action and closed
+/// after it, like the panel keep-alive.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ManualOp {
+    /// Carriage by this many mm: positive = away from home.
+    Jog(f64),
+    /// Film forward by this many mm.
+    Feed(f64),
+    /// Film back by this many mm (front-panel UP): from home only, at most
+    /// [`REVERSE_MAX_MM`] in a row since the last forward feed.
+    FeedBack(f64),
+    HomeAndCap,
+    /// The Film Cutting Switch: cut where the film is, no feeds
+    /// (`Printer::cut_manual`, CAPTURE010 §4).
+    ManualCut,
+}
+
+/// Most film the panel's UP key may pull back in a row (60 mm, the
+/// driver's reverse-feed limit), counted since the last forward feed.
+pub const REVERSE_MAX_MM: f64 = 60.0;
+
+/// Film pulled back since the last forward feed (process-wide).
+static REVERSED_MM: Mutex<f64> = Mutex::new(0.0);
+
+impl ManualOp {
+    /// Status-bar verb while it runs.
+    pub fn running(self) -> String {
+        match self {
+            ManualOp::Jog(mm) if mm < 0.0 => format!("Carriage {:.0} mm toward home", -mm),
+            ManualOp::Jog(mm) => format!("Carriage {mm:.0} mm away from home"),
+            ManualOp::Feed(mm) => format!("Feeding film {mm:.0} mm"),
+            ManualOp::FeedBack(mm) => format!("Film back {mm:.0} mm"),
+            ManualOp::HomeAndCap => "Carriage home, capping".into(),
+            ManualOp::ManualCut => "Cutting the film (manual cutter)".into(),
+        }
+    }
+    pub fn title(self) -> &'static str {
+        match self {
+            ManualOp::Jog(_) => "Carriage move",
+            ManualOp::Feed(_) | ManualOp::FeedBack(_) => "Film feed",
+            ManualOp::HomeAndCap => "Home & cap",
+            ManualOp::ManualCut => "Manual cut",
+        }
+    }
+}
+
+/// Run a manual action on an open printer (the real one on the print
+/// worker, the simulator in tests). Every action is the driver's checked
+/// path: `jog` (clamped to the profile's travel), `feed_film`,
+/// `feed_media(Reverse)` (from home, ≤ 60 mm), `home_and_cap`, `cut_manual`.
+pub fn run_manual(
+    printer: &mut opendtf_usb::printer::Printer,
+    op: ManualOp,
+    log: &mut dyn FnMut(&str),
+    ctl: &JobControl,
+) -> Result<(), String> {
+    let reversed = || REVERSED_MM.lock().map(|g| *g).unwrap_or(REVERSE_MAX_MM);
+    let set_reversed = |v: f64| {
+        if let Ok(mut g) = REVERSED_MM.lock() {
+            *g = v;
+        }
+    };
+    match op {
+        ManualOp::Jog(mm) => printer
+            .jog(opendtf_usb::jog::mm_to_counts(mm), log)
+            .map(|at| log(&format!("carriage at {at} (head uncapped)"))),
+        ManualOp::Feed(mm) => printer.feed_film(mm, log).map(|_| set_reversed(0.0)),
+        ManualOp::FeedBack(mm) => {
+            let done = reversed();
+            if done + mm > REVERSE_MAX_MM + 1e-6 {
+                return Err(format!(
+                    "Film back {mm:.0} mm refused: {done:.0} mm already pulled back since the \
+                     last forward feed (at most {REVERSE_MAX_MM:.0} mm in a row). Feed forward first."
+                ));
+            }
+            printer
+                .feed_media(
+                    mm,
+                    opendtf_protocol::motion::FeedDirection::Reverse,
+                    log,
+                )
+                .map(|_| set_reversed(done + mm))
+        }
+        ManualOp::HomeAndCap => printer.home_and_cap(log).map(|_| ()),
+        ManualOp::ManualCut => printer.cut_manual(log, ctl).map(|r| {
+            log(&format!(
+                "manual cut done: cutter on {:.1} s, film not moved",
+                r.cutter_ms as f64 / 1000.0
+            ))
+        }),
+    }
+    .map_err(|e| e.to_string())
+}
+
+/// Open the printer for the print worker. The printer service thread may
+/// hold the device for the panel keys while the printer is idle; it lets go
+/// within a poll (≈ 40 ms) of the busy flag being set, so a busy device is
+/// retried for up to 2 s. A printer that is not on USB fails at once.
+pub fn open_printer() -> Result<opendtf_usb::printer::Printer, String> {
+    use opendtf_usb::UsbError;
+    use opendtf_usb::printer::{Printer, PrinterError};
+    let t = Instant::now();
+    loop {
+        match Printer::open() {
+            Ok(p) => return Ok(p),
+            Err(e @ PrinterError::Usb(UsbError::NotFound(..))) => return Err(e.to_string()),
+            Err(e) if t.elapsed() >= std::time::Duration::from_secs(2) => {
+                return Err(e.to_string());
+            }
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    }
+}
+
+/// Run `op` on the print worker (claims the same busy flag as a job).
+pub fn start_manual(
+    op: ManualOp,
+    wake: Option<rune::Waker>,
+) -> Result<Arc<Mutex<Progress>>, String> {
+    spawn_job(
+        "opendtf-manual",
+        1,
+        wake,
+        |_, _| {},
+        move |log, ctl| {
+            let mut printer = open_printer()?;
+            if let Some(w) = &printer.profile_warning {
+                log(&format!("WARNING: {w}"));
+            }
+            let r = run_manual(&mut printer, op, log, ctl);
+            drop(printer);
+            r
+        },
+    )
+}
+
+/// Open the printer, print, close it (the `Printer` drops at the end).
+///
+/// A sheet is streamed: the weave encodes each pass on a helper thread a
+/// couple of passes ahead ([`opendtf_usb::one_pass::prefetch`]) and the
+/// driver checks every pass against the geometry it validated before the
+/// job started. The printer applies its own calibrated limits (loaded when
+/// it opens), so a profile changed since planning can only refuse, never
+/// widen, what this plan allowed.
+fn run(prep: &Prepared, log: &mut dyn FnMut(&str), ctl: &JobControl) -> Result<(), String> {
+    if matches!(prep.source, Source::None) {
+        return Err(prep.plan.blocker.clone().unwrap_or_default());
+    }
+    let geometry: Vec<Pass> = prep.passes.iter().map(|g| g.1).collect();
+    log("opening the printer");
+    let mut printer = open_printer()?;
+    if let Some(w) = &printer.profile_warning {
+        log(&format!("WARNING: {w}"));
+    }
+    let r = match &prep.source {
+        Source::Single { buf } => {
+            printer.print_passes_ctl(&[(geometry[0], buf.as_slice())], &prep.feeds, log, ctl)
+        }
+        Source::Sheet {
+            header,
+            data,
+            volume,
+            origin,
+        } => {
+            let job = Job {
+                header: *header,
+                data,
+            };
+            let expected = &prep.passes;
+            let origin = *origin;
+            // Yields (pass, buffer) in plan order; a pass number that differs
+            // from the plan ends the stream, which the driver treats as an
+            // error (abort) after the passes already printed.
+            let mut i = 0;
+            let stream = weave::Weaver::with_volume(&job, *volume).map_while(move |mut p| {
+                let ok = expected.get(i).is_some_and(|e| e.0 == p.n);
+                i += 1;
+                p.pass.origin = origin;
+                ok.then_some((p.pass, p.buf))
+            });
+            let direction = prep.plan.direction;
+            opendtf_usb::one_pass::prefetch(stream, opendtf_usb::one_pass::PREFETCH_DEPTH, |next| {
+                printer.print_stream_dir(&geometry, &prep.feeds, next, log, ctl, direction)
+            })
+        }
+        Source::None => unreachable!("checked above"),
+    }
+    // Automatic cutter: only after a job that printed completely (never
+    // after an error or a cancel), on the same connection, still BUSY.
+    .and_then(|()| {
+        if prep.plan.auto_cut {
+            log("automatic cutter: feed 100 mm, cut, pull back 60 mm");
+            printer.cut(log, ctl).map(|r| {
+                log(&format!(
+                    "cut done: fed {:.0} mm, pulled back {:.0} mm",
+                    r.fed_steps as f64 / Y_STEPS_PER_MM,
+                    r.retracted_steps as f64 / Y_STEPS_PER_MM
+                ))
+            })
+        } else {
+            Ok(())
+        }
+    })
+    .map_err(|e| e.to_string());
+    drop(printer);
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgba;
+    use opendtf_protocol::job::pixel;
+
+    fn solid(w: u32, h: u32) -> Arc<RgbaImage> {
+        Arc::new(RgbaImage::from_pixel(w, h, Rgba([0, 0, 0, 255])))
+    }
+
+    fn item(img: Arc<RgbaImage>, x_mm: f32, y_mm: f32, w_mm: f32) -> SheetItem {
+        SheetItem {
+            image: img,
+            x_mm,
+            y_mm,
+            w_mm,
+            settings: Settings {
+                width_mm: w_mm,
+                ..Default::default()
+            },
+        }
+    }
+
+    /// Inked column range of channel `c` over the given rows.
+    fn cols(h: &JobHeader, data: &[u8], c: u32, rows: std::ops::Range<u32>) -> Option<(u32, u32)> {
+        let job = Job { header: *h, data };
+        let mut out: Option<(u32, u32)> = None;
+        for y in rows {
+            for x in 0..h.width_px {
+                if pixel(job.row(c, y), x, 2) != 0 {
+                    out = Some(out.map_or((x, x), |(a, b)| (a.min(x), b.max(x))));
+                }
+            }
+        }
+        out
+    }
+
+    fn inked_rows(h: &JobHeader, data: &[u8], c: u32) -> (u32, u32) {
+        let job = Job { header: *h, data };
+        let ys: Vec<u32> = (0..h.rows)
+            .filter(|&y| job.row(c, y).iter().any(|&b| b != 0))
+            .collect();
+        (ys[0], *ys.last().unwrap())
+    }
+
+    #[test]
+    fn two_items_compose_shift_and_weave() {
+        // A: 20 × 10 mm at (5, 8) mm; B: 10 × 10 mm at (30, 15) mm. Roll 100 mm.
+        let items = [
+            item(solid(200, 100), 5.0, 8.0, 20.0),
+            item(solid(100, 100), 30.0, 15.0, 10.0),
+        ];
+        let sheet = compose_sheet(&items, 100.0, false).unwrap();
+        let h = sheet.header;
+        let px = |mm: f32| mm_px(mm, DPI_X) as u32;
+        let py = |mm: f32| mm_px(mm, DPI_Y) as u32;
+        // Cropped across the film like Colorbox: x = 0 is A's left edge (5 mm
+        // in on the sheet); width reaches B's right edge. Rows = A's top ..
+        // B's bottom + 12 pad.
+        let l = px(5.0);
+        assert_eq!(h.width_px, px(30.0) + px(10.0) - l);
+        let pad = DEFAULT_WHITE_SHIFT_ROWS;
+        assert_eq!(h.rows, py(15.0) + py(10.0) - py(8.0) + pad);
+        // White (solid under opaque art) lands exactly on each item's rect.
+        let (w0, w1) = inked_rows(&h, &sheet.data, W);
+        assert_eq!((w0, w1), (pad, h.rows - 1));
+        let a_rows = pad..pad + py(10.0);
+        let b_rows = pad + py(10.0) + 10..h.rows; // below A: only B
+        let w_a = cols(&h, &sheet.data, W, a_rows.start..a_rows.start + 50).unwrap();
+        assert_eq!(w_a, (0, px(20.0) - 1));
+        let w_b = cols(&h, &sheet.data, W, b_rows.clone()).unwrap();
+        assert_eq!(w_b, (px(30.0) - l, px(30.0) - l + px(10.0) - 1));
+        // Black ink sits inside each rect, close to its edges.
+        let k_b = cols(&h, &sheet.data, 0, b_rows).unwrap();
+        assert!(k_b.0 >= px(30.0) - l && k_b.0 < px(30.0) - l + 8, "{k_b:?}");
+        assert!(k_b.1 < px(40.0) - l && k_b.1 + 8 > px(40.0) - l, "{k_b:?}");
+        let (k0, _) = inked_rows(&h, &sheet.data, 0);
+        assert!(k0 >= pad && k0 < pad + 8);
+
+        // Mirrored: the same rects, reflected about the roll.
+        let m = compose_sheet(&items, 100.0, true).unwrap();
+        // Mirrored: B (furthest right on the sheet) now starts the job.
+        // (±1 column from mm→px rounding of the reflected edges.)
+        assert!(
+            m.header.width_px.abs_diff(px(40.0) - px(5.0)) <= 1,
+            "{}",
+            m.header.width_px
+        );
+        let w_bm = cols(&m.header, &m.data, W, h.rows - 50..h.rows).unwrap();
+        assert!(
+            w_bm.0 <= 1 && (w_bm.1 - w_bm.0 + 1).abs_diff(px(10.0)) <= 1,
+            "{w_bm:?}"
+        );
+
+        // Shift + weave: W moves up by 12 rows, color stays; passes exist.
+        let mut shifted = sheet.data.clone();
+        shift_channel_up(&h, &mut shifted, W, DEFAULT_WHITE_SHIFT_ROWS);
+        assert_eq!(inked_rows(&h, &shifted, W), (w0 - 12, w1 - 12));
+        assert_eq!(inked_rows(&h, &shifted, 0), inked_rows(&h, &sheet.data, 0));
+        let prep = weave_sheet(
+            sheet,
+            opendtf_protocol::pass::DEFAULT_ORIGIN,
+            WhiteVolume::Normal,
+            13_000,
+        );
+        let plan = &prep.plan;
+        assert!(plan.passes > 0);
+        assert_eq!(prep.passes.len(), plan.passes);
+        assert_eq!(prep.feeds.len(), plan.passes);
+        assert!(plan.printable(), "{:?}", plan.blocker);
+        assert!(plan.max_target <= 13_000);
+        assert_eq!(plan.max_travel, 13_000);
+        assert!(plan.min_target >= 40);
+        // Streamed: peak memory is the sheet plus a few passes, not all.
+        let largest = prep
+            .passes
+            .iter()
+            .map(|g| g.1.columns() as u64 * 720)
+            .max()
+            .unwrap();
+        assert_eq!(
+            plan.buffer_bytes,
+            h.data_len() + largest * opendtf_usb::one_pass::PEAK_HOST_PASSES as u64
+        );
+        // The geometry is the weave's own, pass for pass.
+        let job = Job {
+            header: h,
+            data: &shifted,
+        };
+        let enc: Vec<(u32, Pass)> = weave::encode_with(&job, WhiteVolume::Normal)
+            .into_iter()
+            .map(|mut p| {
+                p.pass.origin = opendtf_protocol::pass::DEFAULT_ORIGIN;
+                (p.n, p.pass)
+            })
+            .collect();
+        assert_eq!(prep.passes, enc);
+        assert!(
+            plan.film_mm > 15.0 && plan.film_mm < 60.0,
+            "{}",
+            plan.film_mm
+        );
+        assert_eq!(plan.white_volume, WhiteVolume::Normal);
+
+        // Double white volume: same sheet, finer weave, ≈ 2.5× the passes and
+        // time, about the same film used.
+        let again = compose_sheet(&items, 100.0, false).unwrap();
+        let dbl = weave_sheet(
+            again,
+            opendtf_protocol::pass::DEFAULT_ORIGIN,
+            WhiteVolume::Double,
+            13_000,
+        );
+        let dp = &dbl.plan;
+        assert_eq!(dp.white_volume, WhiteVolume::Double);
+        assert!(dp.printable(), "{:?}", dp.blocker);
+        assert_eq!(dbl.passes.len(), dp.passes);
+        assert_eq!(dbl.feeds.len(), dp.passes);
+        let ratio = dp.passes as f64 / plan.passes as f64;
+        assert!((2.2..=3.2).contains(&ratio), "{ratio}");
+        // Time is per pass on top of the fixed set-up.
+        assert_eq!(dp.est_secs, dp.passes as f64 * SECS_PER_PASS + SETUP_SECS);
+        assert!(dp.est_secs - SETUP_SECS > (plan.est_secs - SETUP_SECS) * 2.0);
+        assert!(
+            (dp.film_mm - plan.film_mm).abs() < 5.0,
+            "{} {}",
+            dp.film_mm,
+            plan.film_mm
+        );
+        assert!(dbl.feeds.iter().all(|&f| f <= Y_MAX_PASS_FEED_STEPS));
+    }
+
+    #[test]
+    fn feather_direction_and_cutter_change_the_plan() {
+        let items = [item(solid(200, 100), 5.0, 8.0, 20.0)];
+        let w = |weave: WeaveParams| {
+            weave_sheet(
+                compose_sheet(&items, 100.0, false).unwrap(),
+                opendtf_protocol::pass::DEFAULT_ORIGIN,
+                weave,
+                13_000,
+            )
+        };
+        let std = w(WeaveParams::default());
+        let fine = w(WeaveParams::new(
+            WeaveStep::Fine,
+            WhiteVolume::Normal,
+            PrintDirection::Bidirectional,
+        ));
+        let dbl = w(WeaveParams::white(WhiteVolume::Double));
+        // Fine = the double-white geometry with normal white: the same passes
+        // and directions. (A pass's x extent follows the dots it prints, and
+        // double white prints the white twice, so x0/x1 may differ.)
+        let shape = |p: &[(u32, opendtf_protocol::pass::Pass)]| {
+            p.iter().map(|(n, g)| (*n, g.direction)).collect::<Vec<_>>()
+        };
+        assert_eq!(shape(&fine.passes), shape(&dbl.passes));
+        assert_eq!(fine.feeds, dbl.feeds);
+        assert_eq!(fine.plan.feather, WeaveStep::Fine);
+        assert_eq!(fine.plan.step_rows(), 16);
+        let ratio = fine.plan.passes as f64 / std.plan.passes as f64;
+        assert!((2.2..=3.2).contains(&ratio), "{ratio}");
+        // Unidirectional: the same passes and feeds, all away, 1.75× per pass.
+        let uni = w(WeaveParams::new(
+            WeaveStep::Standard,
+            WhiteVolume::Normal,
+            PrintDirection::Unidirectional,
+        ));
+        assert!(uni.plan.printable(), "{:?}", uni.plan.blocker);
+        assert_eq!(uni.feeds, std.feeds);
+        assert_eq!(
+            uni.passes.iter().map(|p| p.0).collect::<Vec<_>>(),
+            std.passes.iter().map(|p| p.0).collect::<Vec<_>>()
+        );
+        assert!(
+            uni.passes
+                .iter()
+                .all(|p| p.1.direction == opendtf_protocol::motion::Direction::Away)
+        );
+        assert!(
+            (uni.plan.est_secs
+                - (uni.plan.passes as f64 * SECS_PER_PASS * UNI_FACTOR + SETUP_SECS))
+                .abs()
+                < 1e-9
+        );
+        // The automatic cutter adds its time and net 40 mm of film.
+        let mut cut = w(WeaveParams::default());
+        cut.set_auto_cut(true);
+        assert!(cut.plan.auto_cut);
+        assert!((cut.plan.est_secs - std.plan.est_secs - 25.0).abs() < 1e-9);
+        assert!((cut.plan.film_mm - std.plan.film_mm - 40.0).abs() < 1e-9);
+        cut.set_auto_cut(false);
+        assert_eq!(cut.plan.est_secs, std.plan.est_secs);
+        // Never on the nozzle check.
+        let mut nc = nozzle_check_job();
+        nc.set_auto_cut(true);
+        assert!(!nc.plan.auto_cut);
+    }
+
+    #[test]
+    fn left_heavy_art_is_mirrored_in_the_job_when_mirror_is_on() {
+        // Opaque left quarter, transparent elsewhere; item fills a 20 mm roll.
+        let img = Arc::new(RgbaImage::from_fn(80, 20, |x, _| {
+            Rgba([0, 0, 0, if x < 20 { 255 } else { 0 }])
+        }));
+        let roll = 20.0;
+        let full = mm_px(roll, DPI_X) as u32;
+        let plain = compose_sheet(&[item(img.clone(), 0.0, 0.0, roll)], roll, false).unwrap();
+        let (a, b) = cols(&plain.header, &plain.data, W, 12..40).unwrap();
+        assert!(
+            a == 0 && b < full / 4 + 8,
+            "unmirrored ink on the left: {a}..{b}"
+        );
+        let m = compose_sheet(&[item(img, 0.0, 0.0, roll)], roll, true).unwrap();
+        let (a, b) = cols(&m.header, &m.data, W, 12..40).unwrap();
+        assert!(
+            b == full - 1 && a + 8 > full - full / 4,
+            "mirrored ink on the right: {a}..{b} of {full}"
+        );
+        let k = cols(&m.header, &m.data, 0, 12..40).unwrap();
+        assert!(k.0 + 10 > full - full / 4, "color mirrored too: {k:?}");
+    }
+
+    #[test]
+    fn mapping_flips_only_when_mirrored() {
+        assert_eq!(sheet_x_to_job_x(0, 100, false), 0);
+        assert_eq!(sheet_x_to_job_x(0, 100, true), 99);
+        assert_eq!(sheet_x_to_job_x(99, 100, true), 0);
+        assert_eq!(home_side(false), "left");
+        assert_eq!(home_side(true), "right");
+    }
+
+    #[test]
+    fn empty_and_transparent_sheets_are_refused() {
+        assert!(compose_sheet(&[], 300.0, true).is_err());
+        let clear = Arc::new(RgbaImage::from_pixel(50, 50, Rgba([0, 0, 0, 0])));
+        let e = compose_sheet(&[item(clear, 5.0, 5.0, 20.0)], 300.0, true)
+            .err()
+            .unwrap();
+        assert!(e.contains("Nothing on the sheet would print"), "{e}");
+    }
+
+    #[test]
+    fn wide_sheets_are_blocked_with_a_clear_message() {
+        // 320 mm wide at 105 mm margin: beyond the 13 000-count limit (~302 mm).
+        let items = [item(solid(320, 20), 5.0, 5.0, 320.0)];
+        let prep = prepare_with(&items, 330.0, false, 105.0, WhiteVolume::Normal, 13_000).unwrap();
+        let b = prep.plan.blocker.clone().expect("blocked");
+        assert!(
+            b.contains("Too wide") && b.contains("narrow the artwork"),
+            "{b}"
+        );
+        assert!(
+            b.contains("limit 13000") && b.contains("travel-test"),
+            "{b}"
+        );
+        assert!(
+            matches!(prep.source, Source::None),
+            "no job kept for a blocked plan"
+        );
+        assert!(prep.plan.passes > 0);
+        assert!(start(prep, None).is_err(), "a blocked plan never starts");
+    }
+
+    #[test]
+    fn a_full_13_inch_sheet_needs_a_calibrated_travel() {
+        // 13" (330.2 mm) of ink from the home end, 105 mm margin.
+        let items = [item(solid(330, 6), 0.0, 0.0, 330.2)];
+        let blocked =
+            prepare_with(&items, 330.2, false, 105.0, WhiteVolume::Normal, 13_000).unwrap();
+        assert!(!blocked.plan.printable());
+        let p = &blocked.plan;
+        assert!(
+            (13_700..=13_786).contains(&p.max_target),
+            "{}",
+            p.max_target
+        );
+        // After `travel-test` saved 13 786 (¼" before the end): printable.
+        let ok = prepare_with(&items, 330.2, false, 105.0, WhiteVolume::Normal, 13_786).unwrap();
+        assert!(ok.plan.printable(), "{:?}", ok.plan.blocker);
+        assert_eq!(ok.plan.max_travel, 13_786);
+        // A profile above the ceiling is clamped to 13 900.
+        let hi = prepare_with(&items, 330.2, false, 105.0, WhiteVolume::Normal, 20_000).unwrap();
+        assert_eq!(hi.plan.max_travel, 13_900);
+    }
+
+    #[test]
+    fn log_lines_drive_progress_and_errors_get_hints() {
+        assert_eq!(pass_done("pass 37/100: -> 900 cols"), Some(37));
+        assert_eq!(pass_done("  pass 1/8: <- 2 cols"), Some(1));
+        assert_eq!(pass_done("parked at 3"), None);
+        let e = explain("check failed: printer is not idle (run `opendtf init` first)");
+        assert!(e.contains("Start printer") && e.contains("`opendtf init`"));
+        let e = explain("check failed: carriage at 400: run `opendtf park` first");
+        assert!(e.contains("isn't at home"));
+    }
+}

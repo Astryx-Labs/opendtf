@@ -1,0 +1,558 @@
+//! Build a layer-A job (the format the vendor RIP sends to the driver app on
+//! TCP :9100) from an RGBA image. See docs/protocol/PROTOCOL.md §1b.
+
+use image::{RgbaImage, imageops};
+use opendtf_protocol::job::{JOB_HEADER_LEN, JobHeader};
+
+use crate::{Plane, color, halftone, separation, underbase};
+
+/// Which drop sizes the CMYK channels use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CmykDrops {
+    /// Binary halftone on the small drop, like the vendor RIP (captures
+    /// 001/003). The tone is small-drop coverage.
+    #[default]
+    SmallOnly,
+    /// Three-level error diffusion over none / small (≈ 5 pl) / large
+    /// (≈ 7.5 pl). The tone is ink relative to the large drop, so solids get
+    /// large drops and light tints small ones: smoother, denser photos.
+    SmallLarge,
+}
+
+#[derive(Debug, Clone)]
+pub struct JobOptions {
+    pub dpi_x: u32,
+    pub dpi_y: u32,
+    pub passes: u32,
+    /// Output width in millimetres; height follows the image aspect ratio.
+    pub width_mm: f32,
+    pub mirror: bool,
+    pub gcr: f32,
+    /// Total CMYK ink limit in percent (vendor mode file: 180).
+    pub ink_limit: u32,
+    /// Ink cap per CMYK channel, 0.0..=1.0, applied to the tone before
+    /// halftoning. The vendor mode file uses `DotMax 0.6`. Without it, solid
+    /// colors flood the film and the white printed on top smears (first real
+    /// prints, 2026-12-18). With [`CmykDrops::SmallLarge`] the cap is in
+    /// large-drop ink units, so the same value puts down more ink than with
+    /// small drops only (1.0 small coverage = 2/3 of 1.0 large).
+    pub dot_max: f32,
+    pub cmyk_drops: CmykDrops,
+    /// Per-channel ink volume multipliers, K C M Y (1.0 = unchanged).
+    pub ink_volume: [f32; 4],
+    /// How the white layer is made (see [`underbase::WhiteMode`]).
+    pub white_mode: underbase::WhiteMode,
+    /// The artwork's spot white channel ("W1" / "White" in a TIFF), at the
+    /// artwork's resolution. Used only in [`underbase::WhiteMode::SpotChannel`].
+    pub spot_white: Option<underbase::SpotPlane>,
+    pub underbase: underbase::UnderbaseOptions,
+    /// ICC color management. `None` = the built-in uncalibrated conversion
+    /// (`gcr` / `ink_limit` above), byte-identical to earlier builds. With a
+    /// profile, `gcr` and `ink_limit` are unused: the profile does black
+    /// generation and the package's calibration does the ink limit.
+    pub color: Option<color::ColorOptions>,
+}
+
+impl Default for JobOptions {
+    fn default() -> Self {
+        Self {
+            dpi_x: 720,
+            dpi_y: 1440,
+            passes: 8,
+            width_mm: 100.0,
+            mirror: true,
+            gcr: 0.6,
+            ink_limit: 180,
+            // Defaults stay vendor-like (byte-identical to earlier builds) so
+            // the CLI's real print jobs don't change; the app picks its own.
+            dot_max: 0.6,
+            cmyk_drops: CmykDrops::SmallOnly,
+            ink_volume: [1.0; 4],
+            white_mode: underbase::WhiteMode::UnderColor,
+            spot_white: None,
+            // No choke: the vendor's white covers exactly the color pixels (capture 003).
+            underbase: underbase::UnderbaseOptions {
+                choke_px: 0,
+                ..Default::default()
+            },
+            color: None,
+        }
+    }
+}
+
+/// Halftone level index (0 = none, 1 = small, 2 = large) to the on-wire 2-bit
+/// value. The vendor RIP uses 0 / 2 / 3 and never 1 (captures 001 and 003).
+const WIRE: [u8; 3] = [0, 2, 3];
+
+/// Render `img` into a complete job (header + data), ready to send to :9100.
+pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
+    // Resample to the device grid. The two axes have different dpi.
+    let width_px = ((opt.width_mm / 25.4) * opt.dpi_x as f32).round().max(1.0) as u32;
+    let height_in = opt.width_mm / 25.4 * img.height() as f32 / img.width() as f32;
+    let rows = (height_in * opt.dpi_y as f32).round().max(1.0) as u32;
+    let mut dev = imageops::resize(img, width_px, rows, imageops::FilterType::Triangle);
+    if opt.mirror {
+        imageops::flip_horizontal_in_place(&mut dev);
+    }
+    // Resampling leaves faint, partly transparent edge pixels. The vendor
+    // inks color and white on exactly the same pixels (capture 003), so drop
+    // anything at or below the underbase alpha threshold for every channel.
+    for p in dev.pixels_mut() {
+        if p.0[3] <= opt.underbase.alpha_threshold {
+            p.0[3] = 0;
+        }
+    }
+
+    let mut cmyk = match &opt.color {
+        // Profiles are validated when loaded, so this only fails on a broken
+        // transform; fall back rather than print nothing.
+        Some(cm) => cm.separate(&dev).unwrap_or_else(|e| {
+            eprintln!("color management failed ({e}); using the built-in conversion");
+            separation::naive_cmyk(&dev, opt.gcr, opt.ink_limit)
+        }),
+        None => separation::naive_cmyk(&dev, opt.gcr, opt.ink_limit),
+    };
+    let cap = opt.dot_max.clamp(0.0, 1.0);
+    let [vk, vc, vm, vy] = opt.ink_volume;
+    for (plane, vol) in [
+        (&mut cmyk.k, vk),
+        (&mut cmyk.c, vc),
+        (&mut cmyk.m, vm),
+        (&mut cmyk.y, vy),
+    ] {
+        let f = cap * vol.max(0.0);
+        plane
+            .data
+            .iter_mut()
+            .for_each(|v| *v = (*v as f32 * f).round().clamp(0.0, 255.0) as u8);
+    }
+    // Spot and inverse white come from a mask at the artwork's resolution,
+    // resampled onto the device grid like the artwork itself.
+    let mask = match opt.white_mode {
+        underbase::WhiteMode::SpotChannel => opt.spot_white.as_ref().map(|s| (*s.0).clone()),
+        underbase::WhiteMode::Inverse => {
+            Some(underbase::inverse_mask(img, opt.underbase.alpha_threshold))
+        }
+        _ => None,
+    }
+    .map(|m| {
+        let mut m = imageops::resize(&m, width_px, rows, imageops::FilterType::Triangle);
+        if opt.mirror {
+            imageops::flip_horizontal_in_place(&mut m);
+        }
+        Plane {
+            width: width_px as usize,
+            height: rows as usize,
+            data: m.into_raw(),
+        }
+    });
+    let mut white = underbase::white_plane(&dev, opt.white_mode, mask.as_ref(), &opt.underbase);
+    if let Some(cm) = &opt.color {
+        cm.calibrate_white(&mut white);
+    }
+    // Wire channel order: K C M Y W. Level indices map through WIRE.
+    // SmallOnly matches the vendor's drop usage (captures 001/003): binary
+    // halftone whose "on" level is the small drop (index 1). SmallLarge
+    // diffuses over none / small / large by ink weight. White stays 3-level.
+    let cmyk_ht = |p: &Plane| match opt.cmyk_drops {
+        CmykDrops::SmallOnly => halftone::floyd_steinberg(p, 2),
+        CmykDrops::SmallLarge => halftone::diffuse(p, &halftone::SMALL_LARGE),
+    };
+    let planes: [Plane; 5] = [
+        cmyk_ht(&cmyk.k),
+        cmyk_ht(&cmyk.c),
+        cmyk_ht(&cmyk.m),
+        cmyk_ht(&cmyk.y),
+        halftone::floyd_steinberg(&white, 3),
+    ];
+
+    let row_bytes = JobHeader::row_bytes_for(width_px, 2);
+    let header = JobHeader {
+        dpi_x: opt.dpi_x,
+        dpi_y: opt.dpi_y,
+        row_bytes,
+        rows,
+        width_px,
+        // Computed in f64 like the vendor: matches captures 001/002 exactly, 003 within 1 ulp.
+        width_m: (width_px as f64 / opt.dpi_x as f64 * 0.0254) as f32,
+        channels: 5,
+        bits: 2,
+        passes: opt.passes,
+        vsd: 2,
+    };
+
+    let mut out = Vec::with_capacity(JOB_HEADER_LEN + header.data_len() as usize);
+    out.extend_from_slice(&header.encode());
+    let mut row = vec![0u8; row_bytes as usize];
+    for y in 0..rows as usize {
+        for plane in &planes {
+            row.fill(0);
+            for x in 0..width_px as usize {
+                let v = WIRE[plane.get(x, y) as usize];
+                row[x / 4] |= v << (6 - 2 * (x % 4));
+            }
+            out.extend_from_slice(&row);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgba;
+    use opendtf_protocol::job::{Job, pixel};
+
+    #[test]
+    fn builds_a_parseable_job_with_vendor_geometry() {
+        // 1 cm × 1 cm opaque black on a transparent 2 cm canvas.
+        let img = RgbaImage::from_fn(236, 236, |x, y| {
+            let inside = (59..177).contains(&x) && (59..177).contains(&y);
+            Rgba([0, 0, 0, if inside { 255 } else { 0 }])
+        });
+        let bytes = build_job(
+            &img,
+            &JobOptions {
+                width_mm: 20.0,
+                ..Default::default()
+            },
+        );
+        let job = Job::parse(&bytes).expect("parses with our own decoder");
+        let h = job.header;
+        assert_eq!((h.width_px, h.rows), (567, 1134));
+        assert_eq!(h.row_bytes, JobHeader::row_bytes_for(567, 2));
+
+        // Centre pixel: K and W inked with on-wire values only from {0, 2, 3}.
+        let (cx, cy) = (283, 567);
+        let w = pixel(job.row(4, cy), cx, 2);
+        assert_eq!(w, 3, "solid white underbase uses large drops");
+        // Inside the square, K is present and uses small drops only, like the vendor.
+        let ks: Vec<u8> = (cy - 100..cy + 100)
+            .flat_map(|y| (cx - 100..cx + 100).map(move |x| (x, y)))
+            .map(|(x, y)| pixel(job.row(0, y), x, 2))
+            .collect();
+        assert!(ks.contains(&2), "K is inked");
+        assert!(
+            ks.iter().all(|&v| v == 0 || v == 2),
+            "K uses only none/small"
+        );
+        // Corner is transparent: no ink in any channel.
+        assert!((0..5).all(|c| pixel(job.row(c, 0), 0, 2) == 0));
+        // Value 1 never appears.
+        assert!(
+            bytes[JOB_HEADER_LEN..]
+                .iter()
+                .all(|b| (0..4).all(|s| (b >> (2 * s)) & 3 != 1))
+        );
+    }
+
+    /// On-wire values of channel `c` over the job's centre 200×200 pixels.
+    fn centre_values(bytes: &[u8], c: u32) -> Vec<u8> {
+        let job = Job::parse(bytes).unwrap();
+        let (cx, cy) = (job.header.width_px / 2, job.header.rows / 2);
+        (cy - 100..cy + 100)
+            .flat_map(|y| (cx - 100..cx + 100).map(move |x| (x, y)))
+            .map(|(x, y)| pixel(job.row(c, y), x, 2))
+            .collect()
+    }
+
+    fn flat_gray_job(gray: u8, opt: &JobOptions) -> Vec<u8> {
+        let img = RgbaImage::from_pixel(100, 100, Rgba([gray, gray, gray, 255]));
+        build_job(
+            &img,
+            &JobOptions {
+                width_mm: 20.0,
+                gcr: 1.0,
+                ..opt.clone()
+            },
+        )
+    }
+
+    #[test]
+    fn small_and_large_drops_for_cmyk() {
+        let opt = JobOptions {
+            cmyk_drops: CmykDrops::SmallLarge,
+            dot_max: 1.0,
+            ..Default::default()
+        };
+        // Solid black, uncapped: K is all large drops.
+        let solid = flat_gray_job(0, &opt);
+        assert!(centre_values(&solid, 0).iter().all(|&v| v == 3));
+        // Only none / small / large on the wire, never 1.
+        assert!(
+            solid[JOB_HEADER_LEN..]
+                .iter()
+                .all(|b| (0..4).all(|s| (b >> (2 * s)) & 3 != 1))
+        );
+
+        // With the app's 0.8 cap, a solid still uses mostly large drops.
+        let capped = flat_gray_job(
+            0,
+            &JobOptions {
+                dot_max: 0.8,
+                ..opt.clone()
+            },
+        );
+        let k = centre_values(&capped, 0);
+        let large = k.iter().filter(|&&v| v == 3).count() as f32 / k.len() as f32;
+        let small = k.iter().filter(|&&v| v == 2).count() as f32 / k.len() as f32;
+        assert!(
+            large > 0.3 && large + small > 0.99,
+            "large {large} small {small}"
+        );
+
+        // A light gray tint (≈ 15 % K): small drops only.
+        let tint = flat_gray_job(217, &opt);
+        let k = centre_values(&tint, 0);
+        let small = k.iter().filter(|&&v| v == 2).count();
+        let large = k.iter().filter(|&&v| v == 3).count();
+        assert!(small > 1000, "tint is inked with small drops: {small}");
+        assert!(
+            large * 20 < small,
+            "tint mostly small: {small} small, {large} large"
+        );
+
+        // Small-only mode keeps the vendor's binary behaviour.
+        let legacy = flat_gray_job(
+            0,
+            &JobOptions {
+                cmyk_drops: CmykDrops::SmallOnly,
+                ..opt.clone()
+            },
+        );
+        assert!(centre_values(&legacy, 0).iter().all(|&v| v == 2));
+    }
+
+    #[test]
+    fn dark_shirt_mode_reaches_the_job() {
+        let mut opt = JobOptions::default();
+        let full = flat_gray_job(10, &opt);
+        assert!(centre_values(&full, 4).iter().all(|&v| v == 3));
+        opt.underbase.dark_reduce = 1.0;
+        opt.underbase.black_knockout = 20;
+        let dark = flat_gray_job(10, &opt);
+        assert!(
+            centre_values(&dark, 4).iter().all(|&v| v == 0),
+            "near-black gets no white"
+        );
+        let lighter = flat_gray_job(100, &opt);
+        let w = centre_values(&lighter, 4);
+        let inked = w.iter().filter(|&&v| v != 0).count();
+        let large = w.iter().filter(|&&v| v == 3).count();
+        assert!(inked > 0 && large < w.len(), "dark gray gets partial white");
+    }
+
+    /// Job hashes of [`builtin_conversion_is_locked`], computed on the commit
+    /// before color management (d83063e).
+    const LOCKED: [u64; 3] = [
+        0x47fd_e5f8_8f8a_8ee2,
+        0xa90b_3cfe_55cf_fc70,
+        0xa2ed_a3ec_ab54_683d,
+    ];
+
+    /// FNV-1a, for locking job bytes.
+    fn fnv(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+            (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)
+        })
+    }
+
+    /// A colorful test card: hue sweep × lightness, a gray ramp, a
+    /// transparent corner and a soft alpha edge.
+    fn test_card() -> RgbaImage {
+        RgbaImage::from_fn(96, 64, |x, y| {
+            let (u, v) = (x as f32 / 95.0, y as f32 / 63.0);
+            let h = u * 6.0;
+            let f = |n: f32| {
+                let k = (n + h) % 6.0;
+                (1.0 - (k.min(4.0 - k).clamp(0.0, 1.0))) * 255.0
+            };
+            let (r, g, b) = if y < 16 {
+                let g = (u * 255.0) as u8;
+                (g, g, g)
+            } else {
+                let l = 1.0 - v;
+                ((f(5.0) * l) as u8, (f(3.0) * l) as u8, (f(1.0) * l) as u8)
+            };
+            let a = if x < 8 && y < 8 {
+                0
+            } else if x > 88 {
+                ((95 - x) * 36) as u8
+            } else {
+                255
+            };
+            Rgba([r, g, b, a])
+        })
+    }
+
+    /// Color management off (`color: None`) must stay byte-identical to the
+    /// built-in conversion of earlier builds: locked with the hashes of the
+    /// jobs before color management existed.
+    #[test]
+    fn builtin_conversion_is_locked() {
+        let img = test_card();
+        let vendor = build_job(
+            &img,
+            &JobOptions {
+                width_mm: 30.0,
+                ..Default::default()
+            },
+        );
+        let mut app = JobOptions {
+            width_mm: 30.0,
+            mirror: false,
+            dot_max: 0.8,
+            cmyk_drops: CmykDrops::SmallLarge,
+            ink_volume: [1.1, 0.9, 1.0, 1.2],
+            ..Default::default()
+        };
+        app.underbase.dark_reduce = 0.5;
+        app.underbase.black_knockout = 25;
+        let app = build_job(&img, &app);
+        let fill = build_job(
+            &img,
+            &JobOptions {
+                width_mm: 30.0,
+                white_mode: underbase::WhiteMode::FillAll,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            [fnv(&vendor), fnv(&app), fnv(&fill)],
+            LOCKED,
+            "the built-in conversion changed"
+        );
+    }
+
+    /// With a profile loaded, the job uses it: a generic CMYK profile (made in
+    /// code) separates pure red into M + Y, the white underbase is unchanged.
+    #[test]
+    fn color_managed_job_uses_the_profile() {
+        let printer = std::sync::Arc::new(color::synthetic::generic_printer());
+        let img = RgbaImage::from_pixel(100, 100, Rgba([255, 0, 0, 255]));
+        let base = JobOptions {
+            width_mm: 20.0,
+            dot_max: 1.0,
+            ..Default::default()
+        };
+        let cm = JobOptions {
+            color: Some(color::ColorOptions::new(printer)),
+            ..base.clone()
+        };
+        let plain = build_job(&img, &base);
+        let managed = build_job(&img, &cm);
+        assert_ne!(plain, managed);
+        let inked = |b: &[u8], c| centre_values(b, c).iter().filter(|&&v| v != 0).count();
+        assert!(
+            inked(&managed, 2) > 30000 && inked(&managed, 3) > 30000,
+            "M + Y"
+        );
+        assert!(
+            inked(&managed, 0) < 2000 && inked(&managed, 1) < 2000,
+            "little K / C"
+        );
+        assert_eq!(
+            centre_values(&plain, 4),
+            centre_values(&managed, 4),
+            "white unchanged"
+        );
+    }
+
+    /// Inked fraction of channel `c` in the left and right halves of the job.
+    fn halves(bytes: &[u8], c: u32) -> (f32, f32) {
+        let job = Job::parse(bytes).unwrap();
+        let (w, rows) = (job.header.width_px, job.header.rows);
+        let mut n = [0u32; 2];
+        for y in 0..rows {
+            for x in 0..w {
+                if pixel(job.row(c, y), x, 2) != 0 {
+                    n[(x >= w / 2) as usize] += 1;
+                }
+            }
+        }
+        let half = (w / 2 * rows) as f32;
+        (n[0] as f32 / half, n[1] as f32 / half)
+    }
+
+    #[test]
+    fn spot_channel_mode_prints_the_tiff_white_plane() {
+        // A TIFF: opaque red everywhere, spot W1 full on the left half only.
+        let (w, h) = (40u32, 20u32);
+        let mut px = Vec::new();
+        for _y in 0..h {
+            for x in 0..w {
+                px.extend([255, 0, 0, 255, if x < w / 2 { 255 } else { 0 }]);
+            }
+        }
+        let tif = crate::spot::write_tiff(w, h, 5, &[2, 0], &px, Some(b"R\0G\0B\0A\0W1\0"), None);
+        let art = crate::spot::read_tiff(&tif).unwrap().unwrap();
+        let spot = underbase::SpotPlane(std::sync::Arc::new(art.white.plane));
+        let opt = JobOptions {
+            width_mm: 20.0,
+            mirror: false,
+            white_mode: underbase::WhiteMode::SpotChannel,
+            spot_white: Some(spot.clone()),
+            ..Default::default()
+        };
+        let (l, r) = halves(&build_job(&art.rgba, &opt), 4);
+        assert!(l > 0.97 && r < 0.03, "white on the left only: {l} {r}");
+        // Mirrored, the white follows the art to the right.
+        let (l, r) = halves(
+            &build_job(
+                &art.rgba,
+                &JobOptions {
+                    mirror: true,
+                    ..opt.clone()
+                },
+            ),
+            4,
+        );
+        assert!(r > 0.97 && l < 0.03, "mirrored: {l} {r}");
+        // Spot mode without a spot plane: no white. Other modes ignore it.
+        let none = build_job(
+            &art.rgba,
+            &JobOptions {
+                spot_white: None,
+                ..opt.clone()
+            },
+        );
+        assert_eq!(halves(&none, 4), (0.0, 0.0));
+        let under = |spot_white| {
+            build_job(
+                &art.rgba,
+                &JobOptions {
+                    white_mode: underbase::WhiteMode::UnderColor,
+                    spot_white,
+                    ..opt.clone()
+                },
+            )
+        };
+        assert_eq!(under(Some(spot)), under(None));
+    }
+
+    #[test]
+    fn inverse_and_gradient_modes_reach_the_job() {
+        // Left half pure white, right half black; all opaque.
+        let img = RgbaImage::from_fn(40, 20, |x, _| {
+            let v = if x < 20 { 255 } else { 0 };
+            Rgba([v, v, v, 255])
+        });
+        let job = |mode| {
+            build_job(
+                &img,
+                &JobOptions {
+                    width_mm: 20.0,
+                    mirror: false,
+                    white_mode: mode,
+                    ..Default::default()
+                },
+            )
+        };
+        let (l, r) = halves(&job(underbase::WhiteMode::Inverse), 4);
+        assert!(l > 0.97 && r < 0.03, "inverse: {l} {r}");
+        let (l, r) = halves(&job(underbase::WhiteMode::GradientPositive), 4);
+        assert!(l < 0.03 && r > 0.97, "positive: {l} {r}");
+        let (l, r) = halves(&job(underbase::WhiteMode::GradientNegative), 4);
+        assert!(l > 0.97 && r < 0.03, "negative: {l} {r}");
+    }
+}

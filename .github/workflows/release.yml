@@ -1,0 +1,207 @@
+name: release
+
+# Builds macOS, Windows and Linux packages when a SemVer tag is pushed
+# (v1.0.0, or a pre-release such as v1.1.0-beta.1) and publishes them as a
+# GitHub release. The tag must match the workspace version in Cargo.toml, or be
+# a pre-release of it (v1.0.0-rc.1 for version 1.0.0): release candidates are
+# then built from exactly the commit the final tag will use.
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TOOLCHAIN: "1.99.1"
+
+jobs:
+  version:
+    name: check version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag $GITHUB_REF_NAME is not SemVer (vMAJOR.MINOR.PATCH[-pre])"; exit 1
+          fi
+          cargo_v="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p;}' Cargo.toml)"
+          if [ "$tag" != "$cargo_v" ] && [[ "$tag" != "$cargo_v"-* ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match the workspace version $cargo_v in Cargo.toml"; exit 1
+          fi
+          # Packages are named after the Cargo version; the release after the tag.
+          echo "version=$cargo_v" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ "$tag" == *-* ]]; then echo "prerelease=true"; else echo "prerelease=false"; fi >> "$GITHUB_OUTPUT"
+
+  test:
+    name: test (${{ matrix.os }})
+    needs: version
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-22.04, macos-14, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with: { toolchain: "${{ env.TOOLCHAIN }}" }
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libxkbcommon-dev libwayland-dev
+      - uses: Swatinem/rust-cache@v2
+      # The core crates on every OS. The app's tests render text and images,
+      # and run on macOS.
+      - run: cargo +${{ env.TOOLCHAIN }} test --release
+      - if: runner.os == 'macOS'
+        run: cargo +${{ env.TOOLCHAIN }} test --release -p opendtf-app
+
+  macos:
+    name: macOS (universal)
+    needs: [version, test]
+    runs-on: macos-14
+    env:
+      # Developer ID signing and notarization run only when these secrets are
+      # set (see docs/RELEASING.md); otherwise the app is signed ad hoc.
+      SIGNING: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.APPLE_API_KEY_P8 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "${{ env.TOOLCHAIN }}"
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: import the Developer ID certificate
+        if: env.SIGNING == 'true'
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          kc_pw="$(openssl rand -base64 24)"
+          echo "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$kc_pw" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$kc_pw" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERTIFICATE_PASSWORD" \
+            -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$kc_pw" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          echo "$APPLE_API_KEY_P8" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+          echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+      - name: build (and sign + notarize when configured)
+        env:
+          UNIVERSAL: "1"
+          MACOS_SIGN_IDENTITY: ${{ env.SIGNING == 'true' && secrets.MACOS_SIGN_IDENTITY || '' }}
+          NOTARIZE: ${{ env.SIGNING == 'true' && '1' || '' }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: packaging/macos/build.sh
+      - name: remove the signing keychain and key
+        if: always() && env.SIGNING == 'true'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+      - run: |
+          v="${{ needs.version.outputs.version }}"
+          mkdir -p dist
+          cp "target/release/bundle/OpenDTF-$v.dmg" "dist/OpenDTF-$v-macos-universal.dmg"
+          ( cd target/release/bundle && ditto -c -k --keepParent OpenDTF.app "$GITHUB_WORKSPACE/dist/OpenDTF-$v-macos-universal.zip" )
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: dist/*, if-no-files-found: error }
+
+  linux:
+    name: Linux (${{ matrix.arch }})
+    needs: [version, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-22.04 }
+          - { arch: aarch64, runner: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with: { toolchain: "${{ env.TOOLCHAIN }}" }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev libxkbcommon-dev libwayland-dev libfuse2 file desktop-file-utils
+      - uses: Swatinem/rust-cache@v2
+        with: { key: "${{ matrix.arch }}" }
+      - name: appimagetool
+        run: |
+          curl -fsSL -o /usr/local/bin/appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.arch }}.AppImage"
+          chmod +x /usr/local/bin/appimagetool
+      - run: packaging/linux/build.sh
+      - run: cargo install cargo-deb --locked
+      - run: cargo +${{ env.TOOLCHAIN }} deb -p opendtf-app --no-build
+      - run: |
+          v="${{ needs.version.outputs.version }}"
+          mkdir -p dist
+          cp target/release/linux/opendtf-$v-linux-${{ matrix.arch }}.tar.gz dist/
+          cp target/release/linux/OpenDTF-$v-${{ matrix.arch }}.AppImage dist/
+          cp target/debian/*.deb dist/
+      - uses: actions/upload-artifact@v4
+        with: { name: "linux-${{ matrix.arch }}", path: dist/*, if-no-files-found: error }
+
+  windows:
+    name: Windows (x86_64)
+    needs: [version, test]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with: { toolchain: "${{ env.TOOLCHAIN }}" }
+      - uses: Swatinem/rust-cache@v2
+      - name: install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+      - run: pwsh packaging/windows/build.ps1
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\windows\*.zip, target\release\windows\*-setup.exe dist\
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: dist/*, if-no-files-found: error }
+
+  publish:
+    name: publish release
+    needs: [version, macos, linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: OpenDTF ${{ needs.version.outputs.tag }}
+          prerelease: ${{ needs.version.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          files: dist/*
+          body: |
+            **Downloads**
+            - **macOS** (Apple silicon and Intel): `OpenDTF-…-macos-universal.dmg`. Signed and notarized by Apple when the release was built with signing credentials; otherwise right-click the app → Open the first time.
+            - **Windows**: `OpenDTF-…-windows-x86_64-setup.exe` (installer, no admin needed), or the portable `OpenDTF-…-windows-x86_64.zip`. The printer needs the WinUSB driver; the installer shows how at the end (also in README.txt). The installer isn't code-signed yet, so Windows SmartScreen may warn: click More info → Run anyway.
+            - **Linux**: the `.AppImage`, the `.deb`, or the tarball. The `.deb` and the tarball's `install.sh` add the udev rule for USB access.
+
+            `SHA256SUMS.txt` lists the checksum of every file.
+
+            > **Experimental software, use at your own risk.** OpenDTF moves real hardware through a reverse-engineered protocol and can damage your printer, void its warranty or waste ink and media. It comes with no warranty, and the authors accept no liability for any damage or loss. Features and the UI may change at any time. Read the README's Disclaimer and Safety sections before you print.

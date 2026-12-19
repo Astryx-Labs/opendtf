@@ -1,0 +1,13 @@
+name: Feature request
+description: Suggest an idea for OpenDTF
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like OpenDTF to do?
+    validations: { required: true }
+  - type: textarea
+    id: why
+    attributes:
+      label: Why? How do you do it today?
