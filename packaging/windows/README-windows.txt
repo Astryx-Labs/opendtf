@@ -9,8 +9,8 @@ contributors accept no liability for any damage or loss (see LICENSE and
 NOTICE). Features and the user interface may change at any time. Stay at the
 printer while it runs and keep a hand near the power switch.
 
-OpenDTF.exe   the desktop app
-opendtf.exe   the command-line tool (run "opendtf --help")
+OpenDTF.exe       the desktop app
+cli\opendtf.exe   the command-line tool (run "cli\opendtf --help")
 
 USB driver (required to print)
 ------------------------------

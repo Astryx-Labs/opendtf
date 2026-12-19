@@ -1,5 +1,5 @@
 # Build the Windows release: an installer (Inno Setup) and a portable zip, each
-# with OpenDTF.exe (the app), opendtf.exe (the CLI), LICENSE, NOTICE, the
+# with OpenDTF.exe (the app), cli\opendtf.exe (the CLI), LICENSE, NOTICE, the
 # disclaimer and a short README.
 #
 #   pwsh packaging/windows/build.ps1
@@ -31,7 +31,14 @@ if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
 Copy-Item target\release\opendtf-app.exe (Join-Path $stage 'OpenDTF.exe')
-Copy-Item target\release\opendtf.exe $stage
+# The CLI goes in its own folder: Windows file names ignore case, so
+# opendtf.exe next to OpenDTF.exe would replace the app.
+$cli = Join-Path $stage 'cli'
+New-Item -ItemType Directory -Force -Path $cli | Out-Null
+Copy-Item target\release\opendtf.exe $cli
+if ((Get-Item (Join-Path $stage 'OpenDTF.exe')).Length -ne (Get-Item target\release\opendtf-app.exe).Length) {
+    throw 'OpenDTF.exe is not the app'
+}
 Copy-Item LICENSE, NOTICE $stage
 Copy-Item packaging\windows\README-windows.txt (Join-Path $stage 'README.txt')
 Copy-Item packaging\DISCLAIMER.txt $stage
