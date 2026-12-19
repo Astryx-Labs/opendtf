@@ -16,7 +16,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  TOOLCHAIN: "1.99.1"
+  OPENDTF_TOOLCHAIN: "1.99.1"
 
 jobs:
   version:
@@ -54,16 +54,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      # The action's ref names the toolchain (keep it equal to TOOLCHAIN).
+      # The action's ref names the toolchain (keep it equal to OPENDTF_TOOLCHAIN).
       - uses: dtolnay/rust-toolchain@1.99.1
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libudev-dev libxkbcommon-dev libwayland-dev
       - uses: Swatinem/rust-cache@v2
       # The core crates on every OS. The app's tests render text and images,
       # and run on macOS.
-      - run: cargo +${{ env.TOOLCHAIN }} test --release
+      - run: cargo +${{ env.OPENDTF_TOOLCHAIN }} test --release
       - if: runner.os == 'macOS'
-        run: cargo +${{ env.TOOLCHAIN }} test --release -p opendtf-app
+        run: cargo +${{ env.OPENDTF_TOOLCHAIN }} test --release -p opendtf-app
 
   macos:
     name: macOS (universal)
@@ -132,7 +132,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      # The action's ref names the toolchain (keep it equal to TOOLCHAIN).
+      # The action's ref names the toolchain (keep it equal to OPENDTF_TOOLCHAIN).
       - uses: dtolnay/rust-toolchain@1.99.1
       - run: |
           sudo apt-get update
@@ -146,7 +146,7 @@ jobs:
           chmod +x /usr/local/bin/appimagetool
       - run: packaging/linux/build.sh
       - run: cargo install cargo-deb --locked
-      - run: cargo +${{ env.TOOLCHAIN }} deb -p opendtf-app --no-build
+      - run: cargo +${{ env.OPENDTF_TOOLCHAIN }} deb -p opendtf-app --no-build
       - run: |
           v="${{ needs.version.outputs.version }}"
           mkdir -p dist
@@ -162,7 +162,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      # The action's ref names the toolchain (keep it equal to TOOLCHAIN).
+      # The action's ref names the toolchain (keep it equal to OPENDTF_TOOLCHAIN).
       - uses: dtolnay/rust-toolchain@1.99.1
       - uses: Swatinem/rust-cache@v2
       - name: install Inno Setup
