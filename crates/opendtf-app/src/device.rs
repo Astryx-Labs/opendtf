@@ -219,8 +219,10 @@ fn check() -> Check {
     }
 }
 
-/// Load the saved script, or extract it from `capture` and save it.
-pub fn load_or_extract(capture: Option<&Path>) -> Result<Option<Script>, String> {
+/// The start-up to run, and whether it is the built-in one: extracted from
+/// `capture` (and saved), else a saved script (a recorded override), else
+/// the built-in start-up OpenDTF generates itself.
+pub fn load_or_extract(capture: Option<&Path>) -> Result<(Script, bool), String> {
     let path = default_script_path().ok_or("no home directory to keep the start-up script in")?;
     match capture {
         Some(cap) => {
@@ -238,13 +240,15 @@ pub fn load_or_extract(capture: Option<&Path>) -> Result<Option<Script>, String>
             }
             std::fs::write(&path, script.to_bytes())
                 .map_err(|e| format!("Couldn't save {}: {e}", path.display()))?;
-            Ok(Some(script))
+            Ok((script, false))
         }
         None => match std::fs::read(&path) {
             Ok(b) => Script::from_bytes(&b)
-                .map(Some)
+                .map(|s| (s, false))
                 .map_err(|e| format!("{}: {e}", path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Ok((opendtf_usb::startup::builtin(), true))
+            }
             Err(e) => Err(format!("{}: {e}", path.display())),
         },
     }
@@ -494,11 +498,7 @@ impl Service {
                             return;
                         }
                         self.idle_since = None;
-                        if script_saved() {
-                            self.start_up(None);
-                        } else {
-                            self.set_link(Link::NeedScript);
-                        }
+                        self.start_up(None);
                     }
                 }
             }
@@ -510,10 +510,14 @@ impl Service {
         if capture.is_some() {
             self.update(|s| s.note = Some("Reading the start-up capture…".into()));
         }
-        let script = match load_or_extract(capture.as_deref()) {
-            Ok(Some(s)) => s,
-            Ok(None) => return self.set_link(Link::NeedScript),
+        let (script, builtin) = match load_or_extract(capture.as_deref()) {
+            Ok(s) => s,
             Err(e) => return self.set_link(Link::Failed(e)),
+        };
+        let opts = if builtin {
+            RunOptions::builtin()
+        } else {
+            RunOptions::default()
         };
         let Some(_guard) = begin_startup() else {
             self.update(|s| {
@@ -529,17 +533,16 @@ impl Service {
                 _ => NO_ACCESS.to_string(),
             })?;
             let mut shown = 0;
-            let report =
-                opendtf_usb::startup::run(&mut p, &script, RunOptions::default(), &mut |e| {
-                    if let Event::Step { fraction, .. } = e {
-                        let pct = (fraction * 100.0).floor().min(100.0) as u32;
-                        if pct != shown {
-                            shown = pct;
-                            self.update(|s| s.link = Link::Starting { percent: pct });
-                        }
+            let report = opendtf_usb::startup::run(&mut p, &script, opts, &mut |e| {
+                if let Event::Step { fraction, .. } = e {
+                    let pct = (fraction * 100.0).floor().min(100.0) as u32;
+                    if pct != shown {
+                        shown = pct;
+                        self.update(|s| s.link = Link::Starting { percent: pct });
                     }
-                })
-                .map_err(|e| e.to_string())?;
+                }
+            })
+            .map_err(|e| e.to_string())?;
             Ok(report.elapsed)
         })();
         match result {

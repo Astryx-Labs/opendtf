@@ -12,6 +12,7 @@ pub mod pass;
 pub mod profile;
 pub mod regs;
 pub mod startup;
+pub mod startup_m1630;
 pub mod weave;
 
 use std::time::Duration;

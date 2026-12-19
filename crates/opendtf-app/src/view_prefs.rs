@@ -431,12 +431,17 @@ fn printer(s: &State, k: &Kit) -> El {
         .child(heading("Start-up"))
         .child(kv("Printer", status))
         .child(kv(
-            "Start-up script",
+            "Start-up",
             if script {
-                "Saved"
+                "Your recorded script (startup-script.bin)"
             } else {
-                "Not saved (Start printer asks for a capture)"
+                "Built in (no capture needed)"
             },
+        ))
+        .child(hint(
+            "OpenDTF starts the M1630 Pro with its own generated start-up. A \
+             startup-script.bin in the settings folder overrides it; delete the \
+             file to go back to the built-in one.",
         ))
         .children(
             opendtf_protocol::startup::default_script_path()
