@@ -12,39 +12,52 @@ OpenDTF is a free, open-source driver and RIP for the **Lancelot M1630 Pro** DTF
 
 - **Use the computer you already have.** A native app for Mac (Apple silicon and Intel, signed by Apple), Windows 10 and 11, and Linux. Run your shop from a MacBook, or move to Linux, and keep your printer.
 - **Plug in and print.** OpenDTF starts the printer itself, with no USB captures, no extra driver programs and no setup files. On Windows, the installer sets up the printer's USB driver for you.
+- **Prints straight from your Mac or Linux PC.** OpenDTF has its own USB driver for the M1630 Pro, so no Windows PC and no vendor software are needed. Other RIPs for the M1630 Pro still hand the job to the printer's Windows software.
 - **One app instead of two.** Colorbox splits the work between a RIP and a separate driver program. OpenDTF lays out, RIPs and drives the printer in one window, and streams each print straight to the printer without filling your disk with job files.
 - **Halftones and knockouts for softer, lighter prints (WIP).** Turn solid areas into halftone dots, knock out the garment color, and halftone the white underbase under large designs, so prints feel softer, breathe better and use less ink. Preview it all live on the shirt color.
 - **A modern RIP.** Non-destructive image editing, background removal, gang sheets with shape-aware nesting, and a live preview of every ink channel, built in.
 - **Know your costs before you print.** Ink, film, time and cost for every print, plus preflight checks that catch low-resolution art and ghost pixels (semi-transparent edges that print as a speckled white halo).
 - **Built in Rust.** Fast, memory-safe and native, with no runtime to install. The source is open under the Apache 2.0 license, so anyone can check it, fix it and improve it.
 
-## OpenDTF and Colorbox Pro v1.2
+## OpenDTF, Colorbox and NXRIP
 
-Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. OpenDTF covers the printing features you rely on in it and runs on every major platform:
+Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NXRIP is a newer DTF RIP for Windows and Apple-silicon Macs. For the M1630 Pro, it prepares the print file, and the printer's own Windows control software prints it.
 
-| | Colorbox Pro v1.2 | OpenDTF |
-|---|:---:|:---:|
-| **macOS** (Apple silicon and Intel) | — | ✓ |
-| **Linux** | — | ✓ |
-| **Windows** | ✓ | ✓ |
-| Open source and free | — | ✓ (Apache 2.0) |
-| RIP and printer control in one app | — (RIP plus a separate driver program) | ✓ |
-| 720 × 1440 dpi weave, CMYK + white | ✓ | ✓ |
-| White modes: under color, fill, gradient ±, spot channel, inverse | ✓ | ✓ |
-| White ink volume: normal or double | ✓ | ✓ |
-| Choke and spread (white inflation) | ✓ | ✓ |
-| Feathering | ✓ | ✓ (Colorbox's 70 and 100) |
-| Bidirectional or unidirectional printing | ✓ | ✓ |
-| Automatic and manual film cutter | ✓ | ✓ |
-| Printer color profiles (`.pmm`) with the ISO Coated v2 reference, as Colorbox uses them | ✓ | ✓ |
-| Accurate color with no profile files (built-in M1630 profile) | — | ✓ |
-| Per-channel ink volume, mirror | ✓ | ✓ |
-| Nozzle check, head cleaning, load ink, film feed, carriage jog | ✓ | ✓ |
-| The printer's front-panel buttons | ✓ | ✓ |
-| Live halftones (dots, lines, cross, grid) | — | ✓ (WIP) |
-| Black, white and color knockouts to the garment | — | ✓ (WIP) |
-| Halftoned white underbase (lighter, softer large prints) | — | ✓ (WIP) |
-| Live preview on the garment color | — | ✓ (WIP) |
+| | Colorbox Pro v1.2 | NXRIP 0.1.8 (public test) | OpenDTF |
+|---|:---:|:---:|:---:|
+| **macOS** | — | Apple silicon | ✓ Apple silicon and Intel |
+| **Linux** | — | — | ✓ |
+| **Windows** | ✓ | ✓ | ✓ |
+| **Prints to the M1630 Pro directly from Mac or Linux** | — | — (file output; prints through the printer's Windows software) | ✓ (own USB driver) |
+| RIP and printer control in one app | — (RIP plus a separate driver program) | — on the M1630 Pro | ✓ |
+| Open source, free for good | — | — (free during public testing) | ✓ (Apache 2.0) |
+| 720 × 1440 dpi weave, CMYK + white | ✓ | ✓ | ✓ |
+| White modes: under color, fill, gradient ±, spot channel, inverse | ✓ | ? | ✓ |
+| White ink volume: normal or double | ✓ | ? | ✓ |
+| Choke and spread (white inflation) | ✓ | ? | ✓ |
+| Feathering | ✓ | ✓ | ✓ (Standard and Fine) |
+| Bidirectional or unidirectional printing | ✓ | ✓ | ✓ |
+| Automatic and manual film cutter | ✓ | ? | ✓ |
+| Printer color profiles (`.pmm`) with the ISO Coated v2 reference | ✓ | — (its own color settings) | ✓ |
+| Accurate color with no profile files (built-in M1630 profile) | — | ? | ✓ |
+| Per-channel ink volume, mirror | ✓ | ? | ✓ |
+| Nozzle check, head cleaning, load ink, film feed, carriage jog | ✓ | — on the M1630 Pro | ✓ |
+| The printer's front-panel buttons | ✓ | — on the M1630 Pro | ✓ |
+| Contour (true-shape) nesting | ? | ✓ | ✓ |
+| Upscaling for low-resolution art | ? | ✓ (AI) | ✓ |
+| Background removal | ? | ✓ (AI pack, Windows only) | ✓ (color, magic wand, edges) |
+| Built-in image editing (curves, levels, color, detail) | ? | ? | ✓ |
+| Text tool | ? | ? | ✓ |
+| Ink, film, time and cost per print | ? | ? | ✓ |
+| Ghost pixel check and one-click fix | ? | ? | ✓ |
+| Live halftones (dots, lines, cross, grid) | — | ✓ | ✓ (WIP) |
+| Black, white and color knockouts to the garment | — | ✓ (black) | ✓ (WIP) |
+| Halftoned white underbase (lighter, softer large prints) | — | ? | ✓ (WIP) |
+| Live preview on the garment color | — | ? | ✓ (WIP) |
+| Open folders, ZIP files and multipage PDFs in one go | ? | ✓ | coming |
+| Print speed (Low / Medium / High) | ✓ | ✓ (Hoson printers) | coming |
+
+✓ offered · — not offered · ? not listed by the vendor. NXRIP details are from [nxrip.com](https://nxrip.com/) (version 0.1.8, public testing, December 2026); Colorbox details are from its manual and settings. Corrections are welcome.
 
 ## Everything else in OpenDTF
 
