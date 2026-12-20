@@ -6,7 +6,7 @@
 # If the printer is plugged in, it is switched to WinUSB now, also from the
 # Lancelot driver (Cypress CyUSB3): the vendor's software (Colorbox) then can't
 # reach it until you switch back with restore-vendor-driver.ps1 (or OpenDTF
-# Preferences > Printer). If it isn't plugged in, the driver is added to
+# Preferences > Printer > Connection). If it isn't plugged in, the driver is added to
 # Windows' driver store for when it is; on a PC that also has the Lancelot
 # driver, Windows may still pick that one, so plug the printer in and run this
 # again.
@@ -45,7 +45,7 @@ if (-not $Quiet) {
     Add-Type -AssemblyName PresentationFramework
     if ($ok) {
         [System.Windows.MessageBox]::Show(
-            "The printer now uses OpenDTF's driver. Plug in the printer (or unplug and replug it) and open OpenDTF. To print from Colorbox again, switch back in OpenDTF Preferences > Printer.",
+            "The printer now uses OpenDTF's driver. Plug in the printer (or unplug and replug it) and open OpenDTF. To print from Colorbox again, switch back in OpenDTF Preferences > Printer > Connection.",
             'OpenDTF', 'OK', 'Information') | Out-Null
     } else {
         [System.Windows.MessageBox]::Show(

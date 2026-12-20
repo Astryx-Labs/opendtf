@@ -667,11 +667,27 @@ impl Sim {
                 ));
             }
             let div = self.le32(0x405C);
+            // A print move uses exactly one of the captured print dividers
+            // (High / Medium / Low), and only while a pass is armed.
+            let print_div = opendtf_protocol::pass::PrintSpeed::from_divider(div);
             if let Some(a) = self.armed
-                && (div != opendtf_protocol::pass::PROFILE_PRINT.divider || a.away != away)
+                && (print_div.is_none() || tab != 1600 || a.away != away)
             {
                 self.violate(format!(
                     "carriage move with a pass armed that is not its print move (divider {div}, away {away})"
+                ));
+            }
+            if self.armed.is_none()
+                && matches!(
+                    print_div,
+                    Some(
+                        opendtf_protocol::pass::PrintSpeed::Medium
+                            | opendtf_protocol::pass::PrintSpeed::Low
+                    )
+                )
+            {
+                self.violate(format!(
+                    "a slow print divider ({div}) on a move that doesn't print"
                 ));
             }
             let per_step = match tab {
@@ -682,8 +698,13 @@ impl Sim {
                 _ => 10.0,
             };
             self.events.push(format!(
-                "x {} {len} tab {tab}",
-                if away { "away" } else { "home" }
+                "x {} {len} tab {tab}{}",
+                if away { "away" } else { "home" },
+                if tab == 1600 {
+                    format!(" div {div}")
+                } else {
+                    String::new()
+                }
             ));
             self.motion = Some(Motion {
                 axis: Axis::X,

@@ -9,8 +9,105 @@ use crate::motion::{Direction, Profile};
 
 /// Columns of head travel between the first (K) and last (Wb) head row.
 pub const SPAN: u32 = 562;
-/// Horizontal offset of each head row, in columns: K C M Wa Y Wb.
+/// Horizontal offset of each head row, in columns: K C M Wa Y Wb (High).
 pub const ROW_OFFSET: [u32; 6] = [0, 64, 249, 498, 313, 562];
+/// Row offsets at Medium and Low: four rows sit 1–2 columns further
+/// (CAPTURE011 §2.3, CAPTURE012 §1.2: every dot lands on ink with these).
+pub const ROW_OFFSET_SLOW: [u32; 6] = [0, 65, 249, 499, 315, 564];
+
+/// Colorbox's print speed (CAPTURE011, CAPTURE012). Only the move that
+/// fires changes (its divider), plus the row offsets and the home-ward fire
+/// start. Every other move, the feeds and the weave stay the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum PrintSpeed {
+    #[default]
+    High,
+    Medium,
+    Low,
+}
+
+/// The only print-move dividers OpenDTF uses: exactly the captured ones.
+pub const PRINT_DIVIDERS: [u32; 3] = [16_058_228, 23_738_412, 34_123_869];
+
+impl PrintSpeed {
+    pub const ALL: [PrintSpeed; 3] = [PrintSpeed::High, PrintSpeed::Medium, PrintSpeed::Low];
+
+    /// Lower-case name, as used on the command line and in files.
+    pub const fn name(self) -> &'static str {
+        match self {
+            PrintSpeed::High => "high",
+            PrintSpeed::Medium => "medium",
+            PrintSpeed::Low => "low",
+        }
+    }
+
+    /// UI label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            PrintSpeed::High => "High",
+            PrintSpeed::Medium => "Medium",
+            PrintSpeed::Low => "Low",
+        }
+    }
+
+    /// The profile of the move that fires (both directions). Table 1600 at
+    /// every speed; the divider is one of [`PRINT_DIVIDERS`] (proven 50/50
+    /// print moves per job, CAPTURE011 §2.1, CAPTURE012 check 1.3).
+    pub const fn print_profile(self) -> Profile {
+        Profile {
+            table_len: 1600,
+            divider: PRINT_DIVIDERS[self as usize],
+        }
+    }
+
+    /// Head-row offsets ([`ROW_OFFSET`] at High, [`ROW_OFFSET_SLOW`] else).
+    pub const fn row_offset(self) -> &'static [u32; 6] {
+        match self {
+            PrintSpeed::High => &ROW_OFFSET,
+            PrintSpeed::Medium | PrintSpeed::Low => &ROW_OFFSET_SLOW,
+        }
+    }
+
+    /// Home-ward fire start past X1 + origin: 574 / 572 / 570. High and Low are
+    /// the vendor's (`0x4130` = X1 + 3550 / 3546, 25/25 passes each, CAPTURE012
+    /// §1.1). The vendor's Medium, 563 (X1 + 3539), printed doubled vertical
+    /// lines on our M1630 Pro; +9 (572) lined them up in a live test
+    /// (2026-12-20). That puts Medium's home-minus-away offset at 10 counts,
+    /// between High's 12 and Low's 8.
+    pub const fn home_fire_bias(self) -> i32 {
+        match self {
+            PrintSpeed::High => 574,
+            PrintSpeed::Medium => 572,
+            PrintSpeed::Low => 570,
+        }
+    }
+
+    /// The speed a print divider belongs to, if it's one of the captured ones.
+    pub fn from_divider(divider: u32) -> Option<PrintSpeed> {
+        PrintSpeed::ALL
+            .into_iter()
+            .find(|s| s.print_profile().divider == divider)
+    }
+}
+
+impl std::str::FromStr for PrintSpeed {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "high" | "h" => Ok(PrintSpeed::High),
+            "medium" | "med" | "m" => Ok(PrintSpeed::Medium),
+            "low" | "l" => Ok(PrintSpeed::Low),
+            _ => Err(format!("speed must be high, medium or low, not {s:?}")),
+        }
+    }
+}
+
+impl std::fmt::Display for PrintSpeed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
 /// Bytes per buffer column (45 groups × 16 bytes).
 pub const COLUMN_BYTES: usize = 720;
 
@@ -42,11 +139,9 @@ pub enum Drop {
     Large,
 }
 
-/// Print-move profile (table 1600, divider 16 058 228; all 99 passes).
-pub const PROFILE_PRINT: Profile = Profile {
-    table_len: 1600,
-    divider: 16_058_228,
-};
+/// Print-move profile at High (table 1600, divider 16 058 228; all 99
+/// passes). [`PrintSpeed::print_profile`] gives every speed's.
+pub const PROFILE_PRINT: Profile = PrintSpeed::High.print_profile();
 /// Pre-roll before the fire window and run-out after it, in encoder counts.
 pub const OVERRUN: i32 = 850;
 
@@ -70,6 +165,27 @@ pub struct Pass {
     pub direction: Direction,
     /// Print start margin in encoder counts ([`DEFAULT_ORIGIN`] = 105 mm).
     pub origin: i32,
+    /// Print speed: the print move's divider, the row offsets and the
+    /// home-ward fire start.
+    pub speed: PrintSpeed,
+    /// Two-way alignment: encoder counts added to the home-ward fire start
+    /// only (a per-speed user calibration, clamped to ±[`HOME_ADJUST_MAX`]).
+    /// It moves where the home-ward pass fires, never the buffer contents.
+    pub home_adjust: i32,
+}
+
+/// The largest two-way alignment adjustment, in encoder counts (1/720 in).
+pub const HOME_ADJUST_MAX: i32 = 20;
+
+/// A two-way alignment value clamped to ±[`HOME_ADJUST_MAX`].
+pub const fn clamp_home_adjust(counts: i32) -> i32 {
+    if counts > HOME_ADJUST_MAX {
+        HOME_ADJUST_MAX
+    } else if counts < -HOME_ADJUST_MAX {
+        -HOME_ADJUST_MAX
+    } else {
+        counts
+    }
 }
 
 impl Pass {
@@ -82,8 +198,15 @@ impl Pass {
     pub fn fire_start(&self) -> i32 {
         match self.direction {
             Direction::Away => self.x0 as i32 + self.origin,
-            // 574 = SPAN + 1 + the 11-count bidirectional offset (99/99 passes).
-            Direction::Toward => self.x1 as i32 + self.origin + 574,
+            // High: 574 = SPAN + 1 + the 11-count bidirectional offset
+            // (99/99 passes); Medium 572 (live-tested; the vendor's 563 printed
+            // doubled), Low 570 (CAPTURE012 §1.1).
+            Direction::Toward => {
+                self.x1 as i32
+                    + self.origin
+                    + self.speed.home_fire_bias()
+                    + clamp_home_adjust(self.home_adjust)
+            }
         }
     }
 
@@ -121,11 +244,19 @@ impl Pass {
 
     /// Buffer column for image column `x` on head row `r`.
     pub fn column_of(&self, x: u32, r: HeadRow) -> u32 {
-        let o = ROW_OFFSET[r as usize];
-        match self.direction {
+        let o = self.speed.row_offset()[r as usize];
+        // The same table, mirrored for home-ward passes (CAPTURE012 §1.2).
+        let col = match self.direction {
             Direction::Away => x - self.x0 + o,
             Direction::Toward => self.x1 - x + SPAN - o,
-        }
+        };
+        debug_assert!(col < self.columns(), "column {col} outside the buffer");
+        col
+    }
+
+    /// The print move's profile at this pass's speed.
+    pub const fn print_profile(&self) -> Profile {
+        self.speed.print_profile()
     }
 
     pub fn empty_buffer(&self) -> Vec<u8> {
@@ -181,6 +312,8 @@ pub fn test_block(width: u32, row: HeadRow, drop: Drop, direction: Direction) ->
         x1: width,
         direction,
         origin: DEFAULT_ORIGIN,
+        speed: PrintSpeed::High,
+        home_adjust: 0,
     };
     let mut buf = pass.empty_buffer();
     for x in 0..width {
@@ -201,6 +334,8 @@ pub fn staircase(row: HeadRow, direction: Direction) -> (Pass, Vec<u8>) {
         x1: 360,
         direction,
         origin: DEFAULT_ORIGIN,
+        speed: PrintSpeed::High,
+        home_adjust: 0,
     };
     let mut buf = pass.empty_buffer();
     let base = row.nozzles().start;
@@ -238,6 +373,8 @@ pub fn nozzle_check() -> (Pass, Vec<u8>) {
         x1: 6880 - 563,
         direction: Direction::Away,
         origin: DEFAULT_ORIGIN,
+        speed: PrintSpeed::High,
+        home_adjust: 0,
     };
     let mut buf = pass.empty_buffer();
     for (i, &row) in ORDER.iter().enumerate() {
@@ -303,6 +440,8 @@ mod tests {
             x1: 21,
             direction: Direction::Toward,
             origin: DEFAULT_ORIGIN,
+            speed: PrintSpeed::High,
+            home_adjust: 0,
         };
         assert_eq!(p.columns(), 584);
         assert_eq!(p.fire_start(), 3571);
@@ -341,6 +480,8 @@ mod tests {
             x1: 117,
             direction: Direction::Away,
             origin: DEFAULT_ORIGIN,
+            speed: PrintSpeed::High,
+            home_adjust: 0,
         };
         assert_eq!(p.fire_start(), 64 + 2976);
         assert_eq!(p.fire_end(), 64 + 2976 + (117 - 64 + 563));

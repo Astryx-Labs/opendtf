@@ -11,9 +11,9 @@ you switch back. Close Colorbox before you switch: while it holds the printer,
 Windows can't change the driver right away and asks for a restart. Both
 directions ask for administrator rights once:
 
-  To OpenDTF:   OpenDTF Preferences > Printer > Use with OpenDTF, or Start menu >
+  To OpenDTF:   OpenDTF Preferences > Printer > Connection > Use with OpenDTF, or Start menu >
                 "Install OpenDTF printer driver", or install-driver.ps1 here.
-  To Lancelot:  OpenDTF Preferences > Printer > Switch back to Lancelot, or Start
+  To Lancelot:  OpenDTF Preferences > Printer > Connection > Switch back to Lancelot, or Start
                 menu > "Switch printer back to Lancelot driver", or
                 restore-vendor-driver.ps1 here. It removes OpenDTF's driver
                 package (opendtf_printer.inf) and lets Windows pick the Lancelot

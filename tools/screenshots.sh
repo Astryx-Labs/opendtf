@@ -23,6 +23,7 @@ shots=(
   "maintenance:maintenance"
   "light-theme:light-sheet:light"
   "windows-driver:prefs-driver"
+  "settings:prefs-maintenance"
 )
 for s in "${shots[@]}"; do
   IFS=: read -r name scene theme <<<"$s"

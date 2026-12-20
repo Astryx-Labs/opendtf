@@ -1396,7 +1396,7 @@ fn shortcuts_body(k: &Kit) -> El {
     ))
 }
 
-fn about_body() -> El {
+fn about_body(s: &State) -> El {
     col()
         .w_full()
         .gap(8.0)
@@ -1404,6 +1404,7 @@ fn about_body() -> El {
             "OpenDTF {}",
             opendtf_protocol::version::long()
         )))
+        .child(crate::view_update::about_line(s))
         .child(
             label(
                 "An independent DTF RIP and direct USB driver for the M1630 Pro (Epson XP600 head): \
@@ -1472,8 +1473,15 @@ pub fn help_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             "help-about",
             "About OpenDTF",
             "Open-source DTF printing.",
-            about_body(),
+            about_body(s),
             460.0,
+        ),
+        Help::Updates => (
+            "help-updates",
+            "Check for Updates",
+            "Asks GitHub for the newest OpenDTF release.",
+            crate::view_update::check_body(k),
+            420.0,
         ),
         Help::GettingStarted => (
             "help-start",

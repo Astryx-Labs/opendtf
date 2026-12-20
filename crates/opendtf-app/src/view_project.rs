@@ -419,7 +419,7 @@ fn cost_body(s: &State, k: &Kit, e: &Estimate) -> El {
                 .on_press(|s: &mut State| {
                     s.cost_open = false;
                     s.open_prefs();
-                    s.prefs.tab = 4;
+                    s.prefs_open_page(crate::prefs::Page::Costs);
                 })
                 .build(k)
                 .key("cost-settings"),

@@ -34,6 +34,7 @@ use image::RgbaImage;
 use opendtf_protocol::job::{DEFAULT_WHITE_SHIFT_ROWS, Job, JobHeader, shift_channel_up};
 use opendtf_protocol::motion::{Y_MAX_PASS_FEED_STEPS, Y_STEPS_PER_MM, print_limits};
 use opendtf_protocol::pass::Pass;
+use opendtf_protocol::pass::PrintSpeed;
 use opendtf_protocol::profile::PrinterProfile;
 use opendtf_protocol::weave::{self, PrintDirection, WeaveParams, WeaveStep, WhiteVolume};
 use opendtf_rip::job::build_job;
@@ -55,12 +56,63 @@ pub const SETUP_SECS: f64 = 12.0;
 /// §2.1: 0.728–0.737 s vs 0.415 s arm to arm, 36.0 vs 20.7 s per job).
 pub const UNI_FACTOR: f64 = 1.75;
 
-/// Seconds per pass in a print direction.
+/// Seconds per pass in a print direction at High.
+#[cfg(test)]
 pub fn secs_per_pass(direction: PrintDirection) -> f64 {
-    match direction {
+    secs_per_pass_at(direction, PrintSpeed::High)
+}
+
+/// How much longer a pass takes at a slower speed, from the vendor's pass
+/// times (CAPTURE012 §3, bidirectional 0.40 / 0.54 / 0.78 s; CAPTURE011,
+/// unidirectional 0.75 / 0.87 / 1.09 s).
+pub fn speed_factor(direction: PrintDirection, speed: PrintSpeed) -> f64 {
+    match (direction, speed) {
+        (_, PrintSpeed::High) => 1.0,
+        (PrintDirection::Bidirectional, PrintSpeed::Medium) => 0.540 / 0.398,
+        (PrintDirection::Bidirectional, PrintSpeed::Low) => 0.777 / 0.398,
+        (PrintDirection::Unidirectional, PrintSpeed::Medium) => 0.87 / 0.74,
+        (PrintDirection::Unidirectional, PrintSpeed::Low) => 1.09 / 0.74,
+    }
+}
+
+/// Seconds per pass in a print direction at a print speed.
+pub fn secs_per_pass_at(direction: PrintDirection, speed: PrintSpeed) -> f64 {
+    let base = match direction {
         PrintDirection::Bidirectional => SECS_PER_PASS,
         PrintDirection::Unidirectional => SECS_PER_PASS * UNI_FACTOR,
+    };
+    base * speed_factor(direction, speed)
+}
+
+/// A head clean during the print (park, cap, clean, uncap): ≈ 45 s.
+pub const CLEAN_DURING_PRINT_SECS: f64 = 45.0;
+
+/// "Clean during long prints" choices, printed passes (0 = off).
+pub const CLEAN_EVERY_CHOICES: [u32; 4] = [0, 400, 800, 1600];
+
+/// The default: Colorbox's 800 (live-tested 2026-12-20: it cleaned at a safe point
+/// and the print stayed in register).
+pub const DEFAULT_CLEAN_EVERY_PASSES: u32 = 800;
+
+/// Save the pass counter during a print at least this often (passes), so a
+/// crash loses little.
+pub const SAVE_COUNTER_EVERY: u32 = 25;
+
+/// The head cleans a print of `passes` passes gets, with `since` passes
+/// already printed since the last clean and a clean every `every` passes
+/// (0 = off): how many, and roughly after which pass the first one comes.
+/// Approximate: the driver cleans at the next home-side pass (or a nearby
+/// gang-sheet gap), never after the last pass.
+pub fn cleans_during(passes: usize, since: u32, every: u32) -> (usize, Option<usize>) {
+    if every == 0 || passes == 0 {
+        return (0, None);
     }
+    let first = every.saturating_sub(since).max(1) as usize;
+    if first >= passes {
+        return (0, None);
+    }
+    let n = 1 + (passes - 1 - first) / every as usize;
+    (n, Some(first))
 }
 /// Refuse to even allocate a sheet job above this.
 const SHEET_MAX_BYTES: u64 = 12_000_000_000;
@@ -317,6 +369,10 @@ pub struct Plan {
     pub feather: WeaveStep,
     /// Print direction.
     pub direction: PrintDirection,
+    /// Print speed.
+    pub speed: PrintSpeed,
+    /// Two-way alignment the home-ward passes fire with (encoder counts).
+    pub home_adjust: i32,
     /// Cut the film after printing (feed 100 mm, cut, pull back 60 mm).
     pub auto_cut: bool,
     /// Drops in the composed job, by channel and size (ink estimate).
@@ -346,6 +402,8 @@ impl Plan {
             white_volume: WhiteVolume::Normal,
             feather: WeaveStep::Standard,
             direction: PrintDirection::Bidirectional,
+            speed: PrintSpeed::High,
+            home_adjust: 0,
             auto_cut: false,
             drops: Default::default(),
         }
@@ -354,6 +412,8 @@ impl Plan {
     /// The weave these passes were made with.
     pub fn weave(&self) -> WeaveParams {
         WeaveParams::new(self.feather, self.white_volume, self.direction)
+            .with_speed(self.speed)
+            .with_home_adjust(self.home_adjust)
     }
 
     /// Steps of the weave (16 with Fine or double white, else 40).
@@ -382,6 +442,8 @@ pub fn nozzle_check_job() -> Prepared {
         white_volume: WhiteVolume::Normal,
         feather: WeaveStep::Standard,
         direction: PrintDirection::Bidirectional,
+        speed: PrintSpeed::High,
+        home_adjust: 0,
         auto_cut: false,
         drops: Default::default(),
     };
@@ -499,7 +561,8 @@ pub fn weave_sheet(
     let mm = |px: u32, dpi: u32| px as f64 / dpi as f64 * 25.4;
     let mut plan = Plan {
         passes: geometry.len(),
-        est_secs: geometry.len() as f64 * secs_per_pass(weave.direction) + SETUP_SECS,
+        est_secs: geometry.len() as f64 * secs_per_pass_at(weave.direction, weave.speed)
+            + SETUP_SECS,
         film_mm: feeds.iter().map(|&f| f as f64).sum::<f64>() / Y_STEPS_PER_MM,
         print_mm: mm(header.rows, DPI_Y),
         ink_width_mm: mm(xmax + 1, DPI_X),
@@ -514,6 +577,8 @@ pub fn weave_sheet(
         white_volume,
         feather: weave.step,
         direction: weave.direction,
+        speed: weave.speed,
+        home_adjust: weave.home_adjust,
         auto_cut: false,
         drops: crate::cost::Drops::count(&header, &sheet.data),
     };
@@ -779,6 +844,9 @@ fn spawn_job(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MaintOp {
     Clean,
+    /// Power ink flushing (CAPTURE013): a 5 s capped pump and an 8.3 s
+    /// soak, then the head clean.
+    PowerFlush,
     LoadInk,
     /// "Cut film now": the automatic cutter's sequence on request.
     Cut,
@@ -788,6 +856,7 @@ impl MaintOp {
     pub fn title(self) -> &'static str {
         match self {
             MaintOp::Clean => "Head cleaning",
+            MaintOp::PowerFlush => "Power flush",
             MaintOp::LoadInk => "Load ink",
             MaintOp::Cut => "Cut film now",
         }
@@ -796,6 +865,7 @@ impl MaintOp {
     pub fn summary(self) -> &'static str {
         match self {
             MaintOp::Clean => "Suction, wipe and head flush; ends capped",
+            MaintOp::PowerFlush => "A strong flush for clogged nozzles, then a head cleaning",
             MaintOp::LoadInk => "Draws ink into the head through the cap",
             MaintOp::Cut => "Feeds 100 mm, cuts across the film, pulls back 60 mm",
         }
@@ -803,6 +873,7 @@ impl MaintOp {
     pub fn duration(self) -> &'static str {
         match self {
             MaintOp::Clean => "≈ 40 s",
+            MaintOp::PowerFlush => "≈ 50 s",
             MaintOp::LoadInk => "≈ 6 s",
             MaintOp::Cut => "≈ 25 s",
         }
@@ -811,6 +882,7 @@ impl MaintOp {
     pub fn running(self) -> &'static str {
         match self {
             MaintOp::Clean => "Cleaning",
+            MaintOp::PowerFlush => "Power flushing",
             MaintOp::LoadInk => "Loading ink",
             MaintOp::Cut => "Cutting the film",
         }
@@ -835,6 +907,16 @@ impl MaintOp {
                 (
                     "5 · Drain, cap",
                     "Cap lowers, 6 s of pump, then the head is capped",
+                ),
+            ],
+            MaintOp::PowerFlush => &[
+                (
+                    "1 · Strong suction",
+                    "5 s of pump through the sealed cap, then an 8 s soak",
+                ),
+                (
+                    "2 · Head cleaning",
+                    "The normal head cleaning: capped pulse, wipe, drains and flush, then capped",
                 ),
             ],
             MaintOp::LoadInk => &[
@@ -869,6 +951,9 @@ impl MaintOp {
     pub fn pump_note(self) -> &'static str {
         match self {
             MaintOp::Clean => "Pump time 18.3 s (limit 20 s); the waste tank fills a little",
+            MaintOp::PowerFlush => {
+                "Pump time 23.3 s (limit 24 s): much more ink than a head cleaning"
+            }
             MaintOp::LoadInk => "Pump time 5 s (limit 20 s)",
             MaintOp::Cut => "No pump; the cutter is on for ≈ 5 s (limit 8 s)",
         }
@@ -892,6 +977,7 @@ pub fn start_maint(op: MaintOp, wake: Option<rune::Waker>) -> Result<Arc<Mutex<P
             let mut printer = open_printer()?;
             let r = match op {
                 MaintOp::Clean => printer.clean(log).map_err(|e| e.to_string()),
+                MaintOp::PowerFlush => printer.power_flush(log).map_err(|e| e.to_string()),
                 MaintOp::LoadInk => printer.load_ink(log).map_err(|e| e.to_string()),
                 MaintOp::Cut => printer
                     .cut(log, &JobControl::new())
@@ -1119,6 +1205,65 @@ fn run(prep: &Prepared, log: &mut dyn FnMut(&str), ctl: &JobControl) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slower_speeds_take_longer_per_pass() {
+        use PrintDirection::*;
+        for dir in [Bidirectional, Unidirectional] {
+            let [h, m, l] = PrintSpeed::ALL.map(|sp| secs_per_pass_at(dir, sp));
+            assert_eq!(h, secs_per_pass(dir));
+            assert!(h < m && m < l, "{dir:?}: {h} {m} {l}");
+        }
+        // Bidirectional ≈ 1.36× and 1.95× (CAPTURE012 §3).
+        let r = secs_per_pass_at(Bidirectional, PrintSpeed::Low) / secs_per_pass(Bidirectional);
+        assert!((1.9..2.0).contains(&r), "{r}");
+    }
+
+    #[test]
+    fn cleans_during_a_print() {
+        assert_eq!(cleans_during(600, 0, 0), (0, None), "off");
+        assert_eq!(cleans_during(50, 0, 800), (0, None), "not due in this job");
+        // Capture 012 job 3: 764 before, 50 passes: due after pass 36.
+        assert_eq!(cleans_during(50, 764, 800), (1, Some(36)));
+        assert_eq!(cleans_during(2000, 0, 800), (2, Some(800)));
+        assert_eq!(
+            cleans_during(1600, 0, 800),
+            (1, Some(800)),
+            "none after the last pass"
+        );
+        assert_eq!(
+            cleans_during(10, 900, 800),
+            (1, Some(1)),
+            "overdue: at once"
+        );
+        assert!(CLEAN_EVERY_CHOICES.contains(&DEFAULT_CLEAN_EVERY_PASSES));
+        assert_eq!(
+            crate::prefs::Prefs::default().clean_every_passes,
+            800,
+            "Colorbox's 800 by default"
+        );
+    }
+
+    #[test]
+    fn the_plan_carries_the_speed_into_every_pass() {
+        let items = [item(solid(200, 100), 5.0, 8.0, 20.0)];
+        let w = |speed| {
+            weave_sheet(
+                compose_sheet(&items, 100.0, false).unwrap(),
+                opendtf_protocol::pass::DEFAULT_ORIGIN,
+                WeaveParams::default().with_speed(speed),
+                13_000,
+            )
+        };
+        let high = w(PrintSpeed::High);
+        let low = w(PrintSpeed::Low);
+        assert_eq!(low.plan.speed, PrintSpeed::Low);
+        assert!(low.passes.iter().all(|(_, p)| p.speed == PrintSpeed::Low));
+        assert_eq!(high.passes.len(), low.passes.len());
+        assert_eq!(high.feeds, low.feeds, "the weave doesn't change");
+        assert!(low.plan.est_secs > high.plan.est_secs);
+        assert_eq!(low.plan.weave().speed, PrintSpeed::Low);
+    }
     use image::Rgba;
     use opendtf_protocol::job::pixel;
 

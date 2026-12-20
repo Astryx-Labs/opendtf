@@ -96,9 +96,9 @@ The OpenDTF installer switches the printer to WinUSB. It uses [libwdi](https://g
 - With the printer plugged in, the switch happens right away.
 - Without it, Windows uses the driver when you plug the printer in.
 
-To see which driver the printer uses now, open **OpenDTF → Preferences → Printer → Printer driver**:
+To see which driver the printer uses now, open **OpenDTF → Preferences → Printer → Connection**:
 
-![Preferences → Printer → Printer driver](screenshots/windows-driver.png)
+![Preferences → Printer → Connection](screenshots/windows-driver.png)
 
 ## Switching between OpenDTF and Colorbox
 
@@ -107,13 +107,13 @@ You can switch either way at any time, and nothing is uninstalled.
 **Close Colorbox before you switch.** While Colorbox holds the printer, Windows can't change the driver right away and asks you to restart the PC to finish. OpenDTF lets go of the printer itself when you switch.
 
 **To print from Colorbox:**
-1. In OpenDTF, open **Preferences → Printer** and click **Switch back to Lancelot**, then approve the Windows prompt.
+1. In OpenDTF, open **Preferences → Printer → Connection** and click **Switch back to Lancelot**, then approve the Windows prompt.
 2. **Printer driver** now reads **Lancelot (CyUSB3)**.
 3. Close OpenDTF and open Colorbox.
 
 **To print from OpenDTF again:**
 1. Close Colorbox.
-2. Open OpenDTF, then **Preferences → Printer → Use with OpenDTF**, and approve.
+2. Open OpenDTF, then **Preferences → Printer → Connection → Use with OpenDTF**, and approve.
 3. **Printer driver** reads **OpenDTF (WinUSB)**.
 
 **Without opening OpenDTF:** use the Start menu entries **OpenDTF → Switch printer back to Lancelot driver** and **OpenDTF → Install OpenDTF printer driver**.
@@ -121,6 +121,8 @@ You can switch either way at any time, and nothing is uninstalled.
 If switching back says the Lancelot driver isn't installed, reinstall it from Colorbox's `USB_Driver` folder.
 
 ## Update
+
+OpenDTF tells you when a newer version is out: **Update available** appears in the status bar (it checks GitHub once a day; turn it off in **Preferences → Updates**, or check any time with **Help → Check for Updates…**). Click it for the update line and the installer link.
 
 Run the same PowerShell line again; it replaces the app and keeps your settings. With the setup `.exe`, install the new version over the old one.
 
@@ -160,7 +162,7 @@ OpenDTF ships Microsoft's modern DirectX shader compiler, so its window draws as
 
 | What you see | What to do |
 |---|---|
-| **"uses another driver?"**, or the printer isn't found | The printer is on the Lancelot driver. Close Colorbox, then **Preferences → Printer → Use with OpenDTF**. |
+| **"uses another driver?"**, or the printer isn't found | The printer is on the Lancelot driver. Close Colorbox, then **Preferences → Printer → Connection → Use with OpenDTF**. |
 | **Windows asks to restart after a switch** | Colorbox (or another program) still had the printer open. Restart to finish, and close Colorbox before switching next time. |
 | **The driver line doesn't change after a switch** | Click **Check again**, or unplug the USB cable and plug it back in. |
 | **"usb: endpoint already in use"** | Fixed in 1.0.0-rc.14. Update to the latest release. |

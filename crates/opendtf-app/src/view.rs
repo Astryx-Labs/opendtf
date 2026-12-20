@@ -22,6 +22,7 @@ use crate::view_kit::{self, SliderRow};
 use crate::{
     Gesture, Item, PrintFlow, SECTIONS, State, Tool, WHITE_MODE_HINTS, WHITE_MODES, ZOOM_100,
 };
+use opendtf_protocol::pass::PrintSpeed;
 use opendtf_protocol::weave::{PrintDirection, WeaveStep, WhiteVolume};
 use opendtf_rip::color::Intent;
 use opendtf_rip::underbase::WhiteMode;
@@ -121,7 +122,7 @@ fn capture_dialog(tx: &mut Tx) {
 }
 
 /// Dot color and text for the printer status chip.
-fn link_chip(s: &State) -> (u32, String) {
+pub(crate) fn link_chip(s: &State) -> (u32, String) {
     if let Some(ph) = s.print_flow.phase() {
         let color = match ph {
             print::Phase::Paused | print::Phase::PausedCapped | print::Phase::Pausing => 0xe0a030,
@@ -456,9 +457,29 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
             "Switch to OpenDTF driver…",
             "",
             "Switch the printer's USB driver from the Lancelot driver to OpenDTF's (Windows asks \
-             for permission). Colorbox can't print until you switch back in Preferences → Printer.",
+             for permission). Colorbox can't print until you switch back in Preferences → Printer → Connection.",
             crate::driver::can_switch(),
             |s| s.switch_driver(crate::driver::Target::OpenDtf),
+        ));
+    }
+    // While printing: clean the head at the next safe point.
+    if let Some(phase) = s.print_flow.phase()
+        && matches!(s.print_flow, PrintFlow::Printing { .. })
+        && matches!(phase, print::Phase::Running | print::Phase::Pausing)
+    {
+        let asked = s.clean_during_print_requested();
+        body = body.child(item(
+            "menu-clean-now",
+            if asked {
+                "Head cleaning requested"
+            } else {
+                "Clean at the next safe point"
+            },
+            "≈ 45 s",
+            "After the current pass, with the carriage at home: park, cap, clean the head, then \
+             go on with the next pass. The film doesn't move, so the print stays in register.",
+            !asked,
+            |s| s.request_clean_during_print(),
         ));
     }
     body = body
@@ -492,6 +513,14 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
                     print::MaintOp::Clean.summary(),
                     busy,
                     |s| s.request_maint(print::MaintOp::Clean),
+                ))
+                .child(item(
+                    "menu-power-flush",
+                    print::MaintOp::PowerFlush.title(),
+                    print::MaintOp::PowerFlush.duration(),
+                    print::MaintOp::PowerFlush.summary(),
+                    busy,
+                    |s| s.request_maint(print::MaintOp::PowerFlush),
                 ))
                 .child(item(
                     "menu-load-ink",
@@ -573,8 +602,18 @@ fn cancel_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
 
 /// Plan rows for the confirmation dialog.
 fn plan_rows(s: &State, p: &Plan) -> El {
-    let mins = (p.est_secs / 60.0).floor();
-    let secs = p.est_secs - mins * 60.0;
+    let (cleans, first_clean) = if p.nozzle_check {
+        (0, None)
+    } else {
+        print::cleans_during(
+            p.passes,
+            s.prefs.prefs.passes_since_clean,
+            s.prefs.prefs.clean_every_passes,
+        )
+    };
+    let est = p.est_secs + cleans as f64 * print::CLEAN_DURING_PRINT_SECS;
+    let mins = (est / 60.0).floor();
+    let secs = est - mins * 60.0;
     let mut col_el = col()
         .w_full()
         .gap(8.0)
@@ -624,6 +663,26 @@ fn plan_rows(s: &State, p: &Plan) -> El {
             )
         }))
         .children((!p.nozzle_check).then(|| kv("Direction", p.direction.label())))
+        .children((!p.nozzle_check).then(|| kv("Speed", p.speed.label())))
+        .children(
+            (!p.nozzle_check
+                && p.home_adjust != 0
+                && p.direction == opendtf_protocol::weave::PrintDirection::Bidirectional)
+                .then(|| kv("Two-way alignment", format!("{:+}", p.home_adjust))),
+        )
+        .children((!p.nozzle_check && cleans > 0).then(|| {
+            kv(
+                "Head cleaning",
+                match (cleans, first_clean) {
+                    (1, Some(k)) => format!("During this print (after ≈ pass {k}, ≈ 45 s)"),
+                    (n, Some(k)) => format!(
+                        "{n} during this print (the first after ≈ pass {k}, every {} passes, ≈ 45 s each)",
+                        s.prefs.prefs.clean_every_passes
+                    ),
+                    _ => String::new(),
+                },
+            )
+        }))
         .children(p.auto_cut.then(|| {
             kv(
                 "Automatic cutter",
@@ -634,7 +693,7 @@ fn plan_rows(s: &State, p: &Plan) -> El {
             "Estimated time",
             format!(
                 "≈ {mins:.0} min {secs:02.0} s ({:.2} s per pass{})",
-                print::secs_per_pass(p.direction),
+                print::secs_per_pass_at(p.direction, p.speed),
                 if p.auto_cut { ", cut ≈ 25 s" } else { "" }
             ),
         ))
@@ -947,6 +1006,9 @@ fn maint_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 print::MaintOp::Clean => {
                     "The carriage and the cap will move. Nothing in the way and you're at the printer?"
                 }
+                print::MaintOp::PowerFlush => {
+                    "This uses much more ink than a head cleaning. Check the waste ink bottle has room. The carriage and the cap will move; you're at the printer?"
+                }
                 print::MaintOp::LoadInk => {
                     "The pump will run through the cap. Ink tanks filled and you're at the printer?"
                 }
@@ -975,6 +1037,7 @@ fn maint_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(
             Button::new(match op {
                 print::MaintOp::Clean => "Clean the head",
+                print::MaintOp::PowerFlush => "Power flush",
                 print::MaintOp::LoadInk => "Load ink",
                 print::MaintOp::Cut => "Cut the film",
             })
@@ -987,6 +1050,7 @@ fn maint_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         "maint-confirm",
         match op {
             print::MaintOp::Clean => "Clean the print head?",
+            print::MaintOp::PowerFlush => "Power flush the print head?",
             print::MaintOp::LoadInk => "Load ink?",
             print::MaintOp::Cut => "Cut the film now?",
         },
@@ -1238,7 +1302,45 @@ fn control_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .cursor(Cursor::Pointer)
                 .on_press(|s: &mut State| s.request_cancel_print());
         }
-        group = group.child(sep()).child(pause).child(sep()).child(stop);
+        // Clean the head at the next safe point (after a pass, carriage home).
+        let asked = s.clean_during_print_requested();
+        let can_clean = !asked
+            && matches!(s.print_flow, PrintFlow::Printing { .. })
+            && matches!(phase, Some(print::Phase::Running | print::Phase::Pausing));
+        let clean_help = if asked {
+            "Head cleaning requested: after the current pass, with the carriage at home"
+        } else {
+            "Clean the head at the next safe point (≈ 45 s): after the current pass, park, cap, \
+             clean, then go on. The film doesn't move, so the print stays in register."
+        };
+        let mut clean = bar_seg(
+            "clean-print",
+            clean_help.to_string(),
+            c(0x262b35),
+            c(0x2f3540),
+        )
+        .px(9.0)
+        .child(rune::icon(&icons::DROP, 16.0).color(if asked {
+            c(0x5aa9ff)
+        } else if can_clean {
+            txt()
+        } else {
+            muted()
+        }));
+        if can_clean {
+            clean = clean
+                .role("button")
+                .label("Clean the head at the next safe point")
+                .cursor(Cursor::Pointer)
+                .on_press(|s: &mut State| s.request_clean_during_print());
+        }
+        group = group
+            .child(sep())
+            .child(pause)
+            .child(sep())
+            .child(clean)
+            .child(sep())
+            .child(stop);
     }
     // Preflight joined to Print.
     let idle = matches!(s.print_flow, PrintFlow::Idle);
@@ -2835,6 +2937,20 @@ fn output(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 "Unidirectional: prints moving away from home only, ≈ 1.75× the time, tighter registration",
             ),
         ))
+        .child(view_kit::segmented_row(
+            "Speed",
+            view_kit::Segmented::new(
+                "speed",
+                &["High", "Medium", "Low"],
+                Some(s.print.speed as usize),
+                |s: &mut State, i| {
+                    s.set_print(|p| p.speed = PrintSpeed::ALL[i.min(2)])
+                },
+            )
+            .help(0, "Fastest (Colorbox High)")
+            .help(1, "Slower speeds print sharper fine detail and take longer: ≈ 1.35× per pass")
+            .help(2, "Slower speeds print sharper fine detail and take longer: ≈ 2× per pass"),
+        ))
         // ── Finishing
         .child(view_kit::group_label("Finishing"))
         .child(view_kit::switch_row(
@@ -3000,6 +3116,7 @@ fn status_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .shrink(),
         )
         .child(el().grow(1.0))
+        .children(crate::view_update::status_chip(s, k, layer))
         .child(label(format!(
             "{} {} × {} · {} {}",
             if s.media.kind == crate::media::MediaKind::Sheet {

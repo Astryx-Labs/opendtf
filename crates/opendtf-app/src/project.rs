@@ -320,6 +320,22 @@ pub mod print_direction {
     }
 }
 
+/// `PrintSpeed` as `"high"` / `"medium"` / `"low"`.
+pub mod print_speed {
+    use opendtf_protocol::pass::PrintSpeed;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &PrintSpeed, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(v.name())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<PrintSpeed, D::Error> {
+        String::deserialize(d)?
+            .parse()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 /// Which sources go into the file as PNG copies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Embed {
@@ -1206,6 +1222,11 @@ pub fn on_quit_request(s: &mut State, _: &mut Tx) -> QuitResponse {
 
 /// A clean exit leaves no recovery file behind.
 pub fn on_quit(s: &mut State, _: &mut Tx) {
+    // A print still running: keep its pass count for the next session.
+    let live = s.passes_since_clean();
+    if live != s.prefs.prefs.passes_since_clean {
+        s.set_prefs(|p| p.passes_since_clean = live);
+    }
     s.project.clear_recovery();
 }
 
@@ -1340,6 +1361,20 @@ pub mod tests {
             (WeaveStep::Fine, PrintDirection::Unidirectional)
         );
         assert!(serde_json::from_str::<crate::Print>(r#"{"direction": "diagonal"}"#).is_err());
+        // Print speed: older files have none (High).
+        use opendtf_protocol::pass::PrintSpeed;
+        assert_eq!(old.speed, PrintSpeed::High);
+        let p: crate::Print = serde_json::from_str(r#"{"speed": "low"}"#).unwrap();
+        assert_eq!(p.speed, PrintSpeed::Low);
+        let q = crate::Print {
+            speed: PrintSpeed::Medium,
+            ..Default::default()
+        };
+        let text = serde_json::to_string(&q).unwrap();
+        assert!(text.contains("\"speed\":\"medium\""), "{text}");
+        assert_eq!(serde_json::from_str::<crate::Print>(&text).unwrap(), q);
+        assert!(serde_json::from_str::<crate::Print>(r#"{"speed": "turbo"}"#).is_err());
+        assert_eq!(q.weave().speed, PrintSpeed::Medium);
     }
 
     #[test]

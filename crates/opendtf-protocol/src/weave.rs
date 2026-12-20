@@ -282,6 +282,12 @@ pub struct WeaveParams {
     pub step: WeaveStep,
     pub white: WhiteVolume,
     pub direction: PrintDirection,
+    /// Print speed: it doesn't change the weave, only how each pass fires
+    /// (carried into every [`Pass`]).
+    pub speed: crate::pass::PrintSpeed,
+    /// Two-way alignment for this job's speed, in encoder counts, carried
+    /// into every [`Pass`] (home-ward fire start only).
+    pub home_adjust: i32,
 }
 
 impl From<WhiteVolume> for WeaveParams {
@@ -296,7 +302,22 @@ impl WeaveParams {
             step,
             white,
             direction,
+            speed: crate::pass::PrintSpeed::High,
+            home_adjust: 0,
         }
+    }
+
+    /// The same weave with a two-way alignment adjustment (clamped to
+    /// ±[`crate::pass::HOME_ADJUST_MAX`]).
+    pub const fn with_home_adjust(mut self, counts: i32) -> Self {
+        self.home_adjust = crate::pass::clamp_home_adjust(counts);
+        self
+    }
+
+    /// The same weave at another print speed.
+    pub const fn with_speed(mut self, speed: crate::pass::PrintSpeed) -> Self {
+        self.speed = speed;
+        self
     }
 
     /// Standard step, bidirectional, with the given white volume.
@@ -750,6 +771,8 @@ fn pass_for(v: WeaveParams, n: u32, xmin: u32, xmax: u32, width: u32) -> Pass {
         x1: (xmax + 1).div_ceil(16).saturating_mul(16).min(width) + E,
         direction: v.pass_direction(n),
         origin: crate::pass::DEFAULT_ORIGIN,
+        speed: v.speed,
+        home_adjust: v.home_adjust,
     }
 }
 
@@ -1174,7 +1197,7 @@ mod tests {
                 if v >> bit & 1 == 1 {
                     let qq = (8 * s + bit) as u32;
                     let q = qq % 180;
-                    let o = crate::pass::ROW_OFFSET[r];
+                    let o = p.pass.speed.row_offset()[r];
                     let x = match p.pass.direction {
                         Direction::Away => col + p.pass.x0 - o,
                         Direction::Toward => p.pass.x1 + crate::pass::SPAN - o - col,
@@ -1950,5 +1973,140 @@ mod tests {
         }
         std::fs::write(&out_path, out).unwrap();
         println!("dump_job_passes: {params:?}: {np} passes -> {out_path}");
+    }
+
+    #[test]
+    fn two_way_alignment_moves_only_the_home_ward_fire_start() {
+        use crate::pass::{HOME_ADJUST_MAX, PrintSpeed};
+        let bytes = cmyk_white();
+        let job = Job::parse(&bytes).unwrap();
+        for speed in PrintSpeed::ALL {
+            let base = WeaveParams::white(WhiteVolume::Normal).with_speed(speed);
+            let plain = encode_with(&job, base);
+            for adj in [-7, 9, HOME_ADJUST_MAX, -HOME_ADJUST_MAX] {
+                let moved = encode_with(&job, base.with_home_adjust(adj));
+                assert_eq!(plain.len(), moved.len());
+                let mut toward = 0;
+                for (a, b) in plain.iter().zip(&moved) {
+                    // The buffers are byte for byte the same: only where
+                    // the home-ward pass fires moves.
+                    assert_eq!(a.buf, b.buf, "{speed:?} {adj} pass {}", a.n);
+                    let shift = match a.pass.direction {
+                        Direction::Away => 0,
+                        Direction::Toward => {
+                            toward += 1;
+                            adj
+                        }
+                    };
+                    assert_eq!(b.pass.fire_start(), a.pass.fire_start() + shift);
+                    assert_eq!(b.pass.fire_end(), a.pass.fire_end() + shift);
+                    assert_eq!(b.pass.pre_roll(), a.pass.pre_roll() + shift);
+                    assert_eq!(b.pass.run_out(), a.pass.run_out() + shift);
+                }
+                assert!(toward > 0);
+            }
+        }
+    }
+
+    #[test]
+    fn two_way_alignment_is_clamped() {
+        use crate::pass::{HOME_ADJUST_MAX, clamp_home_adjust};
+        let v = WeaveParams::default();
+        assert_eq!(v.home_adjust, 0);
+        assert_eq!(v.with_home_adjust(55).home_adjust, HOME_ADJUST_MAX);
+        assert_eq!(v.with_home_adjust(-55).home_adjust, -HOME_ADJUST_MAX);
+        assert_eq!(v.with_home_adjust(-3).home_adjust, -3);
+        assert_eq!(clamp_home_adjust(21), 20);
+        // A pass carrying an out-of-range value still fires within range.
+        let job_bytes = cmyk_white();
+        let job = Job::parse(&job_bytes).unwrap();
+        let p = encode_with(&job, v)
+            .into_iter()
+            .find(|p| p.pass.direction == Direction::Toward)
+            .unwrap()
+            .pass;
+        let mut wild = p;
+        wild.home_adjust = 500;
+        assert_eq!(wild.fire_start(), p.fire_start() + HOME_ADJUST_MAX);
+    }
+
+    #[test]
+    fn every_speed_prints_every_dot_in_both_directions() {
+        use crate::pass::PrintSpeed;
+        let bytes = cmyk_white();
+        let job = Job::parse(&bytes).unwrap();
+        let y0 = first_ink_row(&job).unwrap();
+        let high = encode_with(&job, WeaveParams::white(WhiteVolume::Normal));
+        for speed in PrintSpeed::ALL {
+            for dir in PrintDirection::ALL {
+                let v = WeaveParams::new(WeaveStep::Standard, WhiteVolume::Normal, dir)
+                    .with_speed(speed);
+                let passes = check_counts(&bytes, v);
+                assert!(passes.iter().all(|p| p.pass.speed == speed));
+                if dir == PrintDirection::Bidirectional {
+                    // Same passes and dots as High; only the columns move.
+                    assert_eq!(passes.len(), high.len());
+                    for (a, b) in high.iter().zip(&passes) {
+                        assert_eq!((a.n, a.pass.x0, a.pass.x1), (b.n, b.pass.x0, b.pass.x1));
+                        let (mut da, mut db) = (decode(v, a, y0), decode(v, b, y0));
+                        da.sort();
+                        db.sort();
+                        assert_eq!(da, db, "{speed:?} pass {}", a.n);
+                        if speed != PrintSpeed::High && a.buf.iter().any(|x| *x != 0) {
+                            assert_ne!(a.buf, b.buf, "{speed:?}: rows must shift");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn speed_values_are_the_captured_ones() {
+        use crate::pass::{DEFAULT_ORIGIN, Pass, PrintSpeed};
+        let pass = |speed, direction| Pass {
+            x0: 0,
+            x1: 21,
+            direction,
+            origin: DEFAULT_ORIGIN,
+            speed,
+            home_adjust: 0,
+        };
+        // Home-ward fire start X1 + 3550 / 3548 / 3546: the vendor's High and
+        // Low (CAPTURE012 §1.1), Medium live-aligned (+9 on the vendor's 3539);
+        // away X0 + 2976 at every speed.
+        for (speed, f) in [
+            (PrintSpeed::High, 3550),
+            (PrintSpeed::Medium, 3548),
+            (PrintSpeed::Low, 3546),
+        ] {
+            assert_eq!(pass(speed, Direction::Toward).fire_start(), 21 + f);
+            assert_eq!(pass(speed, Direction::Away).fire_start(), 2976);
+        }
+        assert_eq!(
+            PrintSpeed::ALL.map(|s| s.print_profile().divider),
+            [16_058_228, 23_738_412, 34_123_869]
+        );
+        assert!(
+            PrintSpeed::ALL
+                .iter()
+                .all(|s| s.print_profile().table_len == 1600)
+        );
+        assert_eq!(
+            PrintSpeed::Medium.row_offset(),
+            &[0, 65, 249, 499, 315, 564]
+        );
+        assert_eq!(
+            PrintSpeed::Low.row_offset(),
+            PrintSpeed::Medium.row_offset()
+        );
+        assert_eq!(
+            PrintSpeed::from_divider(23_738_412),
+            Some(PrintSpeed::Medium)
+        );
+        assert_eq!(PrintSpeed::from_divider(20_000_000), None);
+        assert_eq!("Low".parse::<PrintSpeed>(), Ok(PrintSpeed::Low));
+        assert!("fast".parse::<PrintSpeed>().is_err());
+        assert_eq!(PrintSpeed::default(), PrintSpeed::High);
     }
 }

@@ -25,7 +25,7 @@ A printer has one driver at a time. If the Lancelot driver (installed with
 Colorbox) is on this PC, switching to OpenDTF's driver means Colorbox can't
 reach the printer until you switch back. You can switch either way at any time:
 
-  * OpenDTF Preferences > Printer > "Use with OpenDTF" or "Switch back to
+  * OpenDTF Preferences > Printer > Connection > "Use with OpenDTF" or "Switch back to
     Lancelot (for Colorbox)". It shows which driver the printer uses now.
   * Start menu > "Install OpenDTF printer driver" or "Switch printer back to
     Lancelot driver".

@@ -330,6 +330,12 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
         .id("printer-clean")
         .menu("Printer")
         .enabled(native || idle),
+        MenuItem::new("Power flush…", |s: &mut State, _: &mut Tx| {
+            s.request_maint(crate::print::MaintOp::PowerFlush)
+        })
+        .id("printer-power-flush")
+        .menu("Printer")
+        .enabled(native || idle),
         MenuItem::new("Load ink…", |s: &mut State, _: &mut Tx| {
             s.request_maint(crate::print::MaintOp::LoadInk)
         })
@@ -379,6 +385,11 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
             s.help = Some(Help::Shortcuts)
         })
         .id("help-shortcuts")
+        .menu("Help"),
+        MenuItem::new("Check for Updates…", |s: &mut State, _: &mut Tx| {
+            s.check_updates_now()
+        })
+        .id("help-updates")
         .menu("Help"),
         MenuItem::separator().menu("Help"),
         MenuItem::new("About OpenDTF", |s: &mut State, _: &mut Tx| {

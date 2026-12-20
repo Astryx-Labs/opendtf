@@ -801,3 +801,123 @@ fn a_key_held_through_the_precheck_refuses_with_nothing_moved() {
             .any(|e| e.starts_with("tray") || e.starts_with("x ") || e == "pump on")
     );
 }
+
+// ── power flush (CAPTURE013) ────────────────────────────────────────────
+
+fn run_flush(sim: &mut Sim) -> (R<()>, Vec<String>) {
+    let mut lines = Vec::new();
+    let r = power_flush(sim, &mut |l: &str| lines.push(l.to_string()));
+    (r, lines)
+}
+
+/// The flush's own budget instead of the clean's 20 s.
+fn assert_safe_flush(sim: &Sim) {
+    assert!(
+        sim.violations.is_empty(),
+        "violations: {:#?}",
+        sim.violations
+    );
+    assert!(!sim.pump_on(), "pump left on");
+    assert!(
+        sim.max_tray <= TRAY_MAX as f64,
+        "tray reached {}",
+        sim.max_tray
+    );
+    assert!(
+        sim.writes.iter().all(|w| !is_flash(w.addr)),
+        "flash written"
+    );
+    assert!(
+        sim.writes
+            .iter()
+            .all(|w| w.addr != 0x400A && w.addr != 0x40E0),
+        "fire enable written"
+    );
+    for r in &sim.pump_runs {
+        assert!(*r <= PUMP_MAX_RUN_MS + PUMP_OVERRUN_MS, "pump run {r} ms");
+    }
+    assert!(
+        sim.pump_total() <= POWER_FLUSH_PUMP_MAX_MS,
+        "pump total {}",
+        sim.pump_total()
+    );
+}
+
+#[test]
+fn power_flush_is_a_capped_pump_and_soak_then_the_head_clean() {
+    let mut sim = Sim::capped();
+    let (r, lines) = run_flush(&mut sim);
+    r.unwrap_or_else(|e| panic!("{e}\n{}", lines.join("\n")));
+    assert_safe_flush(&sim);
+    assert!(sim.capped_now(), "not capped at the end");
+    // Pump runs 5000 / 300 / 4000 / 8000 / 6000 ms (CAPTURE013).
+    let runs = &sim.pump_runs;
+    assert_eq!(runs.len(), 5, "{runs:?}");
+    for (got, want) in runs.iter().zip([5_000u64, 300, 4_000, 8_000, 6_000]) {
+        assert!((want..=want + 100).contains(got), "{runs:?}");
+    }
+    // The first run is capped, with the idle motor stopped, before any move;
+    // then the clean's sequence, unchanged.
+    let m = motions(&sim);
+    assert_eq!(&m[..3], ["idle motor 00", "pump on", "pump off"]);
+    let mut clean_sim = Sim::capped();
+    run_clean(&mut clean_sim).0.unwrap();
+    let c = motions(&clean_sim);
+    assert_eq!(m[3..], c[1..], "the rest is the head clean");
+    // 8.3 s of soak between the 5 s run and the 0.3 s pulse.
+    let soak = lines.iter().any(|l| l.contains("soak 8.3 s"));
+    assert!(soak, "{}", lines.join("\n"));
+}
+
+#[test]
+fn power_flush_is_refused_unless_capped_at_home() {
+    for setup in [|s: &mut Sim| s.tray = 0.0, |s: &mut Sim| s.x = 400.0] {
+        let mut sim = Sim::capped();
+        setup(&mut sim);
+        let (r, lines) = run_flush(&mut sim);
+        assert!(
+            matches!(r, Err(MaintError::Refused(_))),
+            "{r:?}\n{}",
+            lines.join("\n")
+        );
+        assert!(
+            !sim.events
+                .iter()
+                .any(|e| e == "pump on" || e.starts_with("x ")),
+            "{:?}",
+            sim.events
+        );
+    }
+}
+
+#[test]
+fn the_clean_keeps_its_20_s_pump_budget() {
+    // Only the flush may pump more than 20 s: a clean that needed the
+    // flush's extra 5 s would be refused.
+    let mut sim = Sim::capped();
+    let mut log = |_: &str| {};
+    let mut m = Maint::new(&mut sim, &mut log);
+    m.pump(5_000, "test").unwrap();
+    m.pump(8_000, "test").unwrap();
+    assert!(matches!(m.pump(8_000, "test"), Err(MaintError::Refused(_))));
+}
+
+#[test]
+fn pump_is_off_after_an_error_at_every_point_of_the_power_flush() {
+    let mut reference = Sim::capped();
+    run_flush(&mut reference).0.unwrap();
+    let n = reference.ops();
+    let step = (n / 400).max(1);
+    let mut errors = 0;
+    for i in (0..n).step_by(step) {
+        let mut sim = Sim::capped();
+        sim.fail_op = Some(i);
+        let (r, lines) = run_flush(&mut sim);
+        errors += r.is_err() as usize;
+        assert_safe_flush(&sim);
+        assert!(sim.capped_now(), "op {i}: not capped\n{}", lines.join("\n"));
+        assert_eq!(sim.reg(0x4A0F), 0x20, "op {i}: idle motor not restored");
+        assert!(sim.reg(0x410B) != 0xDE, "op {i}: head block left on");
+    }
+    assert!(errors > 50, "{errors}");
+}

@@ -40,6 +40,12 @@ use crate::printer::{Printer, PrinterError};
 pub const PUMP_MAX_RUN_MS: u64 = 8_100;
 /// Most pump time per operation (vendor clean 18.46–18.53 s).
 pub const PUMP_MAX_TOTAL_MS: u64 = 20_000;
+/// Most pump time for the power flush only (vendor 23.69 s, CAPTURE013).
+pub const POWER_FLUSH_PUMP_MAX_MS: u64 = 24_000;
+/// The power flush's first, capped pump run (vendor 5.033 s, CAPTURE013).
+pub const POWER_FLUSH_PUMP_MS: u64 = 5_000;
+/// Capped soak after it (vendor 8.33 s).
+pub const POWER_FLUSH_SOAK_MS: u64 = 8_300;
 /// A run that overshoots its planned time by more than this fails the
 /// operation (after the pump is off). Vendor overshoot: 30–120 ms.
 pub const PUMP_OVERRUN_MS: u64 = 300;
@@ -269,6 +275,9 @@ pub struct Maint<'a, L: MaintIo + ?Sized> {
     h: Option<u32>,
     /// Pump time used in this operation (planned or measured, the larger).
     pump_used_ms: u64,
+    /// This operation's pump budget ([`PUMP_MAX_TOTAL_MS`], or
+    /// [`POWER_FLUSH_PUMP_MAX_MS`] for the power flush only).
+    pump_limit_ms: u64,
     idle_stopped: bool,
     /// The pre-checks passed (an error after this runs the abort).
     started: bool,
@@ -308,6 +317,7 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
             title: "",
             h: None,
             pump_used_ms: 0,
+            pump_limit_ms: PUMP_MAX_TOTAL_MS,
             idle_stopped: false,
             started: false,
         }
@@ -598,10 +608,11 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
                 "pump run of {ms} ms exceeds {PUMP_MAX_RUN_MS} ms"
             )));
         }
-        if self.pump_used_ms + ms > PUMP_MAX_TOTAL_MS {
+        if self.pump_used_ms + ms > self.pump_limit_ms {
             return Err(MaintError::Refused(format!(
-                "pump total would be {} ms (limit {PUMP_MAX_TOTAL_MS} ms)",
-                self.pump_used_ms + ms
+                "pump total would be {} ms (limit {} ms)",
+                self.pump_used_ms + ms,
+                self.pump_limit_ms
             )));
         }
         // Never while a motor moves.
@@ -791,6 +802,12 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
 
         self.step(12.5, "idle motor stop, capped suction pulse");
         self.idle_motor_stop()?;
+        self.clean_after_idle_stop(capped)
+    }
+
+    /// The head clean from the capped suction pulse on (idle motor already
+    /// stopped): pulse, soak, wipe, drains, head block, idle motor back, cap.
+    fn clean_after_idle_stop(&mut self, capped: bool) -> R<()> {
         if capped {
             self.pump(300, "capped pulse")?;
         } else {
@@ -843,6 +860,37 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
         self.cap()?;
         self.say(&format!(
             "head cleaning done: pump {:.1} s in total, head capped",
+            self.pump_used_ms as f64 / 1000.0
+        ));
+        Ok(())
+    }
+
+    /// Power ink flushing (CAPTURE013): with the head capped at home, a 5 s
+    /// capped pump and an 8.3 s soak, then the normal head clean from its
+    /// capped pulse on. Pump total ≈ 23.4 s, inside its own 24 s budget. The
+    /// vendor's flash bookkeeping at the end is left out.
+    fn power_flush_inner(&mut self) -> R<()> {
+        self.title = "Clean...";
+        self.precheck()?;
+        pump_off_io(self.io)?;
+        self.step(0.0, "power flush");
+        if !self.tray_off_sensor()? {
+            return Err(MaintError::Refused(
+                "power flush: the head isn't capped. Run Home & cap first.".into(),
+            ));
+        }
+        self.h = Some(TRAY_CAP);
+        self.pump_limit_ms = POWER_FLUSH_PUMP_MAX_MS;
+
+        self.step(5.0, "idle motor stop, pump 5 s through the cap");
+        self.idle_motor_stop()?;
+        self.pump(POWER_FLUSH_PUMP_MS, "power flush, capped")?;
+        self.step(10.0, "soak 8.3 s, capped");
+        self.io.hold(POWER_FLUSH_SOAK_MS)?;
+        self.step(15.0, "head clean");
+        self.clean_after_idle_stop(true)?;
+        self.say(&format!(
+            "power flush done: pump {:.1} s in total, head capped",
             self.pump_used_ms as f64 / 1000.0
         ));
         Ok(())
@@ -975,6 +1023,11 @@ pub fn clean<L: MaintIo + ?Sized>(io: &mut L, log: &mut dyn FnMut(&str)) -> R<()
     Maint::new(io, log).run(|m| m.clean_inner())
 }
 
+/// Power ink flushing on any [`MaintIo`] (CAPTURE013).
+pub fn power_flush<L: MaintIo + ?Sized>(io: &mut L, log: &mut dyn FnMut(&str)) -> R<()> {
+    Maint::new(io, log).run(|m| m.power_flush_inner())
+}
+
 /// Load ink on any [`MaintIo`].
 pub fn load_ink<L: MaintIo + ?Sized>(io: &mut L, log: &mut dyn FnMut(&str)) -> R<()> {
     Maint::new(io, log).run(|m| m.load_ink_inner())
@@ -989,6 +1042,13 @@ impl Printer {
     /// Head cleaning (CAPTURE006 §5.4). ≈ 37 s, 18.3 s of pump.
     pub fn clean(&mut self, log: &mut dyn FnMut(&str)) -> Result<(), MaintError> {
         let r = clean(self, log);
+        let _ = self.pump_off();
+        r
+    }
+
+    /// Power ink flushing (CAPTURE013): ≈ 50 s, 23.4 s of pump.
+    pub fn power_flush(&mut self, log: &mut dyn FnMut(&str)) -> Result<(), MaintError> {
+        let r = power_flush(self, log);
         let _ = self.pump_off();
         r
     }

@@ -21,7 +21,7 @@
 //! reads the keys at pass boundaries and while paused.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::time::Duration;
 
 use crate::keys::Key;
@@ -46,6 +46,8 @@ pub enum Phase {
     Canceling = 5,
     /// The job has ended (done, failed or canceled).
     Ended = 6,
+    /// Stopped at a pass boundary for a head clean, then continuing.
+    Cleaning = 7,
 }
 
 impl Phase {
@@ -57,6 +59,7 @@ impl Phase {
             4 => Phase::Resuming,
             5 => Phase::Canceling,
             6 => Phase::Ended,
+            7 => Phase::Cleaning,
             _ => Phase::Running,
         }
     }
@@ -71,6 +74,7 @@ impl Phase {
             Phase::Resuming => "Resuming…",
             Phase::Canceling => "Canceling…",
             Phase::Ended => "Ended",
+            Phase::Cleaning => "Cleaning the head (≈ 40 s), then continuing",
         }
     }
 
@@ -88,6 +92,16 @@ pub struct JobControl {
     park_after: Mutex<Option<Duration>>,
     /// "Cancel print?" is being asked (panel RETURN, not answered yet).
     cancel_prompt: AtomicBool,
+    /// Clean the head at the next safe point (one shot).
+    clean: AtomicBool,
+    /// Clean the head once this many passes were printed since the last
+    /// clean (`None` = only on request). Colorbox's driver: 800, counted
+    /// across jobs (CAPTURE012 §4.4).
+    clean_interval: Mutex<Option<u32>>,
+    /// Passes printed since the last completed head clean. The app seeds it
+    /// before the job (it persists across jobs and sessions); the driver
+    /// adds one per printed pass and sets it to 0 after a clean.
+    passes_since_clean: AtomicU32,
 }
 
 /// What a panel key did to a running job.
@@ -111,6 +125,9 @@ impl Default for JobControl {
             phase: AtomicU8::new(Phase::Running as u8),
             park_after: Mutex::new(Some(PARK_AFTER)),
             cancel_prompt: AtomicBool::new(false),
+            clean: AtomicBool::new(false),
+            clean_interval: Mutex::new(None),
+            passes_since_clean: AtomicU32::new(0),
         }
     }
 }
@@ -202,6 +219,60 @@ impl JobControl {
             p
         };
         self.phase.store(p as u8, Ordering::SeqCst);
+    }
+
+    /// Clean the head at the next safe point: after a pass whose feed is
+    /// written, with the carriage on the home side (CAPTURE012 §4.2).
+    pub fn request_clean(&self) {
+        self.clean.store(true, Ordering::SeqCst);
+    }
+
+    pub fn clean_requested(&self) -> bool {
+        self.clean.load(Ordering::SeqCst)
+    }
+
+    /// Driver side: the requested clean is being done.
+    pub fn take_clean_request(&self) -> bool {
+        self.clean.swap(false, Ordering::SeqCst)
+    }
+
+    /// Clean during long prints: once `n` passes were printed since the
+    /// last clean (`None` or 0 = off).
+    pub fn set_clean_interval(&self, n: Option<u32>) {
+        if let Ok(mut g) = self.clean_interval.lock() {
+            *g = n.filter(|&n| n > 0);
+        }
+    }
+
+    pub fn clean_interval(&self) -> Option<u32> {
+        self.clean_interval.lock().map(|g| *g).unwrap_or(None)
+    }
+
+    /// Seed the counter of passes since the last clean (from the app's
+    /// saved value, before the job).
+    pub fn set_passes_since_clean(&self, n: u32) {
+        self.passes_since_clean.store(n, Ordering::SeqCst);
+    }
+
+    /// Passes printed since the last completed head clean.
+    pub fn passes_since_clean(&self) -> u32 {
+        self.passes_since_clean.load(Ordering::SeqCst)
+    }
+
+    /// Driver side: one more pass printed.
+    pub fn count_pass(&self) {
+        self.passes_since_clean.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Driver side: a head clean completed.
+    pub fn reset_passes_since_clean(&self) {
+        self.passes_since_clean.store(0, Ordering::SeqCst);
+    }
+
+    /// The pass counter reached the interval.
+    pub fn clean_due(&self) -> bool {
+        self.clean_interval()
+            .is_some_and(|n| self.passes_since_clean() >= n)
     }
 
     /// How long a pause may leave the head uncapped (`None` = never park;

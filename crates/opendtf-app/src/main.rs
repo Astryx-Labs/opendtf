@@ -47,6 +47,7 @@ mod textart;
 mod textedit;
 mod theme;
 mod tools;
+mod update;
 mod view;
 mod view_edit;
 mod view_gang;
@@ -56,6 +57,7 @@ mod view_prefs;
 mod view_preview;
 mod view_project;
 mod view_tools;
+mod view_update;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -69,6 +71,7 @@ use rune_kit::{MenubarState, NumberFieldState};
 
 use edit::{Edits, RemoveBg};
 use media::{Media, MediaKind};
+use opendtf_protocol::pass::PrintSpeed;
 use opendtf_protocol::weave::{PrintDirection, WeaveParams, WeaveStep, WhiteVolume};
 use opendtf_rip::art_halftone::{self, ArtHalftone, Pattern};
 use opendtf_rip::histogram::Histogram;
@@ -579,6 +582,10 @@ pub struct Print {
     /// pass away from home, ≈ 1.75× the printing time).
     #[serde(with = "project::print_direction")]
     pub direction: PrintDirection,
+    /// Print speed (Colorbox "Speed"): High (default), Medium or Low. Only
+    /// the print move slows down; the weave is the same (CAPTURE011/012).
+    #[serde(with = "project::print_speed")]
+    pub speed: PrintSpeed,
     /// Cut the film after printing (CAPTURE009 §3: feed 100 mm, cut,
     /// pull back 60 mm).
     pub auto_cut: bool,
@@ -609,7 +616,7 @@ impl Print {
     /// The weave this sheet prints with: feather step, white volume,
     /// direction.
     pub fn weave(&self) -> WeaveParams {
-        WeaveParams::new(self.feather, self.white_volume, self.direction)
+        WeaveParams::new(self.feather, self.white_volume, self.direction).with_speed(self.speed)
     }
 }
 
@@ -627,6 +634,7 @@ impl Default for Print {
             spot_invert: false,
             feather: WeaveStep::Standard,
             direction: PrintDirection::Bidirectional,
+            speed: PrintSpeed::High,
             auto_cut: false,
             large_drops: true,
             dark_reduce: 0.0,
@@ -934,6 +942,8 @@ pub enum Help {
     Shortcuts,
     About,
     GettingStarted,
+    /// Help → Check for Updates…: the manual check's result.
+    Updates,
 }
 
 /// What the canvas can show (the preview strip): the edited artwork, the
@@ -1154,6 +1164,10 @@ pub struct State {
     pub price_fields: [NumberFieldState; 7],
     /// The status bar's cost popover is open.
     pub cost_open: bool,
+    /// The status bar's update notice is open.
+    pub update_open: bool,
+    /// The update check's last finished generation this state has seen.
+    pub update_seen: u64,
     /// Preferences (defaults, theme, behavior) and their window.
     pub prefs: prefs::PrefsUi,
     /// [`State::ink_overlaps`] for the last layout it saw (key, pairs).
@@ -1279,6 +1293,8 @@ impl Default for State {
             price_fields: cost::price_fields(&prices),
             prices,
             cost_open: false,
+            update_open: false,
+            update_seen: 0,
             prefs: prefs::PrefsUi::default(),
             overlap_cache: Default::default(),
             preflight_open: false,
@@ -1375,7 +1391,7 @@ impl State {
         self.message = Some("Starting the printer…".into());
     }
 
-    /// Windows: switch the printer's USB driver (Preferences → Printer). The
+    /// Windows: switch the printer's USB driver (Preferences → Printer → Connection). The
     /// printer service lets go of the printer while the switch runs, then
     /// looks at it again. Refused while a job prints.
     pub fn switch_driver(&mut self, to: driver::Target) {
@@ -1454,7 +1470,7 @@ impl State {
             self.roll_mm,
             self.print.mirror,
             self.print.margin_mm,
-            (self.print.weave(), self.print.auto_cut),
+            (self.job_weave(), self.print.auto_cut),
         );
         self.prepare_job
             .request(job, |(jobs, roll, mirror, margin, (weave, auto_cut))| {
@@ -1571,6 +1587,55 @@ impl State {
     }
 
     /// Toolbar ⊗: ask before canceling.
+    /// The weave a print of this sheet uses: the sheet's settings plus the
+    /// two-way alignment saved for its speed.
+    pub fn job_weave(&self) -> WeaveParams {
+        self.print
+            .weave()
+            .with_home_adjust(self.prefs.prefs.bidi_adjust_for(self.print.speed))
+    }
+
+    /// Passes printed since the last completed head clean: the running
+    /// print's live count, else the saved one.
+    pub fn passes_since_clean(&self) -> u32 {
+        self.print_flow
+            .printing()
+            .map_or(self.prefs.prefs.passes_since_clean, |p| {
+                p.control.passes_since_clean()
+            })
+    }
+
+    /// Mirror the running print's pass counter into the preferences, saving
+    /// at the end, after a clean (it went down), or every
+    /// [`print::SAVE_COUNTER_EVERY`] passes.
+    fn sync_pass_counter(&mut self, live: u32, finished: bool) {
+        let saved = self.prefs.prefs.passes_since_clean;
+        if live == saved {
+            return;
+        }
+        if finished || live < saved || live - saved >= print::SAVE_COUNTER_EVERY {
+            self.set_prefs(|p| p.passes_since_clean = live);
+        }
+    }
+
+    /// Clean the head at the next safe point of the running print.
+    pub fn request_clean_during_print(&mut self) {
+        let Some(p) = self.print_flow.printing() else {
+            return;
+        };
+        p.control.request_clean();
+        self.message = Some(
+            "The head will be cleaned after the current pass, with the carriage at home.".into(),
+        );
+    }
+
+    /// A clean was asked for and hasn't started yet.
+    pub fn clean_during_print_requested(&self) -> bool {
+        self.print_flow
+            .printing()
+            .is_some_and(|p| p.control.clean_requested())
+    }
+
     pub fn request_cancel_print(&mut self) {
         if self
             .print_flow
@@ -1658,9 +1723,19 @@ impl State {
             return;
         };
         let plan = prep.plan.clone();
+        let nozzle_check = plan.nozzle_check;
         match print::start(*prep, self.waker.clone()) {
             Ok(shared) => {
                 let progress = shared.lock().map(|p| p.clone()).unwrap_or_default();
+                // Clean during long prints (Preferences → Printer → Maintenance): the
+                // saved pass counter carries over from earlier jobs.
+                let every = self.prefs.prefs.clean_every_passes;
+                progress
+                    .control
+                    .set_clean_interval((every > 0 && !nozzle_check).then_some(every));
+                progress
+                    .control
+                    .set_passes_since_clean(self.prefs.prefs.passes_since_clean);
                 self.print_progress = Some(shared);
                 self.print_flow = PrintFlow::Printing { plan, progress };
             }
@@ -1685,10 +1760,22 @@ impl State {
         }
         if let Some(shared) = &self.print_progress {
             let now = shared.lock().map(|p| p.clone()).unwrap_or_default();
+            let printing = self.print_flow.printing().is_some();
+            if printing {
+                self.sync_pass_counter(now.control.passes_since_clean(), now.finished.is_some());
+            }
             if let Some(done) = now.finished.clone() {
                 self.print_progress = None;
                 let maint = self.print_flow.maintaining().map(|(op, _)| op);
                 let manual = self.print_flow.manual();
+                // Any completed head clean starts the count again.
+                if matches!(
+                    maint,
+                    Some(print::MaintOp::Clean | print::MaintOp::PowerFlush)
+                ) && done.is_ok()
+                {
+                    self.set_prefs(|p| p.passes_since_clean = 0);
+                }
                 self.print_flow = PrintFlow::Idle;
                 self.cancel_confirm = false;
                 if let Some(op) = manual {
@@ -4733,6 +4820,80 @@ fn first_line(t: &str) -> String {
     }
 }
 
+impl State {
+    /// Launch: show a newer release a previous check found, and ask GitHub
+    /// again when the daily check is due (and allowed).
+    pub fn launch_update_check(&mut self) {
+        let p = &self.prefs.prefs;
+        if !p.check_updates {
+            return;
+        }
+        if let (Some(r), Some(run)) = (&p.update_latest, update::running())
+            && r.version().is_some_and(|v| v > run)
+        {
+            update::seed(update::Status::Available(r.clone()));
+        }
+        if update::due(p.update_checked_at, update::now_secs()) {
+            update::check();
+        }
+    }
+
+    /// Help → Check for Updates…: ask now (no daily limit, skips ignored).
+    pub fn check_updates_now(&mut self) {
+        self.help = Some(Help::Updates);
+        update::check();
+    }
+
+    /// Pick up a finished check: remember a good answer for the daily limit
+    /// and the launch notice. Failures change nothing.
+    fn poll_update(&mut self) -> bool {
+        let snap = update::snapshot();
+        if snap.generation == self.update_seen {
+            return false;
+        }
+        self.update_seen = snap.generation;
+        let latest = match snap.status {
+            update::Status::UpToDate => None,
+            update::Status::Available(r) => Some(r),
+            _ => return true,
+        };
+        let now = update::now_secs();
+        self.set_prefs(|p| {
+            p.update_checked_at = now;
+            p.update_latest = latest;
+        });
+        true
+    }
+
+    /// The release the status bar offers: found, not skipped, checks on, and
+    /// the printer idle (never during a print or maintenance).
+    pub fn update_notice(&self) -> Option<update::Release> {
+        let update::Status::Available(r) = update::snapshot().status else {
+            return None;
+        };
+        let busy = self.print_flow.printing().is_some()
+            || self.print_flow.maintaining().is_some()
+            || self.print_flow.manual().is_some();
+        (self.prefs.prefs.check_updates && r.tag != self.prefs.prefs.update_skip && !busy)
+            .then_some(r)
+    }
+
+    /// "Skip this version": no automatic notice for this release.
+    pub fn skip_update(&mut self, tag: String) {
+        self.update_open = false;
+        self.set_prefs(|p| p.update_skip = tag);
+    }
+
+    /// Preferences → Updates: the daily check on or off.
+    pub fn set_check_updates(&mut self, on: bool) {
+        self.update_open = false;
+        self.set_prefs(|p| p.check_updates = on);
+        if on && !headless() {
+            self.launch_update_check();
+        }
+    }
+}
+
 /// Headless (`--snap`) renders never start background threads.
 fn headless() -> bool {
     std::env::args().any(|a| a.starts_with("--snap"))
@@ -4857,6 +5018,7 @@ fn main() {
             s.text_job.set_waker(waker.clone());
             textart::set_waker(waker.clone());
             driver::set_waker(waker.clone());
+            update::set_waker(waker.clone());
             s.settle.set_waker(waker.clone());
             s.prepare_job.set_waker(waker.clone());
             s.gang.job.set_waker(waker.clone());
@@ -4867,6 +5029,8 @@ fn main() {
                     d.name = s.usb.clone();
                     d.link = s.link.clone();
                 }
+                update::allow_network();
+                s.launch_update_check();
                 project::spawn_ticker(waker.clone());
                 device::spawn(s.device.clone(), waker);
             }
@@ -4875,6 +5039,7 @@ fn main() {
             let mut changed = s.poll_jobs();
             changed |= s.tick_caret(tx);
             changed |= s.poll_print();
+            changed |= s.poll_update();
             changed |= project::tick(s, tx);
             menus::refresh(s);
             changed
@@ -4917,6 +5082,98 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_print_uses_the_two_way_alignment_saved_for_its_speed() {
+        use opendtf_protocol::pass::{HOME_ADJUST_MAX, PrintSpeed};
+        let mut s = State::default();
+        s.prefs.prefs.bidi_adjust = [2, -9, 99];
+        s.print.speed = PrintSpeed::High;
+        assert_eq!(s.job_weave().home_adjust, 2);
+        s.print.speed = PrintSpeed::Medium;
+        assert_eq!(s.job_weave().home_adjust, -9);
+        assert_eq!(s.job_weave().speed, PrintSpeed::Medium);
+        // Out-of-range saved values are clamped when a job uses them.
+        s.print.speed = PrintSpeed::Low;
+        assert_eq!(s.job_weave().home_adjust, HOME_ADJUST_MAX);
+        // The sheet's own weave (estimates, previews) carries none.
+        assert_eq!(s.print.weave().home_adjust, 0);
+    }
+
+    /// A running print (fake progress, no USB) whose driver reports `live`
+    /// passes since the last clean, finished or not.
+    fn printing_with(s: &mut State, live: u32, finished: Option<Result<f64, String>>) {
+        let plan = print::Plan::example(50);
+        let progress = print::Progress {
+            total: plan.passes,
+            finished,
+            ..Default::default()
+        };
+        progress.control.set_passes_since_clean(live);
+        s.print_progress = Some(Arc::new(Mutex::new(progress.clone())));
+        s.print_flow = PrintFlow::Printing { plan, progress };
+    }
+
+    #[test]
+    fn the_pass_counter_is_saved_while_printing_and_at_the_end() {
+        let mut s = State::default();
+        s.prefs.prefs.passes_since_clean = 764;
+        printing_with(&mut s, 774, None);
+        s.poll_print();
+        assert_eq!(s.prefs.prefs.passes_since_clean, 764, "10 passes: not yet");
+        assert_eq!(s.passes_since_clean(), 774, "the live count is shown");
+        printing_with(&mut s, 790, None);
+        s.poll_print();
+        assert_eq!(s.prefs.prefs.passes_since_clean, 790, "every 25 passes");
+        // A clean during the print: the count went down, saved at once.
+        printing_with(&mut s, 3, None);
+        s.poll_print();
+        assert_eq!(s.prefs.prefs.passes_since_clean, 3);
+        // The end of the job saves the final count for the next job.
+        printing_with(&mut s, 14, Some(Ok(80.0)));
+        s.poll_print();
+        assert_eq!(s.prefs.prefs.passes_since_clean, 14);
+        assert!(s.print_progress.is_none());
+        // ...and survives a restart.
+        let back: prefs::Prefs =
+            serde_json::from_str(&serde_json::to_string(&s.prefs.prefs).unwrap()).unwrap();
+        assert_eq!(back.passes_since_clean, 14);
+    }
+
+    #[test]
+    fn a_completed_head_cleaning_or_power_flush_resets_the_count_a_failed_one_does_not() {
+        for (op, ok, want) in [
+            (print::MaintOp::Clean, true, 0),
+            (print::MaintOp::PowerFlush, true, 0),
+            (print::MaintOp::Clean, false, 500),
+            (print::MaintOp::LoadInk, true, 500),
+        ] {
+            let mut s = State::default();
+            s.prefs.prefs.passes_since_clean = 500;
+            let progress = print::Progress {
+                finished: Some(if ok { Ok(40.0) } else { Err("pump".into()) }),
+                ..Default::default()
+            };
+            s.print_progress = Some(Arc::new(Mutex::new(progress.clone())));
+            s.print_flow = PrintFlow::Maintaining { op, progress };
+            s.poll_print();
+            assert_eq!(s.prefs.prefs.passes_since_clean, want, "{op:?} ok={ok}");
+        }
+    }
+
+    #[test]
+    fn a_print_starts_with_the_saved_count_and_the_interval() {
+        let c = print::JobControl::new();
+        // What start_print does with the preferences.
+        let every = 800;
+        c.set_clean_interval(Some(every));
+        c.set_passes_since_clean(799);
+        assert!(!c.clean_due());
+        c.count_pass();
+        assert!(c.clean_due(), "the 800th pass makes it due");
+        c.set_clean_interval(Some(0));
+        assert!(!c.clean_due(), "0 is off");
+    }
 
     fn one_item(w_px: u32, h_px: u32, w_mm: f32) -> State {
         let mut s = State::default();

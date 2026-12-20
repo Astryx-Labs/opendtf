@@ -1,69 +1,118 @@
-//! The Preferences window (⌘,): a sidebar of sections and their settings.
-//! Every change applies and saves at once (`State::set_prefs`); defaults
-//! apply to the next new sheet (File → New) and the next launch.
+//! The Settings window (⌘,): a sidebar of pages grouped by what you're doing
+//! (App, New sheets, Printer, Business) with a search, and one page of
+//! setting cards at a time. Every change applies and saves at once
+//! (`State::set_prefs`); new-sheet defaults apply to the next new sheet
+//! (File → New) and the next launch.
 
 use rune::tok::type_;
-use rune::{Cursor, El, col, el, row, text};
+use rune::{Cursor, El, Key, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, Dialog, Kit, NumberField, SegmentedControl, Select, SelectAppearance,
-    Switch,
+    Switch, TextInput,
 };
 
 use crate::State;
 use crate::device::{self, Link};
 use crate::media::{self, MediaKind, ROLL_WIDTHS, SHEETS};
-use crate::prefs::{self, AUTOSAVE_CHOICES, F_GAP, F_MARGIN, F_ROLL_W, F_SHEET_H, F_SHEET_W};
+use crate::prefs::{self, AUTOSAVE_CHOICES, F_GAP, F_MARGIN, F_ROLL_W, F_SHEET_H, F_SHEET_W, Page};
 use crate::theme::Theme;
-use crate::view::{c, kv, label, muted, txt};
+use crate::view::{c, muted, txt};
+use crate::view_kit::{BODY, CAPTION, GROUP};
 
-const SIDEBAR_W: f32 = 150.0;
-const CONTENT_W: f32 = 420.0;
-/// The tallest a tab's settings get before they scroll.
-const CONTENT_MAX_H: f32 = 520.0;
+/// The window (clamped to the app window by the dialog).
+const WIN_W: f32 = 1100.0;
+const WIN_H: f32 = 780.0;
+const SIDEBAR_W: f32 = 240.0;
+/// A select's popup width inside a card row.
+const SELECT_W: f32 = 260.0;
+
+// Palette tokens (dark values; `c` maps them for the light theme).
+fn panel() -> rune::Color {
+    c(0x17191e)
+}
+fn well() -> rune::Color {
+    c(0x121419)
+}
+fn card_fill() -> rune::Color {
+    c(0x1d2027)
+}
+fn line() -> rune::Color {
+    c(0x262a33)
+}
+fn amber() -> rune::Color {
+    c(0xe5b94e)
+}
+fn green() -> rune::Color {
+    c(0x4cc38a)
+}
+fn accent() -> rune::Color {
+    c(0x4c8dff)
+}
 
 pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !s.prefs.open {
         return;
     }
-    let body = row().w_full().gap(16.0).child(sidebar(s)).child(
-        col()
-            .w(CONTENT_W)
-            .min_h(380.0)
-            .gap(12.0)
-            .child(
-                text(prefs::TABS[s.prefs.tab])
-                    .font(type_::TITLE)
-                    .color(txt()),
-            )
-            .child(
-                // Long tabs (Printer) scroll instead of running over the footer.
-                col()
-                    .w_full()
-                    .max_h(CONTENT_MAX_H)
-                    .min_h(0.0)
-                    .scroll(rune::ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .child(match s.prefs.tab {
-                        0 => defaults(s, k, layer),
-                        1 => appearance(s, k),
-                        2 => behavior(s, k, layer),
-                        3 => printer(s, k),
-                        _ => costs(s, k),
-                    }),
-            ),
-    );
+    let pages = prefs::pages_for(&s.prefs.query.text);
+    // A search that hides the open page shows its first match instead.
+    let page = if pages.contains(&s.prefs.page) || pages.is_empty() {
+        s.prefs.page
+    } else {
+        pages[0]
+    };
+    let body = row()
+        .w_full()
+        .h(WIN_H - 56.0)
+        .child(sidebar(s, k, &pages, page))
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .h_full()
+                .child(page_header(page))
+                .child(
+                    col()
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .scroll(rune::ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .child(col().w_full().px(32.0).py(20.0).gap(18.0).children(
+                            if pages.is_empty() {
+                                vec![
+                                    text("No settings match your search.".to_string())
+                                        .font(BODY)
+                                        .color(muted()),
+                                ]
+                            } else {
+                                page_body(s, k, layer, page)
+                            },
+                        )),
+                ),
+        );
+    let (dot, status) = crate::view::link_chip(s);
     let footer = row()
         .w_full()
-        .px(16.0)
+        .px(20.0)
         .py(12.0)
-        .gap(8.0)
+        .gap(16.0)
         .center_y()
         .child(
-            label("Changes apply and save at once.")
+            text("Changes apply and save at once.".to_string())
+                .font(CAPTION)
+                .color(muted())
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0),
+        )
+        .child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(el().size(8.0, 8.0).radius(4.0).fill(c(dot)))
+                .child(text(status).font(CAPTION).color(muted()).max_lines(1)),
         )
         .child(
             Button::new("Done")
@@ -80,9 +129,11 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             "Preferences"
         },
     )
-    .width(SIDEBAR_W + CONTENT_W + 16.0 + 40.0)
-    .fit()
-    .body_padded(true)
+    .width(WIN_W)
+    .height(WIN_H)
+    .header(false)
+    .body_padded(false)
+    .body_scrollable(false)
     .open(true)
     .on_close(|s: &mut State| s.close_prefs())
     .child(body)
@@ -90,113 +141,288 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     .build(k, layer);
 }
 
-fn sidebar(s: &State) -> El {
-    let mut list = col().w(SIDEBAR_W).gap(2.0);
-    for (i, name) in prefs::TABS.iter().enumerate() {
-        let on = s.prefs.tab == i;
-        list = list.child(
-            row()
-                .key(format!("prefs-tab-{i}"))
-                .role("tab")
-                .label(name.to_string())
-                .focusable(true)
-                .w_full()
+// ── sidebar ───────────────────────────────────────────────────────────
+
+fn sidebar(s: &State, k: &Kit, pages: &[Page], page: Page) -> El {
+    let search = TextInput::new(&s.prefs.query)
+        .placeholder("Search settings")
+        .label("Search settings")
+        .on_edit(|s: &mut State| &mut s.prefs.query)
+        .on_change(|s: &mut State, _: &mut Tx| s.prefs_query_changed())
+        .on_key(
+            |s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| match ev.key {
+                Key::Down => {
+                    s.prefs_step(1);
+                    true
+                }
+                Key::Up => {
+                    s.prefs_step(-1);
+                    true
+                }
+                Key::Escape if !s.prefs.query.text.is_empty() => {
+                    s.prefs.query = rune::TextEdit::new("");
+                    true
+                }
+                _ => false,
+            },
+        )
+        .width(None)
+        .build(k)
+        .w_full()
+        .key("prefs-search");
+    let mut list = col()
+        .w(SIDEBAR_W)
+        .h_full()
+        .fill(panel())
+        .border_sides([0.0, 1.0, 0.0, 0.0], line())
+        .px(12.0)
+        .py(18.0)
+        .gap(16.0)
+        .child(
+            text(
+                if cfg!(target_os = "macos") {
+                    "Settings"
+                } else {
+                    "Preferences"
+                }
+                .to_string(),
+            )
+            .font(type_::TITLE)
+            .color(txt())
+            .px(8.0),
+        )
+        .child(search);
+    for group in Page::GROUPS {
+        let items: Vec<Page> = pages
+            .iter()
+            .copied()
+            .filter(|p| p.group() == group)
+            .collect();
+        if items.is_empty() {
+            continue;
+        }
+        let mut g = col().w_full().gap(2.0).child(
+            text(group.to_uppercase())
+                .font(GROUP)
+                .color(muted())
                 .px(10.0)
-                .py(7.0)
-                .radius(6.0)
-                .fill(if on {
-                    c(0x23304a)
-                } else {
-                    c(0x17191e).alpha(0.0)
-                })
-                .hover(if on { c(0x283754) } else { c(0x23272f) })
-                .cursor(Cursor::Pointer)
-                .child(text(name.to_string()).font(type_::LABEL).color(if on {
-                    txt()
-                } else {
-                    muted()
-                }))
-                .on_press(move |s: &mut State| {
-                    s.prefs.tab = i;
-                    s.prefs.select = None;
-                }),
+                .pb(4.0),
         );
+        for p in items {
+            let on = p == page;
+            g = g.child(
+                row()
+                    .key(format!("prefs-page-{}", page_key(p)))
+                    .role("tab")
+                    .label(p.title().to_string())
+                    .focusable(true)
+                    .w_full()
+                    .px(10.0)
+                    .py(7.0)
+                    .radius(7.0)
+                    .fill(if on {
+                        c(0x23304a)
+                    } else {
+                        c(0x17191e).alpha(0.0)
+                    })
+                    .hover(if on { c(0x283754) } else { c(0x23272f) })
+                    .cursor(Cursor::Pointer)
+                    .child(text(p.title().to_string()).font(BODY).color(if on {
+                        txt()
+                    } else {
+                        muted()
+                    }))
+                    .on_press(move |s: &mut State| s.prefs_open_page(p))
+                    .on_key_preview(|s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx| {
+                        let d = match ev.key {
+                            Key::Down => 1,
+                            Key::Up => -1,
+                            _ => return false,
+                        };
+                        s.prefs_step(d);
+                        tx.focus(format!("prefs-page-{}", page_key(s.prefs.page)), false);
+                        true
+                    }),
+            );
+        }
+        list = list.child(g);
     }
     list
 }
 
-/// Windows: which USB driver the printer uses, and the switch between
-/// OpenDTF's and the Lancelot driver (for Colorbox).
-fn driver_section(k: &Kit) -> Vec<El> {
-    use crate::driver::{self, DriverKind, Target};
-    let d = driver::snapshot();
-    let now = match (&d.switching, &d.kind) {
-        (Some(Target::OpenDtf), _) => "Switching to OpenDTF's driver…".to_string(),
-        (Some(Target::Lancelot), _) => "Switching to the Lancelot driver…".to_string(),
-        (None, _) if d.querying && d.kind.is_none() => "Checking…".to_string(),
-        (None, Some(k)) => k.describe(),
-        (None, None) => "Unknown (Windows didn't say)".to_string(),
-    };
-    let mut out = vec![
-        sep(),
-        row()
-            .w_full()
-            .center_y()
-            .child(heading("Printer driver").grow(1.0))
-            .children(driver::scripts_dir().map(|_| {
-                Button::new("Check again")
-                    .variant(ButtonVariant::Ghost)
-                    .on_press(|_: &mut State| driver::refresh())
-                    .build(k)
-                    .key("prefs-driver-refresh")
-            })),
-        kv("Driver", now),
-        hint(
-            "One driver at a time: OpenDTF prints through WinUSB, Colorbox through \
-             the Lancelot driver. Close Colorbox before you switch, or Windows asks \
-             for a restart. You can keep Colorbox installed.",
-        ),
-    ];
-    if driver::scripts_dir().is_none() {
-        out.push(hint(
-            "The switch comes with the installed app (driver folder not found next to OpenDTF.exe).",
-        ));
-    } else {
-        let on = d.switching.is_none();
-        let btn = |title: &'static str, key: &'static str, to: Target, primary: bool| {
-            let mut b = Button::new(title).variant(if primary {
-                ButtonVariant::Neutral
-            } else {
-                ButtonVariant::Ghost
-            });
-            if on {
-                b = b.on_press(move |s: &mut State| s.switch_driver(to));
-            } else {
-                b = b.disabled(true);
-            }
-            b.build(k).key(key)
-        };
-        out.push(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(btn(
-                    "Use with OpenDTF",
-                    "prefs-driver-opendtf",
-                    Target::OpenDtf,
-                    d.kind != Some(DriverKind::OpenDtf),
-                ))
-                .child(btn(
-                    "Switch back to Lancelot",
-                    "prefs-driver-lancelot",
-                    Target::Lancelot,
-                    false,
-                )),
-        );
+/// A stable key fragment for a page.
+fn page_key(p: Page) -> &'static str {
+    match p {
+        Page::General => "general",
+        Page::Appearance => "appearance",
+        Page::Updates => "updates",
+        Page::Media => "media",
+        Page::PrintDefaults => "print-defaults",
+        Page::Connection => "connection",
+        Page::Calibration => "calibration",
+        Page::Maintenance => "maintenance",
+        Page::Panel => "panel",
+        Page::Costs => "costs",
     }
-    out.extend(d.note.map(|n| hint(n).key("prefs-driver-note")));
-    out
+}
+
+fn page_header(p: Page) -> El {
+    col()
+        .w_full()
+        .px(32.0)
+        .pt(24.0)
+        .pb(16.0)
+        .gap(4.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], line())
+        .child(text(p.group().to_string()).font(CAPTION).color(muted()))
+        .child(
+            text(p.title().to_string())
+                .font(type_::TITLE)
+                .color(txt())
+                .key("prefs-title"),
+        )
+        .child(
+            text(p.description().to_string())
+                .font(BODY)
+                .color(muted())
+                .w_full()
+                .wrap(),
+        )
+}
+
+fn page_body(s: &State, k: &Kit, layer: &mut Vec<El>, p: Page) -> Vec<El> {
+    match p {
+        Page::General => general(s, k, layer),
+        Page::Appearance => appearance(s, k),
+        Page::Updates => updates(s, k),
+        Page::Media => media_page(s, k, layer),
+        Page::PrintDefaults => print_defaults(s, k),
+        Page::Connection => connection(s, k),
+        Page::Calibration => calibration(s, k),
+        Page::Maintenance => maintenance(s, k),
+        Page::Panel => panel_page(s, k),
+        Page::Costs => costs(s, k),
+    }
+}
+
+// ── building blocks ───────────────────────────────────────────────────
+
+/// A card: an optional title bar, then rows split by hairlines.
+fn card(title: Option<El>, rows: Vec<El>) -> El {
+    let mut c_ = col()
+        .w_full()
+        .fill(card_fill())
+        .border(1.0, line())
+        .radius(10.0)
+        .clip_rounded(10.0);
+    let titled = title.is_some();
+    if let Some(t) = title {
+        c_ = c_.child(row().w_full().px(18.0).py(12.0).center_y().child(t));
+    }
+    for (i, r) in rows.into_iter().enumerate() {
+        if i > 0 || titled {
+            c_ = c_.child(el().w_full().h(1.0).fill(line()));
+        }
+        c_ = c_.child(r);
+    }
+    c_
+}
+
+fn card_title(t: &str) -> El {
+    text(t.to_string())
+        .font(type_::LABEL)
+        .color(txt())
+        .grow(1.0)
+}
+
+/// A setting row: the name and a short help line on the left, the control
+/// on the right.
+fn setting(name: &str, help: &str, control: El) -> El {
+    row()
+        .w_full()
+        .px(18.0)
+        .py(12.0)
+        .gap(20.0)
+        .center_y()
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(3.0)
+                .child(text(name.to_string()).font(BODY).color(txt()))
+                .children((!help.is_empty()).then(|| {
+                    text(help.to_string())
+                        .font(CAPTION)
+                        .color(muted())
+                        .w_full()
+                        .wrap()
+                })),
+        )
+        .child(control)
+}
+
+/// A muted paragraph inside a card.
+fn card_note(t: impl Into<String>) -> El {
+    row()
+        .w_full()
+        .px(18.0)
+        .py(12.0)
+        .child(text(t.into()).font(CAPTION).color(muted()).w_full().wrap())
+}
+
+fn value_text(t: impl Into<String>) -> El {
+    text(t.into()).font(crate::view_kit::NUM).color(txt())
+}
+
+fn switch(k: &Kit, key: &str, name: &str, on: bool, f: impl Fn(&mut State) + 'static) -> El {
+    Switch::new(on)
+        .label(name.to_string())
+        .hide_label()
+        .on_toggle(f)
+        .build(k)
+        .key(key.to_string())
+}
+
+fn ghost(k: &Kit, title: &str, key: &str, f: impl Fn(&mut State) + 'static) -> El {
+    Button::new(title.to_string())
+        .variant(ButtonVariant::Ghost)
+        .on_press(f)
+        .build(k)
+        .key(key.to_string())
+}
+
+/// A pill badge.
+fn badge(t: &str, fg: rune::Color) -> El {
+    row()
+        .px(8.0)
+        .py(2.0)
+        .radius(999.0)
+        .fill(c(0x23272f))
+        .child(text(t.to_string()).font(CAPTION).color(fg))
+}
+
+fn field(s: &State, k: &Kit, i: usize, name: &'static str, suffix: &str, mm: bool) -> El {
+    let inch = s.inch && mm;
+    NumberField::new(&s.prefs.fields[i])
+        .label(name)
+        .suffix(suffix.to_string())
+        .range(0.0..=100_000.0)
+        .step(if inch { 0.1 } else { 1.0 })
+        .decimals(if inch { 2 } else { 0 })
+        .on_edit(move |s: &mut State| &mut s.prefs.fields[i])
+        .on_commit(move |s: &mut State, v| s.commit_prefs_field(i, v))
+        .build(k)
+        .key(format!("prefs-field-{i}"))
+        .w(140.0)
+}
+
+fn toggle_select(s: &mut State, key: &'static str) {
+    s.prefs.select = if s.prefs.select == Some(key) {
+        None
+    } else {
+        Some(key)
+    };
 }
 
 /// A folder with the home folder shown as `~` (shorter, and no user name).
@@ -212,65 +438,169 @@ fn short_home(d: &std::path::Path) -> String {
     }
 }
 
-fn heading(t: &str) -> El {
-    text(t.to_string()).font(type_::LABEL).color(txt())
+// ── App ───────────────────────────────────────────────────────────────
+
+fn general(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
+    let p = &s.prefs.prefs;
+    let names: Vec<&str> = AUTOSAVE_CHOICES.iter().map(|a| a.1).collect();
+    let cur = AUTOSAVE_CHOICES
+        .iter()
+        .find(|a| a.0 == p.autosave_secs)
+        .map_or("Every 2 minutes", |a| a.1);
+    let units = SegmentedControl::new(&["Inches", "Millimeters"], Some((!p.inch) as usize))
+        .on_pick(|s: &mut State, i, _| {
+            s.set_prefs(|p| p.inch = i == 0);
+            // Units are a display choice: switch now, not only on New.
+            s.set_inch(i == 0);
+            s.sync_prefs_fields();
+        })
+        .fit()
+        .build(k);
+    let autosave = Select::new("prefs-autosave", &names)
+        .label("Autosave")
+        .appearance(SelectAppearance::Field)
+        .width(SELECT_W)
+        .current(Some(cur))
+        .open(s.prefs.select == Some("prefs-autosave"))
+        .on_toggle(|s: &mut State| toggle_select(s, "prefs-autosave"))
+        .on_close(|s: &mut State| s.prefs.select = None)
+        .on_choose(|s: &mut State, v: &str, _| {
+            s.prefs.select = None;
+            if let Some(a) = AUTOSAVE_CHOICES.iter().find(|a| a.1 == v) {
+                s.set_prefs(|p| p.autosave_secs = a.0);
+            }
+        })
+        .build(k, layer);
+    vec![
+        card(
+            Some(card_title("Workspace")),
+            vec![
+                setting(
+                    "Open the last project on launch",
+                    "Pick up where you left off.",
+                    switch(
+                        k,
+                        "prefs-open-last",
+                        "Open the last project on launch",
+                        p.open_last,
+                        |s: &mut State| s.set_prefs(|p| p.open_last = !p.open_last),
+                    ),
+                ),
+                setting(
+                    "Show rulers",
+                    "Rulers along the top and left of the sheet.",
+                    switch(
+                        k,
+                        "prefs-rulers",
+                        "Show rulers",
+                        p.rulers,
+                        |s: &mut State| {
+                            let on = !s.prefs.prefs.rulers;
+                            s.set_prefs(|p| p.rulers = on);
+                            s.rulers = on;
+                        },
+                    ),
+                ),
+                setting("Units", "Rulers, sizes and positions.", units),
+            ],
+        ),
+        card(
+            Some(card_title("Saving")),
+            vec![setting(
+                "Autosave for crash recovery",
+                "Keeps a recovery copy of unsaved work and offers it after a crash. It never \
+                 overwrites your project.",
+                autosave,
+            )],
+        ),
+    ]
 }
 
-fn hint(t: impl Into<String>) -> El {
-    label(t).w_full().wrap()
+fn appearance(s: &State, k: &Kit) -> Vec<El> {
+    let names: Vec<&str> = Theme::ALL.iter().map(|t| t.name()).collect();
+    let cur = Theme::ALL.iter().position(|t| *t == s.prefs.prefs.theme);
+    let theme = SegmentedControl::new(&names, cur)
+        .on_pick(|s: &mut State, i, tx| {
+            let t = Theme::ALL[i.min(2)];
+            s.set_prefs(|p| p.theme = t);
+            // Native chrome (title bar, menus, file dialogs) follows.
+            tx.set_color_scheme(t.scheme());
+        })
+        .fit()
+        .build(k);
+    vec![card(
+        None,
+        vec![
+            setting(
+                "Theme",
+                "System follows your computer's light or dark appearance.",
+                theme,
+            ),
+            card_note(
+                "The canvas around the sheet stays neutral gray in either theme, so artwork \
+                 colors read the same.",
+            ),
+        ],
+    )]
 }
 
-/// A command to type, in a monospaced chip.
-fn code(t: &str) -> El {
-    row()
-        .w_full()
-        .px(10.0)
-        .py(6.0)
-        .radius(6.0)
-        .fill(c(0x1d2027))
-        .border(1.0, c(0x2a2e37))
-        .child(text(t.to_string()).font(type_::LABEL.mono()).color(txt()))
-}
-
-fn sep() -> El {
-    el().w_full().h(1.0).fill(c(0x262a33)).my(2.0)
-}
-
-fn field(s: &State, k: &Kit, i: usize, name: &'static str, suffix: &str, mm: bool) -> El {
-    let inch = s.inch && mm;
-    NumberField::new(&s.prefs.fields[i])
-        .label(name)
-        .prefix(name)
-        .suffix(suffix.to_string())
-        .range(0.0..=100_000.0)
-        .step(if inch { 0.1 } else { 1.0 })
-        .decimals(if inch { 2 } else { 0 })
-        .on_edit(move |s: &mut State| &mut s.prefs.fields[i])
-        .on_commit(move |s: &mut State, v| s.commit_prefs_field(i, v))
-        .build(k)
-        .key(format!("prefs-field-{i}"))
-        .w_full()
-}
-
-fn pair(a: El, b: El) -> El {
-    row()
-        .w_full()
-        .gap(8.0)
-        .child(col().grow(1.0).shrink().min_w(0.0).child(a))
-        .child(col().grow(1.0).shrink().min_w(0.0).child(b))
-}
-
-fn toggle_select(s: &mut State, key: &'static str) {
-    s.prefs.select = if s.prefs.select == Some(key) {
-        None
+fn updates(s: &State, k: &Kit) -> Vec<El> {
+    use crate::update::{self, Status};
+    let (line_text, col_) = if update::running().is_none() {
+        ("Development build: no update checks".to_string(), muted())
     } else {
-        Some(key)
+        match update::snapshot().status {
+            Status::UpToDate => (
+                format!("Up to date · {}", opendtf_protocol::version::display()),
+                green(),
+            ),
+            Status::Available(r) => (format!("Update available: {}", r.shown()), amber()),
+            Status::Failed(_) => ("Couldn't check".to_string(), amber()),
+            Status::Checking => ("Checking…".to_string(), muted()),
+            Status::Idle if !s.prefs.prefs.check_updates => ("Checks are off".to_string(), muted()),
+            Status::Idle => ("Not checked yet".to_string(), muted()),
+        }
     };
+    vec![card(
+        None,
+        vec![
+            setting(
+                "Check for updates",
+                "Asks GitHub once a day whether a newer OpenDTF is out. Nothing else is sent.",
+                switch(
+                    k,
+                    "prefs-check-updates",
+                    "Check for updates",
+                    s.prefs.prefs.check_updates,
+                    |s: &mut State| {
+                        let on = !s.prefs.prefs.check_updates;
+                        s.set_check_updates(on)
+                    },
+                ),
+            ),
+            setting(
+                "Status",
+                "",
+                row()
+                    .gap(12.0)
+                    .center_y()
+                    .child(
+                        text(line_text)
+                            .font(BODY)
+                            .color(col_)
+                            .key("prefs-update-status"),
+                    )
+                    .child(ghost(k, "Check now", "prefs-check-now", |_: &mut State| {
+                        crate::update::check()
+                    })),
+            ),
+        ],
+    )]
 }
 
-// ── Defaults ──────────────────────────────────────────────────────────
+// ── New sheets ────────────────────────────────────────────────────────
 
-fn defaults(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+fn media_page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     let p = &s.prefs.prefs;
     let m = p.media;
     let unit = s.unit();
@@ -287,21 +617,19 @@ fn defaults(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             }
         })
     })
-    .width(None)
+    .fit()
     .build(k);
-    let mut body = col()
-        .w_full()
-        .gap(10.0)
-        .child(heading("Media for new sheets"))
-        .child(kind);
+    let mut media_rows = vec![setting("Media", "Roll film or cut sheets.", kind)];
     match m.kind {
         MediaKind::Roll => {
             let names: Vec<&str> = ROLL_WIDTHS.iter().map(|r| r.0).collect();
-            body = body.child(
+            media_rows.push(setting(
+                "Roll width",
+                "",
                 Select::new("prefs-roll", &names)
                     .label("Roll width")
                     .appearance(SelectAppearance::Field)
-                    .width(CONTENT_W)
+                    .width(SELECT_W)
                     .current(Some(ROLL_WIDTHS[m.roll_preset.min(media::CUSTOM_ROLL)].0))
                     .open(s.prefs.select == Some("prefs-media"))
                     .on_toggle(|s: &mut State| toggle_select(s, "prefs-media"))
@@ -313,18 +641,24 @@ fn defaults(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                         }
                     })
                     .build(k, layer),
-            );
+            ));
             if m.roll_preset == media::CUSTOM_ROLL {
-                body = body.child(field(s, k, F_ROLL_W, "W", unit, true));
+                media_rows.push(setting(
+                    "Custom width",
+                    "",
+                    field(s, k, F_ROLL_W, "Width", unit, true),
+                ));
             }
         }
         MediaKind::Sheet => {
             let names: Vec<&str> = SHEETS.iter().map(|r| r.0).collect();
-            body = body.child(
+            media_rows.push(setting(
+                "Sheet size",
+                "",
                 Select::new("prefs-sheet", &names)
                     .label("Sheet size")
                     .appearance(SelectAppearance::Field)
-                    .width(CONTENT_W)
+                    .width(SELECT_W)
                     .current(Some(SHEETS[m.sheet_preset.min(media::CUSTOM_SHEET)].0))
                     .open(s.prefs.select == Some("prefs-media"))
                     .on_toggle(|s: &mut State| toggle_select(s, "prefs-media"))
@@ -336,156 +670,85 @@ fn defaults(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                         }
                     })
                     .build(k, layer),
-            );
+            ));
             if m.sheet_preset == media::CUSTOM_SHEET {
-                body = body.child(pair(
-                    field(s, k, F_SHEET_W, "W", unit, true),
-                    field(s, k, F_SHEET_H, "H", unit, true),
+                media_rows.push(setting(
+                    "Custom size",
+                    "",
+                    row()
+                        .gap(8.0)
+                        .child(field(s, k, F_SHEET_W, "W", unit, true))
+                        .child(field(s, k, F_SHEET_H, "H", unit, true)),
                 ));
             }
         }
     }
-    body.child(sep())
-        .child(heading("Layout"))
-        .child(pair(
-            field(s, k, F_MARGIN, "Start margin", "mm", false),
-            field(s, k, F_GAP, "Gap", unit, true),
-        ))
-        .child(hint(
-            "The start margin is how far from the carriage's home end printing \
-             begins; the gap spaces new and auto-nested items.",
-        ))
-        .child(sep())
-        .child(heading("Units"))
-        .child(
-            SegmentedControl::new(&["Inches", "Millimeters"], Some((!p.inch) as usize))
-                .on_pick(|s: &mut State, i, _| {
-                    s.set_prefs(|p| p.inch = i == 0);
-                    // Units are a display choice: switch now, not only on New.
-                    s.set_inch(i == 0);
-                    s.sync_prefs_fields();
-                })
-                .width(None)
-                .build(k),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    hint("New sheets start with these; File → New applies them now.")
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0),
-                )
-                .child(
-                    Button::new("Apply to this sheet")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(|s: &mut State| {
-                            s.checkpoint();
-                            s.apply_prefs_defaults();
-                            s.message = Some("Defaults applied to this sheet.".into());
-                        })
-                        .build(k)
-                        .key("prefs-apply"),
+    vec![
+        card(Some(card_title("Media for new sheets")), media_rows),
+        card(
+            Some(card_title("Layout")),
+            vec![
+                setting(
+                    "Start margin",
+                    "How far from the carriage's home end printing begins (Colorbox: 105 mm).",
+                    field(s, k, F_MARGIN, "Start margin", "mm", false),
                 ),
-        )
+                setting(
+                    "Gap",
+                    "Spaces new and auto-nested items.",
+                    field(s, k, F_GAP, "Gap", unit, true),
+                ),
+            ],
+        ),
+        apply_card(k),
+    ]
 }
 
-// ── Appearance ────────────────────────────────────────────────────────
-
-fn appearance(s: &State, k: &Kit) -> El {
-    let names: Vec<&str> = Theme::ALL.iter().map(|t| t.name()).collect();
-    let cur = Theme::ALL.iter().position(|t| *t == s.prefs.prefs.theme);
-    col()
-        .w_full()
-        .gap(10.0)
-        .child(heading("Theme"))
-        .child(
-            SegmentedControl::new(&names, cur)
-                .on_pick(|s: &mut State, i, tx| {
-                    let t = Theme::ALL[i.min(2)];
-                    s.set_prefs(|p| p.theme = t);
-                    // Native chrome (title bar, menus, file dialogs) follows.
-                    tx.set_color_scheme(t.scheme());
-                })
-                .width(None)
-                .build(k),
-        )
-        .child(hint(
-            "System follows macOS (or your desktop's) light or dark appearance. \
-             The canvas around the sheet stays neutral gray in either theme, so \
-             artwork colors read the same.",
-        ))
+fn apply_card(k: &Kit) -> El {
+    card(
+        None,
+        vec![setting(
+            "Apply to this sheet",
+            "New sheets start with these; File → New applies them too.",
+            ghost(k, "Apply to this sheet", "prefs-apply", |s: &mut State| {
+                s.checkpoint();
+                s.apply_prefs_defaults();
+                s.message = Some("Defaults applied to this sheet.".into());
+            }),
+        )],
+    )
 }
 
-// ── Behavior ──────────────────────────────────────────────────────────
-
-fn behavior(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let p = &s.prefs.prefs;
-    let names: Vec<&str> = AUTOSAVE_CHOICES.iter().map(|a| a.1).collect();
-    let cur = AUTOSAVE_CHOICES
-        .iter()
-        .find(|a| a.0 == p.autosave_secs)
-        .map_or("Every 2 minutes", |a| a.1);
-    col()
-        .w_full()
-        .gap(10.0)
-        .child(heading("Crash recovery"))
-        .child(
-            Select::new("prefs-autosave", &names)
-                .label("Autosave")
-                .appearance(SelectAppearance::Field)
-                .width(CONTENT_W)
-                .current(Some(cur))
-                .open(s.prefs.select == Some("prefs-autosave"))
-                .on_toggle(|s: &mut State| toggle_select(s, "prefs-autosave"))
-                .on_close(|s: &mut State| s.prefs.select = None)
-                .on_choose(|s: &mut State, v: &str, _| {
-                    s.prefs.select = None;
-                    if let Some(a) = AUTOSAVE_CHOICES.iter().find(|a| a.1 == v) {
-                        s.set_prefs(|p| p.autosave_secs = a.0);
-                    }
-                })
-                .build(k, layer),
-        )
-        .child(hint(
-            "Unsaved work is kept in a recovery file at this interval and offered \
-             after a crash. It never overwrites your project.",
-        ))
-        .child(sep())
-        .child(heading("Window"))
-        .child(
-            Switch::new(p.rulers)
-                .label("Show rulers")
-                .on_toggle(|s: &mut State| {
-                    let on = !s.prefs.prefs.rulers;
-                    s.set_prefs(|p| p.rulers = on);
-                    s.rulers = on;
-                })
-                .build(k),
-        )
-        .child(
-            Switch::new(p.open_last)
-                .label("Open the last project on launch")
-                .on_toggle(|s: &mut State| s.set_prefs(|p| p.open_last = !p.open_last))
-                .build(k),
-        )
+fn print_defaults(s: &State, k: &Kit) -> Vec<El> {
+    let speed = SegmentedControl::new(
+        &["High", "Medium", "Low"],
+        Some(s.prefs.prefs.print_speed as usize),
+    )
+    .on_pick(|s: &mut State, i, _| {
+        s.set_prefs(|p| p.print_speed = opendtf_protocol::pass::PrintSpeed::ALL[i.min(2)])
+    })
+    .fit()
+    .build(k);
+    vec![
+        card(
+            None,
+            vec![setting(
+                "Print speed",
+                "Slower speeds print sharper fine detail and take longer. Change it per sheet \
+                 in Output.",
+                speed,
+            )],
+        ),
+        apply_card(k),
+    ]
 }
 
 // ── Printer ───────────────────────────────────────────────────────────
 
-fn printer(s: &State, k: &Kit) -> El {
-    use opendtf_protocol::motion::DEFAULT_MAX_TRAVEL;
-    use opendtf_protocol::profile::PrinterProfile;
-    let (profile, err) = PrinterProfile::load();
-    let travel = profile.effective_max_travel();
-    let calibrated = profile.max_travel != DEFAULT_MAX_TRAVEL;
-    let script = device::script_saved();
-    let status = match &s.link {
+fn link_status(s: &State) -> String {
+    match &s.link {
         Link::Absent => "Not connected".to_string(),
-        Link::Ready => "Started (ready)".to_string(),
+        Link::Ready => "Ready".to_string(),
         Link::NeedScript => "Needs start-up; no script saved yet".to_string(),
         Link::Starting { percent } => format!("Starting… {percent}%"),
         Link::Failed(e) => format!("Start-up failed: {e}"),
@@ -493,109 +756,564 @@ fn printer(s: &State, k: &Kit) -> El {
         Link::InUse => crate::device::NO_ACCESS.to_string(),
         Link::Busy => "Busy with its own routine".to_string(),
         Link::Unverified { r400f, r40c0 } => format!("Status {r400f:02X}/{r40c0:02X} (unverified)"),
-    };
-    col()
-        .w_full()
-        .gap(10.0)
-        .child(heading("Carriage travel"))
-        .child(kv(
-            "Max travel",
-            format!(
-                "{travel} counts · {}",
-                if calibrated { "calibrated" } else { "default" }
-            ),
-        ))
-        .child(kv(
-            "Printable width",
-            format!(
-                "{} at the {:.0} mm margin",
-                s.fmt_len(media::printable_width_mm(
-                    s.print.margin_mm,
-                    profile.max_travel
-                )),
-                s.print.margin_mm
-            ),
-        ))
-        .children(err.map(|e| hint(format!("printer.toml: {e}")).key("prefs-travel-err")))
-        .child(hint(
-            "Read-only here. To calibrate, quit OpenDTF and run in Terminal \
-             (a dry run; add --i-am-at-the-printer to move the carriage):",
-        ))
-        .child(code("opendtf travel-test --from 13000 --to 13930"))
-        .child(hint(
-            "It steps out in small checked moves, stops at the end sensor, caps \
-             the head and saves the travel to printer.toml.",
-        ))
-        .child(sep())
-        .child(heading("Start-up"))
-        .child(kv("Printer", status))
-        .child(kv(
-            "Start-up",
-            if script {
-                "Your recorded script (startup-script.bin)"
-            } else {
-                "Built in (no capture needed)"
-            },
-        ))
-        .child(hint(
-            "OpenDTF starts the M1630 Pro with its own generated start-up. A \
-             startup-script.bin in the settings folder overrides it; delete the \
-             file to go back to the built-in one.",
-        ))
-        .children(
-            opendtf_protocol::startup::default_script_path()
-                .and_then(|p| p.parent().map(short_home))
-                .map(|d| hint(format!("Settings folder: {d}"))),
-        )
-        .children(
-            crate::driver::shown()
-                .then(|| driver_section(k))
-                .into_iter()
-                .flatten(),
-        )
-        .child(sep())
-        .child(heading("Panel"))
-        .child(
-            Switch::new(s.prefs.prefs.keep_alive)
-                .label("Keep the printer's panel on the ready screen")
-                .on_toggle(|s: &mut State| s.set_prefs(|p| p.keep_alive = !p.keep_alive))
-                .build(k),
-        )
-        .child(hint(
-            "While the printer is idle, OpenDTF refreshes its panel every 1.5 s, \
-             as the vendor software does, and answers its keys: LEFT / RIGHT move \
-             the carriage by the jog step, DOWN / UP move the film by the feed \
-             step, RETURN brings the carriage home and caps, ENTER opens the \
-             panel menu (nozzle check, head clean, cut film, home & cap). During \
-             a print, RETURN then ENTER cancels it. Turn off to leave the panel \
-             alone (keys and the cutting switch are then ignored, and the CLI \
-             can use the printer while OpenDTF runs).",
-        ))
-        .child(sep())
-        .child(heading("Output"))
-        .child(crate::view_kit::switch_row(
-            k,
-            "manual-cutter",
-            "Manual cutter (Film Cutting Switch)",
-            Some(
-                "Hold the printer's Film Cutting Switch for a moment to cut the film \
-                 where it is (no feed). Off: the switch is ignored. Needs the panel \
-                 keep-alive.",
-            ),
-            s.prefs.prefs.manual_cutter,
-            |s: &mut State| s.set_prefs(|p| p.manual_cutter = !p.manual_cutter),
-        ))
+    }
 }
 
-// ── Costs ─────────────────────────────────────────────────────────────
+fn connection(s: &State, k: &Kit) -> Vec<El> {
+    let script = device::script_saved();
+    let (dot, _) = crate::view::link_chip(s);
+    let name = s.usb.clone().unwrap_or_else(|| "M1630 Pro".into());
+    let started = if script {
+        "started with your recorded start-up"
+    } else {
+        "started with the built-in start-up"
+    };
+    let status_card = row()
+        .w_full()
+        .fill(card_fill())
+        .border(1.0, line())
+        .radius(10.0)
+        .padding(18.0)
+        .gap(16.0)
+        .center_y()
+        .child(el().size(12.0, 12.0).radius(6.0).fill(c(dot)))
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(3.0)
+                .child(text(name).font(type_::LABEL).color(txt()))
+                .child(
+                    text(if s.link == Link::Ready {
+                        format!("Ready · {started}")
+                    } else {
+                        link_status(s)
+                    })
+                    .font(CAPTION)
+                    .color(muted())
+                    .w_full()
+                    .wrap(),
+                ),
+        );
+    let mut out = vec![
+        status_card,
+        card(
+            Some(card_title("Start-up")),
+            vec![
+                setting(
+                    "Start-up script",
+                    "OpenDTF starts the M1630 Pro with its own generated start-up. A \
+                     startup-script.bin in the settings folder overrides it; delete the file to \
+                     go back to the built-in one.",
+                    value_text(if script { "Recorded" } else { "Built in" }),
+                ),
+                setting(
+                    "Settings folder",
+                    "",
+                    value_text(
+                        opendtf_protocol::startup::default_script_path()
+                            .and_then(|p| p.parent().map(short_home))
+                            .unwrap_or_else(|| "—".into()),
+                    ),
+                ),
+            ],
+        ),
+    ];
+    if crate::driver::shown() {
+        out.push(driver_card(k));
+    }
+    out
+}
 
-fn costs(s: &State, k: &Kit) -> El {
-    col()
+/// Windows: which USB driver the printer uses, and the switch between
+/// OpenDTF's and the Lancelot driver (for Colorbox).
+fn driver_card(k: &Kit) -> El {
+    use crate::driver::{self, DriverKind, Target};
+    let d = driver::snapshot();
+    let now = match (&d.switching, &d.kind) {
+        (Some(Target::OpenDtf), _) => "Switching to OpenDTF's driver…".to_string(),
+        (Some(Target::Lancelot), _) => "Switching to the Lancelot driver…".to_string(),
+        (None, _) if d.querying && d.kind.is_none() => "Checking…".to_string(),
+        (None, Some(k)) => k.describe(),
+        (None, None) => "Unknown (Windows didn't say)".to_string(),
+    };
+    let title = row()
         .w_full()
         .gap(10.0)
-        .child(crate::view_project::prices_body(s, k))
-        .child(hint(
-            "Used for the cost estimates in the status bar and the print dialog. \
-             Saved in prices.json next to the other settings.",
-        ))
+        .center_y()
+        .child(card_title("USB driver"))
+        .child(badge("Windows only", muted()));
+    let mut rows = vec![setting(
+        "Current driver",
+        "One driver at a time: OpenDTF prints through WinUSB, Colorbox through the Lancelot \
+         driver. Close Colorbox before you switch, or Windows asks for a restart. You can keep \
+         Colorbox installed.",
+        row()
+            .gap(12.0)
+            .center_y()
+            .child(value_text(now).key("prefs-driver-now"))
+            .children(driver::scripts_dir().map(|_| {
+                ghost(k, "Check again", "prefs-driver-refresh", |_: &mut State| {
+                    driver::refresh()
+                })
+            })),
+    )];
+    if driver::scripts_dir().is_none() {
+        rows.push(card_note(
+            "The switch comes with the installed app (driver folder not found next to \
+             OpenDTF.exe).",
+        ));
+    } else {
+        let on = d.switching.is_none();
+        let btn = |title: &'static str, key: &'static str, to: Target, primary: bool| {
+            let mut b = Button::new(title).variant(if primary {
+                ButtonVariant::Contrast
+            } else {
+                ButtonVariant::Neutral
+            });
+            if on {
+                b = b.on_press(move |s: &mut State| s.switch_driver(to));
+            } else {
+                b = b.disabled(true);
+            }
+            b.build(k).key(key)
+        };
+        rows.push(
+            row()
+                .w_full()
+                .px(18.0)
+                .py(12.0)
+                .gap(10.0)
+                .center_y()
+                .child(btn(
+                    "Use with OpenDTF",
+                    "prefs-driver-opendtf",
+                    Target::OpenDtf,
+                    d.kind != Some(DriverKind::OpenDtf),
+                ))
+                .child(btn(
+                    "Switch back to Lancelot (Colorbox)",
+                    "prefs-driver-lancelot",
+                    Target::Lancelot,
+                    false,
+                )),
+        );
+    }
+    if let Some(n) = d.note {
+        rows.push(card_note(n).key("prefs-driver-note"));
+    }
+    card(Some(title), rows)
+}
+
+fn calibration(s: &State, k: &Kit) -> Vec<El> {
+    use opendtf_protocol::motion::DEFAULT_MAX_TRAVEL;
+    use opendtf_protocol::pass::PrintSpeed;
+    use opendtf_protocol::profile::PrinterProfile;
+    let (profile, err) = PrinterProfile::load();
+    let travel = profile.effective_max_travel();
+    let calibrated = profile.max_travel != DEFAULT_MAX_TRAVEL;
+    let mut bidi = vec![];
+    for speed in PrintSpeed::ALL {
+        bidi.push(setting(
+            speed.label(),
+            match speed {
+                PrintSpeed::High => "Two-way printing at High speed.",
+                PrintSpeed::Medium => "Two-way printing at Medium speed.",
+                PrintSpeed::Low => "Two-way printing at Low speed.",
+            },
+            stepper(s, k, speed),
+        ));
+    }
+    bidi.push(card_note(
+        "If thin vertical lines print doubled at a speed, nudge that speed and print them \
+         again. One step is 1/720 in (0.035 mm); + moves the passes coming back away from the \
+         capping side.",
+    ));
+    let travel_row = setting(
+        "Carriage travel",
+        &format!(
+            "Measured once on your printer. Printable width {} at the {:.0} mm margin.",
+            s.fmt_len(media::printable_width_mm(
+                s.print.margin_mm,
+                profile.max_travel
+            )),
+            s.print.margin_mm
+        ),
+        row()
+            .gap(10.0)
+            .center_y()
+            .child(value_text(format!("{} counts", fmt_thousands(travel))))
+            .child(if calibrated {
+                badge("Calibrated", green())
+            } else {
+                badge("Default", muted())
+            }),
+    );
+    let mut carriage = vec![travel_row];
+    if let Some(e) = err {
+        carriage.push(card_note(format!("printer.toml: {e}")).key("prefs-travel-err"));
+    }
+    carriage.push(
+        col()
+            .w_full()
+            .px(18.0)
+            .py(12.0)
+            .gap(8.0)
+            .child(
+                text(
+                    "To recalibrate, quit OpenDTF and run this in Terminal (a dry run; add \
+                     --i-am-at-the-printer to move the carriage). It steps out in small checked \
+                     moves, stops at the end sensor, caps the head and saves the travel to \
+                     printer.toml."
+                        .to_string(),
+                )
+                .font(CAPTION)
+                .color(muted())
+                .w_full()
+                .wrap(),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .px(10.0)
+                    .py(6.0)
+                    .radius(6.0)
+                    .fill(well())
+                    .border(1.0, c(0x2a2e37))
+                    .child(
+                        text("opendtf travel-test --from 13000 --to 13930".to_string())
+                            .font(type_::LABEL.mono())
+                            .color(txt()),
+                    ),
+            ),
+    );
+    vec![
+        card(Some(card_title("Two-way alignment")), bidi),
+        card(Some(card_title("Carriage")), carriage),
+    ]
+}
+
+fn fmt_thousands(v: impl std::fmt::Display) -> String {
+    let s = v.to_string();
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// One speed's two-way alignment: −, value, +.
+fn stepper(s: &State, k: &Kit, speed: opendtf_protocol::pass::PrintSpeed) -> El {
+    use opendtf_protocol::pass::HOME_ADJUST_MAX;
+    let v = s.prefs.prefs.bidi_adjust_for(speed);
+    let i = speed as usize;
+    let step = |title: &'static str, d: i32, key: String| {
+        let mut b = Button::new(title).variant(ButtonVariant::Ghost);
+        let next = (v + d).clamp(-HOME_ADJUST_MAX, HOME_ADJUST_MAX);
+        if next == v {
+            b = b.disabled(true);
+        } else {
+            b = b.on_press(move |s: &mut State| s.set_prefs(|p| p.bidi_adjust[i] = next));
+        }
+        b.build(k).key(key)
+    };
+    row()
+        .gap(2.0)
+        .center_y()
+        .border(1.0, c(0x3a3f4a))
+        .radius(8.0)
+        .child(step("−", -1, format!("bidi-{}-minus", speed.name())))
+        .child(
+            row().w(40.0).center().child(
+                text(format!("{v:+}"))
+                    .font(crate::view_kit::NUM)
+                    .color(txt())
+                    .key(format!("bidi-{}-value", speed.name())),
+            ),
+        )
+        .child(step("+", 1, format!("bidi-{}-plus", speed.name())))
+}
+
+fn maintenance(s: &State, k: &Kit) -> Vec<El> {
+    use crate::print::{CLEAN_EVERY_CHOICES, MaintOp};
+    let every = s.prefs.prefs.clean_every_passes;
+    let since = s.passes_since_clean();
+    let seg = crate::view_kit::Segmented::new(
+        "clean-every",
+        &["Off", "400", "800", "1600"],
+        CLEAN_EVERY_CHOICES.iter().position(|m| *m == every),
+        |s: &mut State, i| s.set_prefs(|p| p.clean_every_passes = CLEAN_EVERY_CHOICES[i.min(3)]),
+    )
+    .help(
+        0,
+        "No cleaning during a print (you can still ask for one from the control bar)",
+    )
+    .help(2, "Colorbox's setting")
+    .build()
+    // Settings rows: the control sizes to its labels; the description keeps the rest.
+    .w(240.0);
+    let frac = if every == 0 {
+        0.0
+    } else {
+        (since as f32 / every as f32).clamp(0.0, 1.0)
+    };
+    let progress = col().w_full().gap(8.0).child(
+        el().w(320.0)
+            .h(6.0)
+            .radius(3.0)
+            .fill(well())
+            .child(el().w(320.0 * frac).h(6.0).radius(3.0).fill(accent())),
+    );
+    let count = if every == 0 {
+        format!("{since}")
+    } else {
+        format!("{since} of {every}")
+    };
+    let auto = card(
+        Some(card_title("Automatic head cleaning")),
+        vec![
+            setting(
+                "Clean during long prints",
+                "Counted in printed passes, across jobs, like Colorbox (800).",
+                seg,
+            ),
+            row()
+                .w_full()
+                .px(18.0)
+                .py(12.0)
+                .gap(20.0)
+                .center_y()
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .gap(3.0)
+                        .child(
+                            text("Passes since last clean".to_string())
+                                .font(BODY)
+                                .color(txt()),
+                        )
+                        .child(progress),
+                )
+                .child(value_text(count).key("prefs-passes-since"))
+                .child(ghost(k, "Reset", "prefs-clean-reset", |s: &mut State| {
+                    s.set_prefs(|p| p.passes_since_clean = 0)
+                })),
+            card_note(
+                "Cleans only at a safe point: after a pass that ends at the home side, between \
+                 items on a gang sheet when one is close. The film never moves, so the print \
+                 stays in register (≈ 45 s each). Any head cleaning or power flush resets the \
+                 count.",
+            ),
+        ],
+    );
+    let ready = s.manual_ready();
+    let why = ready.err().unwrap_or("");
+    let run = |title: &'static str,
+               help: &'static str,
+               time: &'static str,
+               key: &'static str,
+               warn: bool,
+               f: fn(&mut State)| {
+        let mut b = Button::new(if warn { "Run…" } else { "Run" }).variant(if warn {
+            ButtonVariant::Contrast
+        } else {
+            ButtonVariant::Neutral
+        });
+        if ready.is_ok() {
+            b = b.on_press(move |s: &mut State| {
+                s.close_prefs();
+                f(s)
+            });
+        } else {
+            b = b.disabled(true);
+        }
+        let mut btn = b.build(k).key(key);
+        if !why.is_empty() {
+            btn = btn.help(why.to_string());
+        }
+        let mut name = text(title.to_string()).font(BODY).color(txt());
+        if warn {
+            name = name.color(amber());
+        }
+        row()
+            .w_full()
+            .px(18.0)
+            .py(12.0)
+            .gap(20.0)
+            .center_y()
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(3.0)
+                    .child(name)
+                    .child(
+                        text(help.to_string())
+                            .font(CAPTION)
+                            .color(muted())
+                            .w_full()
+                            .wrap(),
+                    ),
+            )
+            .child(text(time.to_string()).font(CAPTION).color(muted()))
+            .child(btn)
+    };
+    let now = card(
+        Some(card_title("Run now")),
+        vec![
+            run(
+                "Nozzle check",
+                "Prints a test pattern to spot missing nozzles.",
+                "≈ 20 s",
+                "prefs-run-nozzle",
+                false,
+                |s| s.request_nozzle_check(),
+            ),
+            run(
+                "Head cleaning",
+                MaintOp::Clean.summary(),
+                MaintOp::Clean.duration(),
+                "prefs-run-clean",
+                false,
+                |s| s.request_maint(MaintOp::Clean),
+            ),
+            run(
+                "Power flush",
+                "A 5 s purge before a head cleaning, for clogged nozzles. Uses much more ink: \
+                 check the waste ink bottle has room.",
+                MaintOp::PowerFlush.duration(),
+                "prefs-run-flush",
+                true,
+                |s| s.request_maint(MaintOp::PowerFlush),
+            ),
+            run(
+                "Load ink",
+                MaintOp::LoadInk.summary(),
+                MaintOp::LoadInk.duration(),
+                "prefs-run-load",
+                false,
+                |s| s.request_maint(MaintOp::LoadInk),
+            ),
+        ],
+    );
+    vec![auto, now]
+}
+
+fn panel_page(s: &State, k: &Kit) -> Vec<El> {
+    let p = &s.prefs.prefs;
+    vec![card(
+        None,
+        vec![
+            setting(
+                "Keep the printer's panel on the ready screen",
+                "While idle, OpenDTF refreshes the panel every 1.5 s, as the vendor software \
+                 does, and answers its keys: LEFT / RIGHT move the carriage, DOWN / UP the film, \
+                 RETURN homes and caps, ENTER opens the panel menu. During a print, RETURN then \
+                 ENTER cancels it. Off leaves the panel alone (keys and the cutting switch are \
+                 ignored, and the CLI can use the printer while OpenDTF runs).",
+                switch(
+                    k,
+                    "prefs-keep-alive",
+                    "Keep the printer's panel on the ready screen",
+                    p.keep_alive,
+                    |s: &mut State| s.set_prefs(|p| p.keep_alive = !p.keep_alive),
+                ),
+            ),
+            setting(
+                "Manual cutter (Film Cutting Switch)",
+                "Hold the printer's Film Cutting Switch for a moment to cut the film where it is \
+                 (no feed). Off: the switch is ignored. Needs the panel setting above.",
+                switch(
+                    k,
+                    "manual-cutter",
+                    "Manual cutter (Film Cutting Switch)",
+                    p.manual_cutter,
+                    |s: &mut State| s.set_prefs(|p| p.manual_cutter = !p.manual_cutter),
+                ),
+            ),
+        ],
+    )]
+}
+
+// ── Business ──────────────────────────────────────────────────────────
+
+fn costs(s: &State, k: &Kit) -> Vec<El> {
+    vec![card(
+        None,
+        vec![
+            col()
+                .w_full()
+                .px(18.0)
+                .py(14.0)
+                .child(crate::view_project::prices_body(s, k)),
+            card_note(
+                "Used for the cost estimates in the status bar and the print dialog. Saved in \
+                 prices.json next to the other settings.",
+            ),
+        ],
+    )]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_filters_pages_by_title_and_keywords() {
+        assert_eq!(prefs::pages_for("").len(), Page::ALL.len());
+        assert_eq!(prefs::pages_for("power flush"), vec![Page::Maintenance]);
+        assert_eq!(prefs::pages_for("ALIGN"), vec![Page::Calibration]);
+        assert!(prefs::pages_for("driver").contains(&Page::Connection));
+        assert!(prefs::pages_for("theme").contains(&Page::Appearance));
+        assert!(prefs::pages_for("printer").contains(&Page::Connection));
+        assert!(prefs::pages_for("zzzz nothing").is_empty());
+    }
+
+    #[test]
+    fn old_tabs_open_their_new_pages() {
+        assert_eq!(Page::from_old_tab(0), Page::Media);
+        assert_eq!(Page::from_old_tab(1), Page::Appearance);
+        assert_eq!(Page::from_old_tab(2), Page::General);
+        assert_eq!(Page::from_old_tab(3), Page::Connection);
+        assert_eq!(Page::from_old_tab(4), Page::Costs);
+        assert_eq!(Page::from_old_tab(99), Page::Costs);
+    }
+
+    #[test]
+    fn every_page_has_a_group_and_sidebar_order_follows_groups() {
+        let groups: Vec<&str> = Page::ALL.iter().map(|p| p.group()).collect();
+        let mut seen: Vec<&str> = vec![];
+        for g in groups {
+            if seen.last() != Some(&g) {
+                assert!(!seen.contains(&g), "group {g} is split in the sidebar");
+                seen.push(g);
+            }
+        }
+        assert_eq!(seen, Page::GROUPS.to_vec());
+    }
+
+    #[test]
+    fn stepping_moves_within_the_shown_pages() {
+        let all = Page::ALL.to_vec();
+        assert_eq!(Page::General.step(&all, 1), Page::Appearance);
+        assert_eq!(Page::General.step(&all, -1), Page::General);
+        assert_eq!(Page::Costs.step(&all, 1), Page::Costs);
+        let some = vec![Page::Connection, Page::Maintenance];
+        assert_eq!(Page::Connection.step(&some, 1), Page::Maintenance);
+        assert_eq!(Page::General.step(&some, 1), Page::Connection);
+    }
+
+    #[test]
+    fn thousands_separators() {
+        assert_eq!(fmt_thousands(13786), "13,786");
+        assert_eq!(fmt_thousands(800), "800");
+        assert_eq!(fmt_thousands(1000000), "1,000,000");
+    }
 }

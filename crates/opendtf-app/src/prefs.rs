@@ -25,8 +25,188 @@ pub const AUTOSAVE_CHOICES: [(u32, &str); 5] = [
     (0, "Off"),
 ];
 
-/// Preferences sections (the window's sidebar).
-pub const TABS: [&str; 5] = ["Defaults", "Appearance", "Behavior", "Printer", "Costs"];
+/// A Settings page (the window's sidebar), grouped by what you're doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Page {
+    #[default]
+    General,
+    Appearance,
+    Updates,
+    Media,
+    PrintDefaults,
+    Connection,
+    Calibration,
+    Maintenance,
+    Panel,
+    Costs,
+}
+
+impl Page {
+    /// Sidebar order.
+    pub const ALL: [Page; 10] = [
+        Page::General,
+        Page::Appearance,
+        Page::Updates,
+        Page::Media,
+        Page::PrintDefaults,
+        Page::Connection,
+        Page::Calibration,
+        Page::Maintenance,
+        Page::Panel,
+        Page::Costs,
+    ];
+    /// Sidebar groups, in order.
+    pub const GROUPS: [&'static str; 4] = ["App", "New sheets", "Printer", "Business"];
+
+    pub fn group(self) -> &'static str {
+        match self {
+            Page::General | Page::Appearance | Page::Updates => "App",
+            Page::Media | Page::PrintDefaults => "New sheets",
+            Page::Connection | Page::Calibration | Page::Maintenance | Page::Panel => "Printer",
+            Page::Costs => "Business",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Page::General => "General",
+            Page::Appearance => "Appearance",
+            Page::Updates => "Updates",
+            Page::Media => "Media & layout",
+            Page::PrintDefaults => "Print defaults",
+            Page::Connection => "Connection",
+            Page::Calibration => "Calibration",
+            Page::Maintenance => "Maintenance",
+            Page::Panel => "Panel & cutter",
+            Page::Costs => "Costs",
+        }
+    }
+
+    /// The line under the page title.
+    pub fn description(self) -> &'static str {
+        match self {
+            Page::General => "How OpenDTF opens and saves your work.",
+            Page::Appearance => "Light or dark, or follow the system.",
+            Page::Updates => "Find out when a newer OpenDTF is out.",
+            Page::Media => "The film and spacing new sheets start with.",
+            Page::PrintDefaults => "How new sheets print, until you change them in Output.",
+            Page::Connection => "The printer and how OpenDTF starts it.",
+            Page::Calibration => "Line the prints up with your machine.",
+            Page::Maintenance => {
+                "Keep the head healthy on long runs, and run the printer's maintenance steps."
+            }
+            Page::Panel => "The printer's front panel and its Film Cutting Switch.",
+            Page::Costs => "Prices for the ink, film and cost estimates.",
+        }
+    }
+
+    /// What the search matches besides the title: the page's setting names
+    /// and the words people look for.
+    pub fn keywords(self) -> &'static [&'static str] {
+        match self {
+            Page::General => &[
+                "open the last project",
+                "launch",
+                "rulers",
+                "units",
+                "inches",
+                "millimeters",
+                "autosave",
+                "crash recovery",
+                "save",
+            ],
+            Page::Appearance => &["theme", "dark", "light", "system", "colors"],
+            Page::Updates => &["check for updates", "version", "github", "new release"],
+            Page::Media => &[
+                "roll",
+                "sheet",
+                "width",
+                "size",
+                "start margin",
+                "gap",
+                "spacing",
+                "apply to this sheet",
+                "film",
+            ],
+            Page::PrintDefaults => &["print speed", "high", "medium", "low", "quality"],
+            Page::Connection => &[
+                "printer",
+                "status",
+                "start-up",
+                "startup script",
+                "usb",
+                "driver",
+                "winusb",
+                "lancelot",
+                "colorbox",
+                "settings folder",
+            ],
+            Page::Calibration => &[
+                "two-way alignment",
+                "bidirectional",
+                "doubled lines",
+                "carriage travel",
+                "printable width",
+                "travel-test",
+                "calibrate",
+            ],
+            Page::Maintenance => &[
+                "head cleaning",
+                "clean during long prints",
+                "passes since last clean",
+                "nozzle check",
+                "power flush",
+                "purge",
+                "load ink",
+                "clog",
+            ],
+            Page::Panel => &[
+                "panel",
+                "keep the printer's panel on the ready screen",
+                "keys",
+                "manual cutter",
+                "film cutting switch",
+                "cut",
+            ],
+            Page::Costs => &["prices", "ink", "film", "cost", "currency", "estimate"],
+        }
+    }
+
+    /// The page matches a search (case-insensitive; an empty query matches).
+    pub fn matches(self, query: &str) -> bool {
+        let q = query.trim().to_lowercase();
+        q.is_empty()
+            || self.title().to_lowercase().contains(&q)
+            || self.group().to_lowercase().contains(&q)
+            || self.keywords().iter().any(|k| k.contains(&q))
+    }
+
+    /// The page an old tab index (Defaults, Appearance, Behavior, Printer,
+    /// Costs) now lives on.
+    pub fn from_old_tab(tab: usize) -> Page {
+        match tab {
+            0 => Page::Media,
+            1 => Page::Appearance,
+            2 => Page::General,
+            3 => Page::Connection,
+            _ => Page::Costs,
+        }
+    }
+
+    /// The next (or previous) page in sidebar order among `pages`.
+    pub fn step(self, pages: &[Page], d: i32) -> Page {
+        let Some(i) = pages.iter().position(|p| *p == self) else {
+            return pages.first().copied().unwrap_or(self);
+        };
+        let n = pages.len() as i32;
+        pages[(i as i32 + d).clamp(0, n - 1) as usize]
+    }
+}
+
+/// The pages a search shows, in sidebar order.
+pub fn pages_for(query: &str) -> Vec<Page> {
+    Page::ALL.into_iter().filter(|p| p.matches(query)).collect()
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -35,6 +215,9 @@ pub struct Prefs {
     pub media: Media,
     /// Print start margin of a new sheet, mm.
     pub margin_mm: f32,
+    /// Print speed of a new sheet.
+    #[serde(with = "crate::project::print_speed")]
+    pub print_speed: opendtf_protocol::pass::PrintSpeed,
     /// Display units: inches (true) or millimeters.
     pub inch: bool,
     /// Gap between items (auto-nest, new items), mm.
@@ -56,6 +239,32 @@ pub struct Prefs {
     pub recent_colors: Vec<[u8; 3]>,
     /// The color picker's saved swatches.
     pub swatches: Vec<[u8; 3]>,
+    /// Clean the head during long prints after this many printed passes,
+    /// counted across jobs, at a safe point between passes (0 = off). One of
+    /// [`crate::print::CLEAN_EVERY_CHOICES`]; Colorbox's driver uses 800.
+    pub clean_every_passes: u32,
+    /// Passes printed since the last completed head clean (any clean: during
+    /// a print, Head cleaning, Power flush). Saved across sessions.
+    pub passes_since_clean: u32,
+    /// Two-way alignment per print speed (High, Medium, Low), in encoder
+    /// counts (1/720 in), added to the home-ward fire start; clamped to
+    /// ±[`opendtf_protocol::pass::HOME_ADJUST_MAX`] when a job uses it.
+    pub bidi_adjust: [i32; 3],
+    /// Ask GitHub once a day whether a newer OpenDTF is out.
+    pub check_updates: bool,
+    /// When the automatic check last got an answer, seconds since 1970.
+    pub update_checked_at: u64,
+    /// The newer release that check found (shown at launch without asking).
+    pub update_latest: Option<crate::update::Release>,
+    /// A release the user chose to skip (its tag): no automatic notice for it.
+    pub update_skip: String,
+}
+
+impl Prefs {
+    /// The two-way alignment for `speed`, clamped.
+    pub fn bidi_adjust_for(&self, speed: opendtf_protocol::pass::PrintSpeed) -> i32 {
+        opendtf_protocol::pass::clamp_home_adjust(self.bidi_adjust[speed as usize])
+    }
 }
 
 impl Default for Prefs {
@@ -63,6 +272,7 @@ impl Default for Prefs {
         Self {
             media: Media::default(),
             margin_mm: crate::Print::default().margin_mm,
+            print_speed: opendtf_protocol::pass::PrintSpeed::High,
             inch: true,
             gap_mm: 5.0,
             theme: Theme::Dark,
@@ -71,8 +281,15 @@ impl Default for Prefs {
             open_last: false,
             keep_alive: true,
             manual_cutter: false,
+            clean_every_passes: crate::print::DEFAULT_CLEAN_EVERY_PASSES,
+            passes_since_clean: 0,
+            bidi_adjust: [0; 3],
             recent_colors: Vec::new(),
             swatches: Vec::new(),
+            check_updates: true,
+            update_checked_at: 0,
+            update_latest: None,
+            update_skip: String::new(),
         }
     }
 }
@@ -115,8 +332,10 @@ impl Prefs {
 pub struct PrefsUi {
     pub prefs: Prefs,
     pub open: bool,
-    /// Index into [`TABS`].
-    pub tab: usize,
+    /// The page shown.
+    pub page: Page,
+    /// The sidebar search.
+    pub query: rune::TextEdit,
     /// Fields: custom roll width, custom sheet W, custom sheet H, margin, gap
     /// (lengths in display units; the margin in mm, as the Output section).
     pub fields: [NumberFieldState; 5],
@@ -143,7 +362,8 @@ impl Default for PrefsUi {
                 ..Prefs::default()
             },
             open: false,
-            tab: 0,
+            page: Page::default(),
+            query: rune::TextEdit::new(""),
             fields: std::array::from_fn(|_| NumberFieldState::new(None)),
             select: None,
         }
@@ -164,7 +384,10 @@ impl State {
         let p = self.prefs.prefs.clone();
         self.media = p.media;
         self.set_media(|_| {});
-        self.set_print(|pr| pr.margin_mm = p.margin_mm);
+        self.set_print(|pr| {
+            pr.margin_mm = p.margin_mm;
+            pr.speed = p.print_speed;
+        });
         self.spacing_mm = p.gap_mm;
         self.rulers = p.rulers;
         self.set_inch(p.inch);
@@ -189,6 +412,33 @@ impl State {
         self.prefs.open = true;
         self.prefs.select = None;
         self.sync_prefs_fields();
+    }
+
+    /// Show a Settings page (from the sidebar or another window's link).
+    pub fn prefs_open_page(&mut self, page: Page) {
+        self.prefs.page = page;
+        self.prefs.select = None;
+    }
+
+    /// ↑ / ↓ in the sidebar: the previous or next page the search shows.
+    pub fn prefs_step(&mut self, d: i32) {
+        let pages = pages_for(&self.prefs.query.text);
+        if pages.is_empty() {
+            return;
+        }
+        let next = self.prefs.page.step(&pages, d);
+        self.prefs_open_page(next);
+    }
+
+    /// The search changed: keep the open page if it still matches, else show
+    /// the first match.
+    pub fn prefs_query_changed(&mut self) {
+        let pages = pages_for(&self.prefs.query.text);
+        if let Some(first) = pages.first()
+            && !pages.contains(&self.prefs.page)
+        {
+            self.prefs_open_page(*first);
+        }
     }
 
     pub fn close_prefs(&mut self) {
@@ -253,6 +503,65 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn search_moves_off_a_hidden_page_and_steps_within_matches() {
+        let mut s = State::default();
+        s.open_prefs();
+        assert_eq!(s.prefs.page, Page::General);
+        s.prefs.query = rune::TextEdit::new("flush");
+        s.prefs_query_changed();
+        assert_eq!(s.prefs.page, Page::Maintenance);
+        s.prefs.query = rune::TextEdit::new("clean");
+        s.prefs_query_changed();
+        assert_eq!(
+            s.prefs.page,
+            Page::Maintenance,
+            "a page that still matches stays"
+        );
+        s.prefs.query = rune::TextEdit::new("");
+        s.prefs_step(1);
+        assert_eq!(s.prefs.page, Page::Panel);
+        s.prefs.select = Some("prefs-autosave");
+        s.prefs_open_page(Page::General);
+        assert_eq!(s.prefs.select, None);
+    }
+
+    #[test]
+    fn every_setting_is_findable_on_its_page() {
+        // Each user-facing Prefs field, and a word on the page that holds it.
+        let place: &[(&str, Page, &str)] = &[
+            ("media", Page::Media, "roll"),
+            ("margin_mm", Page::Media, "start margin"),
+            ("gap_mm", Page::Media, "gap"),
+            ("print_speed", Page::PrintDefaults, "print speed"),
+            ("inch", Page::General, "units"),
+            ("theme", Page::Appearance, "theme"),
+            ("autosave_secs", Page::General, "autosave"),
+            ("rulers", Page::General, "rulers"),
+            ("open_last", Page::General, "open the last project"),
+            ("keep_alive", Page::Panel, "panel"),
+            ("manual_cutter", Page::Panel, "manual cutter"),
+            (
+                "clean_every_passes",
+                Page::Maintenance,
+                "clean during long prints",
+            ),
+            (
+                "passes_since_clean",
+                Page::Maintenance,
+                "passes since last clean",
+            ),
+            ("bidi_adjust", Page::Calibration, "two-way alignment"),
+            ("check_updates", Page::Updates, "check for updates"),
+        ];
+        for (field, page, word) in place {
+            assert!(
+                pages_for(word).contains(page),
+                "{field}: searching {word:?} should find {page:?}"
+            );
+        }
+    }
+
     use super::*;
     use crate::media::MediaKind;
     use crate::project::tests::temp_dir;
@@ -265,6 +574,7 @@ mod tests {
                 ..Media::default()
             },
             margin_mm: 80.0,
+            print_speed: opendtf_protocol::pass::PrintSpeed::Medium,
             inch: false,
             gap_mm: 3.0,
             theme: Theme::Light,
@@ -273,8 +583,20 @@ mod tests {
             open_last: true,
             keep_alive: false,
             manual_cutter: true,
+            clean_every_passes: 800,
+            passes_since_clean: 123,
+            bidi_adjust: [0, -7, 4],
             recent_colors: vec![[1, 2, 3], [250, 0, 9]],
             swatches: vec![[16, 32, 64]],
+            check_updates: false,
+            update_checked_at: 1_800_000_000,
+            update_latest: Some(crate::update::Release {
+                tag: "v1.0.1".into(),
+                html_url: "https://example.invalid/v1.0.1".into(),
+                dmg_url: Some("https://example.invalid/a.dmg".into()),
+                exe_url: None,
+            }),
+            update_skip: "v1.0.0".into(),
         }
     }
 
@@ -290,6 +612,8 @@ mod tests {
         let old = Prefs::load(&dir);
         assert_eq!(old.theme, Theme::System);
         assert_eq!(old.margin_mm, Prefs::default().margin_mm);
+        assert!(old.check_updates, "checks default to on");
+        assert_eq!(old.update_latest, None);
         assert_eq!(Prefs::default().autosave(), Some(Duration::from_secs(120)));
         assert_eq!(
             Prefs {
@@ -309,6 +633,7 @@ mod tests {
         assert_eq!(s.media.kind, MediaKind::Sheet);
         assert_eq!(s.roll_mm, 210.0); // A4 portrait
         assert_eq!(s.print.margin_mm, 80.0);
+        assert_eq!(s.print.speed, opendtf_protocol::pass::PrintSpeed::Medium);
         assert_eq!(s.spacing_mm, 3.0);
         assert!(!s.inch && !s.rulers);
         // File → New starts from the defaults again.

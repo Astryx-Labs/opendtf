@@ -10,7 +10,7 @@ use std::time::Duration;
 use opendtf_protocol::motion::{
     Limits, PROFILE_SLOW, Profile, X_STEPS_PER_COUNT, XMove, YFeed, plan_x_with,
 };
-use opendtf_protocol::pass::{HEAD_CONSTANTS, PROFILE_PRINT, Pass, limit_writes};
+use opendtf_protocol::pass::{HEAD_CONSTANTS, Pass, limit_writes};
 use opendtf_protocol::weave::PrintDirection;
 
 use crate::control::{JobControl, Phase};
@@ -139,6 +139,34 @@ fn check_buffer(i: usize, pass: &Pass, buf_len: usize) -> Result<(), PassError> 
     Ok(())
 }
 
+/// A scheduled head clean waits up to this many passes for a gang-sheet gap
+/// ([`item_gaps`]) before it cleans at the next home-side pass.
+pub const CLEAN_GAP_LOOKAHEAD: usize = 20;
+
+/// For each pass: whether the feed after it is longer than the job's usual
+/// feed (1.5× the most common one), which happens only where the weave skips
+/// unprinted rows between items. The last pass is never a gap.
+pub fn item_gaps(feed_plans: &[Option<YFeed>]) -> Vec<bool> {
+    let steps: Vec<u32> = feed_plans
+        .iter()
+        .map(|f| f.map_or(0, |f| f.steps))
+        .collect();
+    let mut counts: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
+    for &s in steps.iter().filter(|&&s| s > 0) {
+        *counts.entry(s).or_default() += 1;
+    }
+    let usual = counts
+        .into_iter()
+        .max_by_key(|&(s, c)| (c, std::cmp::Reverse(s)))
+        .map_or(0, |(s, _)| s);
+    let n = steps.len();
+    steps
+        .iter()
+        .enumerate()
+        .map(|(k, &s)| usual > 0 && k + 1 < n && s as u64 * 2 > usual as u64 * 3)
+        .collect()
+}
+
 /// Check a whole job before anything moves: one feed per pass, every pass's
 /// fire window, pre-roll and run-out inside `limits`, every feed plannable.
 /// Pure (no I/O). Returns the planned feeds.
@@ -169,6 +197,13 @@ pub fn validate_job_dir(
     {
         return Err(PassError::Check(format!(
             "pass {k}: prints toward home in a unidirectional job"
+        )));
+    }
+    // One speed per job, as Colorbox prints (CAPTURE011/012).
+    if let Some(k) = passes.iter().position(|p| p.speed != passes[0].speed) {
+        return Err(PassError::Check(format!(
+            "pass {k}: speed {} in a {} job",
+            passes[k].speed, passes[0].speed
         )));
     }
     for (i, pass) in passes.iter().enumerate() {
@@ -1001,30 +1036,7 @@ impl Printer {
             )));
         }
         if capped {
-            // Uncap from home exactly as the job start does: the idle motor
-            // stopped, the tray down to its sensor (from home only), then the
-            // head drive and fire enables of step 5.
-            let p = self.wait_settled(Duration::from_millis(200), Duration::from_secs(5))?;
-            if !(-15..=15).contains(&p) {
-                return Err(PassError::Check(format!(
-                    "resume: carriage at {p} after capping, not at home"
-                )));
-            }
-            self.write(&IDLE_STOP)?;
-            self.seek_home(0x7FFF_FFFF)?;
-            self.wait_reg(0x4A0C, Duration::from_secs(2), |v| v & 0x02 == 0)?;
-            self.write(&HEAD_CONSTANTS)?;
-            self.pulse_fire_state()?;
-            self.write(&limit_writes())?;
-            self.write(&[(0x400A, 0x72)])?;
-            self.write(&[(0x40E0, 0x10)])?;
-            self.write(&[(0x40E0, 0x30)])?;
-            if self.read(&[0x40C0])?[0] != 0x38 {
-                self.write(&[(0x40C0, 0x38)])?;
-            }
-            let p0 = self.wait_settled(Duration::from_millis(150), Duration::from_secs(5))?;
-            *cmd = (p0 as f64 * X_STEPS_PER_COUNT).round() as i64;
-            log(&format!("uncapped; carriage at {p0}"));
+            self.uncap_for_printing(cmd, log)?;
         } else {
             // Nothing may have moved while paused.
             let p = self.wait_settled(Duration::from_millis(200), Duration::from_secs(5))?;
@@ -1046,6 +1058,105 @@ impl Printer {
         let _ = self.show(["    Printing", "    OpenDTF", "", ""]);
         ctl.set_phase(Phase::Running);
         log(&format!("resumed: next pass {}/{n}", k + 2));
+        Ok(())
+    }
+
+    /// Uncap from home exactly as the job start does: the idle motor
+    /// stopped, the tray down to its sensor (from home only), then the head
+    /// drive and fire enables of step 5. `cmd` is set from the live position.
+    fn uncap_for_printing(
+        &mut self,
+        cmd: &mut i64,
+        log: &mut dyn FnMut(&str),
+    ) -> Result<(), PassError> {
+        let p = self.wait_settled(Duration::from_millis(200), Duration::from_secs(5))?;
+        if !(-15..=15).contains(&p) {
+            return Err(PassError::Check(format!(
+                "resume: carriage at {p} after capping, not at home"
+            )));
+        }
+        self.write(&IDLE_STOP)?;
+        self.seek_home(0x7FFF_FFFF)?;
+        self.wait_reg(0x4A0C, Duration::from_secs(2), |v| v & 0x02 == 0)?;
+        self.write(&HEAD_CONSTANTS)?;
+        self.pulse_fire_state()?;
+        self.write(&limit_writes())?;
+        self.write(&[(0x400A, 0x72)])?;
+        self.write(&[(0x40E0, 0x10)])?;
+        self.write(&[(0x40E0, 0x30)])?;
+        if self.read(&[0x40C0])?[0] != 0x38 {
+            self.write(&[(0x40C0, 0x38)])?;
+        }
+        let p0 = self.wait_settled(Duration::from_millis(150), Duration::from_secs(5))?;
+        *cmd = (p0 as f64 * X_STEPS_PER_COUNT).round() as i64;
+        log(&format!("uncapped; carriage at {p0}"));
+        Ok(())
+    }
+
+    /// Clean the head at a pass boundary (after pass `k` of `n`), then go
+    /// on with pass `k + 1` (CAPTURE012 §4.2: the vendor cleans after a
+    /// completed home-ward pass whose feed is written, and resumes with the
+    /// next pass without moving the film). Built only from tested pieces:
+    /// the pause's park and cap, the normal head clean (which ends capped),
+    /// and the pause's uncap. The film never moves, so the print stays in
+    /// register; the passes uploaded ahead stay on the board.
+    fn clean_point(
+        &mut self,
+        k: usize,
+        n: usize,
+        cmd: &mut i64,
+        total: u32,
+        ctl: &JobControl,
+        log: &mut dyn FnMut(&str),
+    ) -> Result<(), PassError> {
+        // Same safe point as a pause: pass done, feed ended, at rest.
+        self.wait_profile_done()?;
+        self.wait_reg(0x40A0, Duration::from_secs(3), |v| FEED_IDLE.contains(&v))?;
+        let rest = self.wait_settled(Duration::from_millis(200), Duration::from_secs(8))?;
+        if (rest - cmd_counts(*cmd)).abs() > TOLERANCE + 20 {
+            return Err(PassError::Check(format!(
+                "clean: carriage at rest at {rest}, commanded {}",
+                cmd_counts(*cmd)
+            )));
+        }
+        ctl.set_phase(Phase::Cleaning);
+        log(&format!(
+            "head clean after pass {}/{n}: parking and capping, then cleaning",
+            k + 1
+        ));
+        // Head drive and fire off (pump off first), carriage home, capped.
+        self.disarm()?;
+        let p = self.wait_settled(Duration::from_millis(200), Duration::from_secs(8))?;
+        if p > RETURN_TO + 15 {
+            let m = self.move_to(RETURN_TO, PROFILE_SLOW, &[])?;
+            self.expect_at(&m, TOLERANCE)?;
+        }
+        self.park()?;
+        self.write(&IDLE_RESTORE)?;
+        self.cap()?;
+        // The normal head clean: pump off on every path, ends capped.
+        let r = crate::maint::clean(self, log);
+        let _ = self.pump_off();
+        r.map_err(|e| PassError::Check(format!("head clean during the print: {e}")))?;
+        if ctl.cancel_requested() {
+            return Err(PassError::Canceled);
+        }
+        // The job's head-board values back (the clean's head block changes
+        // 412C and 4128; the vendor leaves them, we restore the job's).
+        self.write(&[(0x412C, 0xCE), (0x412D, 0xFF)])?;
+        self.write(&[(0x412E, 0x7D), (0x412F, 0x00)])?;
+        self.write(&le32(0x4128, 0xBEBC).collect::<Vec<_>>())?;
+        self.uncap_for_printing(cmd, log)?;
+        self.wait_reg(0x40A0, Duration::from_secs(3), |v| FEED_IDLE.contains(&v))?;
+        let got = self.read_u32(0x4040)?;
+        if !words_match(got, total) {
+            return Err(PassError::Check(format!(
+                "after the clean: board has {got} words, {total} were sent"
+            )));
+        }
+        let _ = self.show(["    Printing", "    OpenDTF", "", ""]);
+        ctl.set_phase(Phase::Running);
+        log(&format!("head clean done; next pass {}/{n}", k + 2));
         Ok(())
     }
 
@@ -1224,6 +1335,10 @@ impl Printer {
         let p0 = self.wait_settled(Duration::from_millis(150), Duration::from_secs(5))?;
         let mut cmd: i64 = (p0 as f64 * X_STEPS_PER_COUNT).round() as i64;
         let t_job = self.now();
+        // Gang-sheet gaps: a feed longer than the job's usual one skips
+        // unprinted rows (the weave leaves empty passes out), so the pass
+        // before it ends an item. Scheduled cleans prefer these.
+        let gap_after = item_gaps(feed_plans);
         for (k, pass) in passes.iter().enumerate() {
             let w = pass.columns();
             if (cmd_counts(cmd) - pass.pre_roll()).abs() > TOLERANCE {
@@ -1272,7 +1387,14 @@ impl Printer {
             self.write(&limit_writes())?;
 
             // Print move; watch the firing follow the carriage.
-            self.fast_move(&mut cmd, pass.run_out(), PROFILE_PRINT, &[(0x4AE0, 0x00)])?;
+            // The pass's speed: one of the three captured print profiles,
+            // only ever on this move (CAPTURE011 §2.1).
+            self.fast_move(
+                &mut cmd,
+                pass.run_out(),
+                pass.print_profile(),
+                &[(0x4AE0, 0x00)],
+            )?;
             let t0 = self.now();
             let mut first_fire: Option<i32> = None;
             let mut early = false;
@@ -1337,6 +1459,7 @@ impl Printer {
                 );
                 let _ = self.show([&pct, "", "", "Stop      Pause"]);
             }
+            ctl.count_pass();
             log(&format!(
                 "pass {}/{}: {} {w} cols, first fire at {first_fire:?} (window {}..{}), {:.1} s",
                 k + 1,
@@ -1356,6 +1479,23 @@ impl Printer {
                 self.job_keys(ctl, &restore, log)?;
                 if ctl.cancel_requested() {
                     return Err(PassError::Canceled);
+                }
+                // A clean, on request or once the pass counter reaches the
+                // interval, only with the carriage on the home side: after a
+                // home-ward pass (bidirectional), or after any pass when
+                // unidirectional. A scheduled clean waits for a gang-sheet
+                // gap when one is near ([`CLEAN_GAP_LOOKAHEAD`]).
+                let home_side = |j: usize| {
+                    uni || passes[j].direction == opendtf_protocol::motion::Direction::Toward
+                };
+                let scheduled = ctl.clean_due()
+                    && (gap_after[k]
+                        || !(k + 1..(k + 1 + CLEAN_GAP_LOOKAHEAD).min(passes.len() - 1))
+                            .any(|j| gap_after[j] && home_side(j)));
+                if (ctl.clean_requested() || scheduled) && home_side(k) {
+                    ctl.take_clean_request();
+                    self.clean_point(k, passes.len(), &mut cmd, total, ctl, log)?;
+                    ctl.reset_passes_since_clean();
                 }
                 if ctl.pause_requested() {
                     self.pause_point(k, passes.len(), &mut cmd, total, ctl, log)?;
@@ -1412,6 +1552,8 @@ mod tests {
                 Direction::Toward
             },
             origin: DEFAULT_ORIGIN,
+            speed: opendtf_protocol::pass::PrintSpeed::High,
+            home_adjust: 0,
         }
     }
 

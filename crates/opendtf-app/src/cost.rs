@@ -11,7 +11,9 @@
 use std::path::{Path, PathBuf};
 
 use opendtf_protocol::job::{DEFAULT_WHITE_SHIFT_ROWS, JobHeader};
-use opendtf_protocol::weave::{PrintDirection, WeaveParams, WhiteVolume};
+#[cfg(test)]
+use opendtf_protocol::weave::PrintDirection;
+use opendtf_protocol::weave::{WeaveParams, WhiteVolume};
 use serde::{Deserialize, Serialize};
 
 use crate::print::SETUP_SECS;
@@ -153,8 +155,19 @@ pub fn passes_for(print_mm: f64, weave: impl Into<WeaveParams>) -> usize {
     ((rows + w.lead() as f64) / w.step_rows() as f64).ceil() as usize
 }
 
-/// Seconds for `passes` passes plus the set-up around them.
+/// Seconds for `passes` with a weave's direction and speed, plus the
+/// set-up around them.
+pub fn secs_for_weave(passes: usize, weave: WeaveParams) -> f64 {
+    if passes == 0 {
+        0.0
+    } else {
+        passes as f64 * crate::print::secs_per_pass_at(weave.direction, weave.speed) + SETUP_SECS
+    }
+}
+
+/// Seconds for `passes` passes plus the set-up around them, at High.
 /// Unidirectional takes ≈ 1.75× per pass.
+#[cfg(test)]
 pub fn secs_for_dir(passes: usize, direction: PrintDirection) -> f64 {
     if passes == 0 {
         0.0
@@ -311,7 +324,7 @@ impl crate::State {
                 },
             film_width_mm: self.roll_mm as f64,
             passes,
-            secs: secs_for_dir(passes, weave.direction)
+            secs: secs_for_weave(passes, weave)
                 + if cut {
                     opendtf_usb::cutter::CUT_SECS
                 } else {

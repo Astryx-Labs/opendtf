@@ -42,7 +42,8 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Printer color profiles (`.pmm`) with the ISO Coated v2 reference | ✓ | — (its own color settings) | ✓ |
 | Accurate color with no profile files (built-in M1630 profile) | — | ? | ✓ |
 | Per-channel ink volume, mirror | ✓ | ? | ✓ |
-| Nozzle check, head cleaning, load ink, film feed, carriage jog | ✓ | — on the M1630 Pro | ✓ |
+| Nozzle check, head cleaning, power ink flush, load ink, film feed, carriage jog | ✓ | — on the M1630 Pro | ✓ |
+| Head cleaning during long prints, between passes, in register | ✓ (every 800 passes) | ? | ✓ (every N passes like Colorbox, at safe points, or on request) |
 | The printer's front-panel buttons | ✓ | — on the M1630 Pro | ✓ |
 | Contour (true-shape) nesting | ? | ✓ | ✓ |
 | Upscaling for low-resolution art | ? | ✓ (AI) | ✓ |
@@ -58,7 +59,9 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Halftoned white underbase (lighter, softer large prints) | — | ? | ✓ (WIP) |
 | Live preview on the garment color | — | ? | ✓ (WIP) |
 | Open folders, ZIP files and multipage PDFs in one go | ? | ✓ | ✓ |
-| Print speed (Low / Medium / High) | ✓ | ✓ (Hoson printers) | coming |
+| Print speed (Low / Medium / High) | ✓ | ✓ (Hoson printers) | ✓ (both directions) |
+| Two-way alignment per speed | ✓ (factory-mode calibration) | ? | ✓ (in Settings, Medium aligned out of the box) |
+| Tells you when an update is out | ? | ? | ✓ (once a day, nothing else sent) |
 
 ✓ offered · — not offered · ? not listed by the vendor. NXRIP details are from [nxrip.com](https://nxrip.com/) (version 0.1.8, public testing, December 2026); Colorbox details are from its manual and settings. Corrections are welcome.
 
@@ -108,10 +111,10 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | **Editing:** curves, levels, color and detail, non-destructive | **White:** six underbase modes, choke and spread, double white |
 | ![Print dialog with ink, film and cost](docs/screenshots/print.png) | ![Shape-aware auto-nest](docs/screenshots/gang-sheet.png) |
 | **Print:** passes, time, ink, film and cost before you print | **Gang sheets:** shape-aware auto-nest with rotation |
-| ![Maintenance panel](docs/screenshots/maintenance.png) | ![The light theme](docs/screenshots/light-theme.png) |
-| **Maintenance:** nozzle check, head cleaning, load ink, cut | **Light theme** |
-| ![Switching the printer between OpenDTF and the Lancelot driver](docs/screenshots/windows-driver.png) | |
-| **Windows driver switch:** move the printer between OpenDTF and Colorbox in one click | |
+| ![The printer menu: film and carriage moves, maintenance](docs/screenshots/maintenance.png) | ![Settings: automatic head cleaning and maintenance](docs/screenshots/settings.png) |
+| **Printer menu:** film and carriage moves, nozzle check, cleaning, power flush, cut | **Settings:** grouped by task; head cleaning every N passes, like Colorbox |
+| ![Switching the printer between OpenDTF and the Lancelot driver](docs/screenshots/windows-driver.png) | ![The light theme](docs/screenshots/light-theme.png) |
+| **Windows driver switch:** move the printer between OpenDTF and Colorbox in one click | **Light theme** |
 
 ## Printers
 
@@ -136,11 +139,13 @@ Get the latest release from **[Releases](https://github.com/Astryx-Labs/opendtf/
 
 On the small laptops that often come with DTF printers (Intel N95, N100), see [tips for small laptops](docs/WINDOWS.md#small-laptops-intel-n95-n100-and-similar).
 
+OpenDTF checks GitHub once a day for a newer version and says so in the status bar; it never downloads or installs anything by itself, and nothing else is sent. Turn it off in Preferences → Updates, or check any time with Help → Check for Updates….
+
 OpenDTF is tested on the printer from macOS; the Windows and Linux packages are new, so please [report](https://github.com/Astryx-Labs/opendtf/issues) how they work for you.
 
 Then plug in the printer, open OpenDTF and print. OpenDTF is tested on our own M1630 Pro, but it does drive real hardware, so give [Safety](#safety) and the [Disclaimer](#disclaimer) a quick read before your first print. Color works out of the box: OpenDTF has a **built-in M1630 profile**, fitted to the printer's own profile package (on average about 1 ΔE2000 from it; [details](tools/color/BUILTIN_PROFILE.md)). If you have the package (`.pmm`) from the printer's software, OpenDTF finds and loads it on its own, or choose it under **Color**, to use it exactly.
 
-Also using Colorbox on that PC? Keep it installed. A printer has one driver at a time, so the driver step switches the printer to OpenDTF; switch it back for Colorbox (and to OpenDTF again) any time in OpenDTF's **Preferences → Printer** ([screenshot](docs/screenshots/windows-driver.png)), or from the Start menu. Close Colorbox before you switch: if it's still open, Windows asks you to restart the PC to finish. More in [OpenDTF on Windows](docs/WINDOWS.md#switching-between-opendtf-and-colorbox). To build from source, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Also using Colorbox on that PC? Keep it installed. A printer has one driver at a time, so the driver step switches the printer to OpenDTF; switch it back for Colorbox (and to OpenDTF again) any time in OpenDTF's **Preferences → Printer → Connection** ([screenshot](docs/screenshots/windows-driver.png)), or from the Start menu. Close Colorbox before you switch: if it's still open, Windows asks you to restart the PC to finish. More in [OpenDTF on Windows](docs/WINDOWS.md#switching-between-opendtf-and-colorbox). To build from source, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Safety
 

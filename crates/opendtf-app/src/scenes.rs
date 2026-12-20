@@ -941,8 +941,29 @@ pub const SCENES: &[Scene] = &[
     ("prefs-light", scene_prefs_light),
     ("prefs-printer", scene_prefs_printer),
     ("prefs-driver", scene_prefs_driver),
+    ("update-available", scene_update_available),
     ("prefs-behavior", scene_prefs_behavior),
     ("prefs-costs", scene_prefs_costs),
+    ("prefs-general", scene_prefs),
+    ("prefs-appearance", |s| {
+        prefs_page(s, crate::prefs::Page::Appearance)
+    }),
+    ("prefs-updates", |s| {
+        prefs_page(s, crate::prefs::Page::Updates)
+    }),
+    ("prefs-media", |s| prefs_page(s, crate::prefs::Page::Media)),
+    ("prefs-print-defaults", |s| {
+        prefs_page(s, crate::prefs::Page::PrintDefaults)
+    }),
+    ("prefs-connection", scene_prefs_printer),
+    ("prefs-calibration", |s| {
+        prefs_page(s, crate::prefs::Page::Calibration)
+    }),
+    ("prefs-maintenance", |s| {
+        prefs_page(s, crate::prefs::Page::Maintenance)
+    }),
+    ("prefs-panel", |s| prefs_page(s, crate::prefs::Page::Panel)),
+    ("prefs-search", scene_prefs_search),
     ("project-unsaved", scene_project_unsaved),
     ("project-relink", scene_project_relink),
     ("project-recovery", scene_project_recovery),
@@ -1050,15 +1071,28 @@ fn scene_prefs(s: &mut State) {
 fn scene_prefs_light(s: &mut State) {
     scene_prefs(s);
     light(s);
-    s.prefs.tab = 1;
+    s.prefs.page = crate::prefs::Page::Appearance;
 }
 
 fn scene_prefs_printer(s: &mut State) {
     scene_prefs(s);
-    s.prefs.tab = 3;
+    s.prefs.page = crate::prefs::Page::Connection;
 }
 
-/// Preferences → Printer with the Windows driver switch (shown on any OS here).
+/// The status bar's update notice, open (a made-up newer release; scenes
+/// never reach the network).
+fn scene_update_available(s: &mut State) {
+    scene_sheet(s);
+    crate::update::seed(crate::update::Status::Available(crate::update::Release {
+        tag: "v1.0.1".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.0.1".into(),
+        dmg_url: None,
+        exe_url: None,
+    }));
+    s.update_open = true;
+}
+
+/// Preferences → Printer → Connection with the Windows driver switch (shown on any OS here).
 fn scene_prefs_driver(s: &mut State) {
     scene_prefs_printer(s);
     crate::driver::demo();
@@ -1066,12 +1100,25 @@ fn scene_prefs_driver(s: &mut State) {
 
 fn scene_prefs_behavior(s: &mut State) {
     scene_prefs(s);
-    s.prefs.tab = 2;
+    s.prefs.page = crate::prefs::Page::General;
+}
+
+/// Settings on one page.
+fn prefs_page(s: &mut State, page: crate::prefs::Page) {
+    scene_prefs(s);
+    s.prefs_open_page(page);
+}
+
+/// Settings with a search typed in the sidebar.
+fn scene_prefs_search(s: &mut State) {
+    scene_prefs(s);
+    s.prefs.query = rune::TextEdit::new("clean");
+    s.prefs_query_changed();
 }
 
 fn scene_prefs_costs(s: &mut State) {
     scene_prefs(s);
-    s.prefs.tab = 4;
+    s.prefs.page = crate::prefs::Page::Costs;
 }
 
 fn scene_project_unsaved(s: &mut State) {

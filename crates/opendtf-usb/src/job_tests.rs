@@ -18,9 +18,15 @@ use crate::one_pass::PassError;
 use crate::printer::Printer;
 use crate::sim_wire::{SimHandle, sim_printer};
 
+use opendtf_protocol::pass::PrintSpeed;
+
 type Job = Vec<(Pass, Vec<u8>)>;
 
 fn job(n: usize) -> Job {
+    job_at(n, PrintSpeed::High)
+}
+
+fn job_at(n: usize, speed: PrintSpeed) -> Job {
     (0..n)
         .map(|k| {
             let p = Pass {
@@ -32,6 +38,8 @@ fn job(n: usize) -> Job {
                     Direction::Toward
                 },
                 origin: DEFAULT_ORIGIN,
+                speed,
+                home_adjust: 0,
             };
             let b = p.empty_buffer();
             (p, b)
@@ -55,10 +63,30 @@ fn expected(passes: &[(Pass, Vec<u8>)]) -> Vec<Armed> {
 fn run(
     n: usize,
     ctl: &Arc<JobControl>,
+    on_line: impl FnMut(&str, &JobControl, &SimHandle),
+) -> (Result<(), PassError>, Vec<String>, SimHandle, Job) {
+    run_at(n, PrintSpeed::High, ctl, on_line)
+}
+
+fn run_at(
+    n: usize,
+    speed: PrintSpeed,
+    ctl: &Arc<JobControl>,
+    on_line: impl FnMut(&str, &JobControl, &SimHandle),
+) -> (Result<(), PassError>, Vec<String>, SimHandle, Job) {
+    run_feeds(&vec![202; n], speed, ctl, on_line)
+}
+
+/// [`run_at`] with a feed after each pass (one pass per feed).
+fn run_feeds(
+    feeds: &[u32],
+    speed: PrintSpeed,
+    ctl: &Arc<JobControl>,
     mut on_line: impl FnMut(&str, &JobControl, &SimHandle),
 ) -> (Result<(), PassError>, Vec<String>, SimHandle, Job) {
+    let n = feeds.len();
     let (mut p, sim) = sim_printer(13_000);
-    let passes = job(n);
+    let passes = job_at(n, speed);
     let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
     let mut it = passes.clone().into_iter();
     let mut next = || it.next();
@@ -67,7 +95,7 @@ fn run(
     let s = sim.clone();
     let r = p.print_stream_ctl(
         &geometry,
-        &vec![202; n],
+        feeds,
         &mut next,
         &mut |l| {
             lines.push(l.to_string());
@@ -548,6 +576,10 @@ use opendtf_protocol::weave::PrintDirection;
 
 /// A unidirectional job: every pass away from home, varying widths.
 fn uni_job(n: usize) -> Job {
+    uni_job_at(n, PrintSpeed::High)
+}
+
+fn uni_job_at(n: usize, speed: PrintSpeed) -> Job {
     (0..n)
         .map(|k| {
             let p = Pass {
@@ -555,6 +587,8 @@ fn uni_job(n: usize) -> Job {
                 x1: 400 + 16 * k as u32,
                 direction: Direction::Away,
                 origin: DEFAULT_ORIGIN,
+                speed,
+                home_adjust: 0,
             };
             let b = p.empty_buffer();
             (p, b)
@@ -566,11 +600,21 @@ fn run_uni(
     n: usize,
     ctl: &Arc<JobControl>,
     fail_op: Option<usize>,
+    on_line: impl FnMut(&str, &JobControl, &SimHandle),
+) -> (Result<(), PassError>, Vec<String>, SimHandle, Job) {
+    run_uni_at(n, PrintSpeed::High, ctl, fail_op, on_line)
+}
+
+fn run_uni_at(
+    n: usize,
+    speed: PrintSpeed,
+    ctl: &Arc<JobControl>,
+    fail_op: Option<usize>,
     mut on_line: impl FnMut(&str, &JobControl, &SimHandle),
 ) -> (Result<(), PassError>, Vec<String>, SimHandle, Job) {
     let (mut p, sim) = sim_printer(13_000);
     sim.lock().unwrap().fail_op = fail_op;
-    let passes = uni_job(n);
+    let passes = uni_job_at(n, speed);
     let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
     let mut it = passes.clone().into_iter();
     let mut next = || it.next();
@@ -885,5 +929,326 @@ fn flash_status_after_power_on_does_not_block_a_job_but_busy_does() {
             let s = sim.lock().unwrap();
             assert!(s.passes_done.is_empty(), "nothing printed while flash busy");
         }
+    }
+}
+
+// ── print speed (CAPTURE011, CAPTURE012) ────────────────────────────────
+
+/// The dividers of the moves that fired, in order (one per pass).
+fn print_dividers(s: &Sim) -> Vec<u32> {
+    s.events
+        .iter()
+        .filter_map(|e| e.split(" div ").nth(1))
+        .filter_map(|d| d.trim().parse().ok())
+        .filter(|d| opendtf_protocol::pass::PrintSpeed::from_divider(*d).is_some())
+        .collect()
+}
+
+#[test]
+fn every_speed_prints_bidirectionally_with_its_own_print_move_only() {
+    for speed in PrintSpeed::ALL {
+        let ctl = Arc::new(JobControl::new());
+        let (r, lines, sim, passes) = run_at(6, speed, &ctl, |_, _, _| {});
+        let s = sim.lock().unwrap();
+        assert!(r.is_ok(), "{speed:?}: {r:?}\n{}", lines.join("\n"));
+        assert!(s.violations.is_empty(), "{speed:?}: {:?}", s.violations);
+        assert_eq!(s.passes_done, expected(&passes), "{speed:?}");
+        let div = speed.print_profile().divider;
+        assert_eq!(print_dividers(&s), vec![div; 6], "{speed:?}");
+        assert_safe(&s, &lines);
+    }
+}
+
+#[test]
+fn two_way_alignment_shifts_only_the_home_ward_passes_in_the_simulator() {
+    use opendtf_protocol::pass::HOME_ADJUST_MAX;
+    for speed in PrintSpeed::ALL {
+        for adj in [-HOME_ADJUST_MAX, -6, 9, HOME_ADJUST_MAX] {
+            let passes: Job = job_at(6, speed)
+                .into_iter()
+                .map(|(mut p, b)| {
+                    p.home_adjust = adj;
+                    (p, b)
+                })
+                .collect();
+            let plain = job_at(6, speed);
+            for ((a, _), (b, _)) in plain.iter().zip(&passes) {
+                let shift = if a.direction == Direction::Toward {
+                    adj
+                } else {
+                    0
+                };
+                assert_eq!(b.fire_start(), a.fire_start() + shift);
+            }
+            let (mut p, sim) = sim_printer(13_000);
+            let ctl = Arc::new(JobControl::new());
+            let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
+            let mut it = passes.clone().into_iter();
+            let mut next = || it.next();
+            let mut lines = Vec::new();
+            let r = p.print_stream_ctl(
+                &geometry,
+                &[202; 6],
+                &mut next,
+                &mut |l| lines.push(l.to_string()),
+                &ctl,
+            );
+            drop(p);
+            let s = sim.lock().unwrap();
+            assert!(r.is_ok(), "{speed:?} {adj}: {r:?}\n{}", lines.join("\n"));
+            assert!(
+                s.violations.is_empty(),
+                "{speed:?} {adj}: {:?}",
+                s.violations
+            );
+            // The board saw each pass fire exactly where it was armed.
+            assert_eq!(s.passes_done, expected(&passes), "{speed:?} {adj}");
+            assert_safe(&s, &lines);
+        }
+    }
+}
+
+#[test]
+fn every_speed_prints_unidirectionally() {
+    for speed in PrintSpeed::ALL {
+        let ctl = Arc::new(JobControl::new());
+        let (r, lines, sim, passes) = run_uni_at(5, speed, &ctl, None, |_, _, _| {});
+        let s = sim.lock().unwrap();
+        assert!(r.is_ok(), "{speed:?}: {r:?}\n{}", lines.join("\n"));
+        assert!(s.violations.is_empty(), "{speed:?}: {:?}", s.violations);
+        assert_eq!(s.passes_done, expected(&passes), "{speed:?}");
+        assert_eq!(
+            print_dividers(&s),
+            vec![speed.print_profile().divider; 5],
+            "{speed:?}: the returns keep their own profile"
+        );
+        assert_safe(&s, &lines);
+    }
+}
+
+#[test]
+fn a_job_mixing_speeds_is_refused_before_anything_moves() {
+    let mut passes: Vec<Pass> = job(4).into_iter().map(|g| g.0).collect();
+    passes[2].speed = PrintSpeed::Low;
+    let limits = opendtf_protocol::motion::Limits {
+        min_target: 0,
+        max_target: 13_000,
+        ..Default::default()
+    };
+    let r = crate::one_pass::validate_job(&passes, &[202; 4], &limits);
+    assert!(
+        matches!(r, Err(PassError::Check(ref m)) if m.contains("speed")),
+        "{r:?}"
+    );
+}
+
+// ── head clean during a print (CAPTURE012 §4.2) ─────────────────────────
+
+/// Index in the event log of the clean's start and of every arm.
+fn arm_events(s: &Sim) -> Vec<usize> {
+    s.events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.starts_with("arm"))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+#[test]
+fn a_requested_clean_waits_for_a_home_ward_pass_then_resumes_in_register() {
+    let ctl = Arc::new(JobControl::new());
+    // Requested during pass 1 (away): done after pass 2 (home-ward).
+    let (r, lines, sim, passes) = run(6, &ctl, |l, c, _| {
+        if l.starts_with("pass 1/6:") {
+            c.request_clean();
+        }
+    });
+    let s = sim.lock().unwrap();
+    assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+    assert!(s.violations.is_empty(), "{:?}", s.violations);
+    // Every pass printed once, in order, with exactly its own feed: the
+    // clean never moved the film.
+    assert_eq!(s.passes_done, expected(&passes));
+    assert_eq!(s.feeds, vec![202; 6]);
+    let i = lines
+        .iter()
+        .position(|l| l.starts_with("head clean after pass 2/6"))
+        .unwrap_or_else(|| panic!("no clean after pass 2\n{}", lines.join("\n")));
+    let p2 = lines
+        .iter()
+        .position(|l| l.starts_with("pass 2/6:"))
+        .unwrap();
+    let p3 = lines
+        .iter()
+        .position(|l| l.starts_with("pass 3/6:"))
+        .unwrap();
+    assert!(p2 < i && i < p3, "the clean sits between passes 2 and 3");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("head clean done; next pass 3/6"))
+    );
+    // The clean's four pump runs (300 / 4000 / 8000 / 6000) plus the job's.
+    let clean_runs: Vec<u64> = s.pump_runs.iter().copied().filter(|r| *r < 9_000).collect();
+    assert!(clean_runs.len() >= 4, "{:?}", s.pump_runs);
+    assert!(
+        s.pump_runs
+            .iter()
+            .all(|r| *r <= crate::maint::PUMP_MAX_RUN_MS + 300),
+        "{:?}",
+        s.pump_runs
+    );
+    assert!(!ctl.clean_requested(), "the request was used");
+    assert_safe(&s, &lines);
+}
+
+fn cleans_after(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .filter_map(|l| l.strip_prefix("head clean after pass "))
+        .map(|l| l.split(':').next().unwrap_or("").to_string())
+        .collect()
+}
+
+#[test]
+fn the_pass_counter_cleans_on_the_home_side_and_never_after_the_last_pass() {
+    let ctl = Arc::new(JobControl::new());
+    ctl.set_clean_interval(Some(1));
+    let (r, lines, sim, passes) = run(6, &ctl, |_, _, _| {});
+    let s = sim.lock().unwrap();
+    assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+    assert!(s.violations.is_empty(), "{:?}", s.violations);
+    assert_eq!(s.passes_done, expected(&passes));
+    assert_eq!(s.feeds, vec![202; 6]);
+    // Due after every pass; home-ward passes are 2, 4 and 6; 6 is the last.
+    assert_eq!(cleans_after(&lines), ["2/6", "4/6"]);
+    // Pass 5 and 6 were printed after the last clean.
+    assert_eq!(ctl.passes_since_clean(), 2);
+    assert_safe(&s, &lines);
+}
+
+#[test]
+fn the_counter_runs_across_jobs_and_cleans_when_it_reaches_the_interval() {
+    let ctl = Arc::new(JobControl::new());
+    ctl.set_clean_interval(Some(800));
+    // Like capture 012 job 3: 764 passes before the job.
+    ctl.set_passes_since_clean(796);
+    let (r, lines, sim, passes) = run(8, &ctl, |_, _, _| {});
+    let s = sim.lock().unwrap();
+    assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+    assert_eq!(s.passes_done, expected(&passes));
+    // 800 is reached after pass 4 (home-ward): clean there, then 4 more.
+    assert_eq!(cleans_after(&lines), ["4/8"]);
+    assert_eq!(ctl.passes_since_clean(), 4);
+    assert_eq!(s.feeds, vec![202; 8], "the film never moved for the clean");
+    assert_safe(&s, &lines);
+}
+
+#[test]
+fn a_due_clean_waits_when_the_job_ends_first_and_carries_over() {
+    let ctl = Arc::new(JobControl::new());
+    ctl.set_clean_interval(Some(800));
+    ctl.set_passes_since_clean(799);
+    // Due after pass 1 (away); pass 2 is home-ward but the last.
+    let (r, lines, _sim, _) = run(2, &ctl, |_, _, _| {});
+    assert!(r.is_ok(), "{r:?}");
+    assert!(cleans_after(&lines).is_empty(), "never after the last pass");
+    assert_eq!(ctl.passes_since_clean(), 801, "carried into the next job");
+    // The next job cleans at its first home-side boundary.
+    let (r, lines, _sim, _) = run(4, &ctl, |_, _, _| {});
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(cleans_after(&lines), ["2/4"]);
+    assert_eq!(ctl.passes_since_clean(), 2);
+}
+
+#[test]
+fn a_scheduled_clean_waits_for_a_nearby_gang_sheet_gap() {
+    let ctl = Arc::new(JobControl::new());
+    ctl.set_clean_interval(Some(1));
+    // A longer feed after pass 6 (home-ward): the gap between two items.
+    let mut feeds = vec![202; 10];
+    feeds[5] = 2_000;
+    let (r, lines, sim, passes) = run_feeds(&feeds, PrintSpeed::High, &ctl, |_, _, _| {});
+    let s = sim.lock().unwrap();
+    assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+    assert_eq!(s.passes_done, expected(&passes));
+    // Due from pass 1 on, but passes 2 and 4 wait for the gap after 6; after
+    // the clean, the next due one is pass 8 (no gap ahead any more).
+    assert_eq!(cleans_after(&lines), ["6/10", "8/10"]);
+    assert_safe(&s, &lines);
+}
+
+#[test]
+fn item_gaps_are_feeds_well_above_the_usual_one() {
+    use opendtf_protocol::motion::plan_feed_steps;
+    let f = |s| Some(plan_feed_steps(s).unwrap());
+    let plans = [f(202), f(202), f(2_000), f(202), f(250), f(1_800)];
+    assert_eq!(
+        crate::one_pass::item_gaps(&plans),
+        [false, false, true, false, false, false],
+        "250 is within 1.5x of 202; the last pass is never a gap"
+    );
+    assert!(crate::one_pass::item_gaps(&[None, None]).iter().all(|g| !g));
+}
+
+#[test]
+fn unidirectional_cleans_after_the_pass_that_is_due() {
+    let ctl = Arc::new(JobControl::new());
+    let (r, lines, sim, passes) = run_uni(5, &ctl, None, |l, c, _| {
+        if l.starts_with("pass 1/5:") {
+            c.request_clean();
+        }
+    });
+    let s = sim.lock().unwrap();
+    assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+    assert!(s.violations.is_empty(), "{:?}", s.violations);
+    assert_eq!(s.passes_done, expected(&passes));
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("head clean after pass 1/5"))
+    );
+    assert_safe(&s, &lines);
+}
+
+#[test]
+fn cancel_during_the_clean_ends_capped_with_the_pump_off() {
+    let ctl = Arc::new(JobControl::new());
+    let (r, lines, sim, passes) = run(6, &ctl, |l, c, _| {
+        if l.starts_with("pass 2/6:") {
+            c.request_clean();
+        }
+        if l.contains("drain") {
+            c.cancel();
+        }
+    });
+    let s = sim.lock().unwrap();
+    assert!(
+        matches!(r, Err(PassError::Canceled)),
+        "{r:?}\n{}",
+        lines.join("\n")
+    );
+    assert!(s.violations.is_empty(), "{:?}", s.violations);
+    assert_eq!(s.passes_done, expected(&passes[..2]));
+    assert!(!s.pump_on());
+    assert_safe(&s, &lines);
+    let _ = arm_events;
+}
+
+#[test]
+fn every_speed_resumes_after_a_clean() {
+    for speed in [PrintSpeed::Medium, PrintSpeed::Low] {
+        let ctl = Arc::new(JobControl::new());
+        let (r, lines, sim, passes) = run_at(6, speed, &ctl, |l, c, _| {
+            if l.starts_with("pass 2/6:") {
+                c.request_clean();
+            }
+        });
+        let s = sim.lock().unwrap();
+        assert!(r.is_ok(), "{speed:?}: {r:?}\n{}", lines.join("\n"));
+        assert!(s.violations.is_empty(), "{speed:?}: {:?}", s.violations);
+        assert_eq!(s.passes_done, expected(&passes), "{speed:?}");
+        assert_eq!(print_dividers(&s), vec![speed.print_profile().divider; 6]);
+        assert_safe(&s, &lines);
     }
 }

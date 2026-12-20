@@ -4,7 +4,7 @@
 # (opendtf_printer.inf, installed by install-driver.ps1) from Windows' driver
 # store, then asks Windows to pick the printer's driver again. Asks for
 # administrator rights once. To switch back to OpenDTF later, run
-# install-driver.ps1 (or OpenDTF Preferences > Printer > Use with OpenDTF).
+# install-driver.ps1 (or OpenDTF Preferences > Printer > Connection > Use with OpenDTF).
 #
 #   powershell -ExecutionPolicy Bypass -File restore-vendor-driver.ps1 [-Quiet]
 param([switch]$Quiet)
@@ -54,7 +54,7 @@ $ok = $true
 if ($packages.Count -eq 0 -and $svc -ne 'winusb') {
     $msg = "OpenDTF's printer driver isn't installed, so there is nothing to switch back."
 } elseif ($svc -eq 'cyusb3') {
-    $msg = "The printer uses the Lancelot driver again: Colorbox can print. OpenDTF can't reach the printer until you switch back (OpenDTF Preferences > Printer > Use with OpenDTF)."
+    $msg = "The printer uses the Lancelot driver again: Colorbox can print. OpenDTF can't reach the printer until you switch back (OpenDTF Preferences > Printer > Connection > Use with OpenDTF)."
 } elseif ($svc -eq 'absent') {
     $msg = "OpenDTF's printer driver was removed. When you plug in the printer, Windows uses the Lancelot driver if it's installed."
 } elseif ($svc -eq 'winusb') {

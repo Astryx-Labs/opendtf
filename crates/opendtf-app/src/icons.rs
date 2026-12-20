@@ -277,3 +277,8 @@ icon!(
     "odtf-right",
     r#"<path d="M5 12h14M13 6l6 6-6 6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
 );
+icon!(
+    DROP,
+    "odtf-drop",
+    r#"<path d="M12 3.5c-3 4-5.5 7-5.5 10.2a5.5 5.5 0 0011 0C17.5 10.5 15 7.5 12 3.5z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/>"#
+);
