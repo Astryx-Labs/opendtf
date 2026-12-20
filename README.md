@@ -2,7 +2,7 @@
 
 **Your DTF printer, on any computer.**
 
-OpenDTF is a free, open-source driver and RIP for the **Lancelot M1630 Pro** DTF printer: a clean-room re-implementation of the driver and RIP software that ships with it. It runs natively on **macOS, Windows and Linux**, so your print shop isn't tied to a Windows PC. Lay out your designs, fix them up, and print, all in one modern app built in Rust.
+OpenDTF is a free, open-source driver and RIP for the **Lancelot M1630 Pro** DTF printer: an independent re-implementation of the driver and RIP software that ships with it, reverse-engineered for interoperability. It runs natively on **macOS, Windows and Linux**, so your print shop isn't tied to a Windows PC. Lay out your designs, fix them up, and print, all in one modern app built in Rust.
 
 **[Download for macOS](https://github.com/Astryx-Labs/opendtf/releases/latest)** · **[Download for Windows](https://github.com/Astryx-Labs/opendtf/releases/latest)** · **[Download for Linux](https://github.com/Astryx-Labs/opendtf/releases/latest)**
 
@@ -159,10 +159,10 @@ If you don't accept these terms, don't use OpenDTF.
 
 ## Contributing
 
-Bug reports, printer reports and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [clean-room rules](docs/CLEAN_ROOM.md) first; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) covers building, the code layout and the roadmap.
+Bug reports, printer reports and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [source rules](docs/CLEAN_ROOM.md) first; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) covers building, the code layout and the roadmap.
 
 ## License
 
 [Apache License 2.0](LICENSE). See [NOTICE](NOTICE). The license's disclaimer of warranty (section 7) and limitation of liability (section 8) apply in full; see also the [Disclaimer](#disclaimer).
 
-OpenDTF is an independent, [clean-room](docs/CLEAN_ROOM.md) project, not affiliated with or endorsed by Lancelot, B Transfer, Colorbox or any other printer maker, dealer or RIP vendor, and contains no vendor code, firmware or data. Product names are used only to describe compatibility and remain the property of their owners.
+OpenDTF is an independent project, not affiliated with or endorsed by Lancelot, B Transfer, Colorbox or any other printer maker, dealer or RIP vendor. It contains no vendor code, firmware or files, and no vendor software was disassembled; [how it was built](docs/CLEAN_ROOM.md) is documented. Product names are used only to describe compatibility and remain the property of their owners.

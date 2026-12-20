@@ -5,7 +5,8 @@ This product includes software developed by the OpenDTF contributors
 (https://github.com/Astryx-Labs/opendtf), licensed under the Apache License,
 Version 2.0. See LICENSE.
 
-OpenDTF is an independent, clean-room project. It is not affiliated with,
+OpenDTF is an independent project, reverse-engineered for interoperability
+(no vendor code, firmware or files; see docs/CLEAN_ROOM.md). It is not affiliated with,
 endorsed by, or sponsored by any printer manufacturer or RIP vendor. Product
 names are used only to describe compatibility and remain the property of
 their owners.
