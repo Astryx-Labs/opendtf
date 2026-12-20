@@ -123,7 +123,7 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 Get the latest release from **[Releases](https://github.com/Astryx-Labs/opendtf/releases/latest)**:
 
 - **macOS:** open the `.dmg` and drag OpenDTF to Applications. Signed and notarized by Apple; works on Apple silicon and Intel Macs.
-- **Windows 10 and 11:** open **PowerShell** (Start menu → type "PowerShell"), paste this line and press Enter:
+- **Windows 10 and 11** (full guide: **[OpenDTF on Windows](docs/WINDOWS.md)**): open **PowerShell** (Start menu → type "PowerShell"), paste this line and press Enter:
 
   ```powershell
   irm https://github.com/Astryx-Labs/opendtf/releases/latest/download/install.ps1 | iex
@@ -131,27 +131,14 @@ Get the latest release from **[Releases](https://github.com/Astryx-Labs/opendtf/
 
   It downloads OpenDTF, checks it, installs it for you (no administrator rights needed) with a Start menu entry and an uninstaller in **Settings → Apps**, and offers to install the printer's USB driver (Windows asks for permission once). No "Windows protected your PC" warning.
 
-  Prefer a regular installer? Download `OpenDTF-…-windows-x86_64-setup.exe` from the release. It isn't code-signed, so your browser and Windows warn before it runs (see [Windows warnings](#windows-warnings)). A portable `.zip` is there too.
+  Prefer a regular installer? Download `OpenDTF-…-windows-x86_64-setup.exe` from the release. It isn't code-signed, so your browser and Windows warn before it runs (see [Windows warnings](docs/WINDOWS.md#download-warnings-edge-and-smartscreen)). A portable `.zip` is there too.
 - **Linux:** the `.AppImage`, the `.deb` (Debian, Ubuntu) or the tarball. The `.deb` and the tarball's `install.sh` set up USB access for the printer.
 
 OpenDTF is tested on the printer from macOS; the Windows and Linux packages are new, so please [report](https://github.com/Astryx-Labs/opendtf/issues) how they work for you.
 
 Then plug in the printer, open OpenDTF and print. OpenDTF is tested on our own M1630 Pro, but it does drive real hardware, so give [Safety](#safety) and the [Disclaimer](#disclaimer) a quick read before your first print. Color works out of the box: OpenDTF has a **built-in M1630 profile**, fitted to the printer's own profile package (on average about 1 ΔE2000 from it; [details](tools/color/BUILTIN_PROFILE.md)). If you have the package (`.pmm`) from the printer's software, OpenDTF finds and loads it on its own, or choose it under **Color**, to use it exactly.
 
-Also using Colorbox on that PC? Keep it installed. A printer has one driver at a time, so the driver step switches the printer to OpenDTF; switch it back for Colorbox (and to OpenDTF again) any time in OpenDTF's **Preferences → Printer** ([screenshot](docs/screenshots/windows-driver.png)), or from the Start menu. Close Colorbox before you switch: if it's still open, Windows asks you to restart the PC to finish. To build from source, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
-
-### Windows warnings
-
-The PowerShell line above skips all of these. If you download the setup `.exe` instead, Windows' SmartScreen warns because OpenDTF isn't code-signed (a paid certificate), not because anything is wrong with it. Every file's checksum is in the release's `SHA256SUMS.txt`.
-
-1. **The browser flags the download** as "isn't commonly downloaded". Open the download's **⋯** menu and choose **Keep**, then **Keep anyway**.
-
-   | | |
-   |---|---|
-   | ![The download is flagged as not commonly downloaded](docs/screenshots/windows-download-warning.png) | ![The download's menu, with Keep](docs/screenshots/windows-download-keep.png) |
-   | ![SmartScreen: Make sure you trust the file, with Keep anyway](docs/screenshots/windows-download-keep-anyway.png) | |
-
-2. **Windows protected your PC** when you open the installer: click **More info**, then **Run anyway**. Windows asks only the first time.
+Also using Colorbox on that PC? Keep it installed. A printer has one driver at a time, so the driver step switches the printer to OpenDTF; switch it back for Colorbox (and to OpenDTF again) any time in OpenDTF's **Preferences → Printer** ([screenshot](docs/screenshots/windows-driver.png)), or from the Start menu. Close Colorbox before you switch: if it's still open, Windows asks you to restart the PC to finish. More in [OpenDTF on Windows](docs/WINDOWS.md#switching-between-opendtf-and-colorbox). To build from source, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Safety
 

@@ -1,0 +1,172 @@
+# OpenDTF on Windows
+
+Everything Windows users need: installing, the download warnings, the printer driver, switching between OpenDTF and Colorbox, updating and uninstalling.
+
+> **Experimental software, use at your own risk.** OpenDTF moves real printer hardware through a reverse-engineered protocol. It can damage your printer, void its warranty or waste ink and media. It comes with no warranty, and the authors accept no liability for any damage or loss. Read [Safety](#safety) and the [Disclaimer](#disclaimer) before your first print.
+
+OpenDTF runs on 64-bit **Windows 10 and 11**. You can keep Colorbox installed next to it: OpenDTF needs about 70 MB.
+
+- [Install](#install)
+- [Download warnings (Edge and SmartScreen)](#download-warnings-edge-and-smartscreen)
+- [The printer driver](#the-printer-driver)
+- [Switching between OpenDTF and Colorbox](#switching-between-opendtf-and-colorbox)
+- [Update](#update)
+- [Uninstall](#uninstall)
+- [Troubleshooting](#troubleshooting)
+- [Safety](#safety)
+- [Disclaimer](#disclaimer)
+
+## Install
+
+### The easy way: one line in PowerShell (recommended)
+
+1. Open the Start menu, type **PowerShell** and open **Windows PowerShell**.
+2. Paste this line and press **Enter**:
+
+   ```powershell
+   irm https://github.com/Astryx-Labs/opendtf/releases/latest/download/install.ps1 | iex
+   ```
+
+3. Answer the questions:
+   - **Do you accept these terms?** Type `y`. It's the [Disclaimer](#disclaimer).
+   - **Switch the printer to OpenDTF's driver now?** Press Enter for yes. Windows asks for administrator rights once. If Colorbox is open, close it first (see [Switching](#switching-between-opendtf-and-colorbox)).
+   - **Open OpenDTF now?** Press Enter.
+
+What it does:
+- downloads OpenDTF and checks it against the release's checksums;
+- installs it for your user account, with no administrator rights needed, in `%LOCALAPPDATA%\Programs\OpenDTF`;
+- adds Start menu entries and an entry in **Settings → Apps** so you can uninstall it.
+
+Because PowerShell downloads the files itself, **none of the warnings below appear.**
+
+### The regular installer (setup .exe)
+
+Download `OpenDTF-…-windows-x86_64-setup.exe` from the [latest release](https://github.com/Astryx-Labs/opendtf/releases/latest) and open it.
+- It installs for all users in `Program Files`, so it asks for administrator rights.
+- It includes the printer driver as a checkbox, on by default.
+- It isn't code-signed, so Edge and Windows warn first: see [Download warnings](#download-warnings-edge-and-smartscreen).
+
+### Portable (.zip)
+
+Download `OpenDTF-…-windows-x86_64.zip`, unzip it anywhere and run `OpenDTF.exe`. Set up the printer driver once with `driver\install-driver.ps1` (right-click → **Run with PowerShell**).
+
+## Download warnings (Edge and SmartScreen)
+
+OpenDTF is free and isn't code-signed, because a code-signing certificate is a yearly paid subscription. Microsoft Defender SmartScreen warns about any program that is new and unsigned. **The warnings don't mean anything is wrong with the file.** To check a download yourself, compare it with the release's `SHA256SUMS.txt`:
+
+```powershell
+Get-FileHash .\OpenDTF-1.0.0-windows-x86_64-setup.exe
+```
+
+The PowerShell install above skips all of these warnings.
+
+### 1. Edge flags the download
+
+Edge shows that the file "isn't commonly downloaded". Hover over the download, click **⋯** and choose **Keep**:
+
+| | |
+|---|---|
+| ![Edge: the download isn't commonly downloaded](screenshots/windows-download-warning.png) | ![The download's menu, with Keep](screenshots/windows-download-keep.png) |
+
+SmartScreen asks once more. Click the arrow next to **Delete** and choose **Keep anyway**:
+
+![SmartScreen: Make sure you trust the file, with Keep anyway](screenshots/windows-download-keep-anyway.png)
+
+Chrome shows a similar warning in its download bar: choose **Keep**.
+
+### 2. "Windows protected your PC" when you open it
+
+The first time you open the installer, Windows shows a blue **Windows protected your PC** screen with only a **Don't run** button.
+1. Click **More info**. The publisher shows as "Unknown publisher".
+2. Click **Run anyway**.
+
+Windows asks only the first time.
+
+## The printer driver
+
+On Windows, a program needs a USB driver to talk to the printer, and **a printer has one driver at a time**:
+
+| Driver | Who can print |
+|---|---|
+| **OpenDTF (WinUSB)**: WinUSB is Microsoft's own USB driver, built into Windows | OpenDTF |
+| **Lancelot (CyUSB3)**: installed with Colorbox | Colorbox |
+
+The OpenDTF installer switches the printer to WinUSB. It uses [libwdi](https://github.com/pbatard/libwdi), the same tool as Zadig.
+- With the printer plugged in, the switch happens right away.
+- Without it, Windows uses the driver when you plug the printer in.
+
+To see which driver the printer uses now, open **OpenDTF → Preferences → Printer → Printer driver**:
+
+![Preferences → Printer → Printer driver](screenshots/windows-driver.png)
+
+## Switching between OpenDTF and Colorbox
+
+You can switch either way at any time, and nothing is uninstalled.
+
+**Close Colorbox before you switch.** While Colorbox holds the printer, Windows can't change the driver right away and asks you to restart the PC to finish. OpenDTF lets go of the printer itself when you switch.
+
+**To print from Colorbox:**
+1. In OpenDTF, open **Preferences → Printer** and click **Switch back to Lancelot**, then approve the Windows prompt.
+2. **Printer driver** now reads **Lancelot (CyUSB3)**.
+3. Close OpenDTF and open Colorbox.
+
+**To print from OpenDTF again:**
+1. Close Colorbox.
+2. Open OpenDTF, then **Preferences → Printer → Use with OpenDTF**, and approve.
+3. **Printer driver** reads **OpenDTF (WinUSB)**.
+
+**Without opening OpenDTF:** use the Start menu entries **OpenDTF → Switch printer back to Lancelot driver** and **OpenDTF → Install OpenDTF printer driver**.
+
+If switching back says the Lancelot driver isn't installed, reinstall it from Colorbox's `USB_Driver` folder.
+
+## Update
+
+Run the same PowerShell line again; it replaces the app and keeps your settings. With the setup `.exe`, install the new version over the old one.
+
+Your settings live in `%APPDATA%\OpenDTF`. The version you run is shown in **Help → About**.
+
+## Uninstall
+
+Go to **Settings → Apps → Installed apps → OpenDTF → Uninstall**, or use **Start menu → OpenDTF → Uninstall OpenDTF**.
+- Your settings (`%APPDATA%\OpenDTF`) stay.
+- The printer driver stays too. To give the printer back to Colorbox, [switch back](#switching-between-opendtf-and-colorbox) before you uninstall.
+
+## Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| **"uses another driver?"**, or the printer isn't found | The printer is on the Lancelot driver. Close Colorbox, then **Preferences → Printer → Use with OpenDTF**. |
+| **Windows asks to restart after a switch** | Colorbox (or another program) still had the printer open. Restart to finish, and close Colorbox before switching next time. |
+| **The driver line doesn't change after a switch** | Click **Check again**, or unplug the USB cable and plug it back in. |
+| **"usb: endpoint already in use"** | Fixed in 1.0.0-rc.14. Update to the latest release. |
+| **The PowerShell install says "No checksum for …" or "The connection was closed"** | Fixed in 1.0.0-rc.14. Run the install line again. |
+| **Something else** | [Open an issue](https://github.com/Astryx-Labs/opendtf/issues) with a screenshot and your Windows version. |
+
+## Safety
+
+OpenDTF moves real hardware: the carriage, the capping station, the ink pump, the film feed and the cutter.
+- **Stay at the printer while it runs,** especially the first time. Keep the cover closed and a hand near the power switch.
+- OpenDTF computes every move from the printer's live position, within its calibrated travel, switches the pump off on every exit, and never writes to the printer's flash memory.
+- If anything sounds, moves or looks wrong, switch the printer off.
+
+## Disclaimer
+
+OpenDTF is an experimental, community project. By downloading, building, installing or using it, you accept the following:
+
+- **No warranty.** OpenDTF is provided "AS IS", without warranties or conditions of any kind, express or implied, including fitness for a particular purpose, merchantability and non-infringement (Apache License 2.0, section 7). Version numbers, including 1.0 and later, are not a promise of stability, completeness or safety.
+- **No liability.** To the maximum extent permitted by law, the authors, contributors and maintainers are not liable for any direct, indirect, incidental, special, consequential or other damages arising from the use of, or inability to use, OpenDTF (Apache License 2.0, section 8). That includes, without limitation:
+  - damage to printers, print heads, dampers, pumps, capping stations, cutters, control boards, firmware or other hardware;
+  - wasted, spilled or dried ink, film, powder, garments or other materials;
+  - head strikes, crashes, clogs, flooding, overheating or fire;
+  - lost production, lost profit, lost data, or business interruption;
+  - voided manufacturer or dealer warranties and service agreements;
+  - injury to people or damage to property.
+- **You are responsible for your printer.** You alone decide whether to run OpenDTF on your hardware. Read [Safety](#safety), stay at the printer while it runs, keep a hand near the power switch, and stop immediately if anything sounds, moves or behaves unexpectedly. Don't leave a printer running OpenDTF unattended.
+- **Reverse-engineered behavior.** The protocol, motion limits, cutter, pump and maintenance sequences were worked out from observing one printer. Your printer's firmware, board revision, hardware or calibration may differ, and the same commands may then behave differently or unsafely.
+- **Things change.** Features, settings, file formats, defaults and the user interface may change, be renamed or be removed in any release without notice. Settings and projects saved by one version may not open in another.
+- **Color and output.** Color profiles, ink limits, white layers and print settings are provided as a convenience. Check your output before production runs; you are responsible for the results.
+- **Windows drivers.** OpenDTF's installer and its driver switch change which USB driver Windows uses for the printer (with libwdi, as Zadig does). You make that change at your own risk; switch back to the Lancelot driver to use Colorbox.
+- **Not affiliated.** OpenDTF is not made, endorsed, supported or approved by any printer manufacturer, dealer, print-head maker or RIP vendor. Contacting them for support with OpenDTF installed may not be possible. Product and company names are used only to describe compatibility and remain the property of their owners.
+- **Your local laws apply.** Where the law doesn't allow some of these exclusions or limitations, they apply to the fullest extent the law permits.
+
+If you don't accept these terms, don't use OpenDTF.
