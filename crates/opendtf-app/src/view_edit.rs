@@ -375,8 +375,10 @@ fn bg_panel(s: &State, k: &Kit, wand: bool) -> Vec<El> {
         .child(view_kit::switch_row(
             k,
             "bg-solid",
-            "Solid edges",
-            Some("Fully opaque or fully clear: no speckled white around soft edges"),
+            "Remove ghost pixels",
+            Some(
+                "Every pixel fully opaque or fully clear: no speckled white halo around soft edges",
+            ),
             solid.is_some(),
             |s: &mut State| {
                 s.edit(|e| {
@@ -408,7 +410,7 @@ fn bg_panel(s: &State, k: &Kit, wand: bool) -> Vec<El> {
         None => edges,
     }
     .child(view_kit::note(
-        "Choke shrinks the opaque area; feather softens its edge inward. Solid edges keeps pixels at or above the cutoff opacity and clears the rest (lower keeps more of a shadow or glow). Restore (top) brings the background back.",
+        "Choke shrinks the opaque area; feather softens its edge inward. Remove ghost pixels keeps pixels at or above the cutoff opacity and clears the semi-transparent rest (lower keeps more of a shadow or glow). Restore (top) brings the background back.",
     ));
     let n_edges = (choke > 0) as usize + (feather > 0.0) as usize + solid.is_some() as usize;
     vec![

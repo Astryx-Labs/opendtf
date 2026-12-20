@@ -1117,13 +1117,14 @@ fn layers(s: &State, k: &Kit) -> El {
             .child(text(msg).font(type_::LABEL).color(txt()).w_full().wrap());
         if let Some(crate::PreflightFix::SolidEdges) = fix {
             body = body.child(
-                Button::new("Make edges solid".to_string())
+                Button::new("Remove ghost pixels".to_string())
                     .variant(ButtonVariant::Outline)
                     .control_size(rune_kit::ControlSize::Small)
                     .help(
-                        "Every pixel becomes fully opaque or fully clear (cutoff 50 %), so no thin, \
-                         speckled white prints around soft edges. Undo reverts it; the cutoff is \
-                         under Remove background → Edges."
+                        "Ghost pixels are semi-transparent pixels around soft edges, shadows and glows. \
+                         Every pixel becomes fully opaque or fully clear (cutoff 50 %), so no speckled \
+                         white halo prints around the design. Undo reverts it; the cutoff is under \
+                         Remove background → Edges."
                             .to_string(),
                     )
                     .on_press(|s: &mut State, _: &mut Tx| s.make_edges_solid())

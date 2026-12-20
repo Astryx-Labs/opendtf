@@ -15,7 +15,7 @@ OpenDTF is a free, open-source driver and RIP for the **Lancelot M1630 Pro** DTF
 - **One app instead of two.** Colorbox splits the work between a RIP and a separate driver program. OpenDTF lays out, RIPs and drives the printer in one window, and streams each print straight to the printer without filling your disk with job files.
 - **Halftones and knockouts for softer, lighter prints (WIP).** Turn solid areas into halftone dots, knock out the garment color, and halftone the white underbase under large designs, so prints feel softer, breathe better and use less ink. Preview it all live on the shirt color.
 - **A modern RIP.** Non-destructive image editing, background removal, gang sheets with shape-aware nesting, and a live preview of every ink channel, built in.
-- **Know your costs before you print.** Ink, film, time and cost for every print, plus preflight checks that catch low-resolution art and soft edges that would print as a speckled white halo.
+- **Know your costs before you print.** Ink, film, time and cost for every print, plus preflight checks that catch low-resolution art and ghost pixels (semi-transparent edges that print as a speckled white halo).
 - **Built in Rust.** Fast, memory-safe and native, with no runtime to install. The source is open under the Apache 2.0 license, so anyone can check it, fix it and improve it.
 
 ## OpenDTF and Colorbox Pro v1.2
@@ -53,7 +53,7 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. Op
 - Levels, curves over a histogram, exposure, contrast, saturation and vibrance; color replace; sharpen and denoise.
 - Upscaling for low-resolution art, and text.
 - Opens PNG, JPEG, TIFF, WebP, GIF, HEIC, SVG and PDF; SVG and PDF stay sharp at any size.
-- One-click fixes for semi-transparent edges, so soft shadows and glows don't print as a white halo.
+- One-click ghost pixel removal, so soft shadows and glows don't print as a speckled white halo.
 
 **Halftones and knockouts (WIP)**
 - Black, white and color knockouts: the parts of the design that match the shirt are removed and fade out through halftone dots (round, line, square or FM), so the shirt shows through and the white underbase follows the dots. Pick the shirt color on the artwork.

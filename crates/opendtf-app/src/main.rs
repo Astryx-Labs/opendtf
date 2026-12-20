@@ -3376,12 +3376,12 @@ impl State {
         let semi: u64 = self.items.iter().map(|i| i.semi_px).sum();
         semi_at = Some(out.len());
         out.push(if semi == 0 {
-            (true, "No semi-transparent pixels".into())
+            (true, "No ghost pixels".into())
         } else {
             (
                 false,
                 format!(
-                    "{semi} semi-transparent pixels: soft edges print as a speckled white halo"
+                    "{semi} ghost pixels (semi-transparent): they print as a speckled white halo"
                 ),
             )
         });

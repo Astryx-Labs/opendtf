@@ -53,7 +53,8 @@ Lab of both separations through the package's printer profile (relative colorime
 
 The test asserts mean < 1.5 and p95 < 3.0 on the check grid and mean < 1.5 on grays. These are model
 differences measured through the printer profile, **not** printed measurements: a test print against
-the package route is the real check.
+the package route is the real check. **Confirmed on the printer (2026-12-19):** the owner printed
+the same design with the built-in profile and with the package loaded; the built-in print looks good.
 
 ## 3. How it was made (reproducible)
 
