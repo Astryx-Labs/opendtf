@@ -4,9 +4,6 @@
 
 OpenDTF is a free, open-source driver and RIP for the **Lancelot M1630 Pro** DTF printer: a clean-room re-implementation of the driver and RIP software that ships with it. It runs natively on **macOS, Windows and Linux**, so your print shop isn't tied to a Windows PC. Lay out your designs, fix them up, and print, all in one modern app built in Rust.
 
-> [!WARNING]
-> **Experimental software, used at your own risk.** OpenDTF controls your printer through a reverse-engineered protocol that no manufacturer supports. It can damage your printer or its print head, waste ink and media, and void your warranty, and it comes with no warranty of any kind. Features and the interface may change in any release. Read [Safety](#safety) and the [Disclaimer](#disclaimer) before you connect a printer.
-
 **[Download for macOS](https://github.com/Astryx-Labs/opendtf/releases/latest)** · **[Download for Windows](https://github.com/Astryx-Labs/opendtf/releases/latest)** · **[Download for Linux](https://github.com/Astryx-Labs/opendtf/releases/latest)**
 
 ![OpenDTF: lay out artwork on the roll, with a live print preview and ink use](docs/screenshots/workspace.png)
@@ -113,7 +110,7 @@ Get the latest release from **[Releases](https://github.com/Astryx-Labs/opendtf/
 
 OpenDTF is tested on the printer from macOS; the Windows and Linux packages are new, so please [report](https://github.com/Astryx-Labs/opendtf/issues) how they work for you.
 
-Then plug in the printer, open OpenDTF and print. Color works out of the box: OpenDTF has a **built-in M1630 profile**, fitted to the printer's own profile package (on average about 1 ΔE2000 from it; [details](tools/color/BUILTIN_PROFILE.md)). If you have the package (`.pmm`) from the printer's software, OpenDTF finds and loads it on its own, or choose it under **Color**, to use it exactly.
+Then plug in the printer, open OpenDTF and print. OpenDTF is tested on our own M1630 Pro, but it does drive real hardware, so give [Safety](#safety) and the [Disclaimer](#disclaimer) a quick read before your first print. Color works out of the box: OpenDTF has a **built-in M1630 profile**, fitted to the printer's own profile package (on average about 1 ΔE2000 from it; [details](tools/color/BUILTIN_PROFILE.md)). If you have the package (`.pmm`) from the printer's software, OpenDTF finds and loads it on its own, or choose it under **Color**, to use it exactly.
 
 On a Windows PC that also runs Colorbox, the printer keeps the vendor's driver, so Colorbox keeps working; see the README in the Windows download to switch it to OpenDTF. To build from source, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
