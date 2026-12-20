@@ -2,7 +2,7 @@
 
 Thanks for helping. Bug reports, printer reports, captures analysis, code and docs are all welcome.
 
-## 1. The clean-room rules (required)
+## 1. The source rules (required)
 
 OpenDTF stays legal because of how it's built. Read [docs/CLEAN_ROOM.md](docs/CLEAN_ROOM.md). In short:
 

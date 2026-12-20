@@ -196,6 +196,10 @@ pub struct Edits {
     pub flip_v: bool,
     /// Crop `[x, y, w, h]`, normalized to the oriented image.
     pub crop: Option<[f32; 4]>,
+    /// Freeform size: the height is scaled by this relative to the width
+    /// (after the crop), so the artwork fills a box of any proportions.
+    /// `None` = the artwork's own proportions.
+    pub stretch: Option<f32>,
     pub adjust: Adjust,
     pub invert: bool,
     pub remove_bg: Option<RemoveBg>,
@@ -297,6 +301,17 @@ pub fn apply(src: &RgbaImage, e: &Edits) -> RgbaImage {
     apply_after_upscale(src, e)
 }
 
+/// Scale the height by `r` relative to the width (freeform size). Ratios
+/// within 0.1 % of 1 leave the image as is.
+pub fn stretch(img: &RgbaImage, r: f32) -> RgbaImage {
+    let (w, h) = img.dimensions();
+    if !(r.is_finite() && r > 0.0) || (r - 1.0).abs() < 1e-3 || w == 0 || h == 0 {
+        return img.clone();
+    }
+    let nh = ((h as f32 * r).round() as u32).clamp(1, 60_000);
+    crate::filters::resize_premultiplied(img, w, nh)
+}
+
 /// Largest side the proxy grows to when it simulates an upscale.
 pub const PROXY_UPSCALE_MAX: u32 = 1600;
 
@@ -362,6 +377,9 @@ fn apply_after_upscale(src: &RgbaImage, e: &Edits) -> RgbaImage {
     }
     if let Some(r) = e.crop {
         img = crop(&img, r);
+    }
+    if let Some(r) = e.stretch {
+        img = stretch(&img, r);
     }
     if let Some(d) = &e.denoise {
         img = crate::filters::denoise(&img, d);
@@ -956,6 +974,26 @@ mod tests {
         );
         assert_eq!(seeded.get_pixel(15, 15).0[3], 0);
         assert_eq!(seeded.get_pixel(0, 0).0[3], 255);
+    }
+
+    #[test]
+    fn stretch_scales_only_the_height() {
+        let img = RgbaImage::from_pixel(40, 10, image::Rgba([200, 10, 10, 255]));
+        let e = Edits {
+            stretch: Some(2.5),
+            ..Default::default()
+        };
+        assert!(!e.is_identity());
+        assert_eq!(apply(&img, &e).dimensions(), (40, 25));
+        let e = Edits {
+            stretch: Some(0.5),
+            crop: Some([0.0, 0.0, 0.5, 1.0]),
+            ..Default::default()
+        };
+        // After the crop: 20 × 10, then half as tall.
+        assert_eq!(apply(&img, &e).dimensions(), (20, 5));
+        assert_eq!(stretch(&img, 1.0005).dimensions(), (40, 10));
+        assert_eq!(apply(&img, &e).get_pixel(3, 3).0, [200, 10, 10, 255]);
     }
 
     #[test]

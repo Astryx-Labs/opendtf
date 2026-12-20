@@ -224,10 +224,7 @@ pub fn curves_group(s: &State, k: &Kit) -> El {
                         })
                         .build(k),
                 ),
-        )
-        .child(view_kit::note(
-            "Click to add a point and drag it; drag it off the graph or double-click it to remove it.",
-        ));
+        );
     group(s, "Curves", changed_note(n), body)
 }
 
@@ -423,11 +420,10 @@ pub fn replace_group(s: &State, k: &Kit) -> El {
         .build(k)
     };
     let Some(r) = r else {
-        let body = view_kit::rows()
-            .child(view_kit::note(
-                "Pick the color to replace on the artwork, then choose what it becomes. Edges blend smoothly.",
-            ))
-            .child(wide_button(pick_btn("Pick color to replace", Pick::ReplaceFrom)));
+        let body = view_kit::rows().child(wide_button(pick_btn(
+            "Pick color to replace",
+            Pick::ReplaceFrom,
+        )));
         return group(s, "Replace color", None, body);
     };
     let mut swatches = row().w_full().gap(6.0).center_y();
@@ -595,10 +591,7 @@ pub fn denoise_body(s: &State, k: &Kit) -> (El, usize) {
                 .unit("px")
                 .default(dd.radius)
                 .build(s, k),
-            )
-            .child(view_kit::note(
-                "Live on the preview; the full-resolution image follows on release.",
-            ));
+            );
     }
     (body, d.is_some() as usize)
 }
@@ -692,12 +685,12 @@ pub fn upscale_group(s: &State, k: &Kit) -> El {
         return el();
     };
     if it.vector.is_some() {
-        let body = view_kit::note(format!(
-            "Vector artwork ({}): re-rasterized at {:.0} dpi whenever it's resized, so it stays sharp.",
-            match it.vector.as_ref().map(|v| v.kind) {
-                Some(opendtf_rip::vector::VectorKind::Pdf) => "PDF",
-                _ => "SVG",
-            },
+        let kind = match it.vector.as_ref().map(|v| v.kind) {
+            Some(opendtf_rip::vector::VectorKind::Pdf) => "PDF",
+            _ => "SVG",
+        };
+        let body = view_kit::info_row("Vector", format!("{kind} · always sharp")).help(format!(
+            "Re-rasterized at {:.0} dpi whenever it's resized, so it stays sharp.",
             opendtf_rip::vector::VECTOR_DPI
         ));
         return group(s, "Resolution", Some("vector".into()), body);
@@ -729,9 +722,7 @@ pub fn upscale_group(s: &State, k: &Kit) -> El {
                 .build(s, k),
             );
     }
-    body = body.child(view_kit::note(format!(
-        "Lanczos3, applied first at full resolution; the print size stays. \"300\" targets {UPSCALE_TARGET_DPI:.0} dpi at the current size."
-    )));
+
     group(
         s,
         "Resolution",
@@ -811,11 +802,6 @@ pub fn knockout_group(s: &State, k: &Kit) -> El {
     .build(k);
     let Some(ko) = ko else {
         let body = view_kit::rows()
-            .child(view_kit::note(
-                "Remove the parts of the artwork that match the shirt, fading through \
-                 halftone dots: lighter, softer prints with less ink, and no white under \
-                 what the shirt already shows.",
-            ))
             .child(view_kit::segmented_row(
                 "Shirt",
                 view_kit::Segmented::new(

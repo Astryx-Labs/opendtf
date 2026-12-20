@@ -128,12 +128,7 @@ fn mode_control(s: &State) -> El {
                         |s| s.before_view = true,
                     )),
             )
-            .child(
-                label("Print preview after Done")
-                    .max_lines(1)
-                    .shrink()
-                    .min_w(0.0),
-            );
+            .help("The print preview (Print) shows after Done".to_string());
     }
     // Seven kit segments don't read at panel width: the two views you
     // switch between most, then the five separations as compact chips.
@@ -583,14 +578,16 @@ fn ink_view(s: &State) -> El {
         body = body.child(ink_row(name, hex, pct, active.is_none_or(|a| a == ch)));
     }
     body.child(el().w_full().h(1.0).fill(line()).my(2.0))
-        .child(totals(&st, limit))
-        .child(view_kit::note(match (limit.profile, waiting) {
-            (_, n) if n > 0 => format!(
-                "Rendering {n} more preview{}…",
-                if n == 1 { "" } else { "s" }
-            ),
-            (true, _) => format!("Limit {:.0}% from the printer profile", limit.pct),
-            (false, _) => format!("Limit {:.0}% (built-in conversion)", limit.pct),
+        .child(totals(&st, limit).help(if limit.profile {
+            format!("Ink limit {:.0}% from the printer profile", limit.pct)
+        } else {
+            format!("Ink limit {:.0}% (built-in conversion)", limit.pct)
+        }))
+        .children((waiting > 0).then(|| {
+            view_kit::note(format!(
+                "Rendering {waiting} more preview{}…",
+                if waiting == 1 { "" } else { "s" }
+            ))
         }))
 }
 

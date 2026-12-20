@@ -38,31 +38,6 @@ icon!(
     r#"<path d="M7 5l12 7-12 7z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/>"#
 );
 icon!(
-    CANCEL,
-    "odtf-cancel",
-    r#"<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path d="M9 9l6 6M15 9l-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#
-);
-icon!(
-    FEED_BACK,
-    "odtf-feed-back",
-    r#"<path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
-);
-icon!(
-    FEED_FWD,
-    "odtf-feed-fwd",
-    r#"<path d="M12 5v14M6 13l6 6 6-6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
-);
-icon!(
-    LEFT,
-    "odtf-left",
-    r#"<path d="M19 12H5M11 6l-6 6 6 6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
-);
-icon!(
-    RIGHT,
-    "odtf-right",
-    r#"<path d="M5 12h14M13 6l6 6-6 6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
-);
-icon!(
     DUPLICATE,
     "odtf-duplicate",
     r#"<rect x="8" y="8" width="12" height="12" rx="2" stroke="currentColor" stroke-width="2" fill="none"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2" stroke="currentColor" stroke-width="2" fill="none"/>"#
@@ -148,11 +123,6 @@ icon!(
     CHEVRON_RIGHT,
     "odtf-chevron-right",
     r#"<path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
-);
-icon!(
-    WRENCH,
-    "odtf-wrench",
-    r#"<path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
 );
 
 // Arrange: align, distribute, stacking order
@@ -240,4 +210,70 @@ icon!(
     FIT,
     "odtf-fit",
     r#"<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+
+icon!(
+    LINK,
+    "odtf-link",
+    r#"<path d="M10 13a5 5 0 007.07 0l2.83-2.83a5 5 0 00-7.07-7.07L11.5 4.43M14 11a5 5 0 00-7.07 0L4.1 13.83a5 5 0 007.07 7.07l1.33-1.33" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+icon!(
+    UNLINK,
+    "odtf-unlink",
+    r#"<path d="M15.5 13.5l4.4-3.33a5 5 0 00-7.07-7.07L10.5 5.5M8.5 10.5L4.1 13.83a5 5 0 007.07 7.07l2.33-2.4M4 4l16 16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+icon!(
+    SWAP,
+    "odtf-swap",
+    r#"<path d="M4 8h14l-3-3M20 16H6l3 3" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+icon!(
+    TEXT_LEFT,
+    "odtf-text-left",
+    r#"<path d="M4 6h16M4 10h10M4 14h16M4 18h10" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>"#
+);
+icon!(
+    TEXT_CENTER,
+    "odtf-text-center",
+    r#"<path d="M4 6h16M7 10h10M4 14h16M7 18h10" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>"#
+);
+icon!(
+    TEXT_RIGHT,
+    "odtf-text-right",
+    r#"<path d="M4 6h16M10 10h10M4 14h16M10 18h10" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>"#
+);
+icon!(
+    STOP,
+    "odtf-stop",
+    r#"<rect x="6.5" y="6.5" width="11" height="11" rx="2" stroke="currentColor" stroke-width="2" fill="none"/>"#
+);
+icon!(
+    WARN,
+    "odtf-warn",
+    r#"<path d="M12 4l9 16H3L12 4z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/><path d="M12 10v4M12 17.5v.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#
+);
+icon!(
+    CHECK,
+    "odtf-check",
+    r#"<path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+icon!(
+    FEED_BACK,
+    "odtf-feed-back",
+    r#"<path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+icon!(
+    FEED_FWD,
+    "odtf-feed-fwd",
+    r#"<path d="M12 5v14M6 13l6 6 6-6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+icon!(
+    LEFT,
+    "odtf-left",
+    r#"<path d="M19 12H5M11 6l-6 6 6 6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+icon!(
+    RIGHT,
+    "odtf-right",
+    r#"<path d="M5 12h14M13 6l6 6-6 6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
 );

@@ -80,12 +80,15 @@ pub fn open_dialog(tx: &mut Tx) {
     let options = FileDialogOptions {
         title: "Add artwork".into(),
         filters: vec![(
-            "Images".into(),
+            "Artwork, folders and ZIP archives".into(),
             opendtf_rip::color::IMAGE_EXTENSIONS
                 .iter()
                 .map(|e| e.to_string())
+                .chain(["zip".to_string()])
                 .collect(),
         )],
+        // Folders too: everything inside is added as a batch.
+        allow_directories: true,
         ..Default::default()
     };
     tx.open_files(options, |s: &mut State, result, _| match result {
@@ -172,6 +175,32 @@ fn vsep() -> El {
 
 // ── toolbar ───────────────────────────────────────────────────────────
 
+/// Seconds before a tool rail or toolbar icon shows its name: at once, as in
+/// Photoshop; other tooltips keep the runtime's default delay.
+pub const QUICK_TIP: f64 = 0.0;
+
+/// A shortcut such as `"C"` or `"⌘K"` as tooltip keycaps (`⌘` reads Ctrl on
+/// Windows and Linux).
+fn shortcut_caps(key: &str) -> Vec<String> {
+    let mut caps = Vec::new();
+    let mut rest = key;
+    if let Some(r) = key.strip_prefix('⌘') {
+        caps.push(
+            if cfg!(target_os = "macos") {
+                "⌘"
+            } else {
+                "Ctrl"
+            }
+            .to_string(),
+        );
+        rest = r;
+    }
+    if !rest.is_empty() {
+        caps.push(rest.to_string());
+    }
+    caps
+}
+
 /// Height of the top toolbar; also the window's titlebar band on macOS.
 pub const TOOLBAR_H: f32 = 52.0;
 
@@ -183,7 +212,6 @@ fn toolbar(s: &State, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
             .help(help.to_string())
             .disabled(!enabled)
     };
-    let transport = transport(s, k, layer);
     // Edit actions on the left, printer status and Print on the right. Both
     // sides grow equally from a zero basis, so the transport stays exactly
     // centered whatever the status text says.
@@ -203,12 +231,14 @@ fn toolbar(s: &State, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
         .child(
             ib(&icons::DUPLICATE, "Duplicate (⌘D)", has)
                 .on_press(|s: &mut State| s.duplicate_selection())
-                .build(k),
+                .build(k)
+                .help_delay(QUICK_TIP),
         )
         .child(
             ib(&icons::TRASH, "Delete (⌫)", has)
                 .on_press(|s: &mut State| s.remove_selection())
-                .build(k),
+                .build(k)
+                .help_delay(QUICK_TIP),
         )
         .child(
             ib(
@@ -217,7 +247,8 @@ fn toolbar(s: &State, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
                 s.items.len() > 1 && s.gang.running.is_none(),
             )
             .on_press(|s: &mut State| s.auto_nest())
-            .build(k),
+            .build(k)
+            .help_delay(QUICK_TIP),
         )
         .child(vsep())
         .child(
@@ -226,6 +257,7 @@ fn toolbar(s: &State, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
                     s.undo();
                 })
                 .build(k)
+                .help_delay(QUICK_TIP)
                 .key("undo"),
         )
         .child(
@@ -234,6 +266,7 @@ fn toolbar(s: &State, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
                     s.redo();
                 })
                 .build(k)
+                .help_delay(QUICK_TIP)
                 .key("redo"),
         );
     let right = row()
@@ -244,8 +277,9 @@ fn toolbar(s: &State, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
         .center_y()
         .justify_end()
         // The printer's state is in the status bar; Start printer is in the
-        // Printer menu (and on the start-up error banner).
-        .child(print_button(s, k));
+        // Printer menu (and on the start-up error banner). Preflight sits
+        // beside Print, where the eye goes before printing.
+        .child(control_bar(s, k, layer));
     row()
         .key("toolbar")
         .w_full()
@@ -258,181 +292,153 @@ fn toolbar(s: &State, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
         .fill(bg_panel())
         .border_sides([0.0, 0.0, 1.0, 0.0], line())
         .child(left)
-        .child(transport)
         .child(right)
 }
 
-/// The toolbar's printer transport: pause / resume and cancel for the running
-/// job; jog the carriage (← →), feed the film (↓; reverse is not decoded) and
-/// the jog & feed panel (step sizes, Home & cap). Every move runs on the
-/// print worker through the driver's checked paths.
-fn transport(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let ib = |ic: &'static Icon, help: String, enabled: bool| {
-        IconButton::new(ic)
-            .variant(rune_kit::IconButtonVariant::Ghost)
-            .help(help)
-            .disabled(!enabled)
-    };
-    let phase = s.print_flow.phase();
-    let (pause_icon, pause_help, can_pause) = match phase {
-        Some(print::Phase::Running) => (
-            &icons::PAUSE,
-            "Pause after the current pass (the head is capped after 1 min)".to_string(),
-            true,
-        ),
-        Some(print::Phase::Pausing) => (
-            &icons::PLAY,
-            "Pausing after this pass… (press to keep printing)".to_string(),
-            true,
-        ),
-        Some(print::Phase::Paused | print::Phase::PausedCapped) => {
-            (&icons::PLAY, "Resume printing".to_string(), true)
-        }
-        Some(_) => (&icons::PAUSE, "Wait…".to_string(), false),
-        None => (&icons::PAUSE, "Pause (while printing)".to_string(), false),
-    };
-    let can_cancel =
-        phase.is_some_and(|p| !matches!(p, print::Phase::Canceling | print::Phase::Ended));
-    let ready = s.manual_ready();
-    let why = ready.err().unwrap_or("");
-    let ok = ready.is_ok();
-    let (jog, feed) = (s.jog_mm(), s.feed_mm());
-    let help = |what: String| if ok { what } else { format!("{what}. {why}") };
-    let step = Button::new(format!("{jog:.0} mm"))
-        .variant(ButtonVariant::Ghost)
-        .help("Carriage & film: step sizes, Home & cap".to_string())
-        .on_press(|s: &mut State| s.jog_open = !s.jog_open)
-        .build(k)
-        .key("jog-step");
-    let panel = jog_menu(s, k, step, layer);
-    row()
-        .key("transport")
-        .gap(2.0)
-        .padding(3.0)
-        .radius(8.0)
-        .fill(bg_app())
-        .border(1.0, c(0x2a2e37))
-        .center_y()
-        .child(
-            ib(pause_icon, pause_help, can_pause)
-                .on_press(|s: &mut State| s.toggle_pause())
-                .build(k)
-                .key("pause"),
-        )
-        .child(
-            ib(&icons::CANCEL, "Cancel printing…".to_string(), can_cancel)
-                .on_press(|s: &mut State| s.request_cancel_print())
-                .build(k)
-                .key("cancel-print"),
-        )
-        .child(vsep())
-        .child(
-            ib(
-                &icons::FEED_BACK,
-                "Reverse film feed isn't supported (never decoded): forward only".to_string(),
-                false,
-            )
-            .build(k),
-        )
-        .child(
-            ib(
-                &icons::FEED_FWD,
-                help(format!("Feed the film forward {feed:.0} mm")),
-                ok,
-            )
-            .on_press(|s: &mut State| s.manual(print::ManualOp::Feed(s.feed_mm())))
-            .build(k)
-            .key("feed-fwd"),
-        )
-        .child(
-            ib(
-                &icons::LEFT,
-                help(format!("Carriage {jog:.0} mm toward home")),
-                ok,
-            )
-            .on_press(|s: &mut State| s.manual(print::ManualOp::Jog(-s.jog_mm())))
-            .build(k)
-            .key("jog-left"),
-        )
-        .child(
-            ib(
-                &icons::RIGHT,
-                help(format!("Carriage {jog:.0} mm away from home")),
-                ok,
-            )
-            .on_press(|s: &mut State| s.manual(print::ManualOp::Jog(s.jog_mm())))
-            .build(k)
-            .key("jog-right"),
-        )
-        .child(panel)
-}
-
-/// The jog & feed panel: carriage and film step sizes, the moves, Home & cap.
+/// The printer menu under the control bar's printer button (C1 design):
+/// the state, film and carriage moves with their step sizes, then the
+/// printer actions as a plain list. Explanations live in tooltips.
 fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
     use opendtf_usb::jog::{FEED_STEPS_MM, JOG_STEPS_MM};
     let ready = s.manual_ready();
     let ok = ready.is_ok();
-    let names = |v: &[f64; 3]| -> Vec<String> { v.iter().map(|m| format!("{m:.0} mm")).collect() };
+    let idle = matches!(s.print_flow, PrintFlow::Idle);
+    let names = |v: &[f64; 3]| -> Vec<String> { v.iter().map(|m| format!("{m:.0}")).collect() };
     let jog_names = names(&JOG_STEPS_MM);
     let feed_names = names(&FEED_STEPS_MM);
     let jn: Vec<&str> = jog_names.iter().map(String::as_str).collect();
     let fn_: Vec<&str> = feed_names.iter().map(String::as_str).collect();
-    let btn = |key: &'static str, t: String, f: fn(&mut State)| {
-        Button::new(t)
-            .variant(ButtonVariant::Outline)
-            .disabled(!ok)
-            .on_press(move |s: &mut State| {
-                s.jog_open = false;
-                f(s)
-            })
+    let (jog, feed) = (s.jog_mm(), s.feed_mm());
+    const CHECKED: &str = "Moves are checked: the cap tray goes down first, the carriage stays \
+        inside the calibrated travel, and every move is verified.";
+    // A square arrow button.
+    let arrow =
+        |key: &'static str, ic: &'static Icon, help: String, on: bool, f: fn(&mut State)| {
+            let mut b = row()
+                .key(key)
+                .size(30.0, 28.0)
+                .radius(6.0)
+                .center()
+                .fill(c(0x262b35))
+                .child(rune::icon(ic, 16.0).color(if on { txt() } else { muted() }))
+                .help(help)
+                .help_delay(QUICK_TIP);
+            if on {
+                b = b
+                    .role("button")
+                    .cursor(Cursor::Pointer)
+                    .hover_fill(c(0x303644))
+                    .on_press(move |s: &mut State| f(s));
+            }
+            b
+        };
+    let steps = |key: &'static str, names: &[&str], cur: usize, f: fn(&mut State, usize)| {
+        SegmentedControl::new(names, Some(cur))
+            .on_pick(move |s: &mut State, i, _| f(s, i))
+            .segment_size(34.0, 24.0)
+            .fit()
             .build(k)
             .key(key)
     };
-    let (jog, feed) = (s.jog_mm(), s.feed_mm());
-    let mut body = col()
-        .w_full()
-        .gap(10.0)
-        .child(label("Carriage step"))
-        .child(
-            SegmentedControl::new(&jn, Some(s.jog_step))
-                .on_pick(|s: &mut State, i, _| s.jog_step = i)
-                .width(None)
-                .build(k),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .child(btn(
-                    "jog-menu-left",
-                    format!("← {jog:.0} mm toward home"),
-                    |s| s.manual(print::ManualOp::Jog(-s.jog_mm())),
-                ))
-                .child(btn(
-                    "jog-menu-right",
-                    format!("{jog:.0} mm away →"),
-                    |s| s.manual(print::ManualOp::Jog(s.jog_mm())),
-                )),
-        )
-        .child(label("Film feed (forward only)"))
-        .child(
-            SegmentedControl::new(&fn_, Some(s.feed_step))
-                .on_pick(|s: &mut State, i, _| s.feed_step = i)
-                .width(None)
-                .build(k),
-        )
-        .child(btn("feed-menu", format!("↓ Feed {feed:.0} mm"), |s| {
-            s.manual(print::ManualOp::Feed(s.feed_mm()))
-        }))
-        .child(btn("home-cap", "Home & cap".into(), |s| {
-            s.manual(print::ManualOp::HomeAndCap)
-        }))
-        .child(notice(
-            "Moves are checked: the cap tray goes down first, the carriage stays inside the \
-             calibrated travel, and every move is verified. After a carriage move the head is \
-             uncapped: press Home & cap when you're done.",
-            c(0x4c8dff),
-        ));
+    let move_row = |name: &str, a: El, b: El, step: El| {
+        row()
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .child(label(name.to_string()).w(64.0))
+            .child(a)
+            .child(b)
+            .child(el().grow(1.0))
+            .child(step)
+            .child(label("mm"))
+    };
+    let film = move_row(
+        "Film",
+        arrow(
+            "feed-back",
+            &icons::FEED_BACK,
+            "Reverse film feed isn't supported (forward only)".into(),
+            false,
+            |_| {},
+        ),
+        arrow(
+            "feed-fwd",
+            &icons::FEED_FWD,
+            format!("Feed the film forward {feed:.0} mm. {CHECKED}"),
+            ok,
+            |s| {
+                s.jog_open = false;
+                s.manual(print::ManualOp::Feed(s.feed_mm()))
+            },
+        ),
+        steps("feed-step", &fn_, s.feed_step, |s, i| s.feed_step = i),
+    );
+    let carriage = move_row(
+        "Carriage",
+        arrow(
+            "jog-left",
+            &icons::LEFT,
+            format!("Carriage {jog:.0} mm toward home. {CHECKED}"),
+            ok,
+            |s| s.manual(print::ManualOp::Jog(-s.jog_mm())),
+        ),
+        arrow(
+            "jog-right",
+            &icons::RIGHT,
+            format!("Carriage {jog:.0} mm away from home. {CHECKED}"),
+            ok,
+            |s| s.manual(print::ManualOp::Jog(s.jog_mm())),
+        ),
+        steps("jog-step", &jn, s.jog_step, |s, i| s.jog_step = i),
+    );
+    // The printer actions, as a menu.
+    let item = |key: &'static str,
+                title: &'static str,
+                time: &'static str,
+                help: &str,
+                on: bool,
+                f: fn(&mut State)| {
+        let mut r = row()
+            .key(key)
+            .w_full()
+            .h(30.0)
+            .px(8.0)
+            .radius(6.0)
+            .center_y()
+            .child(
+                text(title)
+                    .font(type_::BODY)
+                    .color(if on { txt() } else { muted() }),
+            )
+            .child(el().grow(1.0))
+            .child(label(time))
+            .help(help.to_string());
+        if on {
+            r = r
+                .role("menuitem")
+                .label(title)
+                .cursor(Cursor::Pointer)
+                .hover_fill(c(0x262b35))
+                .on_press(move |s: &mut State| {
+                    s.jog_open = false;
+                    f(s)
+                });
+        }
+        r
+    };
+    let busy = idle && ok;
+    let name = s.usb.clone().unwrap_or_else(|| "Printer".into());
+    let state = match &ready {
+        Ok(()) => "Ready".to_string(),
+        Err(_) => link_chip(s).1,
+    };
+    let mut body = col().w_full().gap(10.0).padding(12.0).child(
+        row()
+            .w_full()
+            .center_y()
+            .child(value(name).grow(1.0))
+            .child(label(state)),
+    );
     if let Err(e) = ready {
         body = body.child(
             text(e)
@@ -442,11 +448,59 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
                 .wrap(),
         );
     }
+    body = body
+        .child(film)
+        .child(carriage)
+        .child(el().w_full().h(1.0).fill(line()))
+        .child(
+            col()
+                .w_full()
+                .gap(0.0)
+                .child(item(
+                    "home-cap",
+                    "Home & cap",
+                    "",
+                    "Park the carriage and cap the head (do this after moving the carriage)",
+                    ok,
+                    |s| s.manual(print::ManualOp::HomeAndCap),
+                ))
+                .child(item(
+                    "menu-nozzle",
+                    "Nozzle check",
+                    "≈ 20 s",
+                    "Prints all 180 nozzles of every ink row",
+                    busy,
+                    |s| s.request_nozzle_check(),
+                ))
+                .child(item(
+                    "menu-clean",
+                    print::MaintOp::Clean.title(),
+                    print::MaintOp::Clean.duration(),
+                    print::MaintOp::Clean.summary(),
+                    busy,
+                    |s| s.request_maint(print::MaintOp::Clean),
+                ))
+                .child(item(
+                    "menu-load-ink",
+                    print::MaintOp::LoadInk.title(),
+                    print::MaintOp::LoadInk.duration(),
+                    print::MaintOp::LoadInk.summary(),
+                    busy,
+                    |s| s.request_maint(print::MaintOp::LoadInk),
+                ))
+                .child(item(
+                    "menu-cut",
+                    print::MaintOp::Cut.title(),
+                    print::MaintOp::Cut.duration(),
+                    print::MaintOp::Cut.summary(),
+                    busy,
+                    |s| s.request_maint(print::MaintOp::Cut),
+                )),
+        );
     Popover::new("jog-menu")
         .trigger(trigger)
-        .title("Carriage & film")
-        .placement(Placement::Bottom)
-        .width(340.0)
+        .placement(Placement::BottomStart)
+        .width(330.0)
         .child(body)
         .open(s.jog_open)
         .on_close(|s: &mut State| s.jog_open = false)
@@ -502,37 +556,6 @@ fn cancel_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(body)
         .footer(actions)
         .build(k, layer);
-}
-
-fn print_button(s: &State, k: &Kit) -> El {
-    let (label, help) = match &s.print_flow {
-        PrintFlow::Printing { progress, .. } => (
-            match progress.control.phase() {
-                print::Phase::Running | print::Phase::Ended => {
-                    format!("Printing {}%", progress.percent())
-                }
-                ph => format!(
-                    "{} {}%",
-                    ph.label().trim_end_matches('…'),
-                    progress.percent()
-                ),
-            },
-            "One job at a time: this sheet is printing".to_string(),
-        ),
-        _ if s.items.is_empty() => ("Print sheet".into(), "Add artwork first".into()),
-        _ => (
-            "Print sheet".into(),
-            "Plan the job, then print it on the M1630 Pro".into(),
-        ),
-    };
-    let idle = matches!(s.print_flow, PrintFlow::Idle);
-    Button::new(label)
-        .variant(ButtonVariant::Contrast)
-        .disabled(!idle || s.items.is_empty())
-        .help(help)
-        .on_press(|s: &mut State| s.request_print())
-        .build(k)
-        .key("print")
 }
 
 /// Plan rows for the confirmation dialog.
@@ -663,6 +686,32 @@ fn print_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             false,
         ),
     };
+    // Preflight issues first (not for a nozzle check), with their fixes.
+    let nozzle_job = matches!(&s.print_flow, PrintFlow::Confirm(p) if p.plan.nozzle_check);
+    let issues = if nozzle_job {
+        0
+    } else {
+        s.preflight_checks().iter().filter(|c| !c.0).count()
+    };
+    let checks = (can_print && issues > 0).then(|| {
+        col()
+            .key("print-preflight")
+            .w_full()
+            .gap(8.0)
+            .padding(12.0)
+            .radius(8.0)
+            .fill(c(0x2a2416))
+            .border(1.0, c(0x5c4a1f))
+            .child(
+                text(format!(
+                    "Preflight found {issues} {}",
+                    if issues == 1 { "issue" } else { "issues" }
+                ))
+                .font(type_::LABEL)
+                .color(c(0xe5b94e)),
+            )
+            .child(preflight_rows(s, k, true))
+    });
     let ask = can_print.then(|| {
         text("The printer will move. Film loaded and you're at the printer?")
             .font(type_::BODY)
@@ -684,7 +733,7 @@ fn print_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .key("print-cancel"),
         )
         .child(
-            Button::new("Print")
+            Button::new(if issues > 0 { "Print anyway" } else { "Print" })
                 .variant(ButtonVariant::Contrast)
                 .disabled(!can_print)
                 .on_press(|s: &mut State| s.confirm_print())
@@ -704,7 +753,14 @@ fn print_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .body_padded(true)
         .open(true)
         .on_close(|s: &mut State| s.cancel_print())
-        .child(col().w_full().gap(14.0).child(body).children(ask))
+        .child(
+            col()
+                .w_full()
+                .gap(14.0)
+                .children(checks)
+                .child(body)
+                .children(ask),
+        )
         .footer(actions)
         .build(k, layer);
 }
@@ -803,7 +859,7 @@ fn startup_banner(s: &State, k: &Kit) -> Option<El> {
 
 // ── tool rail ─────────────────────────────────────────────────────────
 
-fn tool_rail(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+fn tool_rail(s: &State, k: &Kit) -> El {
     let mut rail = col()
         .key("tools")
         .w(52.0)
@@ -833,121 +889,19 @@ fn tool_rail(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         rail = rail.child(
             IconButton::new(ic)
                 .variant(rune_kit::IconButtonVariant::Ghost)
-                .help(format!("{} ({})", t.name(), t.key()))
+                .help(t.name().to_string())
                 .pressed(active)
                 .size_px(40.0, 40.0)
                 .on_press(move |s: &mut State| s.set_tool(t))
-                .build(k),
+                .build(k)
+                .help_keys(shortcut_caps(t.key()))
+                .help_side(rune::Side::Right)
+                .help_delay(QUICK_TIP),
         );
     }
-    rail.child(el().grow(1.0))
-        .child(el().size(26.0, 1.0).fill(c(0x2e333d)).my(4.0))
-        .child(maintenance_menu(s, k, layer))
-}
-
-/// The maintenance panel on the tool rail: nozzle check, head cleaning,
-/// load ink, each with what it does and how long it takes. Each opens its
-/// confirmation dialog; none starts while a job or another operation runs.
-fn maintenance_menu(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    use print::MaintOp;
-    let idle = matches!(s.print_flow, PrintFlow::Idle) && !print::busy();
-    let trigger = IconButton::new(&icons::WRENCH)
-        .variant(rune_kit::IconButtonVariant::Ghost)
-        .help("Maintenance: nozzle check, head cleaning, load ink".to_string())
-        .pressed(s.maint_open || s.print_flow.maintaining().is_some())
-        .size_px(40.0, 40.0)
-        .on_press(|s: &mut State| s.maint_open = !s.maint_open)
-        .build(k)
-        .key("maintenance");
-    let action = |key: &'static str, title: &str, what: &str, time: &str, f: fn(&mut State)| {
-        let mut r = row()
-            .key(key)
-            .role("button")
-            .label(title.to_string())
-            .focusable(idle)
-            .w_full()
-            .gap(12.0)
-            .px(10.0)
-            .py(9.0)
-            .radius(8.0)
-            .center_y()
-            .child(
-                col()
-                    .gap(3.0)
-                    .grow(1.0)
-                    .shrink()
-                    .child(text(title.to_string()).font(type_::BODY).color(if idle {
-                        txt()
-                    } else {
-                        muted()
-                    }))
-                    .child(
-                        text(what.to_string())
-                            .font(type_::LABEL)
-                            .color(muted())
-                            .w_full()
-                            .wrap(),
-                    ),
-            )
-            .child(text(time.to_string()).font(type_::LABEL).color(muted()))
-            .child(icon(&icons::CHEVRON_RIGHT, 14.0).color(muted()));
-        if idle {
-            r = r
-                .hover(c(0x23272f))
-                .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut State| f(s));
-        }
-        r
-    };
-    let mut body = col()
-        .w_full()
-        .gap(2.0)
-        .child(action(
-            "maint-nozzle",
-            "Nozzle check",
-            "Prints all 180 nozzles of every ink row",
-            "≈ 20 s",
-            |s| s.request_nozzle_check(),
-        ))
-        .child(action(
-            "maint-clean",
-            MaintOp::Clean.title(),
-            MaintOp::Clean.summary(),
-            MaintOp::Clean.duration(),
-            |s| s.request_maint(MaintOp::Clean),
-        ))
-        .child(action(
-            "maint-load-ink",
-            MaintOp::LoadInk.title(),
-            MaintOp::LoadInk.summary(),
-            MaintOp::LoadInk.duration(),
-            |s| s.request_maint(MaintOp::LoadInk),
-        ))
-        .child(action(
-            "maint-cut",
-            MaintOp::Cut.title(),
-            MaintOp::Cut.summary(),
-            MaintOp::Cut.duration(),
-            |s| s.request_maint(MaintOp::Cut),
-        ));
-    if !idle {
-        body = body.child(
-            text("Busy: wait for the running job to finish.")
-                .font(type_::LABEL)
-                .color(c(0xe5b94e))
-                .px(10.0)
-                .py(6.0),
-        );
-    }
-    Popover::new("maintenance-panel")
-        .trigger(trigger)
-        .title("Maintenance")
-        .placement(Placement::RightEnd)
-        .width(380.0)
-        .child(body)
-        .open(s.maint_open)
-        .on_close(|s: &mut State| s.maint_open = false)
-        .build(k, layer)
+    // Printer actions (nozzle check, cleaning, load ink, cut) live in the
+    // control bar's printer menu.
+    rail
 }
 
 /// Confirmation for head cleaning / load ink: what happens, how long, the
@@ -1090,41 +1044,56 @@ fn layer_row(i: usize, it: &Item, s: &State) -> El {
         .on_press(move |s: &mut State, tx: &mut Tx| s.click_item(i, tx.mods(), true))
 }
 
-fn layers(s: &State, k: &Kit) -> El {
-    let mut list = col().w_full().gap(2.0).px(8.0);
-    for (i, it) in s.items.iter().enumerate() {
-        list = list.child(layer_row(i, it, s));
-    }
-    if s.items.is_empty() {
-        list = list.child(label("Nothing on the sheet yet").px(6.0));
-    }
-    let mut pre = col()
-        .w_full()
-        .gap(8.0)
-        .padding(14.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], line())
-        .child(text("PREFLIGHT").font(type_::SECTION).color(muted()));
-    let checks = s.preflight_checks();
-    if checks.is_empty() {
-        pre = pre.child(label("Add artwork to check it."));
-    }
+/// The Preflight findings as rows with their fixes, `only_issues` leaving
+/// out the passed checks (the Print dialog). Empty when nothing is on the
+/// sheet.
+fn preflight_rows(s: &State, k: &Kit, only_issues: bool) -> El {
+    let mut pre = col().w_full().gap(8.0);
+    let checks: Vec<_> = s
+        .preflight_checks()
+        .into_iter()
+        .filter(|c| !only_issues || !c.0)
+        .collect();
     for (ok, msg, fix) in checks {
-        let mut body = col()
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0)
-            .gap(6.0)
-            .child(text(msg).font(type_::LABEL).color(txt()).w_full().wrap());
+        let mut body = col().grow(1.0).shrink().min_w(0.0).gap(6.0).child({
+            let line = text(msg).font(type_::LABEL).color(txt()).w_full().wrap();
+            match fix {
+                Some(crate::PreflightFix::SolidEdges) => line.help(
+                    "Semi-transparent pixels around soft edges, shadows and glows. They \
+                         print as a speckled white halo around the design."
+                        .to_string(),
+                ),
+                Some(crate::PreflightFix::SelectOverlapping) => line.help(
+                    "Opaque pixels of these items are on top of each other, so ink would land \
+                     on ink. Overlapping transparent areas are fine."
+                        .to_string(),
+                ),
+                None => line,
+            }
+        });
+        if let Some(crate::PreflightFix::SelectOverlapping) = fix {
+            body = body.child(
+                Button::new("Select overlapping".to_string())
+                    .variant(ButtonVariant::Outline)
+                    .control_size(rune_kit::ControlSize::Small)
+                    .help(
+                        "Ink of these items lands on each other's ink (overlapping transparent \
+                         areas are fine). Selects them so you can move one."
+                            .to_string(),
+                    )
+                    .on_press(|s: &mut State, _: &mut Tx| s.select_overlapping())
+                    .build(k)
+                    .key("preflight-overlap"),
+            );
+        }
         if let Some(crate::PreflightFix::SolidEdges) = fix {
             body = body.child(
                 Button::new("Remove ghost pixels".to_string())
                     .variant(ButtonVariant::Outline)
                     .control_size(rune_kit::ControlSize::Small)
                     .help(
-                        "Ghost pixels are semi-transparent pixels around soft edges, shadows and glows. \
-                         Every pixel becomes fully opaque or fully clear (cutoff 50 %), so no speckled \
-                         white halo prints around the design. Undo reverts it; the cutoff is under \
-                         Remove background → Edges."
+                        "Every pixel becomes fully opaque or fully clear (cutoff 50 %). Undo reverts \
+                         it; the cutoff is under Remove background → Edges."
                             .to_string(),
                     )
                     .on_press(|s: &mut State, _: &mut Tx| s.make_edges_solid())
@@ -1143,6 +1112,211 @@ fn layers(s: &State, k: &Kit) -> El {
                 }))
                 .child(body),
         );
+    }
+    pre
+}
+
+/// The Preflight findings with their fixes, opened from `trigger`.
+fn preflight_popover(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
+    let body = col()
+        .w_full()
+        .gap(10.0)
+        .padding(12.0)
+        .child(text("PREFLIGHT").font(type_::SECTION).color(muted()))
+        .child(preflight_rows(s, k, false));
+    Popover::new("preflight")
+        .trigger(trigger)
+        .placement(Placement::BottomEnd)
+        .width(300.0)
+        .child(body)
+        .open(s.preflight_open)
+        .on_close(|s: &mut State| s.preflight_open = false)
+        .build(k, layer)
+}
+
+/// A segment of the control bar: content on a fill, pressable when `on`
+/// is given.
+fn bar_seg(key: &str, help: String, fill: Color, hover: Color) -> El {
+    row()
+        .key(key.to_string())
+        .h(30.0)
+        .px(10.0)
+        .gap(6.0)
+        .center_y()
+        .fill(fill)
+        .hover_fill(hover)
+        .help(help)
+        .help_delay(QUICK_TIP)
+}
+
+/// The control bar (top right): the printer menu (status; carriage and
+/// film moves, Home & cap) with pause and stop beside it while a job runs,
+/// then Preflight joined to Print sheet. Print progress stays in the status
+/// bar.
+fn control_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let (dot, status) = link_chip(s);
+    let phase = s.print_flow.phase();
+    let printing = phase.is_some();
+    let printer = row()
+        .key("printer-menu")
+        .role("button")
+        .label(format!("Printer: {status}"))
+        .h(30.0)
+        .pl(10.0)
+        .pr(8.0)
+        .gap(8.0)
+        .center_y()
+        .cursor(Cursor::Pointer)
+        .hover_fill(c(0x2f3540))
+        .child(el().size(8.0, 8.0).radius(4.0).fill(c(dot)))
+        .child(text(status).font(type_::LABEL).color(txt()).max_lines(1))
+        .child(rune::icon(&icons::CHEVRON, 12.0).color(muted()))
+        .help("Printer: carriage and film moves, Home & cap".to_string())
+        .help_delay(QUICK_TIP)
+        .on_press(|s: &mut State| s.jog_open = !s.jog_open);
+    let mut group = row()
+        .key("printer-group")
+        .center_y()
+        .fill(c(0x262b35))
+        .clip_rounded(7.0)
+        .child(jog_menu(s, k, printer, layer));
+    if printing {
+        let (pause_icon, pause_help, can_pause) = match phase {
+            Some(print::Phase::Running) => (
+                &icons::PAUSE,
+                "Pause after the current pass (the head is capped after 1 min)",
+                true,
+            ),
+            Some(print::Phase::Pausing) => (
+                &icons::PLAY,
+                "Pausing after this pass… (press to keep printing)",
+                true,
+            ),
+            Some(print::Phase::Paused | print::Phase::PausedCapped) => {
+                (&icons::PLAY, "Resume printing", true)
+            }
+            _ => (&icons::PAUSE, "Wait…", false),
+        };
+        let can_stop =
+            phase.is_some_and(|p| !matches!(p, print::Phase::Canceling | print::Phase::Ended));
+        let sep = || el().w(1.0).h(18.0).fill(c(0x3a404c));
+        let mut pause = bar_seg("pause", pause_help.to_string(), c(0x262b35), c(0x2f3540))
+            .px(9.0)
+            .child(rune::icon(pause_icon, 16.0).color(if can_pause { txt() } else { muted() }));
+        if can_pause {
+            pause = pause
+                .role("button")
+                .label(pause_help)
+                .cursor(Cursor::Pointer)
+                .on_press(|s: &mut State| s.toggle_pause());
+        }
+        let mut stop = bar_seg(
+            "cancel-print",
+            "Stop printing…".to_string(),
+            c(0x262b35),
+            c(0x3a2626),
+        )
+        .px(9.0)
+        .child(rune::icon(&icons::STOP, 16.0).color(if can_stop { c(0xff8a7a) } else { muted() }));
+        if can_stop {
+            stop = stop
+                .role("button")
+                .label("Stop printing")
+                .cursor(Cursor::Pointer)
+                .on_press(|s: &mut State| s.request_cancel_print());
+        }
+        group = group.child(sep()).child(pause).child(sep()).child(stop);
+    }
+    // Preflight joined to Print.
+    let idle = matches!(s.print_flow, PrintFlow::Idle);
+    let issues = s.preflight_checks().iter().filter(|c| !c.0).count();
+    let check = (!s.items.is_empty()).then(|| {
+        let (fill, hover, ink, icon, count, help) = if issues > 0 {
+            (
+                c(0x3a3220),
+                c(0x463c26),
+                c(0xe5b94e),
+                &icons::WARN,
+                Some(issues),
+                format!(
+                    "Preflight: {issues} {} before printing",
+                    if issues == 1 { "issue" } else { "issues" }
+                ),
+            )
+        } else {
+            (
+                c(0x1f3328),
+                c(0x26402f),
+                c(0x4cc38a),
+                &icons::CHECK,
+                None,
+                "Preflight: ready to print".to_string(),
+            )
+        };
+        let seg = bar_seg("preflight-chip", help.clone(), fill, hover)
+            .role("button")
+            .label(help)
+            .cursor(Cursor::Pointer)
+            .child(rune::icon(icon, 15.0).color(ink))
+            .children(count.map(|n| text(n.to_string()).font(type_::LABEL).color(ink)))
+            .on_press(|s: &mut State| s.preflight_open = !s.preflight_open);
+        preflight_popover(s, k, seg, layer)
+    });
+    let can_print = idle && !s.items.is_empty();
+    let (label_text, help) = if printing {
+        ("Printing…", "One job at a time: this sheet is printing")
+    } else if s.items.is_empty() {
+        ("Print sheet", "Add artwork first")
+    } else {
+        (
+            "Print sheet",
+            "Plan the job, then print it on the M1630 Pro",
+        )
+    };
+    let mut print_seg = bar_seg(
+        "print",
+        help.to_string(),
+        if can_print { c(0xf2f3f5) } else { c(0x3a3f4a) },
+        if can_print { c(0xffffff) } else { c(0x3a3f4a) },
+    )
+    .px(14.0)
+    .child(text(label_text).font(type_::LABEL).color(if can_print {
+        c(0x111317)
+    } else {
+        muted()
+    }));
+    if can_print {
+        print_seg = print_seg
+            .role("button")
+            .label("Print sheet")
+            .cursor(Cursor::Pointer)
+            .on_press(|s: &mut State| s.request_print());
+    }
+    let action = row()
+        .key("print-group")
+        .center_y()
+        .clip_rounded(7.0)
+        .children(check)
+        .child(print_seg);
+    row()
+        .key("control-bar")
+        .gap(6.0)
+        .padding(4.0)
+        .radius(10.0)
+        .fill(bg_app())
+        .border(1.0, c(0x2a2e37))
+        .center_y()
+        .child(group)
+        .child(action)
+}
+
+fn layers(s: &State, k: &Kit) -> El {
+    let mut list = col().w_full().gap(2.0).px(8.0);
+    for (i, it) in s.items.iter().enumerate() {
+        list = list.child(layer_row(i, it, s));
+    }
+    if s.items.is_empty() {
+        list = list.child(label("Nothing on the sheet yet").px(6.0));
     }
     col()
         .key("layers")
@@ -1182,7 +1356,6 @@ fn layers(s: &State, k: &Kit) -> El {
                 })
                 .child(list),
         )
-        .child(pre)
 }
 
 // ── canvas ────────────────────────────────────────────────────────────
@@ -1239,6 +1412,8 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
         .size(w, h)
         .cursor(if picking {
             Cursor::Crosshair
+        } else if s.tool == Tool::Text {
+            Cursor::Text
         } else {
             Cursor::Pointer
         });
@@ -1266,6 +1441,23 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
             (Tool::RemoveBg, Phase::Down) => s.remove_bg_at(i, u, v, false),
             (Tool::Wand, Phase::Down) => s.remove_bg_at(i, u, v, true),
             (Tool::Eyedropper | Tool::RemoveBg | Tool::Wand | Tool::Pan, _) => {}
+            // The Text tool never moves artwork: a click in text places the
+            // caret (a drag selects); anywhere else it starts new text.
+            (Tool::Text, phase) => {
+                let is_text = s.items[i].text.is_some();
+                let at = [s.items[i].x_mm + d.x / z, s.items[i].y_mm + d.y / z];
+                match phase {
+                    Phase::Down if is_text => s.text_click(i, u, v, tx.mods().shift),
+                    Phase::Down => s.text_press(at),
+                    Phase::Move if s.text_draft.is_some() => s.text_drag_to(at),
+                    Phase::Move => s.text_drag_select(i, u, v),
+                    Phase::Up if s.text_draft.is_some() => {
+                        s.text_drag_to(at);
+                        s.text_release();
+                    }
+                    Phase::Up => {}
+                }
+            }
             // The crop box has its own handles; a click picks the item.
             (Tool::Crop, Phase::Down) => {
                 if s.primary() != Some(i) || s.is_multi() {
@@ -1332,16 +1524,32 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
         .fill(c(0xffffff))
         .border(1.5, sel)
         .cursor(Cursor::Pointer)
-        .on_drag(move |s: &mut State, d: &mut Drag, _| {
+        .on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
             let z = s.zoom;
             match d.phase {
                 Phase::Down => {
                     s.begin_gesture();
-                    s.gesture = Some(Gesture::Resize { w: s.items[i].w_mm })
+                    s.gesture = Some(Gesture::Resize {
+                        w: s.items[i].w_mm,
+                        h: s.items[i].h_mm(),
+                    })
                 }
                 Phase::Move => {
-                    if let Some(Gesture::Resize { w }) = s.gesture {
-                        s.set_width(w + d.dx / z, false);
+                    if let Some(Gesture::Resize { w, h }) = s.gesture {
+                        // Like Figma: Shift keeps the proportions when they're
+                        // unlocked and frees them when locked.
+                        let free = s.items[i].aspect_locked() == tx.mods().shift;
+                        let (nw, nh) = (w + d.dx / z, h + d.dy / z);
+                        if free {
+                            if s.items[i].aspect_locked() {
+                                s.items[i].h_free = Some(h);
+                            }
+                            s.set_size(nw, nh, false);
+                        } else if s.items[i].aspect_locked() {
+                            s.set_width(nw, false);
+                        } else {
+                            s.set_size(nw, nw * h / w.max(0.01), false);
+                        }
                     }
                 }
                 Phase::Up => {
@@ -1360,7 +1568,10 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
         .absolute(x, y)
         .size(w, h)
         .inert();
+    // Items whose ink overlaps another's get a red outline (Preflight).
+    let inked_over = s.ink_overlaps().iter().any(|&(a, b)| a == i || b == i);
     let outline = match (selected, multi) {
+        (false, _) if inked_over => outline.border(1.5, c(0xe5484d)),
         (false, _) => outline,
         (true, true) => outline.border(1.0, sel.alpha(0.6)),
         (true, false) => outline.border(1.5, sel),
@@ -1401,6 +1612,77 @@ fn marquee_box(s: &State) -> Option<El> {
     )
 }
 
+/// The Text tool on the canvas: the box being drawn out, and for the text
+/// being edited its frame, the selection and the blinking caret (all from
+/// the text's layout, so they line up with the letters at any stretch).
+fn text_overlay(s: &State) -> Vec<El> {
+    let z = s.zoom;
+    let mut out = Vec::new();
+    if let Some(d) = s.text_draft {
+        let (x0, y0) = (d[0].min(d[2]), d[1].min(d[3]));
+        let (w, h) = ((d[2] - d[0]).abs(), (d[3] - d[1]).abs());
+        if w * z >= 4.0 || h * z >= 4.0 {
+            out.push(
+                el().key("text-draft")
+                    .absolute(x0 * z, y0 * z)
+                    .size(w * z, h * z)
+                    .border(1.0, select_col())
+                    .inert(),
+            );
+        }
+    }
+    let (Some((i, l)), Some(e)) = (s.edit_layout(), s.text_editing.as_ref()) else {
+        return out;
+    };
+    let it = &s.items[i];
+    let [mx, my] = s.text_px_mm(i);
+    let at = |x: f32, y: f32| ((it.x_mm + x * mx) * z, (it.y_mm + y * my) * z);
+    let (fx, fy) = at(0.0, 0.0);
+    out.push(
+        el().key("text-frame")
+            .absolute(fx, fy)
+            .size(l.w as f32 * mx * z, l.h as f32 * my * z)
+            .border(1.0, select_col().alpha(0.7))
+            .inert(),
+    );
+    let (a, b) = e.cur.range();
+    if a < b {
+        for (n, line) in l.lines.iter().enumerate() {
+            let (s0, s1) = (a.max(line.start), b.min(line.end));
+            // A selected line break shows as a sliver at the line's end.
+            let breaks = b > line.end && a <= line.end && n + 1 < l.lines.len();
+            if s0 >= s1 && !breaks {
+                continue;
+            }
+            let x0 = line.xs[s0.min(line.end) - line.start];
+            let x1 =
+                line.xs[s1.max(s0).min(line.end) - line.start] + if breaks { 6.0 } else { 0.0 };
+            let (px, py) = at(x0, line.top);
+            out.push(
+                el().key(format!("text-sel-{n}"))
+                    .absolute(px, py)
+                    .size(
+                        ((x1 - x0) * mx * z).max(1.0),
+                        (line.bottom - line.top) * my * z,
+                    )
+                    .fill(select_col().alpha(0.35))
+                    .inert(),
+            );
+        }
+    } else if s.caret_on {
+        let (x, top, bottom) = l.caret(e.cur.caret);
+        let (px, py) = at(x, top);
+        out.push(
+            el().key("text-caret")
+                .absolute(px - 1.0, py)
+                .size(2.0, ((bottom - top) * my * z).max(6.0))
+                .fill(select_col())
+                .inert(),
+        );
+    }
+    out
+}
+
 fn canvas(s: &State, k: &Kit) -> El {
     let z = s.zoom;
     let len = s.length_mm();
@@ -1418,9 +1700,22 @@ fn canvas(s: &State, k: &Kit) -> El {
         .fill(fill)
         .border(1.0, c(0x3a3f4a))
         // A drag on the empty sheet draws a marquee; a click deselects.
+        // With the Text tool, a click starts new text and a drag a text box.
         .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| {
             let m = tx.mods();
             let z = s.zoom;
+            if s.tool == Tool::Text {
+                let at = [d.x / z, d.y / z];
+                match d.phase {
+                    Phase::Down => s.text_press([d.start_x / z, d.start_y / z]),
+                    Phase::Move => s.text_drag_to(at),
+                    Phase::Up => {
+                        s.text_drag_to(at);
+                        s.text_release();
+                    }
+                }
+                return;
+            }
             s.marquee_drag(
                 d.phase,
                 [d.start_x / z, d.start_y / z],
@@ -1431,6 +1726,8 @@ fn canvas(s: &State, k: &Kit) -> El {
     if hand {
         // The hand pans: presses go past the sheet and its items to the stage.
         sheet = sheet.inert();
+    } else if s.tool == Tool::Text {
+        sheet = sheet.cursor(Cursor::Text);
     }
     // Artwork first, then every outline and handle above all of it.
     let parts: Vec<[El; 3]> = s
@@ -1449,7 +1746,10 @@ fn canvas(s: &State, k: &Kit) -> El {
     if let (Tool::Crop, Some(i)) = (s.tool, s.primary()) {
         sheet = sheet.children(view_edit::crop_overlay(s, i));
     }
-    sheet = sheet.children(group_box(s)).children(marquee_box(s));
+    sheet = sheet
+        .children(group_box(s))
+        .children(marquee_box(s))
+        .children(text_overlay(s));
 
     let body = if s.items.is_empty() {
         col()
@@ -1513,6 +1813,13 @@ fn canvas(s: &State, k: &Kit) -> El {
             .pointer_buttons([PointerButton::Middle])
             .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| {
                 let starts = tx.button() == PointerButton::Middle || s.hand_active();
+                if s.tool == Tool::Text && !starts {
+                    // Beside the sheet: just stop editing.
+                    if d.phase == Phase::Down {
+                        s.commit_text_edit();
+                    }
+                    return;
+                }
                 if d.phase == Phase::Down && !starts {
                     // A primary press beside the sheet starts a marquee too.
                     let m = tx.mods();
@@ -1583,129 +1890,45 @@ fn num_field(i: usize, name: &'static str, s: &State, k: &Kit) -> El {
         .w_full()
 }
 
-/// A compact icon action (Arrange rows, Transform): 28 × 26, ghost, tooltip.
-pub fn tool_icon(
-    k: &Kit,
-    ic: &'static Icon,
-    help: String,
-    enabled: bool,
-    f: impl Fn(&mut State) + 'static,
-) -> El {
-    IconButton::new(ic)
+/// W and H with the proportions lock between them (like Figma): locked,
+/// the height follows the width; unlocked, they're independent.
+pub(crate) fn size_fields(s: &State, k: &Kit, it: &crate::Item) -> El {
+    let locked = it.aspect_locked() || s.is_multi();
+    let lock = IconButton::new(if locked { &icons::LINK } else { &icons::UNLINK })
         .variant(rune_kit::IconButtonVariant::Ghost)
-        .help(help)
-        .disabled(!enabled)
-        .size_px(28.0, 26.0)
-        .on_press(move |s: &mut State| f(s))
-        .build(k)
-}
-
-fn thin_sep() -> El {
-    el().size(1.0, 16.0).fill(c(0x2e333d)).mx(2.0)
-}
-
-/// The align / distribute row and the "Align to" + order row.
-fn align_rows(s: &State, k: &Kit) -> El {
-    let to_sel = s.aligns_to_selection();
-    let target = if to_sel {
-        "to the selection"
-    } else {
-        "to the media"
-    };
-    let mut aligns = row().w_full().gap(0.0).center_y().key("align-row");
-    for (n, a) in crate::Align::ALL.into_iter().enumerate() {
-        if n == 3 {
-            aligns = aligns.child(thin_sep());
-        }
-        let ic: &'static Icon = match a {
-            crate::Align::Left => &icons::ALIGN_LEFT,
-            crate::Align::HCenter => &icons::ALIGN_HCENTER,
-            crate::Align::Right => &icons::ALIGN_RIGHT,
-            crate::Align::Top => &icons::ALIGN_TOP,
-            crate::Align::VMiddle => &icons::ALIGN_VMIDDLE,
-            crate::Align::Bottom => &icons::ALIGN_BOTTOM,
-        };
-        aligns = aligns.child(
-            tool_icon(k, ic, format!("{} {target}", a.name()), true, move |s| {
-                s.align(a)
-            })
-            .key(format!("align-{n}")),
-        );
-    }
-    let dist = s.can_distribute();
-    let need = if dist { "" } else { " (select 3 or more)" };
-    aligns = aligns
-        .child(el().grow(1.0))
-        .child(
-            tool_icon(
-                k,
-                &icons::DIST_H,
-                format!("Distribute horizontally: equal gaps{need}"),
-                dist,
-                |s| s.distribute(true),
-            )
-            .key("distribute-h"),
+        .help(
+            if locked {
+                "Proportions locked: the height follows the width. Click to set width and height freely."
+            } else {
+                "Proportions unlocked: width and height are independent. Click to lock them."
+            }
+            .to_string(),
         )
-        .child(
-            tool_icon(
-                k,
-                &icons::DIST_V,
-                format!("Distribute vertically: equal gaps{need}"),
-                dist,
-                |s| s.distribute(false),
-            )
-            .key("distribute-v"),
-        );
-    let multi = s.is_multi();
-    let to = view_kit::Segmented::new(
-        "align-to",
-        &["Selection", "Media"],
-        Some(if multi { s.align_media as usize } else { 1 }),
-        |s: &mut State, i| s.align_media = i == 1,
-    )
-    .help(0, "Align the items to each other (two or more selected)")
-    .help(1, "Align each item to the roll or sheet")
-    .disabled(0, !multi)
-    .build();
-    let order = row()
-        .gap(0.0)
-        .center_y()
-        .child(tool_icon(
-            k,
-            &icons::BRING_FORWARD,
-            "Bring forward (⌘])".into(),
-            s.can_restack(1),
-            |s| {
-                s.restack(1);
-            },
-        ))
-        .child(tool_icon(
-            k,
-            &icons::SEND_BACKWARD,
-            "Send backward (⌘[)".into(),
-            s.can_restack(-1),
-            |s| {
-                s.restack(-1);
-            },
-        ));
-    view_kit::rows().child(aligns).child(view_kit::control_row(
-        "Align to",
-        row()
-            .w_full()
-            .gap(6.0)
-            .center_y()
-            .child(col().grow(1.0).shrink().min_w(0.0).child(to))
-            .child(order),
-    ))
-}
-
-/// Two fields side by side, equal widths.
-fn field_pair(a: El, b: El) -> El {
+        .pressed(!locked)
+        .disabled(s.is_multi())
+        .on_press(|s: &mut State| s.toggle_aspect_lock())
+        .build(k)
+        .help_delay(QUICK_TIP)
+        .key("aspect-lock");
     row()
         .w_full()
-        .gap(8.0)
-        .child(col().grow(1.0).shrink().min_w(0.0).child(a))
-        .child(col().grow(1.0).shrink().min_w(0.0).child(b))
+        .gap(4.0)
+        .center_y()
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .child(num_field(2, "W", s, k)),
+        )
+        .child(lock)
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .child(num_field(3, "H", s, k)),
+        )
 }
 
 fn arrange(s: &State, k: &Kit) -> El {
@@ -1727,37 +1950,34 @@ fn arrange(s: &State, k: &Kit) -> El {
             )
             .child(view_kit::label("⇧-click adds"))
     } else {
-        row()
-            .w_full()
-            .min_h(20.0)
-            .gap(8.0)
-            .center_y()
-            .child(
-                view_kit::value(it.name.clone())
-                    .max_lines(1)
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0)
-                    .key("arrange-title"),
-            )
-            .child(view_kit::label(format!("{:.0} dpi", it.dpi())))
+        row().w_full().min_h(20.0).gap(8.0).center_y().child(
+            view_kit::value(it.name.clone())
+                .max_lines(1)
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .key("arrange-title"),
+        )
     };
+    // Position, size, alignment and stacking live in the options bar (Select
+    // and Hand show it); Layout keeps what only it has: resolution and copies.
     view_kit::rows()
         .child(head)
-        .child(field_pair(num_field(0, "X", s, k), num_field(1, "Y", s, k)))
-        .child(field_pair(num_field(2, "W", s, k), num_field(3, "H", s, k)))
         .children((!s.is_multi()).then(|| crate::view_tools::upscale_compact(s, k)))
-        .child(view_kit::divider())
-        .child(align_rows(s, k))
         .child(view_kit::divider())
         .child(crate::view_gang::arrange_rows(s, k))
 }
 
+/// An ink adjustment as it reads: "±0%" (no change), "+10%", "−15%".
+fn ink_adjust(v: i32) -> String {
+    if v == 0 {
+        "±0%".into()
+    } else {
+        view_kit::fmt_value(v as f32, 1.0, "%", true)
+    }
+}
+
 fn ink_volume(s: &State, k: &Kit) -> El {
-    let cov = s
-        .item()
-        .and_then(|it| it.preview.as_ref())
-        .map(|p| p.coverage);
     let total = s.print.ink_volume.iter().sum::<i32>() / 4;
     // Total moves all four channels together, keeping their differences.
     let mut body = view_kit::rows().child(
@@ -1785,7 +2005,8 @@ fn ink_volume(s: &State, k: &Kit) -> El {
         .unit("%")
         .bipolar()
         .default(0.0)
-        .help("All four channels together")
+        .shown(ink_adjust(total))
+        .help("Raise or lower all four inks together (±0% = as the profile prints)")
         .build(s, k),
     );
     for (ch, &(name, hex)) in INKS.iter().take(4).enumerate() {
@@ -1809,59 +2030,51 @@ fn ink_volume(s: &State, k: &Kit) -> El {
             .bipolar()
             .default(0.0)
             .swatch(c(hex))
-            .help(format!("{name} ink volume"))
+            .shown(ink_adjust(v))
+            .help(format!(
+                "Raise or lower {} ink (±0% = as the profile prints)",
+                name.to_lowercase()
+            ))
             .build(s, k),
         );
     }
     let dot_max_default = PROFILE_DOT_MAX * 100.0;
-    body.child(view_kit::info_row(
-        "Coverage",
-        cov.map(|c| {
-            format!(
-                "K {:.0} · C {:.0} · M {:.0} · Y {:.0} %",
-                c[0], c[1], c[2], c[3]
+    // Ink use per channel is read in the Preview panel (one ink readout).
+    body.child(view_kit::group_label("Drops"))
+        .child(view_kit::segmented_row(
+            "Drop sizes",
+            view_kit::Segmented::new(
+                "drops",
+                &["Small only", "Small + large"],
+                Some(s.print.large_drops as usize),
+                |s: &mut State, i| s.set_print(|p| p.large_drops = i == 1),
             )
-        })
-        .unwrap_or_default(),
-    ))
-    .child(view_kit::group_label("Drops"))
-    .child(view_kit::segmented_row(
-        "Drop sizes",
-        view_kit::Segmented::new(
-            "drops",
-            &["Small only", "Small + large"],
-            Some(s.print.large_drops as usize),
-            |s: &mut State, i| s.set_print(|p| p.large_drops = i == 1),
-        ),
-    ))
-    .child(view_kit::row_note(if s.print.large_drops {
-        "5 + 7.5 pl"
-    } else {
-        "5 pl"
-    }))
-    .child(
-        SliderRow::new(
-            "dotmax",
-            "Ink cap",
-            s.print.dot_max * 100.0,
-            30.0..=100.0,
-            |s: &mut State, v, done| {
-                if done {
-                    s.set_print(|p| p.dot_max = v / 100.0)
-                } else {
-                    s.print.dot_max = v / 100.0
-                }
-            },
-        )
-        .step(5.0)
-        .unit("%")
-        .default(dot_max_default)
-        .help(
-            "Ink cap per channel. The printer profile (built in, or the loaded \
+            .help(0, "Small drops only (5 pl)")
+            .help(1, "Small and large drops (5 + 7.5 pl)"),
+        ))
+        .child(
+            SliderRow::new(
+                "dotmax",
+                "Ink cap",
+                s.print.dot_max * 100.0,
+                30.0..=100.0,
+                |s: &mut State, v, done| {
+                    if done {
+                        s.set_print(|p| p.dot_max = v / 100.0)
+                    } else {
+                        s.print.dot_max = v / 100.0
+                    }
+                },
+            )
+            .step(5.0)
+            .unit("%")
+            .default(dot_max_default)
+            .help(
+                "Ink cap per channel. The printer profile (built in, or the loaded \
              package) already limits the ink, so 100% is the default.",
+            )
+            .build(s, k),
         )
-        .build(s, k),
-    )
 }
 
 /// "0.11 mm" for an inflation in 720 dpi pixels ("" at zero).
@@ -1917,15 +2130,9 @@ fn white(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             "Spot white channel “{}” found: it is the white.",
             sp.name
         )),
-        (true, None) if s.item().is_some() => {
-            Some("This item has no spot white channel, so it gets no white.".into())
-        }
-        (true, None) => (!any_spot)
-            .then(|| "No artwork has a spot white channel, so nothing gets white.".into()),
-        (false, Some(sp)) => Some(format!(
-            "This item has a spot white channel (“{}”). It is ignored unless the mode is Spot channel.",
-            sp.name
-        )),
+        (true, None) if s.item().is_some() => Some("No spot white channel: no white".into()),
+        (true, None) => (!any_spot).then(|| "No artwork has a spot white channel".into()),
+        (false, Some(sp)) => Some(format!("Spot white “{}” unused in this mode", sp.name)),
         (false, None) => None,
     };
     if let Some(n) = spot_note {
@@ -1992,31 +2199,27 @@ fn white(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         );
         if s.print.dark_reduce > 0.0 {
             let knock_default = crate::Print::default().black_knockout * 100.0;
-            body = body
-                .child(
-                    SliderRow::new(
-                        "black-knockout",
-                        "Knockout",
-                        s.print.black_knockout * 100.0,
-                        0.0..=40.0,
-                        |s: &mut State, v, done| {
-                            if done {
-                                s.set_print(|p| p.black_knockout = v / 100.0)
-                            } else {
-                                s.print.black_knockout = v / 100.0
-                            }
-                        },
-                    )
-                    .step(1.0)
-                    .unit("%")
-                    .shown(format!("≤ {:.0}%", s.print.black_knockout * 100.0))
-                    .default(knock_default)
-                    .help("Black knockout: no white at or below this luminance")
-                    .build(s, k),
+            body = body.child(
+                SliderRow::new(
+                    "black-knockout",
+                    "Knockout",
+                    s.print.black_knockout * 100.0,
+                    0.0..=40.0,
+                    |s: &mut State, v, done| {
+                        if done {
+                            s.set_print(|p| p.black_knockout = v / 100.0)
+                        } else {
+                            s.print.black_knockout = v / 100.0
+                        }
+                    },
                 )
-                .child(view_kit::row_note(
-                    "For dark garments: the shirt shows through as the shadows.",
-                ));
+                .step(1.0)
+                .unit("%")
+                .shown(format!("≤ {:.0}%", s.print.black_knockout * 100.0))
+                .default(knock_default)
+                .help("Black knockout: no white at or below this luminance")
+                .build(s, k),
+            );
         }
     }
     body = white_screen_rows(s, k, body);
@@ -2040,7 +2243,6 @@ fn white(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             )
             .help(1, "Every white pixel twice, finer weave: ≈ 2.5× the passes"),
         ))
-        .children(dbl.then(|| view_kit::row_note("≈ 2.5× the passes")))
         .child(view_kit::info_row(
             "White coverage",
             s.item()
@@ -2285,7 +2487,15 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0)
-                .wrap(),
+                .wrap()
+                .help(if managed {
+                    "The loaded printer profile package".to_string()
+                } else {
+                    "OpenDTF's built-in M1630 profile, fitted to the printer's own profile package \
+                     (about 1 ΔE from it on average), ink limits included. Load the package \
+                     (.pmm) to use it exactly."
+                        .to_string()
+                }),
         )
         .child(
             small("Load…")
@@ -2323,9 +2533,7 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         );
     }
     if !managed {
-        return body.child(view_kit::note(
-            "OpenDTF's built-in M1630 profile, fitted to the printer's own profile package: close to it (on average about 1 ΔE), ink limits included. Load the package (.pmm) to use it exactly.",
-        ));
+        return body;
     }
 
     let source_opts: Vec<view_kit::Opt> = crate::color::SOURCES
@@ -2516,9 +2724,7 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     } else {
         body = body.child(view_kit::info_row("Calibration", "None (bare .icc)"));
     }
-    body.child(view_kit::note(
-        "Preview is a soft proof through the printer profile. Dot cap and ink volume still apply on top.",
-    ))
+    body
 }
 
 fn output(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -2575,20 +2781,19 @@ fn output(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                     })
                 },
             )
-            .help(0, "40-row film step, 2–3 passes per row (Colorbox feather 70)")
+            .help(
+                0,
+                if dbl {
+                    "Double white always prints Fine"
+                } else {
+                    "Faster: 40-row film step, 2–3 passes per row (Colorbox feather 70)"
+                },
+            )
             .help(
                 1,
-                "16-row film step, 5–6 passes per row: smoother, ≈ 2.5× the passes (Colorbox feather 100)",
+                "Smoother: 16-row film step, 5–6 passes per row, ≈ 2.5× the passes (Colorbox feather 100)",
             ),
         ))
-        .child(view_kit::row_note(if dbl {
-            "Double white always prints Fine"
-        } else {
-            match s.print.feather {
-                WeaveStep::Standard => "Faster · 2–3 passes per row",
-                WeaveStep::Fine => "Smoother · ≈ 2.5× the passes",
-            }
-        }))
         .child(view_kit::segmented_row(
             "Direction",
             view_kit::Segmented::new(
@@ -2611,10 +2816,6 @@ fn output(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 "Unidirectional: prints moving away from home only, ≈ 1.75× the time, tighter registration",
             ),
         ))
-        .child(view_kit::row_note(match s.print.direction {
-            PrintDirection::Bidirectional => "Prints both ways · fastest",
-            PrintDirection::Unidirectional => "Sharper edges · ≈ 1.75× the time",
-        }))
         // ── Finishing
         .child(view_kit::group_label("Finishing"))
         .child(view_kit::switch_row(
@@ -2667,10 +2868,11 @@ fn inspector(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             1,
             s,
             ink_volume(s, k),
-            Some(format!(
-                "Total {}",
-                view_kit::fmt_value(vol_total as f32, 1.0, "%", true)
-            )),
+            Some(if s.print.ink_volume.iter().all(|&v| v == 0) {
+                "Default".to_string()
+            } else {
+                format!("Total {}", ink_adjust(vol_total))
+            }),
         ))
         .child(section(2, s, white(s, k, layer), None))
         .child(section(3, s, color(s, k, layer), None))
@@ -2923,8 +3125,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let k = Kit::neutral(dark);
     let mut layer = Vec::new();
     let menubar = view_edit::menu_bar(s, cx, &k, &mut layer);
-    // With an in-window menu bar the window buttons sit beside it instead.
+    // With an in-window menu bar (Windows, Linux) that bar is the titlebar:
+    // the window buttons sit at its right end, not over the toolbar below.
     let inset = if menubar.is_some() {
+        cx.set_titlebar(rune::Titlebar::new(view_edit::MENU_H));
         0.0
     } else {
         // Put the macOS traffic lights in the toolbar's vertical middle, in
@@ -2941,6 +3145,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(bg_app())
         .children(menubar)
         .child(toolbar(s, &k, inset, &mut layer))
+        .child(crate::view_options::options_bar(s, &k, &mut layer))
         .children(startup_banner(s, &k))
         .children(banner(s, &k))
         .child(
@@ -2949,7 +3154,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .grow(1.0)
                 .shrink()
                 .min_h(0.0)
-                .child(tool_rail(s, &k, &mut layer))
+                .child(tool_rail(s, &k))
                 .child(layers(s, &k))
                 .child(canvas(s, &k))
                 .child(inspector(s, &k, &mut layer)),
@@ -2968,4 +3173,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Key releases reach the root wherever focus is (Space ends the hand).
     rune_kit::root(body, layer)
         .on_key_up(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| crate::keys::on_key_up(s, ev))
+        // ⌘V while text is edited on the canvas pastes into it.
+        .on_paste(|s: &mut State, t: &str, _: &mut Tx| {
+            if s.text_editing.is_some() {
+                s.text_key(crate::textedit::Edit::Insert(t.to_string()));
+            }
+        })
 }

@@ -58,10 +58,10 @@ fn well() -> Color {
 fn well_line() -> Color {
     c(0x2a2e37)
 }
-fn raised() -> Color {
+pub(crate) fn raised() -> Color {
     c(0x1d2027)
 }
-fn hover() -> Color {
+pub(crate) fn hover() -> Color {
     c(0x23272f)
 }
 fn track() -> Color {
@@ -265,8 +265,9 @@ pub fn info_row(name: &str, v: impl Into<String>) -> El {
         )
 }
 
-/// A setting with a title, an optional one-line caption under it, and a
-/// small switch on the right edge.
+/// A setting with a title and a small switch on the right edge. The
+/// optional caption is its hover help (like Photoshop's panels, the rail
+/// shows no explanatory text).
 pub fn switch_row(
     k: &Kit,
     key: &str,
@@ -275,36 +276,30 @@ pub fn switch_row(
     on: bool,
     toggle: impl Fn(&mut State) + 'static,
 ) -> El {
+    let mut title_el = value(title.to_string())
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .max_lines(1);
+    let mut sw = Switch::new(on)
+        .label(title.to_string())
+        .hide_label()
+        .control_size(ControlSize::Mini)
+        .on_toggle(toggle)
+        .build(k)
+        .key(key.to_string());
+    if let Some(t) = caption {
+        title_el = title_el.help(t.to_string());
+        sw = sw.help(t.to_string());
+    }
     row()
         .key(format!("row-{key}"))
         .w_full()
         .min_h(ROW_H)
         .gap(12.0)
         .center_y()
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .gap(1.0)
-                .child(value(title.to_string()).w_full().wrap())
-                .children(caption.map(|t| {
-                    text(t.to_string())
-                        .font(CAPTION)
-                        .color(muted())
-                        .w_full()
-                        .wrap()
-                })),
-        )
-        .child(
-            Switch::new(on)
-                .label(title.to_string())
-                .hide_label()
-                .control_size(ControlSize::Mini)
-                .on_toggle(toggle)
-                .build(k)
-                .key(key.to_string()),
-        )
+        .child(title_el)
+        .child(sw)
 }
 
 // ── segmented ─────────────────────────────────────────────────────────
@@ -506,7 +501,7 @@ fn menu_item(key: String, o: &Opt, on: bool) -> El {
 
 /// A select row: label column plus a popup button with the current value;
 /// its menu lists the options with their descriptions, and the current
-/// option's description sits under the row. `open` keys `State::open`.
+/// option's description is the button's hover help. `open` keys `State::open`.
 #[allow(clippy::too_many_arguments)]
 pub fn select_row(
     s: &State,
@@ -520,8 +515,11 @@ pub fn select_row(
 ) -> El {
     let open = s.open == Some(key);
     let shown = opts.get(current).map(|o| o.name.as_str()).unwrap_or("—");
-    let trigger = select_button(format!("{key}-trigger"), shown, open)
+    let mut trigger = select_button(format!("{key}-trigger"), shown, open)
         .on_press(move |s: &mut State| s.open = if s.open == Some(key) { None } else { Some(key) });
+    if let Some(h) = opts.get(current).and_then(|o| o.hint.clone()) {
+        trigger = trigger.help(h);
+    }
     let pick = Rc::new(pick);
     let mut menu = col().w_full().gap(1.0).padding(2.0);
     for (i, o) in opts.iter().enumerate() {
@@ -543,11 +541,7 @@ pub fn select_row(
         .open(open)
         .on_close(|s: &mut State| s.open = None)
         .build(k, layer);
-    let mut out = rows().gap(4.0).child(control_row(name, pop));
-    if let Some(h) = opts.get(current).and_then(|o| o.hint.clone()) {
-        out = out.child(row_note(h));
-    }
-    out
+    control_row(name, pop)
 }
 
 // ── slider ────────────────────────────────────────────────────────────

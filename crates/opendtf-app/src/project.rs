@@ -223,6 +223,14 @@ pub struct ItemFile {
     pub x_mm: f32,
     pub y_mm: f32,
     pub w_mm: f32,
+    /// Freeform height (proportions unlocked); absent = locked, the height
+    /// follows the artwork's proportions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub h_mm: Option<f32>,
+    /// The PDF page (0-based) for an item from a multipage PDF; absent = the
+    /// first page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<usize>,
     /// The non-destructive edit stack (rotation and flips included).
     pub edits: Edits,
     pub halftone: Option<ArtHalftone>,
@@ -452,7 +460,14 @@ impl ItemFile {
     /// the project), else the embedded copy. Also says where it came from.
     pub fn source(&self, dir: Option<&Path>) -> Option<(Artwork, Option<PathBuf>)> {
         if let Some(t) = &self.text
-            && let Ok(image) = crate::textart::render(t)
+            && let Ok(image) = crate::textart::render_at(
+                t,
+                if t.dpi > 0.0 {
+                    t.dpi
+                } else {
+                    crate::textart::TEXT_DPI
+                },
+            )
         {
             return Some((
                 Artwork {
@@ -465,6 +480,20 @@ impl ItemFile {
         }
         let rel = dir.zip(self.relative_path.as_ref()).map(|(d, r)| d.join(r));
         for p in self.path.iter().chain(rel.iter()) {
+            // A page of a multipage PDF: that page, not the first.
+            if let Some(page) = self.page.filter(|_| p.is_file())
+                && let Ok(Some(v)) = opendtf_rip::vector::VectorArt::open_page(p, page)
+                && let Ok(image) = v.rasterize(v.raster_width(self.w_mm.max(1.0)))
+            {
+                return Some((
+                    Artwork {
+                        image,
+                        spot: None,
+                        icc: None,
+                    },
+                    Some(p.clone()),
+                ));
+            }
             if p.is_file()
                 && let Ok(a) = crate::load_artwork(p)
             {
@@ -482,6 +511,13 @@ impl ItemFile {
         it.spot = art.spot;
         it.x_mm = self.x_mm;
         it.y_mm = self.y_mm;
+        it.h_free = self.h_mm.filter(|h| *h > 0.0);
+        // Keep a PDF page re-rasterizable on resize.
+        if let (Some(page), Some(p)) = (self.page, it.path.as_ref())
+            && let Ok(Some(v)) = opendtf_rip::vector::VectorArt::open_page(p, page)
+        {
+            it.vector = Some(std::sync::Arc::new(v));
+        }
         it.edits = self.edits;
         it.halftone = self.halftone;
         it.text = self.text.clone();
@@ -687,6 +723,8 @@ impl State {
                 x_mm: it.x_mm,
                 y_mm: it.y_mm,
                 w_mm: it.w_mm,
+                h_mm: it.h_free,
+                page: it.vector.as_ref().map(|v| v.page).filter(|p| *p > 0),
                 edits: it.edits,
                 halftone: it.halftone,
                 text: it.text.clone(),

@@ -14,10 +14,9 @@ use crate::edit::{Adjust, BgMode};
 use crate::icons;
 use crate::keys::SHORTCUTS;
 use crate::media::{self, MediaKind, ROLL_WIDTHS, SHEETS};
-use crate::textart::FONTS;
 use crate::view::{RULER, c, label, muted, txt, value};
 use crate::view_kit::{self, SliderRow};
-use crate::{FULL, Gesture, Help, State, Tool, clamp_crop};
+use crate::{Gesture, Help, State, Tool, clamp_crop};
 
 fn bar_fill() -> Color {
     c(0x17191e)
@@ -288,15 +287,16 @@ fn bg_panel(s: &State, k: &Kit, wand: bool) -> Vec<El> {
                         .child(view_kit::label(match on {
                             Some(r) if r.mode == BgMode::Global => "Clearing everywhere",
                             Some(_) => "Clearing the connected area",
-                            None => "Nothing cleared yet",
+                            None if wand => "Click the artwork to clear an area",
+                            None => "Click the artwork to pick a color",
                         })),
-                ),
-        )
-        .child(view_kit::note(if wand {
-            "Click the artwork: the connected area of that color is cleared (no ink, no white)."
-        } else {
-            "Click the artwork to pick the color to clear. Cleared pixels get no ink and no white."
-        }));
+                )
+                .help(if wand {
+                    "Click the artwork: the connected area of that color is cleared (no ink, no white)."
+                } else {
+                    "Click the artwork to pick the color to clear. Cleared pixels get no ink and no white."
+                }.to_string()),
+        );
     if !wand {
         pick = pick.child(view_kit::segmented_row(
             "Area",
@@ -357,6 +357,7 @@ fn bg_panel(s: &State, k: &Kit, wand: bool) -> Vec<El> {
             .step(1.0)
             .unit("px")
             .default(0.0)
+            .help("Shrinks the opaque area")
             .build(s, k),
         )
         .child(
@@ -370,6 +371,7 @@ fn bg_panel(s: &State, k: &Kit, wand: bool) -> Vec<El> {
             .step(0.5)
             .unit("px")
             .default(0.0)
+            .help("Softens the opaque area's edge inward")
             .build(s, k),
         )
         .child(view_kit::switch_row(
@@ -408,10 +410,7 @@ fn bg_panel(s: &State, k: &Kit, wand: bool) -> Vec<El> {
             .build(s, k),
         ),
         None => edges,
-    }
-    .child(view_kit::note(
-        "Choke shrinks the opaque area; feather softens its edge inward. Remove ghost pixels keeps pixels at or above the cutoff opacity and clears the semi-transparent rest (lower keeps more of a shadow or glow). Restore (top) brings the background back.",
-    ));
+    };
     let n_edges = (choke > 0) as usize + (feather > 0.0) as usize + solid.is_some() as usize;
     vec![
         group(
@@ -433,6 +432,18 @@ pub const CROP_ASPECTS: [(&str, f32); 5] = [
     ("16:9", 16.0 / 9.0),
 ];
 
+/// A ratio preset's width : height ("4:3" → [4, 3]); None for "Free".
+pub fn preset_ratio(name: &str) -> Option<[f32; 2]> {
+    let (w, h) = name.split_once(':')?;
+    let (w, h) = (w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?);
+    (w > 0.0 && h > 0.0).then_some([w, h])
+}
+
+/// Width and height swapped (the options bar's ⇄).
+pub fn swap_ratio(r: [f32; 2]) -> [f32; 2] {
+    [r[1], r[0]]
+}
+
 fn crop_field(i: usize, name: &'static str, s: &State, k: &Kit) -> El {
     NumberField::new(&s.crop_fields[i])
         .label(name)
@@ -450,51 +461,12 @@ fn crop_field(i: usize, name: &'static str, s: &State, k: &Kit) -> El {
 }
 
 fn crop_panel(s: &State, k: &Kit) -> Vec<El> {
-    let boxed = s.crop != FULL;
-    let names: Vec<&str> = CROP_ASPECTS.iter().map(|a| a.0).collect();
+    // The ratio, Clear and Apply are in the options bar; the panel keeps the
+    // crop box's exact position and size.
     let bx = view_kit::rows()
         .child(pair(crop_field(0, "X", s, k), crop_field(1, "Y", s, k)))
-        .child(pair(crop_field(2, "W", s, k), crop_field(3, "H", s, k)))
-        .child(view_kit::note(
-            "Drag the handles on the artwork, or type the box. Enter applies; Esc cancels.",
-        ));
-    let aspect = view_kit::rows().child(
-        view_kit::Segmented::new(
-            "crop-aspect",
-            &names,
-            Some(s.crop_aspect),
-            |s: &mut State, i| s.set_crop_aspect(i),
-        )
-        .build(),
-    );
-    let actions = row()
-        .w_full()
-        .gap(8.0)
-        .child(wide_button(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .disabled(!boxed)
-                .on_press(|s: &mut State| {
-                    s.crop = FULL;
-                    s.sync_crop_fields();
-                })
-                .build(k),
-        ))
-        .child(wide_button(
-            Button::new("Apply crop")
-                .variant(ButtonVariant::Contrast)
-                .control_size(ControlSize::Small)
-                .disabled(!boxed)
-                .help("Crop to the box (undoable)".to_string())
-                .on_press(|s: &mut State| s.apply_crop())
-                .build(k),
-        ));
-    vec![
-        group(s, "Box", None, bx),
-        group(s, "Aspect", None, aspect),
-        actions_bar(actions),
-    ]
+        .child(pair(crop_field(2, "W", s, k), crop_field(3, "H", s, k)));
+    vec![group(s, "Box", None, bx)]
 }
 
 fn eyedropper_panel(s: &State, k: &Kit) -> Vec<El> {
@@ -506,11 +478,9 @@ fn eyedropper_panel(s: &State, k: &Kit) -> Vec<El> {
                 .gap(10.0)
                 .center_y()
                 .child(swatch(bg.color, 28.0))
-                .child(view_kit::value(hex(bg.color))),
+                .child(view_kit::value(hex(bg.color)))
+                .help("Click the artwork to pick a color for Remove background".to_string()),
         )
-        .child(view_kit::note(
-            "Click the artwork to pick a color for Remove background.",
-        ))
         .child(
             Button::new("Remove this color")
                 .variant(ButtonVariant::Contrast)
@@ -538,27 +508,18 @@ pub(crate) const TEXT_COLORS: [[u8; 3]; 8] = [
     [255, 140, 0],
 ];
 
-fn text_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
-    let opts: Vec<view_kit::Opt> = FONTS
-        .iter()
-        .map(|f| view_kit::Opt::new(f.0, None))
-        .collect();
-    let font = view_kit::select_row(
-        s,
-        k,
-        layer,
-        "font",
-        "Font",
-        &opts,
-        s.text.font.min(FONTS.len() - 1),
-        |s: &mut State, i, _: &mut Tx| s.text.font = i,
-    );
+/// A row of color swatches; `pick` sets the color.
+pub(crate) fn color_swatches(
+    key: &'static str,
+    current: [u8; 3],
+    pick: fn(&mut State, [u8; 3]),
+) -> El {
     let mut swatches = row().gap(6.0).center_y();
     for (n, col_) in TEXT_COLORS.iter().enumerate() {
-        let picked = s.text.color == *col_;
+        let picked = current == *col_;
         swatches = swatches.child(
             swatch(*col_, 20.0)
-                .key(format!("text-color-{n}"))
+                .key(format!("{key}-{n}"))
                 .role("button")
                 .label(hex(*col_))
                 .focusable(true)
@@ -567,57 +528,265 @@ fn text_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
                     if picked { c(0x4c8dff) } else { c(0x4a505c) },
                 )
                 .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut State| s.text.color = TEXT_COLORS[n]),
+                .on_press(move |s: &mut State| pick(s, TEXT_COLORS[n])),
         );
     }
-    let is_text = s.item().is_some_and(|it| it.text.is_some());
-    let input = TextInput::new(&s.text_edit)
-        .placeholder("Type your text")
-        .label("Text")
-        .on_edit(|s: &mut State| &mut s.text_edit)
-        .on_action(|s: &mut State, _: &mut Tx| s.add_text())
+    swatches
+}
+
+/// The font field and its list, for `place` ("font": the Text panel,
+/// "font-bar": the options bar), `width` points wide when open.
+pub(crate) fn font_popover(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    place: &'static str,
+    width: f32,
+) -> El {
+    use crate::fontpick;
+    use rune::Key;
+    let all = crate::textart::system_fonts();
+    let open = s.open == Some(place);
+    let search_key = format!("{place}-search");
+    let focus_key = search_key.clone();
+    let trigger = view_kit::select_button(format!("{place}-trigger"), &s.text.font_name(), open)
+        .help(format!(
+            "{} installed fonts · ↑ ↓ to try the next one",
+            all.len()
+        ))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            if s.open == Some(place) {
+                s.close_font_picker(true);
+            } else {
+                s.close_font_picker(true);
+                s.open_font_picker_at(place);
+                tx.focus(&focus_key, false);
+            }
+        })
+        .on_key_preview(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| {
+            if s.font_picker_open() {
+                return false;
+            }
+            match ev.key {
+                Key::Up => s.font_step_closed(-1),
+                Key::Down => s.font_step_closed(1),
+                _ => return false,
+            }
+            true
+        });
+    let search = TextInput::new(&s.font_query)
+        .placeholder("Search fonts")
+        .label("Search fonts")
+        .on_edit(|s: &mut State| &mut s.font_query)
+        .on_change(|s: &mut State, _: &mut Tx| s.font_query_changed())
+        .on_key(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| {
+            match ev.key {
+                Key::Up => s.font_step(-1),
+                Key::Down => s.font_step(1),
+                Key::Enter => s.close_font_picker(true),
+                Key::Escape => s.close_font_picker(false),
+                _ => return false,
+            }
+            true
+        })
         .width(None)
         .build(k)
-        .w_full();
-    let body = view_kit::rows()
-        .child(input)
-        .child(font)
+        .w_full()
+        .key(search_key);
+    let ink = crate::theme::map(0xe6e8ec);
+    let ink = [(ink >> 16) as u8, (ink >> 8) as u8, ink as u8];
+    let rows = if open { s.font_rows() } else { Vec::new() };
+    let mut list = col().w_full().gap(1.0);
+    let mut section: Option<bool> = None;
+    for (n, r) in rows.iter().enumerate() {
+        if section != Some(r.recent) {
+            section = Some(r.recent);
+            let title = if r.recent { "RECENT" } else { "ALL FONTS" };
+            list = list.child(
+                text(title)
+                    .font(view_kit::TINY)
+                    .color(muted())
+                    .px(8.0)
+                    .pt(if n == 0 { 2.0 } else { 8.0 })
+                    .pb(2.0),
+            );
+        }
+        let e = &all[r.font];
+        let hi = s.font_hi == Some(n);
+        let current = s.text.font_file.as_ref() == Some(&e.path) && s.text.face == e.face;
+        let name: El = match crate::textart::font_preview(e, ink) {
+            Some(px) => {
+                let (w, h) = (px.size().0 as f32 / 2.0, px.size().1 as f32 / 2.0);
+                el().w(w.min(width - 30.0))
+                    .h(h)
+                    .pixels_fit(&px, rune::SurfaceFit::Fit)
+            }
+            None => text(e.name.clone())
+                .font(view_kit::BODY)
+                .color(txt())
+                .max_lines(1),
+        };
+        let (path, face) = (e.path.clone(), e.face);
+        let mut line = row()
+            .key(format!("{place}-row-{n}"))
+            .role("option")
+            .label(e.name.clone())
+            .w_full()
+            .min_h(26.0)
+            .px(8.0)
+            .gap(6.0)
+            .radius(4.0)
+            .center_y();
+        if hi {
+            line = line.fill(view_kit::hover());
+        }
+        list = list.child(
+            line.hover(view_kit::hover())
+                .cursor(Cursor::Pointer)
+                .help(e.name.clone())
+                .child(col().grow(1.0).shrink().min_w(0.0).child(name))
+                .child(
+                    text(if current { "✓" } else { "" })
+                        .font(view_kit::BODY)
+                        .color(muted()),
+                )
+                .on_press(move |s: &mut State| s.pick_font(path.clone(), face)),
+        );
+    }
+    if open && rows.is_empty() {
+        list = list.child(view_kit::label("No font matches").px(8.0).py(6.0));
+    }
+    let menu = col().w_full().gap(4.0).padding(4.0).child(search).child(
+        col()
+            .w_full()
+            .max_h(300.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(list),
+    );
+    let _ = fontpick::MAX_ROWS;
+    rune_kit::Popover::new(place)
+        .trigger(trigger)
+        .placement(if place == "font" {
+            rune_kit::Placement::BottomEnd
+        } else {
+            rune_kit::Placement::BottomStart
+        })
+        .width(width)
+        .child(menu)
+        .open(open)
+        .on_close(|s: &mut State| s.close_font_picker(true))
+        .build(k, layer)
+}
+
+fn text_panel(s: &State, k: &Kit, _layer: &mut Vec<El>) -> Vec<El> {
+    // New text is made on the canvas (click, or drag a box); this field
+    // edits the text being edited or selected too.
+    let input = TextInput::new(&s.text_edit)
+        .placeholder("Type on the canvas or here")
+        .label("Text")
+        .on_edit(|s: &mut State| &mut s.text_edit)
+        .on_change(|s: &mut State, _: &mut Tx| s.text_live("typing", false))
+        .on_blur(|s: &mut State, _: &mut Tx| s.end_text_gesture())
+        .width(None)
+        .build(k)
+        .w_full()
+        .help("Click the sheet to type new text, or drag out a box for text that wraps; click text to edit it")
+        .help_delay(crate::view::QUICK_TIP);
+    // The text box's exact size (the same W × H as Arrange: unlock the link
+    // for independent width and height), then the type size.
+    // Font, type size and fill are in the options bar; the panel keeps the
+    // box's exact size and the detail settings.
+    let size = s
+        .item()
+        .filter(|it| it.text.is_some())
+        .map(|it| view_kit::rows().child(crate::view::size_fields(s, k, it)));
+    let spacing = view_kit::rows()
         .child(
             SliderRow::new(
-                "text-size",
-                "Size",
-                s.text.size_pt,
-                8.0..=400.0,
-                |s: &mut State, v, _| s.text.size_pt = v,
+                "text-tracking",
+                "Letters",
+                s.text.tracking,
+                -200.0..=1000.0,
+                |s: &mut State, v, done| {
+                    s.text.tracking = v;
+                    s.text_live("tracking", done)
+                },
             )
-            .step(1.0)
-            .unit("pt")
+            .step(10.0)
+            .default(0.0)
+            .help("Letter spacing, in thousandths of an em")
             .build(s, k),
         )
-        .child(view_kit::control_row("Color", swatches))
-        .child(view_kit::note(format!(
-            "Rendered at {:.0} dpi with a clear background; prints like any artwork.",
-            crate::textart::TEXT_DPI
-        )));
-    let mut actions = row().w_full().gap(8.0);
-    if is_text {
-        actions = actions.child(wide_button(
-            Button::new("Update selected")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .help("Re-draw the selected text item with these settings".to_string())
-                .on_press(|s: &mut State| s.update_text())
-                .build(k),
-        ));
-    }
-    actions = actions.child(wide_button(
-        Button::new("Add text")
-            .variant(ButtonVariant::Contrast)
-            .control_size(ControlSize::Small)
-            .on_press(|s: &mut State| s.add_text())
-            .build(k),
+        .child(
+            SliderRow::new(
+                "text-leading",
+                "Lines",
+                s.text.line_height,
+                0.5..=3.0,
+                |s: &mut State, v, done| {
+                    s.text.line_height = v;
+                    s.text_live("leading", done)
+                },
+            )
+            .step(0.05)
+            .unit("×")
+            .default(1.0)
+            .help("Line spacing, a multiple of the font's own")
+            .build(s, k),
+        );
+    let outline_on = s.text.stroke_pt > 0.0;
+    let mut outline = view_kit::rows().child(view_kit::switch_row(
+        k,
+        "text-outline",
+        "Outline",
+        Some("A border around the letters, drawn sharp at print size"),
+        outline_on,
+        |s: &mut State| {
+            s.text.stroke_pt = if s.text.stroke_pt > 0.0 { 0.0 } else { 2.0 };
+            s.text_live("outline", true);
+        },
     ));
-    vec![group(s, "Text", None, body), actions_bar(actions)]
+    if outline_on {
+        outline = outline
+            .child(
+                SliderRow::new(
+                    "text-stroke",
+                    "Width",
+                    s.text.stroke_pt,
+                    0.5..=12.0,
+                    |s: &mut State, v, done| {
+                        s.text.stroke_pt = v;
+                        s.text_live("stroke", done)
+                    },
+                )
+                .step(0.5)
+                .unit("pt")
+                .default(2.0)
+                .build(s, k),
+            )
+            .child(view_kit::control_row(
+                "Color",
+                color_swatches("text-stroke-color", s.text.stroke_color, |s, c| {
+                    s.text.stroke_color = c;
+                    s.text_live("stroke-color", true);
+                }),
+            ));
+    }
+    let mut out = vec![group(s, "Text", None, view_kit::rows().child(input))];
+    if let Some(size) = size {
+        out.push(group(s, "Size", None, size));
+    }
+    out.push(group(s, "Spacing", None, spacing));
+    out.push(group(
+        s,
+        "Outline",
+        outline_on.then(|| "on".to_string()),
+        outline,
+    ));
+    out
 }
 
 fn halftone_panel(s: &State, k: &Kit) -> Vec<El> {
@@ -689,16 +858,6 @@ fn halftone_panel(s: &State, k: &Kit) -> Vec<El> {
     ]
 }
 
-/// A panel's action buttons, padded like a section body.
-fn actions_bar(actions: El) -> El {
-    col()
-        .w_full()
-        .px(view_kit::PAD)
-        .py(12.0)
-        .gap(8.0)
-        .child(actions)
-}
-
 /// What the header's reset button says for a tool (None = no reset).
 fn reset_label(t: Tool) -> Option<&'static str> {
     match t {
@@ -724,7 +883,7 @@ fn panel_header(s: &State, k: &Kit) -> El {
     } else if s.rendering() {
         "Rendering the print preview…".into()
     } else {
-        "Up to date · non-destructive".into()
+        "Up to date".into()
     };
     col()
         .key("edit-header")
@@ -767,11 +926,13 @@ fn panel_header(s: &State, k: &Kit) -> El {
                         .key("edit-done"),
                 ),
         )
-        .child(match it {
-            Some(it) => view_kit::value(it.name.clone()).max_lines(1),
-            None => view_kit::label("Select an artwork on the sheet first."),
+        .child(match (s.tool, it) {
+            // The Text tool edits text (or makes new text), never the image.
+            (Tool::Text, _) => view_kit::value(s.text_panel_title()).max_lines(1),
+            (_, Some(it)) => view_kit::value(it.name.clone()).max_lines(1),
+            (_, None) => view_kit::label("Select an artwork on the sheet first."),
         })
-        .children((!status.is_empty()).then(|| {
+        .children((!status.is_empty() && s.tool != Tool::Text).then(|| {
             text(status)
                 .font(view_kit::CAPTION)
                 .color(muted())
@@ -794,7 +955,12 @@ pub fn edit_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     };
     // Text and halftone don't need a selection to show their controls.
     let needs_item = !matches!(s.tool, Tool::Text | Tool::Halftone | Tool::Eyedropper);
-    let mut body = col().w_full().child(crate::view_preview::preview_panel(s));
+    // The image preview, Before / After and histogram are for image edits;
+    // the Text tool shows only its own groups.
+    let mut body = col().w_full();
+    if s.tool != Tool::Text {
+        body = body.child(crate::view_preview::preview_panel(s));
+    }
     if needs_item && s.item().is_none() {
         body = body.child(
             view_kit::empty("Click an artwork on the sheet (or in the list) to edit it.")
@@ -1130,11 +1296,12 @@ pub fn media_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     body = body
         .child(view_kit::info_row("Width", s.fmt_len(s.roll_mm)))
         .child(view_kit::info_row("Artwork span", s.fmt_len(span)))
-        .child(view_kit::note(format!(
-            "Printable width ≈ {} at the {:.0} mm margin; run the travel calibration to unlock 13 in.",
-            s.fmt_len(limit),
-            s.print.margin_mm,
-        )));
+        .child(
+            view_kit::info_row("Printable width", format!("≈ {}", s.fmt_len(limit))).help(format!(
+                "At the {:.0} mm start margin. Run the travel calibration to unlock 13 in.",
+                s.print.margin_mm
+            )),
+        );
     if over {
         body = body.child(
             view_kit::warn(format!(
@@ -1145,40 +1312,30 @@ pub fn media_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             .key("media-span-warning"),
         );
     }
-    body.child(view_kit::group_label("Layout"))
-        .child(
-            SliderRow::new(
-                "spacing",
-                "Gap",
-                s.spacing_mm,
-                0.0..=20.0,
-                |s: &mut State, v, _| s.spacing_mm = v.round(),
-            )
-            .step(1.0)
-            .unit("mm")
-            .shown(s.fmt_len(s.spacing_mm))
-            .help("Gap between items")
-            .build(s, k),
+    body.child(view_kit::group_label("Layout")).child(
+        SliderRow::new(
+            "spacing",
+            "Gap",
+            s.spacing_mm,
+            0.0..=20.0,
+            |s: &mut State, v, _| s.spacing_mm = v.round(),
         )
-        .child(
-            row().w_full().justify_end().child(
-                Button::new("Auto-nest all")
-                    .variant(ButtonVariant::Outline)
-                    .control_size(ControlSize::Small)
-                    .disabled(s.items.len() < 2)
-                    .help(
-                        "Pack every item onto the least film (Edit → Auto-nest… for options)"
-                            .to_string(),
-                    )
-                    .on_press(|s: &mut State| s.auto_nest())
-                    .build(k),
-            ),
-        )
+        .step(1.0)
+        .unit("mm")
+        .shown(s.fmt_len(s.spacing_mm))
+        .help("Gap between items")
+        .build(s, k),
+    )
 }
 
 // ── menu bar ──────────────────────────────────────────────────────────
 
 /// The in-window menu bar, when the OS shows no native one.
+/// Height of the in-window menu bar (Windows and Linux), which is also the
+/// window's titlebar band there: the caption buttons are drawn at its right
+/// end, the height of Windows' own caption buttons.
+pub const MENU_H: f32 = 32.0;
+
 pub fn menu_bar(s: &State, cx: &Cx<State>, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     let items = crate::menus::items(s, false);
     let bar = rune_kit::native_menu_bar(
@@ -1190,14 +1347,21 @@ pub fn menu_bar(s: &State, cx: &Cx<State>, k: &Kit, layer: &mut Vec<El>) -> Opti
         k,
         layer,
     )?;
+    // The bar is the window's titlebar here: its empty part moves the
+    // window (double-click maximizes), and the caption buttons sit at its
+    // right end, so the menus stop short of them.
+    let caption = cx.chrome_insets().trailing;
     Some(
         row()
             .key("menubar-row")
             .w_full()
-            .px(8.0)
+            .h(MENU_H)
+            .pl(8.0)
+            .pr(8.0 + caption)
             .center_y()
             .fill(c(0x101216))
             .border_sides([0.0, 0.0, 1.0, 0.0], bar_line())
+            .window_drag()
             .child(bar),
     )
 }
@@ -1276,7 +1440,7 @@ fn about_body() -> El {
         )))
         .child(
             label(
-                "A clean-room DTF RIP and direct USB driver for the M1630 Pro (Epson XP600 head): \
+                "An independent DTF RIP and direct USB driver for the M1630 Pro (Epson XP600 head): \
                  sheet layout, non-destructive photo edits, artistic halftones, white underbase \
                  control and printing without the vendor software.",
             )

@@ -1,4 +1,4 @@
-//! Vector artwork (SVG, PDF first page): kept as the original file and
+//! Vector artwork (SVG, PDF pages): kept as the original file and
 //! rasterized at the print size, so it stays sharp when the item is resized
 //! (the app re-rasterizes on resize).
 //!
@@ -30,6 +30,8 @@ pub struct VectorArt {
     pub data: Arc<Vec<u8>>,
     /// Natural size in millimeters (SVG: 96 px per inch; PDF: points).
     pub size_mm: [f32; 2],
+    /// The PDF page (0-based; always 0 for SVG).
+    pub page: usize,
 }
 
 /// The vector kind a file name says, if any.
@@ -72,14 +74,45 @@ impl VectorArt {
         Self::from_bytes(kind, data, path).map(Some)
     }
 
+    /// Open page `page` (0-based) of a PDF, or the drawing of an SVG.
+    pub fn open_page(path: &Path, page: usize) -> Result<Option<Self>, String> {
+        let Some(kind) = kind_of(path) else {
+            return Ok(None);
+        };
+        let data = std::fs::read(path).map_err(|e| e.to_string())?;
+        Self::from_bytes_page(kind, data, path, page).map(Some)
+    }
+
+    /// Pages in the file: a PDF's page count, 1 for an SVG.
+    pub fn page_count(path: &Path) -> Result<usize, String> {
+        match kind_of(path) {
+            Some(VectorKind::Pdf) => {
+                let data = std::fs::read(path).map_err(|e| e.to_string())?;
+                pdf_pages(&data)
+            }
+            Some(VectorKind::Svg) => Ok(1),
+            None => Err("not a vector file".into()),
+        }
+    }
+
     pub fn from_bytes(kind: VectorKind, data: Vec<u8>, path: &Path) -> Result<Self, String> {
+        Self::from_bytes_page(kind, data, path, 0)
+    }
+
+    pub fn from_bytes_page(
+        kind: VectorKind,
+        data: Vec<u8>,
+        path: &Path,
+        page: usize,
+    ) -> Result<Self, String> {
+        let page = if kind == VectorKind::Pdf { page } else { 0 };
         let size_mm = match kind {
             VectorKind::Svg => {
                 let t = svg_tree(&data, path.parent())?;
                 let s = t.size();
                 [s.width() / 96.0 * 25.4, s.height() / 96.0 * 25.4]
             }
-            VectorKind::Pdf => pdf_size_pt(&data)?.map(|v| v / 72.0 * 25.4),
+            VectorKind::Pdf => pdf_size_pt(&data, page)?.map(|v| v / 72.0 * 25.4),
         };
         if !(size_mm[0] > 0.0 && size_mm[1] > 0.0) {
             return Err("the drawing has no size".into());
@@ -89,6 +122,7 @@ impl VectorArt {
             path: path.to_path_buf(),
             data: Arc::new(data),
             size_mm,
+            page,
         })
     }
 
@@ -130,24 +164,30 @@ impl VectorArt {
                 }
                 Ok(out)
             }
-            VectorKind::Pdf => pdf_render(&self.data, w, h),
+            VectorKind::Pdf => pdf_render(&self.data, self.page, w, h),
         }
     }
 }
 
 #[cfg(feature = "pdf")]
-fn pdf_size_pt(data: &[u8]) -> Result<[f32; 2], String> {
+fn pdf_pages(data: &[u8]) -> Result<usize, String> {
     let pdf = hayro::hayro_syntax::Pdf::new(data.to_vec()).map_err(|e| format!("{e:?}"))?;
-    let page = pdf.pages().first().ok_or("the PDF has no pages")?;
+    Ok(pdf.pages().len())
+}
+
+#[cfg(feature = "pdf")]
+fn pdf_size_pt(data: &[u8], page: usize) -> Result<[f32; 2], String> {
+    let pdf = hayro::hayro_syntax::Pdf::new(data.to_vec()).map_err(|e| format!("{e:?}"))?;
+    let page = pdf.pages().get(page).ok_or("the PDF has no such page")?;
     let (w, h) = page.render_dimensions();
     Ok([w, h])
 }
 
 #[cfg(feature = "pdf")]
-fn pdf_render(data: &[u8], w: u32, h: u32) -> Result<RgbaImage, String> {
+fn pdf_render(data: &[u8], page: usize, w: u32, h: u32) -> Result<RgbaImage, String> {
     use hayro::vello_cpu::peniko::ImageAlphaType;
     let pdf = hayro::hayro_syntax::Pdf::new(data.to_vec()).map_err(|e| format!("{e:?}"))?;
-    let page = pdf.pages().first().ok_or("the PDF has no pages")?;
+    let page = pdf.pages().get(page).ok_or("the PDF has no such page")?;
     let (pw, ph) = page.render_dimensions();
     let (w, h) = (w.min(u16::MAX as u32), h.min(u16::MAX as u32));
     let ps = hayro::PixmapSettings {
@@ -173,12 +213,17 @@ fn pdf_render(data: &[u8], w: u32, h: u32) -> Result<RgbaImage, String> {
 }
 
 #[cfg(not(feature = "pdf"))]
-fn pdf_size_pt(_: &[u8]) -> Result<[f32; 2], String> {
+fn pdf_pages(_: &[u8]) -> Result<usize, String> {
     Err("PDF support isn't built in (the `pdf` feature)".into())
 }
 
 #[cfg(not(feature = "pdf"))]
-fn pdf_render(_: &[u8], _: u32, _: u32) -> Result<RgbaImage, String> {
+fn pdf_size_pt(_: &[u8], _: usize) -> Result<[f32; 2], String> {
+    Err("PDF support isn't built in (the `pdf` feature)".into())
+}
+
+#[cfg(not(feature = "pdf"))]
+fn pdf_render(_: &[u8], _: usize, _: u32, _: u32) -> Result<RgbaImage, String> {
     Err("PDF support isn't built in (the `pdf` feature)".into())
 }
 
@@ -245,16 +290,28 @@ pub(crate) mod tests {
 
     /// A one-page PDF, 144 × 72 pt, with a filled red rectangle.
     pub fn tiny_pdf() -> Vec<u8> {
+        pdf_pages_doc(1)
+    }
+
+    /// A PDF of `n` pages: page i is (144 + 36 i) × 72 pt with a red box.
+    pub fn pdf_pages_doc(n: usize) -> Vec<u8> {
         let content = "1 0 0 rg 36 18 72 36 re f";
-        let objs = [
+        let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 3 + 2 * i)).collect();
+        let mut objs = vec![
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 144 72] /Contents 4 0 R >>".to_string(),
-            format!(
+            format!("<< /Type /Pages /Kids [{}] /Count {n} >>", kids.join(" ")),
+        ];
+        for i in 0..n {
+            objs.push(format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} 72] /Contents {} 0 R >>",
+                144 + 36 * i,
+                4 + 2 * i
+            ));
+            objs.push(format!(
                 "<< /Length {} >>\nstream\n{content}\nendstream",
                 content.len()
-            ),
-        ];
+            ));
+        }
         let mut out = b"%PDF-1.4\n".to_vec();
         let mut offs = Vec::new();
         for (i, o) in objs.iter().enumerate() {
@@ -288,5 +345,22 @@ pub(crate) mod tests {
         assert_eq!(img.get_pixel(5, 5).0[3], 0, "page background is clear");
         let c = img.get_pixel(144, 72).0;
         assert!(c[0] > 240 && c[1] < 20 && c[3] == 255, "{c:?}");
+    }
+
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn pdf_pages_open_one_by_one() {
+        let dir = std::env::temp_dir().join(format!("opendtf-pdfpages-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("three.pdf");
+        std::fs::write(&path, pdf_pages_doc(3)).unwrap();
+        assert_eq!(VectorArt::page_count(&path).unwrap(), 3);
+        let p2 = VectorArt::open_page(&path, 2).unwrap().unwrap();
+        assert_eq!(p2.page, 2);
+        // Page 3 is 216 × 72 pt = 76.2 × 25.4 mm.
+        assert!((p2.size_mm[0] - 76.2).abs() < 0.01, "{:?}", p2.size_mm);
+        assert_eq!(p2.rasterize(300).unwrap().dimensions(), (300, 100));
+        assert!(VectorArt::open_page(&path, 3).is_err());
+        std::fs::remove_dir_all(dir).ok();
     }
 }

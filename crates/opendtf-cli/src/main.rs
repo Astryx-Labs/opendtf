@@ -10,7 +10,7 @@ use opendtf_rip::{halftone, separation, underbase};
 #[command(
     name = "opendtf",
     version = opendtf_protocol::version::long_str(),
-    about = "Open DTF printer driver and RIP (clean-room)"
+    about = "OpenDTF: driver and RIP for the M1630 Pro DTF printer"
 )]
 struct Cli {
     #[command(subcommand)]

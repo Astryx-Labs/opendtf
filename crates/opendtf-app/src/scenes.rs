@@ -543,12 +543,12 @@ fn scene_nozzle_confirm(s: &mut State) {
     s.request_nozzle_check();
 }
 
-/// Headless: the maintenance panel open on the tool rail.
+/// Headless: the printer menu open (moves and maintenance actions).
 fn scene_maintenance(s: &mut State) {
     scene_small_sheet(s);
     s.usb = Some("M1630 Pro".into());
     s.link = device::Link::Ready;
-    s.maint_open = true;
+    s.jog_open = true;
 }
 
 /// Headless: "Head cleaning" chosen: the confirmation dialog.

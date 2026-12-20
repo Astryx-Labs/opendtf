@@ -161,8 +161,69 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if !may_run(s, tx.text_focused()) || s.menubar.is_open() {
         return false;
     }
+    // Typing into text on the canvas: keys go to the text, so tool letters
+    // and Delete don't fire.
+    if s.text_editing.is_some() && canvas_text_key(s, ev, tx) {
+        return true;
+    }
     let Some(a) = action(ev) else { return false };
     run(s, a, tx)
+}
+
+/// A key while text is edited on the canvas; true if the text took it.
+/// ⌘/Ctrl shortcuts other than select all, copy, cut and paste end the
+/// editing first and then run as usual.
+pub fn canvas_text_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    use crate::textedit::Edit;
+    let m = ev.mods;
+    let extend = m.shift;
+    let e = match &ev.key {
+        Key::Escape => {
+            s.commit_text_edit();
+            return true;
+        }
+        Key::Enter => Edit::Newline,
+        Key::Backspace => Edit::Backspace,
+        Key::Delete => Edit::Delete,
+        // ⌘ + arrows jump to the line's (or text's) ends, as on macOS.
+        Key::Left if m.cmd => Edit::Home { extend },
+        Key::Right if m.cmd => Edit::End { extend },
+        Key::Left => Edit::Left { extend },
+        Key::Right => Edit::Right { extend },
+        Key::Up => Edit::Up { extend },
+        Key::Down => Edit::Down { extend },
+        Key::Home => Edit::Home { extend },
+        Key::End => Edit::End { extend },
+        Key::Tab => return true,
+        Key::Command(c) => match c.to_ascii_lowercase() {
+            'a' => Edit::SelectAll,
+            'c' => {
+                if let Some(t) = s.text_selection() {
+                    tx.copy(t);
+                }
+                return true;
+            }
+            'x' => {
+                if let Some(t) = s.text_selection() {
+                    tx.copy(t);
+                    s.text_key(Edit::Backspace);
+                }
+                return true;
+            }
+            'v' => {
+                tx.request_paste();
+                return true;
+            }
+            _ => {
+                s.commit_text_edit();
+                return false;
+            }
+        },
+        Key::Text(t) if !(m.ctrl || m.logo) => Edit::Insert(t.clone()),
+        _ => return false,
+    };
+    s.text_key(e);
+    true
 }
 
 /// Run an action (from a key or a menu). True if it did something.

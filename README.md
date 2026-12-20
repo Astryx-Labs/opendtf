@@ -49,6 +49,7 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Background removal | ? | ✓ (AI pack, Windows only) | ✓ (color, magic wand, edges) |
 | Built-in image editing (curves, levels, color, detail) | ? | ? | ✓ |
 | Text tool | ? | ? | ✓ |
+| Freeform size: any exact width × height, text stays sharp | — | ? | ✓ |
 | Unlimited print length (streamed, no job files) | ? | ? | ✓ |
 | Ink, film, time and cost per print | ? | ? | ✓ |
 | Ghost pixel check and one-click fix | ? | ? | ✓ |
@@ -56,7 +57,7 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Black, white and color knockouts to the garment | — | ✓ (black) | ✓ (WIP) |
 | Halftoned white underbase (lighter, softer large prints) | — | ? | ✓ (WIP) |
 | Live preview on the garment color | — | ? | ✓ (WIP) |
-| Open folders, ZIP files and multipage PDFs in one go | ? | ✓ | coming |
+| Open folders, ZIP files and multipage PDFs in one go | ? | ✓ | ✓ |
 | Print speed (Low / Medium / High) | ✓ | ✓ (Hoson printers) | coming |
 
 ✓ offered · — not offered · ? not listed by the vendor. NXRIP details are from [nxrip.com](https://nxrip.com/) (version 0.1.8, public testing, December 2026); Colorbox details are from its manual and settings. Corrections are welcome.
@@ -66,7 +67,14 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 **Built-in image editing** (non-destructive and live)
 - Crop, rotate and flip; background removal by color, magic wand or edges.
 - Levels, curves over a histogram, exposure, contrast, saturation and vibrance; color replace; sharpen and denoise.
-- Upscaling for low-resolution art, and text.
+- Upscaling for low-resolution art.
+- Freeform size: unlock the proportions (the link between W and H, or Shift while dragging a corner) and size any artwork to an exact width × height, like 8 in × 2 in.
+
+**Text**
+- Every font installed on your computer, with search and recently used fonts.
+- Size text to exactly what you need: stretch the text box with its corner handles, or type W × H (for example 8 in × 2 in), and the letters fill it.
+- Letter and line spacing, and an outline around the letters in any color.
+- Text is redrawn from the font's outlines at print resolution for its size and proportions, so it stays sharp when enlarged or stretched.
 - Opens PNG, JPEG, TIFF, WebP, GIF, HEIC, SVG and PDF; SVG and PDF stay sharp at any size.
 - One-click ghost pixel removal, so soft shadows and glows don't print as a speckled white halo.
 
@@ -78,6 +86,7 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 - Preview on the garment: see the sheet on a black, white, heather gray, navy or red shirt.
 
 **Gang sheets**
+- Batch import: folders, ZIP files and multipage PDFs, with quantities read from file names like 'Logo 6 copies.png'. The new items land laid out below the sheet, ready to print.
 - Multi-select, align and distribute, copies, and step and repeat.
 - Auto-nest by bounding box or by the artwork's actual shape, with rotation, to save film.
 

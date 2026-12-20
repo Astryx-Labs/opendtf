@@ -2,7 +2,7 @@
 
 **Goal:** Drive a Lancelot M1630 Pro DTF printer (one Epson XP600 head, Cypress FX3 USB board) from macOS and Linux, with no Windows, no VM and no vendor software at runtime.
 
-**Approach:** Clean-room reimplementation of the two things the vendor's Windows-only stack does:
+**Approach:** Independent reimplementation, reverse-engineered for interoperability, of the two things the vendor's Windows-only stack does:
 
 1. **The driver.** It talks to the printer's control board over USB: status, maintenance, motion and raster data.
 2. **The RIP** (what "Colorbox" does). It turns artwork into CMYK + White nozzle data that the board can fire.
@@ -68,7 +68,7 @@ If the board enumerates as `04B4:00F3` (the FX3 bootloader), the host uploads th
 
 ## 2b. Product goal: beat the vendor RIP (decided 2026-12-18)
 
-OpenDTF must have **every feature of the vendor RIP, plus more tools and control**, and look like professional RIP software. Features are matched, not the look (clean room).
+OpenDTF must have **every feature of the vendor RIP, plus more tools and control**, and look like professional RIP software. Features are matched, not the look.
 
 **Parity checklist** (vendor manual): ✅ done in app · 🔜 next · ⏳ needs the direct USB driver
 
@@ -175,4 +175,4 @@ Other DTF and UV printers built on the same Chinese control boards (often FX3-ba
 
 ## 8. Legal note (not legal advice)
 
-Reverse engineering **for interoperability** with hardware you own is generally protected: US 17 U.S.C. §1201(f) and *Sega v. Accolade*; EU Software Directive 2009/24/EC Art. 6. The clean-room process in `CLEAN_ROOM.md` keeps the project on the safest footing: only **observed behavior** (USB traffic) and **public facts** go into the spec, and no vendor code or data enters the repository. Avoid vendor trademarks ("Colorbox", "Lancelot") in the project name and branding. Using them descriptively ("compatible with the M1630 Pro") is fine.
+Reverse engineering **for interoperability** with hardware you own is generally protected: US 17 U.S.C. §1201(f) and *Sega v. Accolade*; EU Software Directive 2009/24/EC Art. 6. The source rules in `CLEAN_ROOM.md` keep the project on firm footing: no vendor software is disassembled, the protocol comes from **observed behavior** (USB traffic) and **public facts**, and no vendor code, firmware or file enters the repository. Some functional values come from the owner's vendor data, re-expressed in OpenDTF's own format and documented (`CLEAN_ROOM.md`, "What this means"). Avoid vendor trademarks ("Colorbox", "Lancelot") in the project name and branding. Using them descriptively ("compatible with the M1630 Pro") is fine.

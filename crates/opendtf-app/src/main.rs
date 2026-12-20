@@ -25,8 +25,10 @@ mod color;
 mod cost;
 mod device;
 mod edit;
+mod fontpick;
 mod gang;
 mod icons;
+mod import;
 mod keys;
 mod media;
 mod menus;
@@ -40,12 +42,14 @@ mod render;
 mod scenes;
 mod scope;
 mod textart;
+mod textedit;
 mod theme;
 mod tools;
 mod view;
 mod view_edit;
 mod view_gang;
 mod view_kit;
+mod view_options;
 mod view_prefs;
 mod view_preview;
 mod view_project;
@@ -195,6 +199,10 @@ pub struct Item {
     pub x_mm: f32,
     pub y_mm: f32,
     pub w_mm: f32,
+    /// Freeform size: `Some(h)` = proportions unlocked, the item is exactly
+    /// `w_mm` × `h` (images get a stretch edit, text is redrawn to fit).
+    /// `None` = locked: the height follows the artwork's proportions.
+    pub h_free: Option<f32>,
     /// Pixels that are neither fully opaque nor fully clear: they print as
     /// partial ink and full white, a classic DTF fringe problem.
     pub semi_px: u64,
@@ -238,6 +246,7 @@ impl Item {
             x_mm: 0.0,
             y_mm: 0.0,
             w_mm,
+            h_free: None,
             preview: None,
             preview_w: 0.0,
             text: None,
@@ -245,17 +254,20 @@ impl Item {
         }
     }
     pub fn h_mm(&self) -> f32 {
+        if let Some(h) = self.h_free {
+            return h;
+        }
         let (w, h) = self.out_px();
         self.w_mm * h as f32 / w.max(1) as f32
     }
-    /// The working image's size in pixels, or (while it is still being
-    /// made after a rotation or crop) the size it will have, so layout
-    /// math never sees the old orientation.
-    pub fn out_px(&self) -> (u32, u32) {
-        let g = |e: &Edits| (e.quarter_turns % 4, e.crop);
-        if g(&self.made.0) == g(&self.edits) {
-            return self.image.dimensions();
-        }
+    /// The proportions are locked (the height follows the width).
+    pub fn aspect_locked(&self) -> bool {
+        self.h_free.is_none()
+    }
+    /// The artwork's size before any freeform stretch (and upscale): the
+    /// source, turned and cropped as the edits say. Its proportions are the
+    /// artwork's own.
+    pub fn base_px(&self) -> (u32, u32) {
         let (mut w, mut h) = self.source.dimensions();
         if self.edits.quarter_turns % 2 == 1 {
             std::mem::swap(&mut w, &mut h);
@@ -263,8 +275,32 @@ impl Item {
         match self.edits.crop {
             Some(r) if w > 0 && h > 0 => {
                 let c = edit::crop_px(w, h, r);
+                (c[2].max(1), c[3].max(1))
+            }
+            _ => (w.max(1), h.max(1)),
+        }
+    }
+    /// The working image's size in pixels, or (while it is still being
+    /// made after a rotation or crop) the size it will have, so layout
+    /// math never sees the old orientation.
+    pub fn out_px(&self) -> (u32, u32) {
+        let g = |e: &Edits| (e.quarter_turns % 4, e.crop, e.stretch.map(f32::to_bits));
+        if g(&self.made.0) == g(&self.edits) {
+            return self.image.dimensions();
+        }
+        let (mut w, mut h) = self.source.dimensions();
+        if self.edits.quarter_turns % 2 == 1 {
+            std::mem::swap(&mut w, &mut h);
+        }
+        let (w, h) = match self.edits.crop {
+            Some(r) if w > 0 && h > 0 => {
+                let c = edit::crop_px(w, h, r);
                 (c[2], c[3])
             }
+            _ => (w, h),
+        };
+        match self.edits.stretch {
+            Some(r) if (r - 1.0).abs() >= 1e-3 => (w, ((h as f32 * r).round() as u32).max(1)),
             _ => (w, h),
         }
     }
@@ -272,12 +308,27 @@ impl Item {
     /// stack (like Transform → Rotate 90°), keeping its scale.
     pub fn turn(&mut self, turns: u8) {
         for _ in 0..turns % 4 {
-            self.w_mm = self.h_mm();
+            let (w, h) = (self.w_mm, self.h_mm());
+            self.w_mm = h;
+            if self.h_free.is_some() {
+                self.h_free = Some(w);
+            }
+            // The stretch is the height relative to the width: a quarter
+            // turn swaps them.
+            self.edits.stretch = self.edits.stretch.map(|r| 1.0 / r);
             self.edits.rotate_cw();
         }
     }
+    /// Print resolution of the artwork: the lower of the two axes, counting
+    /// only real detail (a stretch that enlarges one axis adds none).
     pub fn dpi(&self) -> f32 {
-        self.image.width() as f32 / (self.w_mm / 25.4)
+        let (bw, bh) = self.base_px();
+        let w = self.image.width();
+        // The working image may be upscaled: scale the base size alike.
+        let k = w as f32 / bw.max(1) as f32;
+        let x = w as f32 / (self.w_mm / 25.4);
+        let y = bh as f32 * k / (self.h_mm().max(0.01) / 25.4);
+        x.min(y)
     }
     /// Resolution of the edited artwork before the halftone: what the
     /// halftone and knockout screens are sized for.
@@ -705,6 +756,7 @@ pub enum Gesture {
     },
     Resize {
         w: f32,
+        h: f32,
     },
     /// Dragging a crop handle (0..8 clockwise from top-left, 8 = the box).
     Crop {
@@ -897,7 +949,7 @@ pub enum HistMode {
 }
 
 /// Inspector sections, in order; `true` = collapsed.
-pub const SECTIONS: [&str; 6] = ["Arrange", "Ink volume", "White", "Color", "Output", "Media"];
+pub const SECTIONS: [&str; 6] = ["Layout", "Ink volume", "White", "Color", "Output", "Media"];
 
 /// What undo restores: the items (with their edits, images and previews)
 /// and the selection.
@@ -988,6 +1040,43 @@ pub struct State {
     /// Text tool settings and the text being typed.
     pub text: TextSpec,
     pub text_edit: TextEdit,
+    /// On-canvas text editing with the Text tool: the item, caret and
+    /// selection (Photoshop-style; see [`textedit`]).
+    pub text_editing: Option<TextEditing>,
+    /// The caret's blink phase, stepped by the poll.
+    pub caret_on: bool,
+    /// A Text tool drag on the sheet, `[x0, y0, x1, y1]` mm: a text box
+    /// being drawn out.
+    pub text_draft: Option<[f32; 4]>,
+    /// Text tool font picker: the search typed, and recently used fonts
+    /// (file and face), newest first.
+    pub font_query: TextEdit,
+    pub recent_fonts: Vec<(PathBuf, u32)>,
+    /// Open font picker: the highlighted row, and the font before it
+    /// opened (Esc puts it back).
+    pub font_hi: Option<usize>,
+    font_before: Option<(Option<PathBuf>, u32, usize)>,
+    /// The text control a live edit is changing, while its gesture lasts
+    /// (typing, a slider drag, a picker session): one undo step per gesture.
+    text_gesture: Option<&'static str>,
+    /// Text drawn off the UI thread: the running job, the newest one
+    /// waiting for it, and an epoch that drops answers to cancelled work.
+    text_job: Latest<TextDone>,
+    text_inflight: bool,
+    text_next: Option<TextJob>,
+    text_epoch: u64,
+    /// Text tool "Fit box" W and H fields (display units).
+    pub fit_fields: [NumberFieldState; 2],
+    /// The options bar's own field widgets (the values are the same as the
+    /// right panel's; separate widgets so the two never share focus):
+    /// X, Y, W, H; text size and outline width (pt); crop ratio W : H.
+    pub bar_fields: [NumberFieldState; 4],
+    pub bar_text_size: NumberFieldState,
+    pub bar_stroke: NumberFieldState,
+    pub crop_ratio_fields: [NumberFieldState; 2],
+    /// A crop ratio typed in the options bar (width : height on the
+    /// artwork), in place of the preset `crop_aspect`.
+    pub crop_custom: Option<[f32; 2]>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     /// Before a gesture: committed to undo if the gesture changed something.
@@ -1058,6 +1147,10 @@ pub struct State {
     pub cost_open: bool,
     /// Preferences (defaults, theme, behavior) and their window.
     pub prefs: prefs::PrefsUi,
+    /// [`State::ink_overlaps`] for the last layout it saw (key, pairs).
+    pub overlap_cache: std::cell::RefCell<Option<OverlapCache>>,
+    /// The status bar's Preflight popover is open.
+    pub preflight_open: bool,
 }
 
 /// Edits still to apply to an item for printing: source, edits, halftone.
@@ -1115,6 +1208,24 @@ impl Default for State {
             crop_fields: std::array::from_fn(|_| NumberFieldState::new(None)),
             bg: RemoveBg::default(),
             text_edit: TextEdit::new(&text.text),
+            text_editing: None,
+            caret_on: true,
+            text_draft: None,
+            font_query: TextEdit::new(""),
+            recent_fonts: Vec::new(),
+            font_hi: None,
+            font_before: None,
+            text_gesture: None,
+            text_job: Latest::default(),
+            text_inflight: false,
+            text_next: None,
+            text_epoch: 0,
+            fit_fields: std::array::from_fn(|_| NumberFieldState::new(None)),
+            bar_fields: std::array::from_fn(|_| NumberFieldState::new(None)),
+            bar_text_size: NumberFieldState::new(None),
+            bar_stroke: NumberFieldState::new(None),
+            crop_ratio_fields: std::array::from_fn(|_| NumberFieldState::new(None)),
+            crop_custom: None,
             text,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -1156,6 +1267,8 @@ impl Default for State {
             prices,
             cost_open: false,
             prefs: prefs::PrefsUi::default(),
+            overlap_cache: Default::default(),
+            preflight_open: false,
         };
         s.project.mark_saved(s.fingerprint());
         s
@@ -1200,7 +1313,10 @@ impl State {
                 s.init_prefs(&dir);
             }
         }
-        s.scan_usb();
+        // Headless renders never touch USB (not even listing devices).
+        if !headless() {
+            s.scan_usb();
+        }
         s.sync_media_fields();
         s.project.mark_saved(s.fingerprint());
         s
@@ -1258,6 +1374,7 @@ impl State {
                         x_mm: it.x_mm,
                         y_mm: it.y_mm,
                         w_mm: it.w_mm,
+                        h_mm: it.h_mm(),
                         settings: {
                             let mut st = self.settings_for(it);
                             // A stale item is finished with `edits` before it
@@ -1736,7 +1853,41 @@ impl State {
         for (f, v) in self.fields.iter_mut().zip(vals) {
             Self::set_field(f, v);
         }
+        for (f, v) in self.bar_fields.iter_mut().zip(vals) {
+            Self::set_field(f, v);
+        }
         self.sync_crop_fields();
+        self.sync_fit_fields();
+        self.sync_text_bar();
+    }
+
+    /// The options bar's text size and outline width, from the text tool.
+    pub fn sync_text_bar(&mut self) {
+        Self::set_field(&mut self.bar_text_size, Some(self.text.size_pt as f64));
+        Self::set_field(&mut self.bar_stroke, Some(self.text.stroke_pt as f64));
+    }
+
+    /// Options bar → text size (pt), live on the selected text.
+    pub fn set_text_size(&mut self, pt: f32) {
+        if self.text.fit_mm.is_some() {
+            self.set_text_fit(false);
+        }
+        self.text.size_pt = pt.clamp(4.0, 2000.0);
+        self.text_live("size", true);
+        self.sync_text_bar();
+    }
+
+    /// Options bar → paragraph alignment, live on the selected text.
+    pub fn set_text_align(&mut self, a: textart::TextAlign) {
+        self.text.align = a;
+        self.text_live("align", true);
+    }
+
+    /// Options bar → outline width (pt; 0 = none), live on the selected text.
+    pub fn set_text_stroke(&mut self, pt: f32) {
+        self.text.stroke_pt = pt.clamp(0.0, 12.0);
+        self.text_live("stroke", true);
+        self.sync_text_bar();
     }
 
     /// Apply a committed field value (index 0..4 = X, Y, W, H). With several
@@ -1757,9 +1908,8 @@ impl State {
             1 => self.move_selection(0.0, mm - b[1]),
             2 => self.set_width(mm, true),
             _ => {
-                let it = &self.items[sel];
-                let w = mm * it.image.width() as f32 / it.image.height() as f32;
-                self.set_width(w, true);
+                let _ = sel;
+                self.set_height(mm, true);
             }
         }
         self.sync_fields();
@@ -1798,6 +1948,10 @@ impl State {
         self.selection = out;
         if primary_changed {
             self.crop = FULL;
+            self.text_gesture = None;
+            // A text item's settings fill the Text tool, so its controls
+            // edit it live.
+            self.pick_text_item();
         }
         self.sync_fields();
     }
@@ -1948,6 +2102,9 @@ impl State {
     }
 
     pub fn set_tool(&mut self, t: Tool) {
+        if t != Tool::Text {
+            self.commit_text_edit();
+        }
         self.tool = t;
         self.tools.pick = tools::Pick::None;
         self.maint_open = false;
@@ -2026,8 +2183,14 @@ impl State {
     /// Crop aspect (width / height) in normalized crop units for the
     /// selected item, oriented like the artwork; None = free.
     pub fn crop_ratio(&self) -> Option<f32> {
-        let a = view_edit::CROP_ASPECTS.get(self.crop_aspect)?.1;
         let it = self.item()?;
+        if let Some([w, h]) = self.crop_custom {
+            if w <= 0.0 || h <= 0.0 {
+                return None;
+            }
+            return Some(w / h * it.h_mm() / it.w_mm.max(1e-3));
+        }
+        let a = view_edit::CROP_ASPECTS.get(self.crop_aspect)?.1;
         if a <= 0.0 {
             return None;
         }
@@ -2040,12 +2203,66 @@ impl State {
     /// Crop tool → aspect preset: the largest centered box of that shape.
     pub fn set_crop_aspect(&mut self, i: usize) {
         self.crop_aspect = i.min(view_edit::CROP_ASPECTS.len() - 1);
+        self.crop_custom = None;
+        self.apply_crop_shape();
+    }
+
+    /// The crop ratio as width : height on the artwork (the preset turned
+    /// to the artwork's orientation, or the typed one); None = free.
+    pub fn crop_ratio_wh(&self) -> Option<[f32; 2]> {
+        if let Some(r) = self.crop_custom {
+            return Some(r);
+        }
+        let it = self.item()?;
+        let r = view_edit::preset_ratio(view_edit::CROP_ASPECTS.get(self.crop_aspect)?.0)?;
+        Some(if it.h_mm() > it.w_mm && r[0] != r[1] {
+            view_edit::swap_ratio(r)
+        } else {
+            r
+        })
+    }
+
+    /// Options bar → crop to the artwork's own proportions.
+    pub fn set_crop_original(&mut self) {
+        let Some(it) = self.item() else { return };
+        self.crop_custom = Some([it.w_mm, it.h_mm()]);
+        self.apply_crop_shape();
+    }
+
+    /// Options bar ⇄: swap the crop ratio's width and height (a free box
+    /// swaps its own proportions).
+    pub fn swap_crop_ratio(&mut self) {
+        let cur = self.crop_ratio_wh().or_else(|| {
+            let c = self.crop_mm()?;
+            (c[2] > 0.0 && c[3] > 0.0).then_some([c[2], c[3]])
+        });
+        if let Some(r) = cur {
+            self.crop_custom = Some(view_edit::swap_ratio(r));
+            self.apply_crop_shape();
+        }
+    }
+
+    /// Options bar → a typed crop ratio (field 0 = W, 1 = H).
+    pub fn commit_crop_ratio(&mut self, k: usize, v: Option<f64>) {
+        let mut r = self.crop_ratio_wh().unwrap_or([1.0, 1.0]);
+        match v {
+            Some(v) if v > 0.0 && k < 2 => {
+                r[k] = v as f32;
+                self.crop_custom = Some(r);
+                self.apply_crop_shape();
+            }
+            _ => self.sync_crop_fields(),
+        }
+    }
+
+    /// The largest centered crop box of the current ratio (free: unchanged).
+    fn apply_crop_shape(&mut self) {
         if let Some(r) = self.crop_ratio() {
             // r = normalized width / normalized height.
             let (w, h) = if r >= 1.0 { (1.0, 1.0 / r) } else { (r, 1.0) };
             self.crop = clamp_crop([(1.0 - w) / 2.0, (1.0 - h) / 2.0, w, h]);
-            self.sync_crop_fields();
         }
+        self.sync_crop_fields();
     }
 
     /// Editing tools show the edited image on the canvas, not the print preview.
@@ -2076,6 +2293,7 @@ impl State {
         }
         self.redo.clear();
         self.last_nudge = None;
+        self.text_gesture = None;
     }
 
     /// Start of a pointer gesture: undoable if it changes something.
@@ -2193,119 +2411,813 @@ impl State {
         self.enqueue(self.items.len() - 1);
     }
 
+    /// Add artwork: files, folders, ZIP archives and multipage PDFs, each
+    /// file as many times as its name asks ("Logo 6 copies.png"). A batch
+    /// (a folder, an archive, several files or pages) is laid out below what
+    /// is already on the sheet. One undo step.
     pub fn add(&mut self, paths: &[PathBuf]) {
-        let mut added = 0;
+        let root = project::settings_dir()
+            .map(|d| d.join("imports"))
+            .unwrap_or_else(|| std::env::temp_dir().join("opendtf-imports"));
+        let batch = import::expand(paths, &root);
+        let before = self.items.len();
         let mut first = true;
-        for p in paths {
+        let mut err = None;
+        for e in &batch.entries {
+            let (it, icc) = match self.load_entry(e) {
+                Ok(x) => x,
+                Err(m) => {
+                    err = Some(m);
+                    continue;
+                }
+            };
+            if first {
+                self.checkpoint();
+                first = false;
+            }
+            for _ in 0..e.qty.max(1) {
+                self.push_item(it.clone());
+            }
+            // Embedded profile is keyed to the untouched source image (shared
+            // by the copies), so edits (which make a new working image) keep it.
+            if icc.is_some() {
+                let source = self.items[self.items.len() - 1].source.clone();
+                self.color.register_embedded(&source, icc);
+            }
+        }
+        let added = self.items.len() - before;
+        if added == 0 {
+            self.message = err
+                .or_else(|| batch.notes.first().cloned())
+                .or_else(|| Some("Nothing to add there: no supported artwork.".into()));
+            return;
+        }
+        if batch.is_batch || added > 1 {
+            self.lay_out_new(before);
+        }
+        self.select(Some(self.items.len() - 1));
+        if batch.is_batch || added > 1 {
+            let mut m = format!(
+                "Added {added} item{} from \u{2018}{}\u{2019}.",
+                if added == 1 { "" } else { "s" },
+                batch.label
+            );
+            if let Some(n) = batch.notes.first().or(err.as_ref()) {
+                m += &format!(" {n}");
+            }
+            self.message = Some(m);
+        } else if let Some(n) = batch.notes.first().or(err.as_ref()) {
+            self.message = Some(n.clone());
+        }
+    }
+
+    /// One artwork of a batch, with the ICC profile its file carried.
+    fn load_entry(&self, e: &import::Entry) -> Result<(Item, Option<Vec<u8>>), String> {
+        let open = |m: String| format!("Couldn't open {}: {m}", e.path.display());
+        match opendtf_rip::vector::VectorArt::open_page(&e.path, e.page.unwrap_or(0)) {
             // SVG / PDF: keep the vector, rasterize at the print size.
-            match opendtf_rip::vector::VectorArt::open(p) {
-                Ok(Some(v)) => {
-                    match tools::vector_item(v, self.roll_mm) {
-                        Ok(it) => {
-                            if first {
-                                self.checkpoint();
-                                first = false;
-                            }
-                            self.push_item(it);
-                            added += 1;
-                        }
-                        Err(e) => {
-                            self.message = Some(format!("Couldn't open {}: {e}", p.display()))
-                        }
-                    }
-                    continue;
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    self.message = Some(format!("Couldn't open {}: {e}", p.display()));
-                    continue;
-                }
+            Ok(Some(v)) => {
+                let mut it = tools::vector_item(v, self.roll_mm).map_err(open)?;
+                it.name = e.name.clone();
+                it.path = Some(e.path.clone());
+                return Ok((it, None));
             }
-            match load_artwork(p) {
-                Ok(Artwork {
-                    image: img,
-                    spot,
-                    icc,
-                }) => {
-                    if first {
-                        self.checkpoint();
-                        first = false;
-                    }
-                    let w_mm = (img.width() as f32 / 300.0 * 25.4).round();
-                    let name = p
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    let mut it = Item::new(name, img, w_mm);
-                    it.spot = spot;
-                    it.path = Some(p.clone());
-                    self.push_item(it);
-                    // Embedded profile is keyed to the untouched source image,
-                    // so edits (which make a new working image) keep it.
-                    let source = self.items[self.items.len() - 1].source.clone();
-                    self.color.register_embedded(&source, icc);
-                    added += 1;
-                }
-                Err(e) => self.message = Some(e),
+            Ok(None) => {}
+            Err(m) => return Err(open(m)),
+        }
+        let Artwork { image, spot, icc } = load_artwork(&e.path)?;
+        let w_mm = (image.width() as f32 / 300.0 * 25.4).round();
+        let mut it = Item::new(e.name.clone(), image, w_mm);
+        it.spot = spot;
+        it.path = Some(e.path.clone());
+        Ok((it, icc))
+    }
+
+    /// Pack items `start..` (just added) by bounding box with the sheet's
+    /// gap, rotations and order, below the items that were there before.
+    fn lay_out_new(&mut self, start: usize) {
+        let sizes: Vec<[f32; 2]> = self.items[start..]
+            .iter()
+            .map(|it| [it.w_mm, it.h_mm()])
+            .collect();
+        if sizes.is_empty() {
+            return;
+        }
+        let top = self.items[..start]
+            .iter()
+            .map(|it| it.y_mm + it.h_mm())
+            .fold(None, |a: Option<f32>, b| Some(a.map_or(b, |a| a.max(b))))
+            .map_or(0.0, |b| b + self.spacing_mm);
+        let l = gang::nest_boxes(
+            &sizes,
+            self.gang_width(),
+            self.spacing_mm,
+            self.gang.turns,
+            self.gang.order,
+        );
+        for (it, p) in self.items[start..].iter_mut().zip(&l.at) {
+            if p.turn % 4 != 0 {
+                it.turn(p.turn);
             }
+            it.x_mm = p.x;
+            it.y_mm = top + p.y;
         }
-        if added > 0 {
-            self.select(Some(self.items.len() - 1));
-        }
+        self.sync_fields();
     }
 
     /// Text tool: add the typed text as a new item.
     pub fn add_text(&mut self) {
-        let spec = TextSpec {
+        if self.text_edit.text.trim().is_empty() {
+            self.message = Some("Type some text first.".into());
+            return;
+        }
+        let mut spec = TextSpec {
             text: self.text_edit.text.clone(),
             ..self.text.clone()
         };
+        let fit = self.text_fit_box();
+        if let Some([w, h]) = fit {
+            match textart::fit_scale_x(&spec, w, h) {
+                Ok(k) => spec.scale_x = k,
+                Err(e) => {
+                    self.message = Some(e);
+                    return;
+                }
+            }
+        }
+        spec.dpi = textart::TEXT_DPI;
         match textart::render(&spec) {
             Ok(img) => {
                 self.checkpoint();
                 let w_mm = img.width() as f32 / textart::TEXT_DPI * 25.4;
                 let mut it = Item::new(format!("Text · {}", first_line(&spec.text)), img, w_mm);
-                it.text = Some(spec);
+                if let Some([w, h]) = fit {
+                    it.w_mm = w;
+                    it.h_free = Some(h);
+                }
+                it.text = Some(spec.clone());
                 self.push_item(it);
-                self.select(Some(self.items.len() - 1));
+                let i = self.items.len() - 1;
+                self.select(Some(i));
+                self.remember_font(&spec);
                 self.message = None;
+                // Redraw at print resolution for its size.
+                self.enqueue(i);
             }
             Err(e) => self.message = Some(e),
         }
     }
 
-    /// Text tool: re-draw the selected text item with the current settings
-    /// (its edits, position and scale stay).
-    pub fn update_text(&mut self) {
+    /// Text tool: "Fit box" on (with a starting box) or off.
+    pub fn set_text_fit(&mut self, on: bool) {
+        self.text.fit_mm = on.then(|| {
+            self.text
+                .fit_mm
+                .unwrap_or([203.2f32.min(self.roll_mm), 50.8])
+        });
+        self.sync_fit_fields();
+    }
+
+    /// Commit a "Fit box" field (0 = W, 1 = H) in display units.
+    pub fn commit_fit_field(&mut self, i: usize, v: Option<f64>) {
+        if let (Some(v), Some(b)) = (v, self.text.fit_mm.as_mut()) {
+            let mm = (v as f32 * if self.inch { 25.4 } else { 1.0 }).max(2.0);
+            b[i.min(1)] = mm;
+        }
+        self.sync_fit_fields();
+    }
+
+    pub fn sync_fit_fields(&mut self) {
+        let k = if self.inch { 25.4 } else { 1.0 };
+        let b = self.text.fit_mm;
+        for (i, f) in self.fit_fields.iter_mut().enumerate() {
+            Self::set_field(f, b.map(|b| (b[i] / k) as f64));
+        }
+    }
+
+    /// Pick an installed font for the text tool (from the open list): it
+    /// applies to the selected text at once and the list closes.
+    pub fn pick_font(&mut self, path: PathBuf, face: u32) {
+        self.set_font(path, face, "font");
+        self.close_font_picker(true);
+    }
+
+    fn set_font(&mut self, path: PathBuf, face: u32, gesture: &'static str) {
+        if self.text.font_file.as_ref() == Some(&path) && self.text.face == face {
+            return;
+        }
+        self.text.font_file = Some(path);
+        self.text.face = face;
+        self.text_live(gesture, gesture != "font");
+    }
+
+    /// The open font list's rows for the typed search.
+    pub fn font_rows(&self) -> Vec<fontpick::Row> {
+        fontpick::rows(
+            textart::system_fonts(),
+            &self.recent_fonts,
+            &self.font_query.text,
+        )
+    }
+
+    /// Open the font list (the search starts empty, the current font
+    /// highlighted).
+    pub fn open_font_picker(&mut self) {
+        self.open_font_picker_at("font");
+    }
+
+    /// Whether a font list is open (the right panel's or the options bar's).
+    pub fn font_picker_open(&self) -> bool {
+        matches!(self.open, Some("font" | "font-bar"))
+    }
+
+    /// Open the font list of `place` ("font": the Text panel; "font-bar":
+    /// the options bar).
+    pub fn open_font_picker_at(&mut self, place: &'static str) {
+        self.open = Some(place);
+        self.font_query = TextEdit::new("");
+        self.font_before = Some((self.text.font_file.clone(), self.text.face, self.text.font));
+        let rows = self.font_rows();
+        self.font_hi = fontpick::current_row(
+            &rows,
+            textart::system_fonts(),
+            self.text.font_file.as_deref(),
+            self.text.face,
+        );
+    }
+
+    /// Close the font list: keep the font (Enter, a click, clicking away)
+    /// or put back the one from before it opened (Esc), undoing the
+    /// session's live change.
+    pub fn close_font_picker(&mut self, keep: bool) {
+        if !self.font_picker_open() && self.font_before.is_none() {
+            return;
+        }
+        let before = self.font_before.take();
+        if keep {
+            let spec = self.text.clone();
+            self.remember_font(&spec);
+        } else if let Some((file, face, font)) = before
+            && (self.text.font_file != file || self.text.face != face)
+        {
+            self.text.font_file = file;
+            self.text.face = face;
+            self.text.font = font;
+            if self.text_gesture == Some("font") {
+                // The session's one undo step holds the item as it was.
+                self.cancel_text_work();
+                if let Some(snap) = self.undo.pop() {
+                    self.restore(snap);
+                }
+            }
+        }
+        if self.text_gesture == Some("font") {
+            self.text_gesture = None;
+        }
+        self.open = None;
+        self.font_hi = None;
+        self.font_query = TextEdit::new("");
+    }
+
+    /// Up/Down in the open font list: move the highlight and apply that
+    /// font to the selected text at once (as Photoshop does).
+    pub fn font_step(&mut self, delta: i32) {
+        let rows = self.font_rows();
+        self.font_hi = fontpick::step(self.font_hi, rows.len(), delta);
+        if let Some(r) = self.font_hi.and_then(|i| rows.get(i)) {
+            let e = &textart::system_fonts()[r.font];
+            self.set_font(e.path.clone(), e.face, "font");
+        }
+    }
+
+    /// The search changed: highlight the first match (without applying it).
+    pub fn font_query_changed(&mut self) {
+        let n = self.font_rows().len();
+        self.font_hi = (n > 0).then_some(0);
+    }
+
+    /// Up/Down on the closed font field: the next or previous font in the
+    /// full list, applied at once (each press its own undo step).
+    pub fn font_step_closed(&mut self, delta: i32) {
+        let all = textart::system_fonts();
+        let rows = fontpick::rows(all, &[], "");
+        let cur = fontpick::current_row(&rows, all, self.text.font_file.as_deref(), self.text.face);
+        if let Some(r) = fontpick::step(cur, rows.len(), delta).and_then(|i| rows.get(i)) {
+            let e = &all[r.font];
+            self.set_font(e.path.clone(), e.face, "font-step");
+            let spec = self.text.clone();
+            self.remember_font(&spec);
+        }
+    }
+
+    /// A Text tool setting changed: redraw the selected text item with the
+    /// tool's settings, off the UI thread. `gesture` names the control;
+    /// changes of one control until `done` are one undo step. With no text
+    /// item selected the settings are just the next text's defaults.
+    pub fn text_live(&mut self, gesture: &'static str, done: bool) {
+        self.sync_text_bar();
         let Some(i) = self.primary() else { return };
         if self.items[i].text.is_none() {
             return;
         }
-        let spec = TextSpec {
-            text: self.text_edit.text.clone(),
-            ..self.text.clone()
-        };
-        match textart::render(&spec) {
-            Ok(img) => {
-                self.checkpoint();
-                let it = &mut self.items[i];
-                // Keep the scale: same mm per pixel as before.
-                let mm_per_px = it.w_mm / it.source.width().max(1) as f32;
-                it.w_mm = img.width() as f32 * mm_per_px;
-                it.name = format!("Text · {}", first_line(&spec.text));
-                it.set_source(img);
-                it.text = Some(spec);
-                self.pump_proc();
-            }
-            Err(e) => self.message = Some(e),
+        if self.text_gesture != Some(gesture) {
+            self.checkpoint();
+        }
+        self.text_gesture = (!done).then_some(gesture);
+        if let Some(job) = self.text_job_for(i) {
+            self.start_text_job(job);
         }
     }
 
-    /// Load the selected text item's settings into the text tool.
+    // ── on-canvas text (Text tool) ────────────────────────────────────
+
+    /// The item being edited on the canvas, if it still exists.
+    pub fn text_editing_index(&self) -> Option<usize> {
+        let e = self.text_editing.as_ref()?;
+        self.items
+            .get(e.index)
+            .filter(|it| it.text.is_some())
+            .map(|_| e.index)
+    }
+
+    /// The layout of the text being edited, as it will be drawn (the
+    /// Text tool's settings and string, the item's resolution and stretch),
+    /// in pixels of the item's artwork.
+    pub fn edit_layout(&self) -> Option<(usize, textart::TextLayout)> {
+        let i = self.text_editing_index()?;
+        let spec = self.text_job_for(i)?.spec;
+        textart::layout(&spec, spec.dpi).ok().map(|l| (i, l))
+    }
+
+    /// Item `i`'s artwork pixels to sheet mm (across, down).
+    pub fn text_px_mm(&self, i: usize) -> [f32; 2] {
+        let it = &self.items[i];
+        [
+            it.w_mm / it.source.width().max(1) as f32,
+            it.h_mm() / it.source.height().max(1) as f32,
+        ]
+    }
+
+    /// A Text tool press on the sheet (or on artwork that isn't text) at
+    /// `at` (mm): ends any editing and starts a click or a box drag.
+    pub fn text_press(&mut self, at: [f32; 2]) {
+        self.commit_text_edit();
+        self.text_draft = Some([at[0], at[1], at[0], at[1]]);
+    }
+
+    /// The pointer moved while drawing out a text box.
+    pub fn text_drag_to(&mut self, at: [f32; 2]) {
+        if let Some(d) = self.text_draft.as_mut() {
+            d[2] = at[0];
+            d[3] = at[1];
+        }
+    }
+
+    /// The press ended: a click makes point text there, a drag a text box
+    /// as wide as the drag (its text wraps at that width; the box grows to
+    /// fit the text, at least as tall as the drag).
+    pub fn text_release(&mut self) {
+        let Some(d) = self.text_draft.take() else {
+            return;
+        };
+        let (x0, y0) = (d[0].min(d[2]), d[1].min(d[3]));
+        let (w, h) = ((d[2] - d[0]).abs(), (d[3] - d[1]).abs());
+        // Under 4 screen pixels either way is a click.
+        let click = 4.0 / self.zoom.max(0.01);
+        if w < click && h < click {
+            self.new_text_at([d[0], d[1]], None);
+        } else {
+            self.new_text_at([x0, y0], Some([w.max(click), h]));
+        }
+    }
+
+    /// Start a new text item with the Text tool's settings at `at` (mm,
+    /// the text's top left), as a text box `box_mm` (W × H) or point text,
+    /// and edit it on the canvas. It's one undo step with the typing that
+    /// follows, and it disappears if nothing is typed.
+    pub fn new_text_at(&mut self, at: [f32; 2], box_mm: Option<[f32; 2]>) {
+        self.commit_text_edit();
+        let dpi = textart::TEXT_DPI;
+        let spec = TextSpec {
+            text: String::new(),
+            dpi,
+            scale_x: 1.0,
+            fit_mm: None,
+            box_pt: box_mm.map(|[w, h]| [w / 25.4 * 72.0, h / 25.4 * 72.0]),
+            ..self.text.clone()
+        };
+        let img = match textart::render_at(&spec, dpi) {
+            Ok(img) => img,
+            Err(e) => {
+                self.message = Some(e);
+                return;
+            }
+        };
+        // The artwork's margin around the text, so the text starts at `at`.
+        let pad = textart::layout(&spec, dpi).map_or([0.0; 2], |l| l.pad);
+        let pad_mm = [pad[0] / dpi * 25.4, pad[1] / dpi * 25.4];
+        self.checkpoint();
+        let w_mm = img.width() as f32 / dpi * 25.4;
+        let mut it = Item::new("Text".to_string(), img, w_mm);
+        it.x_mm = (at[0] - pad_mm[0]).max(0.0);
+        it.y_mm = (at[1] - pad_mm[1]).max(0.0);
+        it.text = Some(spec.clone());
+        self.items.push(it);
+        let i = self.items.len() - 1;
+        self.select(Some(i));
+        self.text = spec;
+        self.text_edit = TextEdit::new("");
+        self.sync_text_bar();
+        // The creation and the typing are one undo step.
+        self.text_gesture = Some("canvas-edit");
+        self.text_editing = Some(TextEditing::new(i, textedit::Cursor::at(0), true));
+        self.caret_on = true;
+        self.message = None;
+    }
+
+    /// Edit text item `i` on the canvas with the caret / selection `cur`.
+    pub fn begin_text_edit(&mut self, i: usize, cur: textedit::Cursor) {
+        if self.text_editing_index() != Some(i) {
+            self.commit_text_edit();
+        }
+        if self.items.get(i).is_none_or(|it| it.text.is_none()) {
+            return;
+        }
+        if self.primary() != Some(i) || self.is_multi() {
+            self.select(Some(i));
+        }
+        if self.text_editing.is_none() {
+            self.pick_text_item();
+            // The first change starts the undo step (no step if nothing changes).
+            self.text_gesture = None;
+            self.text_editing = Some(TextEditing::new(i, cur, false));
+        }
+        if let Some(e) = self.text_editing.as_mut() {
+            let n = textedit::len(&self.text_edit.text);
+            e.cur = textedit::Cursor {
+                caret: cur.caret.min(n),
+                anchor: cur.anchor.min(n),
+            };
+        }
+        self.wake_caret();
+    }
+
+    /// The character boundary under `(u, v)` (0–1 across item `i`).
+    fn text_hit(&self, i: usize, u: f32, v: f32) -> usize {
+        let it = &self.items[i];
+        let (x, y) = (u * it.source.width() as f32, v * it.source.height() as f32);
+        let spec = match self.text_editing_index() {
+            Some(j) if j == i => self.text_job_for(i).map(|j| j.spec),
+            _ => it.text.clone(),
+        };
+        spec.and_then(|sp| textart::layout(&sp, sp.dpi).ok())
+            .map_or(0, |l| l.index_at(x, y))
+    }
+
+    /// A Text tool click on text item `i` at `(u, v)`: place the caret
+    /// there (Shift extends the selection); a double click selects the
+    /// word, a triple click the paragraph.
+    pub fn text_click(&mut self, i: usize, u: f32, v: f32, extend: bool) {
+        let at = self.text_hit(i, u, v);
+        let editing = self.text_editing_index() == Some(i);
+        let now = std::time::Instant::now();
+        let clicks = match self.text_editing.as_ref().and_then(|e| e.last_click) {
+            Some((t, n)) if editing && now.duration_since(t).as_millis() < 450 => n % 3 + 1,
+            _ => 1,
+        };
+        let text = if editing {
+            self.text_edit.text.clone()
+        } else {
+            self.items[i]
+                .text
+                .as_ref()
+                .map(|t| t.text.clone())
+                .unwrap_or_default()
+        };
+        let cur = match clicks {
+            2 => textedit::word_at(&text, at),
+            3 => textedit::paragraph_at(&text, at),
+            _ if extend && editing => textedit::Cursor {
+                caret: at,
+                anchor: self.text_editing.as_ref().map_or(at, |e| e.cur.anchor),
+            },
+            _ => textedit::Cursor::at(at),
+        };
+        self.begin_text_edit(i, cur);
+        if let Some(e) = self.text_editing.as_mut() {
+            e.last_click = Some((now, clicks));
+        }
+    }
+
+    /// Dragging across the text being edited selects to `(u, v)`.
+    pub fn text_drag_select(&mut self, i: usize, u: f32, v: f32) {
+        if self.text_editing_index() != Some(i) {
+            return;
+        }
+        let at = self.text_hit(i, u, v);
+        if let Some(e) = self.text_editing.as_mut() {
+            e.cur.caret = at;
+        }
+        self.wake_caret();
+    }
+
+    /// One editing step on the canvas text: the item redraws live (off the
+    /// UI thread) and the Text panel's field follows.
+    pub fn text_key(&mut self, e: textedit::Edit) {
+        let Some((i, layout)) = self
+            .edit_layout()
+            .map(|(i, l)| (i, Some(l)))
+            .or_else(|| self.text_editing_index().map(|i| (i, None)))
+        else {
+            return;
+        };
+        let Some(ed) = self.text_editing.as_mut() else {
+            return;
+        };
+        let mut text = self.text_edit.text.clone();
+        let changed = textedit::apply(&mut text, &mut ed.cur, &e, layout.as_ref());
+        if changed {
+            self.text_edit = TextEdit::new(&text);
+            if self.primary() != Some(i) {
+                self.select(Some(i));
+            }
+            self.text_live("canvas-edit", false);
+        }
+        self.wake_caret();
+    }
+
+    /// The selected part of the text being edited.
+    pub fn text_selection(&self) -> Option<String> {
+        let e = self.text_editing.as_ref()?;
+        e.cur
+            .has_selection()
+            .then(|| textedit::selected(&self.text_edit.text, &e.cur))
+    }
+
+    /// Stop editing on the canvas: a new text left empty disappears (with
+    /// its undo step); an existing one emptied is removed (undoable).
+    pub fn commit_text_edit(&mut self) {
+        self.text_draft = None;
+        let Some(e) = self.text_editing.take() else {
+            return;
+        };
+        if self.text_gesture == Some("canvas-edit") {
+            self.text_gesture = None;
+        }
+        let i = e.index;
+        if self.items.get(i).is_none_or(|it| it.text.is_none()) {
+            return;
+        }
+        if self.text_edit.text.trim().is_empty() {
+            self.cancel_text_work();
+            self.items.remove(i);
+            self.queue.retain(|&q| q != i);
+            self.queue.iter_mut().for_each(|q| {
+                if *q > i {
+                    *q -= 1
+                }
+            });
+            self.selection.clear();
+            if e.created {
+                // It never had text: as if it was never made.
+                self.undo.pop();
+            }
+            self.select(None);
+        }
+    }
+
+    /// Show the caret now and restart its blink.
+    fn wake_caret(&mut self) {
+        if let Some(e) = self.text_editing.as_mut() {
+            e.since = std::time::Instant::now();
+        }
+        self.caret_on = true;
+    }
+
+    /// Step the caret's blink (530 ms on, 530 ms off, as on macOS);
+    /// true if it changed. Asks for the next step's wake.
+    pub fn tick_caret(&mut self, tx: &mut Tx) -> bool {
+        let Some(e) = self.text_editing.as_ref() else {
+            return false;
+        };
+        let ms = e.since.elapsed().as_millis() as u64;
+        let on = (ms / CARET_BLINK_MS).is_multiple_of(2);
+        tx.wake_after(std::time::Duration::from_millis(
+            CARET_BLINK_MS - ms % CARET_BLINK_MS,
+        ));
+        let changed = on != self.caret_on;
+        self.caret_on = on;
+        changed
+    }
+
+    /// The end of a typing burst (the text field lost focus).
+    pub fn end_text_gesture(&mut self) {
+        if self.text_gesture == Some("typing") {
+            self.text_gesture = None;
+        }
+    }
+
+    /// The job that redraws item `i` with the Text tool's settings.
+    fn text_job_for(&self, i: usize) -> Option<TextJob> {
+        let it = self.items.get(i)?;
+        let old = it.text.as_ref()?;
+        let mut spec = TextSpec {
+            text: self.text_edit.text.clone(),
+            ..self.text.clone()
+        };
+        let fit = self.text_fit_box();
+        if fit.is_none() && it.h_free.is_some() {
+            // Keep the item's own stretch when its box is unlocked.
+            spec.scale_x = old.scale_x;
+        }
+        spec.dpi = if old.dpi > 0.0 {
+            old.dpi
+        } else {
+            textart::TEXT_DPI
+        };
+        Some(TextJob {
+            index: i,
+            source: it.source.clone(),
+            spec,
+            fit,
+            refresh: false,
+            epoch: self.text_epoch,
+        })
+    }
+
+    /// Run `job` now, or after the running one (the newest waiting job wins).
+    fn start_text_job(&mut self, job: TextJob) {
+        if self.text_inflight {
+            self.text_next = Some(job);
+            return;
+        }
+        if sync_text() {
+            let done = run_text_job(job);
+            self.text_done(done);
+            return;
+        }
+        self.text_inflight = true;
+        self.text_job.request(job, run_text_job);
+    }
+
+    /// Drop text work in flight or waiting (its answer is ignored).
+    fn cancel_text_work(&mut self) {
+        self.text_epoch += 1;
+        self.text_next = None;
+    }
+
+    /// Install a finished text drawing on its item.
+    fn text_done(&mut self, r: TextDone) {
+        self.text_inflight = false;
+        if r.job.epoch == self.text_epoch {
+            let j = &r.job;
+            let hit = self
+                .items
+                .get(j.index)
+                .filter(|it| it.text.is_some() && Arc::ptr_eq(&it.source, &j.source))
+                .map(|_| j.index)
+                .or_else(|| {
+                    self.items
+                        .iter()
+                        .position(|it| it.text.is_some() && Arc::ptr_eq(&it.source, &j.source))
+                });
+            match (hit, r.img) {
+                (Some(i), Ok((img, spec))) => {
+                    let it = &mut self.items[i];
+                    if !j.refresh {
+                        if let Some([w, h]) = j.fit {
+                            it.w_mm = w;
+                            it.h_free = Some(h);
+                        } else {
+                            // Keep the scale: same mm per pixel as before.
+                            let mm_per_px = it.w_mm / it.source.width().max(1) as f32;
+                            let hk = it.h_free.map(|h| h / it.source.height().max(1) as f32);
+                            it.w_mm = img.width() as f32 * mm_per_px;
+                            if let Some(hk) = hk {
+                                it.h_free = Some(img.height() as f32 * hk);
+                            }
+                        }
+                        it.name = format!("Text · {}", first_line(&spec.text));
+                    }
+                    it.set_source(img);
+                    it.edits.stretch = None;
+                    it.text = Some(spec);
+                    self.enqueue(i);
+                    self.pump_proc();
+                }
+                (_, Err(e)) => self.message = Some(e),
+                _ => {}
+            }
+        }
+        if let Some(next) = self.text_next.take() {
+            // Redo it from the item as it is now (its source changed).
+            let next = if next.refresh {
+                Some(next)
+            } else {
+                self.text_job_for(next.index)
+            };
+            if let Some(next) = next {
+                self.start_text_job(next);
+            }
+        }
+    }
+
+    /// The text tool's "Fit box" size (mm), when that mode is on.
+    pub fn text_fit_box(&self) -> Option<[f32; 2]> {
+        self.text
+            .fit_mm
+            .filter(|b| b[0] > 0.0 && b[1] > 0.0)
+            .map(|b| [b[0].min(self.roll_mm), b[1]])
+    }
+
+    /// Remember a font in the recently used list (newest first).
+    pub fn remember_font(&mut self, spec: &TextSpec) {
+        if let Some(p) = &spec.font_file {
+            let key = (p.clone(), spec.face);
+            self.recent_fonts.retain(|k| k != &key);
+            self.recent_fonts.insert(0, key);
+            self.recent_fonts.truncate(8);
+        }
+    }
+
+    /// Text items: redraw item `i` from its outlines when its print size or
+    /// (unlocked) proportions changed, at [`textart::PRINT_TEXT_DPI`] for
+    /// its physical size, so text stays sharp at any size and stretch.
+    /// Returns whether the source changed.
+    pub fn refresh_text(&mut self, i: usize) -> bool {
+        let Some(it) = self.items.get(i) else {
+            return false;
+        };
+        let Some(spec) = it.text.clone() else {
+            return false;
+        };
+        if !textart_can_redraw(it) {
+            return false;
+        }
+        let have_w = it.source.width().max(1) as f32;
+        let have_h = it.source.height().max(1) as f32;
+        let want_w = it.w_mm / 25.4 * textart::PRINT_TEXT_DPI;
+        let old_dpi = if spec.dpi > 0.0 {
+            spec.dpi
+        } else {
+            textart::TEXT_DPI
+        };
+        let dpi = (old_dpi * want_w / have_w).clamp(30.0, 2400.0);
+        let mut next = spec.clone();
+        next.dpi = dpi;
+        if let Some(h) = it.h_free {
+            let want_aspect = it.w_mm / h.max(0.01);
+            next.scale_x = (spec.scale_x * want_aspect / (have_w / have_h)).clamp(0.05, 20.0);
+        }
+        let aspect_off = (next.scale_x / spec.scale_x.max(1e-3) - 1.0).abs() > 0.01;
+        let dpi_off = (dpi / old_dpi - 1.0).abs() > 0.1;
+        if !aspect_off && !dpi_off {
+            return false;
+        }
+        // Off the UI thread: the item keeps showing (stretched) until the
+        // sharp drawing lands (`text_done`).
+        let job = TextJob {
+            index: i,
+            source: it.source.clone(),
+            spec: next,
+            fit: None,
+            refresh: true,
+            epoch: self.text_epoch,
+        };
+        let before = self.items[i].source.clone();
+        self.start_text_job(job);
+        // Drawn at once (headless / tests): the source changed.
+        !Arc::ptr_eq(&before, &self.items[i].source)
+    }
+
+    /// Load the selected text item's settings into the text tool. With
+    /// anything else selected (or nothing), the tool's settings are the next
+    /// text's defaults and its string starts empty.
     pub fn pick_text_item(&mut self) {
         if let Some(spec) = self.item().and_then(|it| it.text.clone()) {
             self.text_edit = TextEdit::new(&spec.text);
             self.text = spec;
+        } else if self.text_editing.is_none() {
+            self.text_edit = TextEdit::new("");
+        }
+        self.sync_text_bar();
+    }
+
+    /// The text item the Text tool's panel edits: the one being edited on
+    /// the canvas, else the selected item if it is text.
+    pub fn text_target(&self) -> Option<usize> {
+        self.text_editing_index().or_else(|| {
+            self.primary()
+                .filter(|&i| !self.is_multi() && self.items[i].text.is_some())
+        })
+    }
+
+    /// The Text panel's title line: the text item it edits, or "New text"
+    /// (its settings are then the next text's).
+    pub fn text_panel_title(&self) -> String {
+        match self.text_target() {
+            Some(i) => self.items[i].name.clone(),
+            None => "New text".into(),
         }
     }
 
@@ -2639,9 +3551,70 @@ impl State {
         let it = &mut self.items[i];
         it.w_mm = w.clamp(5.0, roll - it.x_mm).max(5.0);
         if commit {
+            self.fit_aspect(i);
             self.enqueue(i);
         }
         self.sync_fields();
+    }
+
+    /// Set the height: with the proportions locked the width follows;
+    /// unlocked, only the height changes.
+    pub fn set_height(&mut self, h: f32, commit: bool) {
+        let Some(i) = self.primary() else { return };
+        let it = &self.items[i];
+        if it.aspect_locked() {
+            let w = h * it.w_mm / it.h_mm().max(0.01);
+            self.set_width(w, commit);
+            return;
+        }
+        self.items[i].h_free = Some(h.max(2.0));
+        if commit {
+            self.fit_aspect(i);
+            self.enqueue(i);
+        }
+        self.sync_fields();
+    }
+
+    /// Set both sides (a corner drag). With the proportions locked, the
+    /// width wins.
+    pub fn set_size(&mut self, w: f32, h: f32, commit: bool) {
+        let Some(i) = self.primary() else { return };
+        if self.items[i].aspect_locked() {
+            self.set_width(w, commit);
+            return;
+        }
+        self.items[i].h_free = Some(h.max(2.0));
+        self.set_width(w, commit);
+    }
+
+    /// Lock or unlock the selected item's proportions (one undo step). The
+    /// size stays as it is.
+    pub fn toggle_aspect_lock(&mut self) {
+        let Some(i) = self.primary() else { return };
+        self.checkpoint();
+        let it = &mut self.items[i];
+        it.h_free = match it.h_free {
+            Some(_) => None,
+            None => Some(it.h_mm()),
+        };
+        self.sync_fields();
+    }
+
+    /// Make item `i`'s artwork fill its unlocked box: images get a stretch
+    /// edit; text is redrawn at the new proportions in [`Self::refresh_text`].
+    fn fit_aspect(&mut self, i: usize) {
+        let Some(it) = self.items.get(i) else { return };
+        let Some(h) = it.h_free else { return };
+        if it.text.is_some() && textart_can_redraw(it) {
+            return;
+        }
+        let (bw, bh) = it.base_px();
+        let r = h * bw as f32 / (it.w_mm.max(0.01) * bh.max(1) as f32);
+        let want = ((r - 1.0).abs() >= 1e-3).then_some(r);
+        if self.items[i].edits.stretch != want {
+            self.items[i].edits.stretch = want;
+            self.pump_proc();
+        }
     }
 
     // ── zoom ──────────────────────────────────────────────────────────
@@ -2909,6 +3882,10 @@ impl State {
         for (f, v) in self.crop_fields.iter_mut().zip(vals) {
             Self::set_field(f, v);
         }
+        let r = self.crop_ratio_wh();
+        for (k, f) in self.crop_ratio_fields.iter_mut().enumerate() {
+            Self::set_field(f, r.map(|r| r[k] as f64));
+        }
     }
 
     /// A crop field was committed (X, Y, W, H in display units).
@@ -3175,6 +4152,10 @@ impl State {
             self.live_done(r);
             changed = true;
         }
+        if let Some(r) = self.text_job.take() {
+            self.text_done(r);
+            changed = true;
+        }
         if self.settle.take().is_some() {
             self.pump_proc();
             changed = true;
@@ -3214,7 +4195,7 @@ impl State {
     pub fn enqueue(&mut self, i: usize) {
         // A resized vector item gets a fresh raster first; its preview is
         // queued once the working image is made again.
-        if self.refresh_vector(i) {
+        if self.refresh_vector(i) || self.refresh_text(i) {
             self.pump_proc();
             return;
         }
@@ -3341,14 +4322,70 @@ impl State {
         self.preflight_findings().0
     }
 
+    /// Pairs of items whose INK overlaps on the sheet: opaque pixels of both
+    /// at the same spot, sampled every [`OVERLAP_STEP_MM`]. Boxes that only
+    /// overlap where one of them is transparent (an uncropped PNG's margin)
+    /// don't count. Cached until an item moves, resizes or changes.
+    pub fn ink_overlaps(&self) -> Vec<(usize, usize)> {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for it in &self.items {
+            [it.x_mm, it.y_mm, it.w_mm, it.h_mm()]
+                .map(f32::to_bits)
+                .hash(&mut h);
+            (Arc::as_ptr(&it.proxy) as usize).hash(&mut h);
+        }
+        let key = h.finish();
+        if let Some((k, v)) = self.overlap_cache.borrow().as_ref()
+            && *k == key
+        {
+            return v.clone();
+        }
+        let mut out = Vec::new();
+        for a in 0..self.items.len() {
+            for b in a + 1..self.items.len() {
+                if ink_overlap(&self.items[a], &self.items[b]) {
+                    out.push((a, b));
+                }
+            }
+        }
+        *self.overlap_cache.borrow_mut() = Some((key, out.clone()));
+        out
+    }
+
+    /// Select the items whose ink overlaps another's (Preflight's fix).
+    pub fn select_overlapping(&mut self) {
+        let mut sel: Vec<usize> = self
+            .ink_overlaps()
+            .into_iter()
+            .flat_map(|(a, b)| [a, b])
+            .collect();
+        sel.sort_unstable();
+        sel.dedup();
+        if !sel.is_empty() {
+            self.selection = sel;
+        }
+    }
+
     /// Pre-flight findings with the fix each one offers.
     pub fn preflight_checks(&self) -> Vec<(bool, String, Option<PreflightFix>)> {
         let (checks, semi_at) = self.preflight_findings();
+        let overlap_at = checks
+            .iter()
+            .position(|(_, m)| m.ends_with(INK_OVERLAP_TAIL));
         checks
             .into_iter()
             .enumerate()
             .map(|(i, (ok, m))| {
-                let fix = (!ok && Some(i) == semi_at).then_some(PreflightFix::SolidEdges);
+                let fix = if ok {
+                    None
+                } else if Some(i) == semi_at {
+                    Some(PreflightFix::SolidEdges)
+                } else if Some(i) == overlap_at {
+                    Some(PreflightFix::SelectOverlapping)
+                } else {
+                    None
+                };
                 (ok, m, fix)
             })
             .collect()
@@ -3378,13 +4415,16 @@ impl State {
         out.push(if semi == 0 {
             (true, "No ghost pixels".into())
         } else {
-            (
-                false,
-                format!(
-                    "{semi} ghost pixels (semi-transparent): they print as a speckled white halo"
-                ),
-            )
+            (false, format!("{} ghost pixels", thousands(semi)))
         });
+        // Only ink on ink counts: boxes may overlap where one is transparent.
+        let overlaps = self.ink_overlaps();
+        if !overlaps.is_empty() {
+            let mut n: Vec<usize> = overlaps.iter().flat_map(|&(a, b)| [a, b]).collect();
+            n.sort_unstable();
+            n.dedup();
+            out.push((false, format!("{} items{INK_OVERLAP_TAIL}", n.len())));
+        }
         let off = self
             .items
             .iter()
@@ -3419,7 +4459,7 @@ impl State {
             out.push((
                 false,
                 format!(
-                    "Artwork spans {} across the film; printable width is ≈ {}",
+                    "Artwork {} wide; printable ≈ {}",
                     self.fmt_len(span),
                     self.fmt_len(limit)
                 ),
@@ -3429,12 +4469,84 @@ impl State {
     }
 }
 
+/// `113300` → `113,300`.
+pub fn thousands(n: u64) -> String {
+    let d = n.to_string();
+    let mut out = String::with_capacity(d.len() + d.len() / 3);
+    for (i, ch) in d.chars().enumerate() {
+        if i > 0 && (d.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// The layout key and the overlapping item pairs it gave.
+pub type OverlapCache = (u64, Vec<(usize, usize)>);
+
+/// Sampling step of the ink-overlap check, mm.
+pub const OVERLAP_STEP_MM: f32 = 0.5;
+
+/// Whether a pixel counts as ink for the overlap check (as the white layer
+/// does: alpha above the underbase threshold).
+const OVERLAP_ALPHA: u8 = 8;
+
+/// The alpha of `it` at sheet point (x, y) mm, from its display copy.
+fn alpha_at(it: &Item, x: f32, y: f32) -> u8 {
+    let img = if it.proxy.width() > 0 {
+        &it.proxy
+    } else {
+        &it.image
+    };
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 {
+        return 0;
+    }
+    let u = (x - it.x_mm) / it.w_mm.max(1e-3);
+    let v = (y - it.y_mm) / it.h_mm().max(1e-3);
+    if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+        return 0;
+    }
+    let px = ((u * w as f32) as u32).min(w - 1);
+    let py = ((v * h as f32) as u32).min(h - 1);
+    img.get_pixel(px, py).0[3]
+}
+
+/// Whether the ink of `a` and `b` overlaps anywhere.
+fn ink_overlap(a: &Item, b: &Item) -> bool {
+    let x0 = a.x_mm.max(b.x_mm);
+    let y0 = a.y_mm.max(b.y_mm);
+    let x1 = (a.x_mm + a.w_mm).min(b.x_mm + b.w_mm);
+    let y1 = (a.y_mm + a.h_mm()).min(b.y_mm + b.h_mm());
+    if x1 <= x0 || y1 <= y0 {
+        return false;
+    }
+    let mut y = y0 + OVERLAP_STEP_MM / 2.0;
+    while y < y1 {
+        let mut x = x0 + OVERLAP_STEP_MM / 2.0;
+        while x < x1 {
+            if alpha_at(a, x, y) > OVERLAP_ALPHA && alpha_at(b, x, y) > OVERLAP_ALPHA {
+                return true;
+            }
+            x += OVERLAP_STEP_MM;
+        }
+        y += OVERLAP_STEP_MM;
+    }
+    false
+}
+
 /// A one-click fix a preflight finding offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreflightFix {
     /// Make soft edges solid ([`State::make_edges_solid`]).
     SolidEdges,
+    /// Select the items whose ink overlaps ([`State::select_overlapping`]).
+    SelectOverlapping,
 }
+
+/// The end of the ink-overlap finding ("2 items with overlapping ink").
+pub const INK_OVERLAP_TAIL: &str = " with overlapping ink";
 
 /// An artwork file as loaded: pixels, spot white channel, embedded ICC profile.
 pub struct Artwork {
@@ -3512,6 +4624,13 @@ pub fn fit_aspect(c: [f32; 4], h: u8, r: f32) -> [f32; 4] {
     [nx.max(0.0), ny.max(0.0), w2.max(0.02), h2.max(0.02)]
 }
 
+/// A text item can be redrawn from its outlines (freeform width, sharp at
+/// any size) unless it was turned a quarter or cropped; then it's resized
+/// as an image.
+fn textart_can_redraw(it: &Item) -> bool {
+    it.text.is_some() && it.edits.quarter_turns.is_multiple_of(2) && it.edits.crop.is_none()
+}
+
 fn first_line(t: &str) -> String {
     let l = t.lines().next().unwrap_or("").trim();
     if l.chars().count() > 24 {
@@ -3536,13 +4655,17 @@ pub fn open_files(s: &mut State, files: &[std::path::PathBuf], tx: &mut Tx) {
         project::guard(s, tx, project::After::OpenPath(p.clone()));
         return;
     }
+    // Artwork, folders of artwork and ZIP archives (batch import).
     let imgs: Vec<std::path::PathBuf> = files
         .iter()
-        .filter(|f| view::is_image(f))
+        .filter(|f| view::is_image(f) || f.is_dir() || import::is_zip(f))
         .cloned()
         .collect();
     if imgs.is_empty() {
-        s.message = Some("Drop PNG, TIFF, JPEG, WebP, GIF, HEIC, SVG or PDF files.".into());
+        s.message = Some(
+            "Drop PNG, TIFF, JPEG, WebP, GIF, HEIC, SVG or PDF files, folders or ZIP archives."
+                .into(),
+        );
     } else {
         s.add(&imgs);
     }
@@ -3558,6 +4681,76 @@ fn set_app_icon() {
     }
 }
 
+/// The caret's blink half-period, ms.
+pub const CARET_BLINK_MS: u64 = 530;
+
+/// Text being edited on the canvas (see [`State::text_editing`]).
+#[derive(Debug, Clone)]
+pub struct TextEditing {
+    pub index: usize,
+    pub cur: textedit::Cursor,
+    /// Made by this session (removed again if left empty).
+    pub created: bool,
+    /// When the caret last moved (its blink restarts there).
+    pub since: std::time::Instant,
+    /// The last click and how many in a row (double / triple click).
+    pub last_click: Option<(std::time::Instant, u8)>,
+}
+
+impl TextEditing {
+    fn new(index: usize, cur: textedit::Cursor, created: bool) -> Self {
+        Self {
+            index,
+            cur,
+            created,
+            since: std::time::Instant::now(),
+            last_click: None,
+        }
+    }
+}
+
+/// Redraw a text item off the UI thread.
+#[derive(Debug, Clone)]
+pub struct TextJob {
+    index: usize,
+    /// The item's source when asked (finds the item again, even if moved).
+    source: Arc<RgbaImage>,
+    spec: TextSpec,
+    /// "Fit box": the box (mm) the text fills.
+    fit: Option<[f32; 2]>,
+    /// A sharper redraw for the item's size (no layout change).
+    refresh: bool,
+    epoch: u64,
+}
+
+pub struct TextDone {
+    job: TextJob,
+    img: Result<(RgbaImage, TextSpec), String>,
+}
+
+fn run_text_job(job: TextJob) -> TextDone {
+    let mut spec = job.spec.clone();
+    let img = (|| {
+        if let Some([w, h]) = job.fit {
+            spec.scale_x = textart::fit_scale_x(&spec, w, h)?;
+        }
+        let img = textart::render_at(&spec, spec.dpi)?;
+        Ok((img, spec))
+    })();
+    TextDone { job, img }
+}
+
+thread_local! {
+    /// Tests that check off-thread text drawing turn this on.
+    static TEXT_ASYNC_IN_TESTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Text is drawn on the calling thread: headless renders, and tests
+/// (unless they ask for the real, off-thread path).
+fn sync_text() -> bool {
+    headless() || (cfg!(test) && !TEXT_ASYNC_IN_TESTS.with(|c| c.get()))
+}
+
 fn main() {
     let spec = AppSpec {
         scenes: scenes::SCENES,
@@ -3568,6 +4761,8 @@ fn main() {
             s.latest.set_waker(waker.clone());
             s.proc_job.set_waker(waker.clone());
             s.live_job.set_waker(waker.clone());
+            s.text_job.set_waker(waker.clone());
+            textart::set_waker(waker.clone());
             s.settle.set_waker(waker.clone());
             s.prepare_job.set_waker(waker.clone());
             s.gang.job.set_waker(waker.clone());
@@ -3584,6 +4779,7 @@ fn main() {
         }),
         poll: Some(|s: &mut State, _, tx: &mut Tx| {
             let mut changed = s.poll_jobs();
+            changed |= s.tick_caret(tx);
             changed |= s.poll_print();
             changed |= project::tick(s, tx);
             menus::refresh(s);
@@ -3612,10 +4808,14 @@ fn main() {
         .color_scheme(launch_prefs.theme.scheme())
         // The app draws its own titlebar: the toolbar. macOS puts the traffic
         // lights in that band's vertical middle, in line with the logo.
-        .titlebar(
+        // On Windows and Linux the in-window menu bar is the titlebar band
+        // (the caption buttons sit at its right end).
+        .titlebar(if cfg!(target_os = "macos") {
             rune::Titlebar::new(view::TOOLBAR_H)
-                .traffic_lights(16.0, (view::TOOLBAR_H - 14.0) / 2.0),
-        );
+                .traffic_lights(16.0, (view::TOOLBAR_H - 14.0) / 2.0)
+        } else {
+            rune::Titlebar::new(view_edit::MENU_H)
+        });
     menus::install(app.handle(), &init);
     app.run();
 }
@@ -3623,6 +4823,326 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn one_item(w_px: u32, h_px: u32, w_mm: f32) -> State {
+        let mut s = State::default();
+        let img = image::RgbaImage::from_pixel(w_px, h_px, image::Rgba([200, 30, 30, 255]));
+        s.push_item(Item::new("box", img, w_mm));
+        s.select(Some(0));
+        s
+    }
+
+    #[test]
+    fn locked_items_keep_their_proportions() {
+        let mut s = one_item(400, 200, 100.0);
+        assert!(s.items[0].aspect_locked());
+        assert!((s.items[0].h_mm() - 50.0).abs() < 0.01);
+        // Typing H changes W too.
+        s.set_height(25.0, true);
+        assert!((s.items[0].w_mm - 50.0).abs() < 0.01);
+        assert!((s.items[0].h_mm() - 25.0).abs() < 0.01);
+        assert!(s.items[0].edits.stretch.is_none());
+    }
+
+    #[test]
+    fn unlocked_items_take_any_width_and_height() {
+        let mut s = one_item(400, 200, 100.0);
+        s.toggle_aspect_lock();
+        assert!(!s.items[0].aspect_locked());
+        // 8 in × 2 in, exactly.
+        s.set_width(203.2, true);
+        s.set_height(50.8, true);
+        let it = &mut s.items[0];
+        assert!((it.w_mm - 203.2).abs() < 0.01 && (it.h_mm() - 50.8).abs() < 0.01);
+        // The artwork is stretched to fill the box: 2:1 art in a 4:1 box.
+        let r = it.edits.stretch.expect("stretched");
+        assert!((r - 0.5).abs() < 1e-3, "{r}");
+        it.process_now();
+        assert_eq!(it.image.dimensions(), (400, 100));
+        assert!((it.h_mm() - 50.8).abs() < 0.01);
+        // The resolution counts the squeezed axis: 400 px over 8 in = 50 dpi.
+        assert!((it.dpi() - 50.0).abs() < 1.0, "{}", it.dpi());
+        // Locking again keeps the size; W then drives H.
+        s.toggle_aspect_lock();
+        assert!((s.items[0].h_mm() - 50.8).abs() < 0.2);
+        s.set_width(101.6, true);
+        assert!((s.items[0].h_mm() - 25.4).abs() < 0.2);
+        // Undo restores the unlocked state.
+        s.undo();
+        assert!(!s.items[0].aspect_locked());
+    }
+
+    #[test]
+    fn a_quarter_turn_swaps_a_free_box() {
+        let mut s = one_item(400, 200, 100.0);
+        s.toggle_aspect_lock();
+        s.set_height(10.0, true);
+        let it = &mut s.items[0];
+        it.turn(1);
+        assert!((it.w_mm - 10.0).abs() < 0.01 && (it.h_mm() - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn freeform_size_is_saved_and_old_projects_load_locked() {
+        let mut s = one_item(400, 200, 100.0);
+        s.toggle_aspect_lock();
+        s.set_height(10.0, true);
+        let f = s.project_file(None, project::Embed::Never).unwrap();
+        assert_eq!(f.items[0].h_mm, Some(10.0));
+        let json = serde_json::to_string(&f).unwrap();
+        assert!(json.contains("\"h_mm\":10"));
+        // An item saved before freeform size has no h_mm: locked.
+        let old: project::ItemFile = serde_json::from_str(r#"{"name": "a", "w_mm": 50}"#).unwrap();
+        assert_eq!(old.h_mm, None);
+    }
+
+    fn text_state(text: &str) -> Option<State> {
+        if textart::font_file(1).is_none() {
+            eprintln!("no system font; skipped");
+            return None;
+        }
+        let mut s = State {
+            text_edit: TextEdit::new(text),
+            ..Default::default()
+        };
+        s.add_text();
+        assert_eq!(s.items.len(), 1);
+        Some(s)
+    }
+
+    #[test]
+    fn text_settings_apply_live_with_one_undo_step_per_gesture() {
+        let Some(mut s) = text_state("LIVE") else {
+            return;
+        };
+        let undo0 = s.undo.len();
+        let w0 = s.items[0].source.width();
+        // A size drag: one step, the item redrawn on every change.
+        for (v, done) in [(90.0, false), (110.0, false), (144.0, true)] {
+            s.text.size_pt = v;
+            s.text_live("size", done);
+        }
+        assert_eq!(s.undo.len(), undo0 + 1);
+        assert_eq!(s.items[0].text.as_ref().unwrap().size_pt, 144.0);
+        assert!(s.items[0].source.width() > w0, "redrawn larger");
+        // A color pick: its own step, applied without a button.
+        s.text.color = [255, 0, 0];
+        s.text_live("color", true);
+        assert_eq!(s.undo.len(), undo0 + 2);
+        assert_eq!(s.items[0].text.as_ref().unwrap().color, [255, 0, 0]);
+        // Typing: one step for the burst, ended by leaving the field.
+        for t in ["LIVE!", "LIVE!!"] {
+            s.text_edit = TextEdit::new(t);
+            s.text_live("typing", false);
+        }
+        s.end_text_gesture();
+        assert_eq!(s.undo.len(), undo0 + 3);
+        assert_eq!(s.items[0].text.as_ref().unwrap().text, "LIVE!!");
+        assert!(s.items[0].name.ends_with("LIVE!!"));
+        // Undo goes back a whole gesture.
+        assert!(s.undo());
+        assert_eq!(s.items[0].text.as_ref().unwrap().text, "LIVE");
+        // With nothing selected, settings are only the next text's defaults.
+        s.select(None);
+        let before = s.undo.len();
+        s.text.size_pt = 20.0;
+        s.text_live("size", true);
+        assert_eq!(s.undo.len(), before);
+    }
+
+    #[test]
+    fn selecting_a_text_item_loads_its_settings() {
+        let Some(mut s) = text_state("ONE") else {
+            return;
+        };
+        s.text.size_pt = 30.0;
+        s.text_edit = TextEdit::new("TWO");
+        s.add_text();
+        assert_eq!(s.items.len(), 2);
+        s.select(Some(0));
+        assert_eq!(s.text_edit.text, "ONE");
+        assert_eq!(s.text.size_pt, TextSpec::default().size_pt);
+        s.select(Some(1));
+        assert_eq!((s.text_edit.text.as_str(), s.text.size_pt), ("TWO", 30.0));
+    }
+
+    #[test]
+    fn font_picker_arrows_apply_live_and_escape_puts_the_font_back() {
+        let Some(mut s) = text_state("FONTS") else {
+            return;
+        };
+        if textart::system_fonts().len() < 3 {
+            eprintln!("fewer than 3 installed fonts; skipped");
+            return;
+        }
+        let spec0 = s.items[0].text.clone().unwrap();
+        let undo0 = s.undo.len();
+        s.open_font_picker();
+        assert_eq!(s.open, Some("font"));
+        s.font_step(1);
+        s.font_step(1);
+        let tried = s.items[0].text.clone().unwrap();
+        assert!(
+            tried.font_file.is_some() && tried.font_file != spec0.font_file
+                || tried.face != spec0.face
+        );
+        assert_eq!(s.undo.len(), undo0 + 1, "one step for the session");
+        s.close_font_picker(false);
+        assert_eq!(s.open, None);
+        assert_eq!(s.undo.len(), undo0);
+        let back = s.items[0].text.clone().unwrap();
+        assert_eq!(
+            (back.font_file, back.face),
+            (spec0.font_file.clone(), spec0.face)
+        );
+        assert_eq!(s.text.font_file, spec0.font_file);
+        // Enter keeps it (and remembers it as recent).
+        s.open_font_picker();
+        s.font_step(1);
+        let kept = s.text.font_file.clone();
+        s.close_font_picker(true);
+        assert_eq!(s.items[0].text.as_ref().unwrap().font_file, kept);
+        assert_eq!(
+            s.recent_fonts.first().map(|r| Some(r.0.clone())),
+            Some(kept)
+        );
+        // Typing filters and highlights the first match without applying it.
+        s.open_font_picker();
+        let name = textart::system_fonts()[0].name.clone();
+        s.font_query = TextEdit::new(&name);
+        s.font_query_changed();
+        assert_eq!(s.font_hi, Some(0));
+        assert!(!s.font_rows().is_empty());
+        s.close_font_picker(true);
+    }
+
+    #[test]
+    fn text_changes_draw_off_the_ui_thread_and_colors_only_recolor() {
+        let Some(mut s) = text_state("BIG TEXT") else {
+            return;
+        };
+        TEXT_ASYNC_IN_TESTS.with(|c| c.set(true));
+        let wait = |s: &mut State| {
+            let t = std::time::Instant::now();
+            while s.text_inflight || s.text_next.is_some() {
+                if let Some(r) = s.text_job.take() {
+                    s.text_done(r);
+                }
+                assert!(t.elapsed().as_secs() < 30, "text job never finished");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        wait(&mut s);
+        let here = textart::rasterized_here();
+        let t = std::time::Instant::now();
+        s.text.color = [0, 120, 255];
+        s.text_live("color", true);
+        let ui = t.elapsed();
+        assert_eq!(
+            textart::rasterized_here(),
+            here,
+            "the UI thread drew no glyphs"
+        );
+        assert!(ui.as_millis() < 50, "the change returned at once ({ui:?})");
+        wait(&mut s);
+        let it = &s.items[0];
+        assert_eq!(it.text.as_ref().unwrap().color, [0, 120, 255]);
+        let p = it.source.pixels().find(|p| p.0[3] == 255).unwrap();
+        assert_eq!(&p.0[..3], &[0, 120, 255]);
+        TEXT_ASYNC_IN_TESTS.with(|c| c.set(false));
+    }
+
+    #[test]
+    fn fit_box_text_fills_the_box_exactly() {
+        if textart::font_file(1).is_none() {
+            eprintln!("no system font; skipped");
+            return;
+        }
+        let mut s = State {
+            text_edit: TextEdit::new("PEACE LOVE"),
+            ..Default::default()
+        };
+        s.set_text_fit(true);
+        s.text.fit_mm = Some([203.2, 50.8]);
+        s.add_text();
+        let it = &s.items[0];
+        assert!((it.w_mm - 203.2).abs() < 0.01 && (it.h_mm() - 50.8).abs() < 0.01);
+        assert!(!it.aspect_locked());
+        // Redrawn from outlines at print resolution for 8 in: sharp, and in
+        // the box's proportions without a bitmap stretch.
+        assert!(it.edits.stretch.is_none());
+        assert!(
+            it.source.width() as f32 >= 8.0 * textart::PRINT_TEXT_DPI * 0.9,
+            "{}",
+            it.source.width()
+        );
+        let aspect = it.source.width() as f32 / it.source.height() as f32;
+        assert!((aspect - 4.0).abs() < 0.15, "{aspect}");
+    }
+
+    #[test]
+    fn batch_import_adds_copies_and_pages_below_the_sheet_in_one_step() {
+        let d = std::env::temp_dir().join(format!("opendtf-batch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("order")).unwrap();
+        let png = |p: &std::path::Path, w: u32| {
+            image::RgbaImage::from_pixel(w, 300, image::Rgba([0, 90, 200, 255]))
+                .save(p)
+                .unwrap()
+        };
+        png(&d.join("order/Front x3.png"), 600);
+        png(&d.join("order/Back.png"), 300);
+        std::fs::write(d.join("order/notes.txt"), b"x").unwrap();
+        let mut s = one_item(300, 300, 50.0);
+        let undo_before = s.undo.len();
+        s.add(&[d.join("order")]);
+        // 1 existing + 3 fronts + 1 back.
+        assert_eq!(s.items.len(), 5, "{:?}", s.message);
+        assert_eq!(s.undo.len(), undo_before + 1, "one undo step");
+        assert!(
+            s.message
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Added 4 items from"),
+            "{:?}",
+            s.message
+        );
+        assert_eq!(
+            s.items.iter().filter(|it| it.name == "Front.png").count(),
+            3
+        );
+        // Laid out below the item that was there, inside the film.
+        let floor = s.items[0].y_mm + s.items[0].h_mm();
+        for it in &s.items[1..] {
+            assert!(it.y_mm >= floor, "{} at {}", it.name, it.y_mm);
+            assert!(it.x_mm + it.w_mm <= s.gang_width() + 0.01);
+        }
+        // Undo takes the whole batch away.
+        s.undo();
+        assert_eq!(s.items.len(), 1);
+
+        // A three-page PDF: one item per page, each its own page.
+        let pdf = d.join("Pages.pdf");
+        std::fs::write(&pdf, import::tests::pdf_doc(3)).unwrap();
+        s.add(std::slice::from_ref(&pdf));
+        assert_eq!(s.items.len(), 4, "{:?}", s.message);
+        let pages: Vec<usize> = s.items[1..]
+            .iter()
+            .map(|it| it.vector.as_ref().map_or(99, |v| v.page))
+            .collect();
+        assert_eq!(pages, [0, 1, 2]);
+        assert_eq!(s.items[3].name, "Pages · page 3.pdf");
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn counts_get_thousands_separators() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1000), "1,000");
+        assert_eq!(thousands(113_300), "113,300");
+        assert_eq!(thousands(12_345_678), "12,345,678");
+    }
 
     /// A fake running job (no worker, no USB).
     fn printing() -> State {
@@ -3897,6 +5417,178 @@ mod tests {
             assert_eq!(rt.state.pan, [-50.0, -30.0]);
             assert_eq!(rt.state.items[0].x_mm, before);
             assert_eq!(rt.state.tool, Tool::Select);
+        }
+
+        fn key(rt: &mut Runtime<State>, key: Key, shift: bool) {
+            rt.key(KeyEvent {
+                key,
+                mods: Mods {
+                    shift,
+                    ..Mods::default()
+                },
+            });
+            rt.frame(1.0 / 60.0);
+        }
+
+        fn type_text(rt: &mut Runtime<State>, t: &str) {
+            for ch in t.chars() {
+                key(rt, Key::Text(ch.to_string()), false);
+            }
+        }
+
+        #[test]
+        fn text_tool_click_makes_text_and_typing_goes_into_it() {
+            if textart::font_file(1).is_none() {
+                return;
+            }
+            let mut rt = app();
+            rt.update(|s, _| s.set_tool(Tool::Text));
+            rt.frame(1.0 / 60.0);
+            let undo0 = rt.state.undo.len();
+            // A click on the empty sheet, below the photo.
+            let sheet = rect(&rt, "sheet");
+            let at = (sheet[0] + 40.0, sheet[1] + sheet[3] - 40.0);
+            rt.pointer_move(at.0, at.1);
+            rt.pointer_down(at.0, at.1);
+            rt.pointer_up(at.0, at.1);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(rt.state.items.len(), 2, "new text item");
+            assert!(rt.state.text_editing.is_some());
+            // Tool letters, Space and Backspace edit the text instead of
+            // switching tools or deleting the item.
+            type_text(&mut rt, "Vt x");
+            key(&mut rt, Key::Backspace, false);
+            assert_eq!(rt.state.text_edit.text, "Vt ");
+            assert_eq!(rt.state.tool, Tool::Text);
+            assert!(!rt.state.space_hand);
+            type_text(&mut rt, "ok");
+            key(&mut rt, Key::Enter, false);
+            type_text(&mut rt, "2");
+            assert_eq!(rt.state.items[1].text.as_ref().unwrap().text, "Vt ok\n2");
+            // Shift+Left selects; typing replaces the selection.
+            key(&mut rt, Key::Left, true);
+            type_text(&mut rt, "3");
+            assert_eq!(rt.state.text_edit.text, "Vt ok\n3");
+            // The caret is drawn from the layout while editing.
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("text-frame")),
+                "frame drawn"
+            );
+            // Esc ends editing; the text stays, and creation plus typing are
+            // one undo step.
+            key(&mut rt, Key::Escape, false);
+            assert!(rt.state.text_editing.is_none());
+            assert_eq!(rt.state.items.len(), 2);
+            assert_eq!(rt.state.undo.len(), undo0 + 1);
+            assert!(rt.state.undo());
+            assert_eq!(rt.state.items.len(), 1);
+        }
+
+        #[test]
+        fn the_text_panel_shows_only_text_and_follows_its_target() {
+            let mut rt = app();
+            // The photo is selected; the Text tool doesn't show its preview,
+            // histogram or name: the panel is for new text.
+            rt.update(|s, _| {
+                s.select(Some(0));
+                s.set_tool(Tool::Text);
+            });
+            settle(&mut rt);
+            let has = |rt: &Runtime<State>, k: &str| {
+                rt.elements()
+                    .iter()
+                    .any(|e| !e.exiting && e.key.as_deref() == Some(k))
+            };
+            assert!(!has(&rt, "preview-panel") && !has(&rt, "histogram"));
+            assert!(has(&rt, "edit-header"));
+            assert_eq!(rt.state.text_panel_title(), "New text");
+            assert_eq!(rt.state.text_edit.text, "", "no placeholder string");
+            // Other tools still show the image preview.
+            rt.update(|s, _| s.set_tool(Tool::Adjust));
+            settle(&mut rt);
+            assert!(has(&rt, "preview-panel"));
+            if textart::font_file(1).is_none() {
+                return;
+            }
+            // Text being edited (or selected) is the panel's target.
+            rt.update(|s, _| {
+                s.set_tool(Tool::Text);
+                s.new_text_at([5.0, 120.0], None);
+                s.text_key(textedit::Edit::Insert("HELLO".into()));
+            });
+            assert_eq!(rt.state.text_target(), Some(1));
+            rt.update(|s, _| s.commit_text_edit());
+            assert_eq!(rt.state.text_panel_title(), rt.state.items[1].name);
+            // Selecting the photo again: back to new text, empty string.
+            rt.update(|s, _| s.select(Some(0)));
+            assert_eq!(rt.state.text_panel_title(), "New text");
+            assert_eq!(rt.state.text_edit.text, "");
+        }
+
+        #[test]
+        fn empty_new_text_disappears_without_an_undo_step() {
+            if textart::font_file(1).is_none() {
+                return;
+            }
+            let mut rt = app();
+            rt.update(|s, _| s.set_tool(Tool::Text));
+            rt.frame(1.0 / 60.0);
+            let undo0 = rt.state.undo.len();
+            let sheet = rect(&rt, "sheet");
+            let at = (sheet[0] + 40.0, sheet[1] + sheet[3] - 40.0);
+            rt.pointer_down(at.0, at.1);
+            rt.pointer_up(at.0, at.1);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(rt.state.items.len(), 2);
+            key(&mut rt, Key::Escape, false);
+            assert_eq!(rt.state.items.len(), 1);
+            assert_eq!(rt.state.undo.len(), undo0);
+        }
+
+        #[test]
+        fn the_text_tool_never_moves_artwork_and_a_drag_draws_a_box() {
+            if textart::font_file(1).is_none() {
+                return;
+            }
+            let mut rt = app();
+            rt.update(|s, _| s.set_tool(Tool::Text));
+            rt.frame(1.0 / 60.0);
+            let (x0, y0) = (rt.state.items[0].x_mm, rt.state.items[0].y_mm);
+            let (cx, cy) = mid(rect(&rt, "placed-0"));
+            drag(&mut rt, (cx, cy), (120.0, 60.0));
+            rt.frame(1.0 / 60.0);
+            assert_eq!(
+                (rt.state.items[0].x_mm, rt.state.items[0].y_mm),
+                (x0, y0),
+                "the photo stays put"
+            );
+            // The drag drew a text box (as wide as the drag) to type into.
+            assert_eq!(rt.state.items.len(), 2);
+            let spec = rt.state.items[1].text.clone().unwrap();
+            let [w_pt, _] = spec.box_pt.expect("box text");
+            let want = 120.0 / rt.state.zoom / 25.4 * 72.0;
+            assert!((w_pt - want).abs() < 1.0, "{w_pt} vs {want}");
+            type_text(&mut rt, "wrap me please, I am long enough to wrap");
+            let l = rt.state.edit_layout().unwrap().1;
+            assert!(l.lines.len() >= 2, "wraps in the box");
+            // Clicking the text again places the caret (no move either).
+            key(&mut rt, Key::Escape, false);
+            settle(&mut rt);
+            let (tx_, ty_) = (rt.state.items[1].x_mm, rt.state.items[1].y_mm);
+            // Near the top of the text (it wrapped into a tall box).
+            let r = rect(&rt, "placed-1");
+            let (cx, cy) = (r[0] + r[2] / 3.0, r[1] + 25.0);
+            rt.pointer_move(cx, cy);
+            rt.pointer_down(cx, cy);
+            rt.pointer_move(cx + 15.0, cy);
+            rt.pointer_move(cx + 30.0, cy);
+            rt.pointer_up(cx + 30.0, cy);
+            rt.frame(1.0 / 60.0);
+            assert_eq!((rt.state.items[1].x_mm, rt.state.items[1].y_mm), (tx_, ty_));
+            let e = rt.state.text_editing.as_ref().expect("editing again");
+            assert!(e.cur.has_selection(), "the drag selected text");
         }
 
         #[test]
@@ -4511,6 +6203,111 @@ mod tests {
             assert!(!s.items[0].stale());
         }
         assert!(s.items[0].proxy.width() < 1200 * 2);
+    }
+
+    /// The physical crop box proportions (width / height) of item 0.
+    fn crop_shape(s: &State) -> f32 {
+        let [_, _, w, h] = s.crop;
+        (w * s.items[0].w_mm) / (h * s.items[0].h_mm())
+    }
+
+    #[test]
+    fn options_bar_crop_presets_original_swap_and_typed_ratio() {
+        let mut s = State::default();
+        photo(&mut s); // 3:2 landscape
+        s.set_tool(Tool::Crop);
+        // Presets from the bar's menu: Free, Original, 1:1, 4:3, 3:2, 16:9.
+        assert_eq!(
+            view_options::crop_menu(),
+            ["Free", "Original", "1:1", "4:3", "3:2", "16:9"]
+        );
+        view_options::apply_crop_menu(&mut s, 3); // 4:3
+        assert!((crop_shape(&s) - 4.0 / 3.0).abs() < 0.01);
+        assert_eq!(view_options::crop_choice_label(&s), "4:3");
+        assert_eq!(s.crop_ratio_fields[0].value(), Some(4.0));
+        // ⇄ turns it into 3:4.
+        s.swap_crop_ratio();
+        assert!((crop_shape(&s) - 3.0 / 4.0).abs() < 0.01);
+        assert_eq!(view_options::crop_choice_label(&s), "3:4");
+        // Original: the artwork's own proportions (the whole image).
+        view_options::apply_crop_menu(&mut s, 1);
+        assert_eq!(view_options::crop_choice_label(&s), "Original");
+        assert!((crop_shape(&s) - s.items[0].w_mm / s.items[0].h_mm()).abs() < 0.01);
+        // A typed ratio: W 5, then H 1.
+        s.commit_crop_ratio(0, Some(5.0));
+        s.commit_crop_ratio(1, Some(1.0));
+        assert!((crop_shape(&s) - 5.0).abs() < 0.02);
+        assert_eq!(view_options::crop_choice_label(&s), "5:1");
+        // Free clears the ratio fields; a free box swaps its own shape.
+        view_options::apply_crop_menu(&mut s, 0);
+        assert_eq!(s.crop_ratio_fields[0].value(), None);
+        let before = crop_shape(&s);
+        s.swap_crop_ratio();
+        assert!((crop_shape(&s) - 1.0 / before).abs() < 0.02);
+        assert_eq!(view_edit::swap_ratio([16.0, 9.0]), [9.0, 16.0]);
+        assert_eq!(view_edit::preset_ratio("16:9"), Some([16.0, 9.0]));
+        assert_eq!(view_edit::preset_ratio("Free"), None);
+    }
+
+    #[test]
+    fn only_ink_on_ink_counts_as_overlap() {
+        // 100 × 100 px art, 10 mm wide: opaque only in its left half.
+        let half = RgbaImage::from_fn(100, 100, |x, _| {
+            image::Rgba([200, 30, 30, if x < 50 { 255 } else { 0 }])
+        });
+        let mut a = Item::new("a", half.clone(), 10.0);
+        let mut b = Item::new("b", half, 10.0);
+        (a.x_mm, a.y_mm, b.y_mm) = (0.0, 0.0, 0.0);
+        // b's box starts at 6 mm: it covers a's transparent right half only.
+        b.x_mm = 6.0;
+        assert!(!ink_overlap(&a, &b), "transparent margin over a's box");
+        // At 3 mm, b's ink (3..8 mm) lands on a's ink (0..5 mm).
+        b.x_mm = 3.0;
+        assert!(ink_overlap(&a, &b));
+        // Apart: no overlap.
+        b.x_mm = 20.0;
+        assert!(!ink_overlap(&a, &b));
+        let s = State {
+            items: vec![a, {
+                let mut c = b.clone();
+                c.x_mm = 3.0;
+                c
+            }],
+            ..State::default()
+        };
+        assert_eq!(s.ink_overlaps(), vec![(0, 1)]);
+        assert!(s.preflight_checks().iter().any(|(ok, m, f)| !ok
+            && m.ends_with(INK_OVERLAP_TAIL)
+            && *f == Some(PreflightFix::SelectOverlapping)));
+    }
+
+    #[test]
+    fn options_bar_shows_each_tools_controls() {
+        use view_options::{BarKind, bar_kind};
+        assert_eq!(bar_kind(Tool::Select), BarKind::Select);
+        assert_eq!(bar_kind(Tool::Pan), BarKind::Select);
+        assert_eq!(bar_kind(Tool::Text), BarKind::Text);
+        assert_eq!(bar_kind(Tool::Crop), BarKind::Crop);
+        for t in [Tool::Adjust, Tool::Halftone, Tool::Wand] {
+            assert_eq!(bar_kind(t), BarKind::Name);
+        }
+    }
+
+    #[test]
+    fn options_bar_text_size_align_and_outline_are_live() {
+        let mut s = State::default();
+        s.set_text_size(48.0);
+        assert_eq!(s.text.size_pt, 48.0);
+        assert_eq!(s.bar_text_size.value(), Some(48.0));
+        s.set_text_align(textart::TextAlign::Right);
+        assert_eq!(s.text.align, textart::TextAlign::Right);
+        s.set_text_stroke(3.0);
+        assert_eq!(s.bar_stroke.value(), Some(3.0));
+        s.set_text_stroke(99.0);
+        assert_eq!(s.text.stroke_pt, 12.0, "capped like the panel's slider");
+        // Old projects (no alignment saved) keep their centered lines.
+        let old: textart::TextSpec = serde_json::from_str(r#"{"text":"A"}"#).unwrap();
+        assert_eq!(old.align, textart::TextAlign::Center);
     }
 
     #[test]

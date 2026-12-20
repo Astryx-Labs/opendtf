@@ -1,6 +1,6 @@
 # Developing OpenDTF
 
-How to build OpenDTF from source, how it is put together, and what is still being worked on. For what OpenDTF is and how to install it, see the [README](../README.md). Before contributing, read [CONTRIBUTING.md](../CONTRIBUTING.md) and the [clean-room rules](CLEAN_ROOM.md).
+How to build OpenDTF from source, how it is put together, and what is still being worked on. For what OpenDTF is and how to install it, see the [README](../README.md). Before contributing, read [CONTRIBUTING.md](../CONTRIBUTING.md) and the [source rules](CLEAN_ROOM.md).
 
 ## Build from source
 
@@ -71,5 +71,5 @@ opendtf --help                       # every command
 | `crates/opendtf-capture` | Reads USBPcap / usbmon captures, for protocol research |
 | `crates/opendtf-cli` | The `opendtf` command |
 | `crates/opendtf-app` | The desktop app |
-| `docs/` | Scope, the clean-room process, the protocol notes |
+| `docs/` | Scope, how OpenDTF is built (source rules), the protocol notes |
 | `tools/` | Capture analysis scripts and the decoded specs, each with a verify script |

@@ -72,7 +72,26 @@ pub struct SheetItem {
     pub x_mm: f32,
     pub y_mm: f32,
     pub w_mm: f32,
+    /// The printed height. Equals the image's proportions unless the item
+    /// is sized freeform and its artwork isn't stretched to fit yet; then
+    /// [`fit_image`] stretches it for the job.
+    pub h_mm: f32,
     pub settings: Settings,
+}
+
+/// `img` with `w_mm × h_mm` proportions (resampled when they differ by
+/// more than 0.2 %).
+pub fn fit_image(img: &Arc<RgbaImage>, w_mm: f32, h_mm: f32) -> Arc<RgbaImage> {
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 || w_mm <= 0.0 || h_mm <= 0.0 {
+        return img.clone();
+    }
+    let want = h_mm / w_mm;
+    let have = h as f32 / w as f32;
+    if (want / have - 1.0).abs() < 2e-3 {
+        return img.clone();
+    }
+    Arc::new(opendtf_rip::edit::stretch(img, want / have))
 }
 
 /// Sheet column (720 dpi; 0 = the sheet's left edge as the canvas shows it)
@@ -148,7 +167,8 @@ pub fn compose_sheet(items: &[SheetItem], roll_mm: f32, mirror: bool) -> Result<
         if it.image.width() == 0 || it.image.height() == 0 {
             continue;
         }
-        let (w, h) = item_px(&it.image, it.w_mm);
+        let img = fit_image(&it.image, it.w_mm, it.h_mm);
+        let (w, h) = item_px(&img, it.w_mm);
         let (x0, y0) = (mm_px(it.x_mm, DPI_X).max(0), mm_px(it.y_mm, DPI_Y).max(0));
         top = top.min(y0);
         bottom = bottom.max(y0 + h as i64);
@@ -183,7 +203,8 @@ pub fn compose_sheet(items: &[SheetItem], roll_mm: f32, mirror: bool) -> Result<
         }
         let mut opt = job_options(&it.settings, DPI_X, DPI_Y);
         opt.width_mm = it.w_mm;
-        let bytes = build_job(&it.image, &opt);
+        let img = fit_image(&it.image, it.w_mm, it.h_mm);
+        let bytes = build_job(&img, &opt);
         let job = Job::parse(&bytes).map_err(|e| e.to_string())?;
         let (x0, y0) = (mm_px(it.x_mm, DPI_X).max(0), mm_px(it.y_mm, DPI_Y).max(0));
         let dy = (y0 - top) as u32;
@@ -1101,16 +1122,39 @@ mod tests {
     use image::Rgba;
     use opendtf_protocol::job::pixel;
 
+    #[test]
+    fn freeform_items_print_at_their_box() {
+        // A 100 × 100 px square sized 40 mm wide, 10 mm tall (unlocked, not
+        // stretched yet): the job is 40 mm × 10 mm.
+        let mut it = item(solid(100, 100), 0.0, 0.0, 40.0);
+        it.h_mm = 10.0;
+        let job = compose_sheet(&[it], 330.0, false).unwrap();
+        let w_px = (40.0f32 / 25.4 * DPI_X as f32).round() as u32;
+        let h_rows = (10.0f32 / 25.4 * DPI_Y as f32).round() as u32;
+        assert_eq!(job.header.width_px, w_px);
+        assert_eq!(
+            job.header.rows,
+            h_rows + DEFAULT_WHITE_SHIFT_ROWS,
+            "rows: the item plus the white shift"
+        );
+        // Already in proportion: the same image comes back.
+        let img = solid(80, 20);
+        assert!(Arc::ptr_eq(&fit_image(&img, 40.0, 10.0), &img));
+        assert_eq!(fit_image(&img, 40.0, 20.0).dimensions(), (80, 40));
+    }
+
     fn solid(w: u32, h: u32) -> Arc<RgbaImage> {
         Arc::new(RgbaImage::from_pixel(w, h, Rgba([0, 0, 0, 255])))
     }
 
     fn item(img: Arc<RgbaImage>, x_mm: f32, y_mm: f32, w_mm: f32) -> SheetItem {
+        let h_mm = w_mm * img.height() as f32 / img.width().max(1) as f32;
         SheetItem {
             image: img,
             x_mm,
             y_mm,
             w_mm,
+            h_mm,
             settings: Settings {
                 width_mm: w_mm,
                 ..Default::default()
