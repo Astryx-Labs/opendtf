@@ -1,5 +1,14 @@
 # OpenDTF
 
+[![CI](https://github.com/Astryx-Labs/opendtf/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Astryx-Labs/opendtf/actions/workflows/ci.yml)
+[![Release build](https://github.com/Astryx-Labs/opendtf/actions/workflows/release.yml/badge.svg)](https://github.com/Astryx-Labs/opendtf/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/Astryx-Labs/opendtf?include_prereleases&sort=semver&label=release)](https://github.com/Astryx-Labs/opendtf/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Astryx-Labs/opendtf/total?label=downloads)](https://github.com/Astryx-Labs/opendtf/releases)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+![Platforms: macOS, Windows, Linux](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-informational)
+![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange?logo=rust)
+[![Last commit](https://img.shields.io/github/last-commit/Astryx-Labs/opendtf)](https://github.com/Astryx-Labs/opendtf/commits/main)
+
 **Your DTF printer, on any computer.**
 
 OpenDTF is a free, open-source driver and RIP for the **Lancelot M1630 Pro** DTF printer: an independent re-implementation of the driver and RIP software that ships with it, reverse-engineered for interoperability. It runs natively on **macOS, Windows and Linux**, so your print shop isn't tied to a Windows PC. Lay out your designs, fix them up, and print, all in one modern app built in Rust.
