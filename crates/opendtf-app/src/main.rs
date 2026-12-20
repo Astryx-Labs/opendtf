@@ -166,6 +166,10 @@ pub struct Item {
     pub halftone: Option<ArtHalftone>,
     /// The working image (`source` → edits → halftone): what previews and prints.
     pub image: Arc<RgbaImage>,
+    /// Width of the edited artwork before the halftone (the halftone may
+    /// render at a multiple of it): the resolution halftone and knockout
+    /// screens are sized for.
+    edited_w: u32,
     /// The edits and halftone `image` was made with; differs while an edit
     /// is being applied off-thread.
     made: (Edits, Option<ArtHalftone>),
@@ -226,6 +230,7 @@ impl Item {
             src_semi: semi,
             semi_px: semi,
             image: source.clone(),
+            edited_w: source.width(),
             source,
             edits: Edits::default(),
             halftone: None,
@@ -274,6 +279,11 @@ impl Item {
     pub fn dpi(&self) -> f32 {
         self.image.width() as f32 / (self.w_mm / 25.4)
     }
+    /// Resolution of the edited artwork before the halftone: what the
+    /// halftone and knockout screens are sized for.
+    pub fn edit_dpi(&self) -> f32 {
+        self.edited_w as f32 / (self.w_mm / 25.4)
+    }
     /// The working image doesn't reflect the edit stack yet.
     pub fn stale(&self) -> bool {
         self.made != (self.edits, self.halftone)
@@ -311,6 +321,7 @@ impl Item {
         self.live_made = self.made;
         self.art_seq = seq;
         self.image = self.source.clone();
+        self.edited_w = self.source.width();
         self.art = self.before.clone();
         self.hist = self.src_hist.clone();
         self.thumb = thumb_of(&self.proxy);
@@ -320,6 +331,7 @@ impl Item {
         self.made = (p.edits, p.halftone);
         self.semi_px = p.semi_px;
         self.image = p.out;
+        self.edited_w = p.edited_w;
         if p.seq >= self.art_seq {
             self.art_seq = p.seq;
             self.live_made = self.made;
@@ -375,7 +387,8 @@ fn live_process(j: LiveJob) -> LiveDone {
         let img = edit::apply_scaled(&j.proxy, &j.edits, j.scale);
         match j.halftone {
             Some(mut o) => {
-                o.px_per_inch *= j.scale;
+                // Same dots per inch as the full-resolution result.
+                o.px_per_inch *= edit::proxy_factor(&j.proxy, &j.edits, j.scale);
                 art_halftone::apply(&img, &o)
             }
             None => img,
@@ -430,6 +443,8 @@ pub struct Processed {
     edits: Edits,
     halftone: Option<ArtHalftone>,
     out: Arc<RgbaImage>,
+    /// Width of the edited image before the halftone.
+    edited_w: u32,
     thumb: RgbaImage,
     art: RgbaImage,
     hist: Arc<Histogram>,
@@ -449,17 +464,21 @@ fn process_until(
     halftone: Option<ArtHalftone>,
     canceled: &dyn Fn() -> bool,
 ) -> Option<Processed> {
-    let out = if edits.is_identity() && halftone.is_none() {
-        source.clone()
+    let (out, edited_w) = if edits.is_identity() && halftone.is_none() {
+        (source.clone(), source.width())
     } else {
         let img = edit::apply(&source, &edits);
         if canceled() {
             return None;
         }
-        Arc::new(match &halftone {
-            Some(o) => art_halftone::apply(&img, o),
-            None => img,
-        })
+        let w = img.width();
+        (
+            Arc::new(match &halftone {
+                Some(o) => art_halftone::apply(&img, o),
+                None => img,
+            }),
+            w,
+        )
     };
     if canceled() {
         return None;
@@ -475,6 +494,7 @@ fn process_until(
         edits,
         halftone,
         out,
+        edited_w,
     })
 }
 
@@ -524,6 +544,12 @@ pub struct Print {
     pub white_volume: WhiteVolume,
     /// Print no white at all (light garments): the white mode is ignored.
     pub white_off: bool,
+    /// Halftoned white underbase: under solid color only part of the area
+    /// gets white, as dots (lighter, softer large prints). `None` = solid.
+    pub white_screen: Option<opendtf_rip::underbase::WhiteScreen>,
+    /// Preview the artwork on this garment color (canvas and Preview panel,
+    /// Image view); `None` = the film look. View only: prints don't change.
+    pub garment: Option<[u8; 3]>,
 }
 
 impl Print {
@@ -553,6 +579,8 @@ impl Default for Print {
             margin_mm: 105.0,
             white_volume: WhiteVolume::Normal,
             white_off: false,
+            white_screen: None,
+            garment: None,
         }
     }
 }
@@ -626,6 +654,19 @@ pub struct Halftone {
 }
 
 impl Halftone {
+    /// The panel settings of an item's halftone.
+    pub fn of(h: &ArtHalftone) -> Self {
+        Self {
+            pattern: Pattern::ALL
+                .iter()
+                .position(|p| *p == h.pattern)
+                .unwrap_or(0),
+            lpi: h.lpi,
+            angle: h.angle_deg,
+            knockout: h.knockout,
+        }
+    }
+
     /// Engine options for an item whose source is `px_per_inch`.
     pub fn options(&self, px_per_inch: f32) -> ArtHalftone {
         ArtHalftone {
@@ -1932,7 +1973,7 @@ impl State {
                     || e.solid_edges.is_some()
             }
             Tool::Crop => e.crop.is_some() || self.crop != FULL,
-            Tool::Halftone => it.halftone.is_some(),
+            Tool::Halftone => it.halftone.is_some() || e.knockout.is_some(),
             _ => false,
         }
     }
@@ -1960,7 +2001,13 @@ impl State {
                 self.clear_crop();
                 self.sync_crop_fields();
             }
-            Tool::Halftone => self.revert_halftone(),
+            Tool::Halftone => {
+                // Halftone and knockout off together: one undo step.
+                let Some(i) = self.primary() else { return };
+                self.checkpoint();
+                self.items[i].halftone = None;
+                self.edit_selected(|e| e.knockout = None);
+            }
             _ => {}
         }
     }
@@ -2945,19 +2992,52 @@ impl State {
         ));
     }
 
-    /// Halftone the selected item's edited artwork with the current options,
-    /// off the UI thread.
-    pub fn apply_halftone(&mut self) {
-        let Some(it) = self.item() else { return };
-        let opts = self
-            .halftone
-            .options(it.image.width() as f32 / (it.w_mm / 25.4));
+    /// Turn the selected item's halftone on (with the panel's settings) or
+    /// off. Non-destructive; one undo step.
+    pub fn set_halftone(&mut self, on: bool) {
+        let Some(i) = self.primary() else { return };
+        let opts = self.halftone.options(self.items[i].edit_dpi());
         self.checkpoint();
-        if let Some(i) = self.primary() {
-            self.items[i].halftone = Some(opts);
-        }
+        self.items[i].halftone = on.then_some(opts);
         self.message = None;
         self.pump_proc();
+    }
+
+    /// Halftone the selected item with the panel's settings.
+    pub fn apply_halftone(&mut self) {
+        self.set_halftone(true);
+    }
+
+    /// Change a halftone setting: kept for the next item, and applied live
+    /// to the selected item's halftone when it has one, like any other
+    /// slider (the proxy follows each step; full resolution on release or a
+    /// pause; one undo step per drag).
+    pub fn halftone_live(&mut self, done: bool, f: impl FnOnce(&mut Halftone)) {
+        if let Some(h) = self.item().and_then(|it| it.halftone) {
+            self.halftone = Halftone::of(&h);
+        }
+        f(&mut self.halftone);
+        let Some(i) = self.primary().filter(|&i| self.items[i].halftone.is_some()) else {
+            return;
+        };
+        self.slide(done);
+        self.items[i].halftone = Some(self.halftone.options(self.items[i].edit_dpi()));
+        self.pump_live();
+        if done {
+            self.settle.cancel();
+            self.pump_proc();
+        } else {
+            self.proc_epoch.fetch_add(1, Ordering::Relaxed);
+            self.settle.request((), |_| ());
+        }
+    }
+
+    /// The halftone settings the panel shows: the selected item's own, or
+    /// the ones a new halftone starts with.
+    pub fn halftone_shown(&self) -> Halftone {
+        self.item()
+            .and_then(|it| it.halftone)
+            .map_or(self.halftone, |h| Halftone::of(&h))
     }
 
     /// Put the selected item's un-halftoned artwork back.
@@ -3168,6 +3248,7 @@ impl State {
             dark_reduce: self.print.dark_reduce,
             black_knockout: self.print.black_knockout,
             color: self.color.options_for(&it.source),
+            white_screen: self.print.white_screen,
         }
     }
 

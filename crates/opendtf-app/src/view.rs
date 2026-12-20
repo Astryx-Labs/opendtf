@@ -1197,6 +1197,15 @@ fn view_layer<'a>(s: &State, p: &'a crate::Preview) -> &'a rune::Pixels {
 /// navigator): the untouched art while Before is held, the edited art in
 /// Image mode or while editing, else its print preview layer (`None` until
 /// that's rendered).
+/// The garment color behind the artwork in the Image view, when the sheet
+/// is previewed on a garment (halftones and knockouts show the shirt).
+pub fn garment_backdrop(s: &State) -> Option<Color> {
+    s.print
+        .garment
+        .filter(|_| s.shows_image())
+        .map(crate::view_edit::rgb_color)
+}
+
 pub fn item_pixels<'a>(s: &State, i: usize, it: &'a Item) -> Option<&'a rune::Pixels> {
     if s.before_view && s.tool.edits() && s.primary() == Some(i) {
         Some(&it.before)
@@ -1218,7 +1227,8 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
         select_col()
     };
     let picking = matches!(s.tool, Tool::Eyedropper | Tool::RemoveBg | Tool::Wand)
-        || (s.tool == Tool::Adjust && s.tools.pick != crate::tools::Pick::None);
+        || (s.tool == Tool::Adjust && s.tools.pick != crate::tools::Pick::None)
+        || (s.tool == Tool::Halftone && s.tools.pick == crate::tools::Pick::Garment);
     let mut body = el()
         .key(format!("placed-{i}"))
         .role("img")
@@ -1230,6 +1240,9 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
         } else {
             Cursor::Pointer
         });
+    if let Some(g) = garment_backdrop(s) {
+        body = body.fill(g);
+    }
     body = match item_pixels(s, i, it) {
         Some(p) => body.pixels_fit(p, SurfaceFit::Fill),
         None => body
@@ -1244,6 +1257,9 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
             (Tool::Eyedropper, Phase::Down) => s.pick_color(i, u, v),
             (Tool::Adjust, Phase::Down) if s.tools.pick != crate::tools::Pick::None => {
                 s.pick_replace(i, u, v)
+            }
+            (Tool::Halftone, Phase::Down) if s.tools.pick == crate::tools::Pick::Garment => {
+                s.pick_garment(i, u, v)
             }
             (Tool::RemoveBg, Phase::Down) => s.remove_bg_at(i, u, v, false),
             (Tool::Wand, Phase::Down) => s.remove_bg_at(i, u, v, true),
@@ -2008,6 +2024,7 @@ fn white(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 ));
         }
     }
+    body = white_screen_rows(s, k, body);
     let dbl = s.print.white_volume == WhiteVolume::Double;
     body.child(view_kit::group_label("Ink"))
         .child(view_kit::segmented_row(
@@ -2036,6 +2053,124 @@ fn white(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .map(|p| format!("{:.0}%", p.coverage[4]))
                 .unwrap_or_default(),
         ))
+}
+
+/// Change the sheet's halftoned white: live while a slider moves (the
+/// previews re-render on release).
+fn set_white_screen(
+    s: &mut State,
+    done: bool,
+    f: impl FnOnce(&mut opendtf_rip::underbase::WhiteScreen),
+) {
+    let apply = |p: &mut crate::Print| {
+        if let Some(w) = &mut p.white_screen {
+            f(w);
+        }
+    };
+    if done {
+        s.set_print(apply);
+    } else {
+        apply(&mut s.print);
+    }
+}
+
+/// "Halftone white": under solid color only part of the area gets white,
+/// as dots, for lighter and softer large prints.
+fn white_screen_rows(s: &State, k: &Kit, body: El) -> El {
+    use opendtf_rip::underbase::{WhiteScreen, WhiteShape};
+    let ws = s.print.white_screen;
+    let mut body = body
+        .child(view_kit::group_label("Halftone"))
+        .child(view_kit::switch_row(
+            k,
+            "white-screen",
+            "Halftone white",
+            Some("Dots of white under solid color: lighter, softer large prints, less white ink"),
+            ws.is_some(),
+            |s: &mut State| {
+                s.set_print(|p| {
+                    p.white_screen = match p.white_screen {
+                        Some(_) => None,
+                        None => Some(WhiteScreen::default()),
+                    }
+                })
+            },
+        ));
+    let Some(ws) = ws else { return body };
+    let d = WhiteScreen::default();
+    body = body
+        .child(
+            SliderRow::new(
+                "white-coverage",
+                "Coverage",
+                ws.coverage * 100.0,
+                10.0..=100.0,
+                |s: &mut State, v, done| set_white_screen(s, done, |w| w.coverage = v / 100.0),
+            )
+            .step(5.0)
+            .unit("%")
+            .default(d.coverage * 100.0)
+            .help("Share of the area under solid color that gets white")
+            .build(s, k),
+        )
+        .child(view_kit::segmented_row(
+            "Screen",
+            view_kit::Segmented::new(
+                "white-shape",
+                &["Dots", "Lines", "Grid", "FM"],
+                WhiteShape::ALL.iter().position(|x| *x == ws.shape),
+                |s: &mut State, i| {
+                    set_white_screen(s, true, |w| w.shape = WhiteShape::ALL[i.min(3)])
+                },
+            )
+            .help(3, "FM (error diffusion): fine scattered dots"),
+        ));
+    if ws.shape != WhiteShape::Fm {
+        body = body
+            .child(
+                SliderRow::new(
+                    "white-lpi",
+                    "Frequency",
+                    ws.lpi,
+                    20.0..=85.0,
+                    |s: &mut State, v, done| set_white_screen(s, done, |w| w.lpi = v),
+                )
+                .step(1.0)
+                .unit("lpi")
+                .default(d.lpi)
+                .help("Lines per inch on the film")
+                .build(s, k),
+            )
+            .child(
+                SliderRow::new(
+                    "white-angle",
+                    "Angle",
+                    ws.angle_deg,
+                    0.0..=90.0,
+                    |s: &mut State, v, done| set_white_screen(s, done, |w| w.angle_deg = v),
+                )
+                .step(0.5)
+                .unit("°")
+                .default(d.angle_deg)
+                .build(s, k),
+            );
+    }
+    body.child(
+        SliderRow::new(
+            "white-edge",
+            "Solid edge",
+            ws.solid_edge_px as f32,
+            0.0..=24.0,
+            |s: &mut State, v, done| {
+                set_white_screen(s, done, |w| w.solid_edge_px = v.round() as u32)
+            },
+        )
+        .step(1.0)
+        .unit("px")
+        .default(d.solid_edge_px as f32)
+        .help("A solid white rim at the design's edge (720 dpi pixels), so outlines stay crisp")
+        .build(s, k),
+    )
 }
 
 /// Printer profile: a vendor package (.pmm) or a CMYK output .icc.

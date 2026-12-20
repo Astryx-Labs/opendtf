@@ -634,3 +634,285 @@ mod tests {
         assert_eq!(count(&s), 18, "columns 0..=2");
     }
 }
+
+// ── halftoned white underbase ────────────────────────────────────────
+
+/// Screen shapes of the halftoned white.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "lowercase")
+)]
+pub enum WhiteShape {
+    #[default]
+    Dots,
+    Lines,
+    Grid,
+    /// Error diffusion: fine scattered dots instead of a regular screen.
+    Fm,
+}
+
+impl WhiteShape {
+    pub const ALL: [WhiteShape; 4] = [
+        WhiteShape::Dots,
+        WhiteShape::Lines,
+        WhiteShape::Grid,
+        WhiteShape::Fm,
+    ];
+}
+
+/// A halftoned white underbase: under solid color, only `coverage` of the
+/// area gets white, as a screen of full-white dots, so large prints are
+/// lighter and softer and use less white. Applied to the white plane after
+/// its mode, choke and spread (and calibration), at device resolution.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default)
+)]
+pub struct WhiteScreen {
+    /// Share of the area that gets white where the white plane is full,
+    /// 0..=1 (partial white gets proportionally less).
+    pub coverage: f32,
+    pub shape: WhiteShape,
+    /// Screen frequency in cells per inch (physical, on the film).
+    pub lpi: f32,
+    /// Screen angle in degrees (physical).
+    pub angle_deg: f32,
+    /// A solid rim this wide (in 720 dpi pixels, as the white inflation) at
+    /// the edge of the white, so outlines stay crisp. 0 = none.
+    pub solid_edge_px: u32,
+}
+
+impl Default for WhiteScreen {
+    fn default() -> Self {
+        Self {
+            coverage: 0.70,
+            shape: WhiteShape::Dots,
+            lpi: 45.0,
+            angle_deg: 22.5,
+            solid_edge_px: 6,
+        }
+    }
+}
+
+/// Screen `white` (device grid: `dpi_x` × `dpi_y`, often non-square) with
+/// `ws`: every pixel ends 255 (a full white dot) or 0. Pixels with no white
+/// stay 0; within the solid rim they stay full white.
+pub fn screen_white(white: &mut Plane, ws: &WhiteScreen, dpi_x: u32, dpi_y: u32) {
+    let (w, h) = (white.width, white.height);
+    if w == 0 || h == 0 {
+        return;
+    }
+    let cov = ws.coverage.clamp(0.0, 1.0);
+    // The solid rim: white pixels within the rim of the white's edge, an
+    // ellipse in pixels that is round on film.
+    let rim: Option<Vec<bool>> = (ws.solid_edge_px > 0).then(|| {
+        let rx = (ws.solid_edge_px as f32 * dpi_x as f32 / 720.0).round() as usize;
+        let ry = (ws.solid_edge_px as f32 * dpi_y as f32 / 720.0).round() as usize;
+        let mask = Plane {
+            width: w,
+            height: h,
+            data: white
+                .data
+                .iter()
+                .map(|&v| if v > 0 { 255 } else { 0 })
+                .collect(),
+        };
+        let inner = erode_rect(&mask, rx, ry);
+        mask.data
+            .iter()
+            .zip(&inner.data)
+            .map(|(&m, &i)| m > 0 && i == 0)
+            .collect()
+    });
+    let keep: Vec<f32> = white.data.iter().map(|&v| v as f32 / 255.0 * cov).collect();
+    let on: Vec<bool> = match ws.shape {
+        WhiteShape::Fm => crate::knockout::diffuse_pub(&keep, w, h),
+        shape => {
+            let pattern = match shape {
+                WhiteShape::Lines => crate::art_halftone::Pattern::Lines,
+                WhiteShape::Grid => crate::art_halftone::Pattern::Grid,
+                _ => crate::art_halftone::Pattern::Dots,
+            };
+            let (sin, cos) = ws.angle_deg.to_radians().sin_cos();
+            let lpi = ws.lpi.max(1.0);
+            let (sx, sy) = (lpi / dpi_x.max(1) as f32, lpi / dpi_y.max(1) as f32);
+            (0..w * h)
+                .map(|i| {
+                    let v = keep[i];
+                    if v <= 0.0 {
+                        return false;
+                    }
+                    if v >= 1.0 {
+                        return true;
+                    }
+                    // Physical position in cells, then rotated.
+                    let (x, y) = (((i % w) as f32 + 0.5) * sx, ((i / w) as f32 + 0.5) * sy);
+                    let (u, t) = (x * cos + y * sin, y * cos - x * sin);
+                    v > pattern.threshold(u - u.round(), t - t.round())
+                })
+                .collect()
+        }
+    };
+    for (i, d) in white.data.iter_mut().enumerate() {
+        let solid = rim.as_ref().is_some_and(|r| r[i]);
+        *d = if *d > 0 && (solid || on[i]) { 255 } else { 0 };
+    }
+}
+
+/// Erosion with a (2rx+1) × (2ry+1) rectangle, zero padded.
+fn erode_rect(p: &Plane, rx: usize, ry: usize) -> Plane {
+    let (w, h) = (p.width, p.height);
+    let mut out = p.clone();
+    let mut buf = Scratch::default();
+    if rx > 0 {
+        let mut line = Vec::new();
+        for y in 0..h {
+            line.clear();
+            line.extend_from_slice(&out.data[y * w..(y + 1) * w]);
+            filter_1d(&line, rx, true, &mut buf, &mut out.data[y * w..(y + 1) * w]);
+        }
+    }
+    if ry > 0 {
+        let mut col = vec![0u8; h];
+        let mut res = vec![0u8; h];
+        for x in 0..w {
+            for (y, c) in col.iter_mut().enumerate() {
+                *c = out.data[y * w + x];
+            }
+            filter_1d(&col, ry, true, &mut buf, &mut res);
+            for (y, v) in res.iter().enumerate() {
+                out.data[y * w + x] = *v;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod white_screen_tests {
+    use super::*;
+
+    fn full(w: usize, h: usize) -> Plane {
+        Plane {
+            width: w,
+            height: h,
+            data: vec![255; w * h],
+        }
+    }
+
+    /// Longest run of on pixels along rows (x) and along columns (y).
+    fn longest_runs(p: &Plane) -> (usize, usize) {
+        let (w, h) = (p.width, p.height);
+        let on = |x: usize, y: usize| p.data[y * w + x] > 0;
+        let run = |cells: &mut dyn Iterator<Item = bool>| {
+            let (mut best, mut cur) = (0, 0);
+            for c in cells {
+                cur = if c { cur + 1 } else { 0 };
+                best = best.max(cur);
+            }
+            best
+        };
+        let rx = (0..h)
+            .map(|y| run(&mut (0..w).map(|x| on(x, y))))
+            .max()
+            .unwrap();
+        let ry = (0..w)
+            .map(|x| run(&mut (0..h).map(|y| on(x, y))))
+            .max()
+            .unwrap();
+        (rx, ry)
+    }
+
+    #[test]
+    fn dots_are_round_on_film_on_the_non_square_grid() {
+        // 720 × 1440 dpi, 30 % coverage, 30 lpi at 0°: isolated round dots.
+        let mut p = full(720, 1440);
+        let ws = WhiteScreen {
+            coverage: 0.3,
+            lpi: 30.0,
+            angle_deg: 0.0,
+            solid_edge_px: 0,
+            ..Default::default()
+        };
+        screen_white(&mut p, &ws, 720, 1440);
+        let (rx, ry) = longest_runs(&p);
+        // Same diameter in inches: twice the pixels vertically.
+        let (dx, dy) = (rx as f32 / 720.0, ry as f32 / 1440.0);
+        assert!(
+            (dx / dy - 1.0).abs() < 0.12,
+            "{rx} px across vs {ry} px down"
+        );
+        // A dot of 30 % of a 1/30 in cell: diameter ≈ 0.62 cell.
+        assert!((dx * 30.0 - 0.62).abs() < 0.08, "{dx} in");
+        let share = p.data.iter().filter(|&&v| v > 0).count() as f32 / p.data.len() as f32;
+        assert!((share - 0.3).abs() < 0.02, "{share}");
+    }
+
+    #[test]
+    fn solid_edge_keeps_the_rim_of_the_white_solid() {
+        let (w, h) = (300, 600);
+        let mut p = Plane {
+            width: w,
+            height: h,
+            data: vec![0; w * h],
+        };
+        for y in 100..500 {
+            for x in 50..250 {
+                p.data[y * w + x] = 255;
+            }
+        }
+        let before = p.clone();
+        let ws = WhiteScreen {
+            coverage: 0.2,
+            solid_edge_px: 6,
+            ..Default::default()
+        };
+        screen_white(&mut p, &ws, 720, 1440);
+        for y in 0..h {
+            for x in 0..w {
+                let i = y * w + x;
+                if before.data[i] == 0 {
+                    assert_eq!(p.data[i], 0, "no new white");
+                    continue;
+                }
+                // 6 px across, 12 rows down, from the block's edge.
+                let rim = !(56..244).contains(&x) || !(112..488).contains(&y);
+                if rim {
+                    assert_eq!(p.data[i], 255, "rim at ({x}, {y}) is solid");
+                }
+            }
+        }
+        let inner: Vec<u8> = (200..400)
+            .flat_map(|y| (100..200).map(move |x| (x, y)))
+            .map(|(x, y)| p.data[y * w + x])
+            .collect();
+        let share = inner.iter().filter(|&&v| v > 0).count() as f32 / inner.len() as f32;
+        assert!((share - 0.2).abs() < 0.04, "inside: {share}");
+    }
+
+    #[test]
+    fn fm_and_lines_keep_the_coverage_and_partial_white_gets_less() {
+        for shape in [WhiteShape::Fm, WhiteShape::Lines, WhiteShape::Grid] {
+            let mut p = Plane {
+                width: 400,
+                height: 800,
+                data: vec![128; 400 * 800],
+            };
+            let ws = WhiteScreen {
+                coverage: 0.8,
+                shape,
+                solid_edge_px: 0,
+                ..Default::default()
+            };
+            screen_white(&mut p, &ws, 720, 1440);
+            assert!(p.data.iter().all(|&v| v == 0 || v == 255));
+            let share = p.data.iter().filter(|&&v| v > 0).count() as f32 / p.data.len() as f32;
+            // Half white × 80 % coverage.
+            assert!((share - 0.4).abs() < 0.03, "{shape:?}: {share}");
+        }
+    }
+}

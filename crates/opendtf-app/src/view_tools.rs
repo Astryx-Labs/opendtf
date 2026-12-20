@@ -2,8 +2,10 @@
 //! curve over the histogram), Replace color, Noise, and the Upscale action
 //! (also compact in the item panel). Same look as `view_edit.rs`.
 
+use opendtf_rip::art_halftone::Pattern;
 use opendtf_rip::edit::{ColorReplace, Curve, Levels};
 use opendtf_rip::histogram::{BINS, Histogram};
+use opendtf_rip::knockout::{self, Screen};
 use rune::{Color, Cursor, Drag, El, Shape, Tx, canvas_with, col, el, row};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
@@ -736,4 +738,237 @@ pub fn upscale_group(s: &State, k: &Kit) -> El {
         u.map(|u| format!("{:.2}×", u.factor)),
         body,
     )
+}
+
+// ── garment knockout (Halftone tool) ─────────────────────────────────
+
+/// Garment presets of the knockout: black, white, or a picked color.
+fn garment_index(g: [u8; 3]) -> usize {
+    match g {
+        opendtf_rip::knockout::BLACK => 0,
+        opendtf_rip::knockout::WHITE => 1,
+        _ => 2,
+    }
+}
+
+/// Screen choices: the three halftone shapes, then diffusion.
+const SCREENS: [&str; 4] = ["Dots", "Lines", "Grid", "FM"];
+
+fn screen_index(s: Screen) -> usize {
+    match s {
+        Screen::Halftone {
+            pattern: Pattern::Lines,
+            ..
+        } => 1,
+        Screen::Halftone {
+            pattern: Pattern::Grid,
+            ..
+        } => 2,
+        Screen::Halftone { .. } => 0,
+        Screen::Diffusion => 3,
+    }
+}
+
+/// The screen for choice `i`, keeping the current frequency and angle.
+fn screen_for(i: usize, cur: Screen) -> Screen {
+    let (lpi, angle_deg) = match cur {
+        Screen::Halftone { lpi, angle_deg, .. } => (lpi, angle_deg),
+        Screen::Diffusion => (knockout::DEFAULT_LPI, knockout::DEFAULT_ANGLE),
+    };
+    let pattern = match i {
+        1 => Pattern::Lines,
+        2 => Pattern::Grid,
+        3 => return Screen::Diffusion,
+        _ => Pattern::Dots,
+    };
+    Screen::Halftone {
+        pattern,
+        lpi,
+        angle_deg,
+    }
+}
+
+/// The Knockout group: remove the garment color from the artwork, fading
+/// through halftone dots, so the shirt shows through.
+pub fn knockout_group(s: &State, k: &Kit) -> El {
+    let has = s.item().is_some();
+    let ko = s.item().and_then(|it| it.edits.knockout);
+    let picking = s.tools.pick == Pick::Garment;
+    let pick_btn = Button::new(if picking {
+        "Click the artwork…"
+    } else {
+        "Pick shirt color"
+    })
+    .variant(if picking {
+        ButtonVariant::Contrast
+    } else {
+        ButtonVariant::Outline
+    })
+    .control_size(ControlSize::Small)
+    .disabled(!has)
+    .help("Then click the artwork where it shows the shirt color".to_string())
+    .on_press(|s: &mut State| s.toggle_pick(Pick::Garment))
+    .build(k);
+    let Some(ko) = ko else {
+        let body = view_kit::rows()
+            .child(view_kit::note(
+                "Remove the parts of the artwork that match the shirt, fading through \
+                 halftone dots: lighter, softer prints with less ink, and no white under \
+                 what the shirt already shows.",
+            ))
+            .child(view_kit::segmented_row(
+                "Shirt",
+                view_kit::Segmented::new(
+                    "ko-garment-off",
+                    &["Black", "White"],
+                    None,
+                    |s: &mut State, i| {
+                        s.set_knockout(Some(if i == 0 {
+                            knockout::BLACK
+                        } else {
+                            knockout::WHITE
+                        }))
+                    },
+                )
+                .help(0, "Knock out black and dark shadows")
+                .help(1, "Knock out white and light highlights"),
+            ))
+            .child(wide_button(pick_btn));
+        let body = match s.print.garment {
+            Some(g) => body.child(wide_button(
+                Button::new("Use preview garment")
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .help(format!("Knock out the preview's shirt color {}", hex(g)))
+                    .on_press(move |s: &mut State| s.set_knockout(Some(g)))
+                    .build(k),
+            )),
+            None => body,
+        };
+        return group(s, "Knockout", None, body);
+    };
+    let g = ko.garment;
+    let shirt = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(color_chip(Some(g), "Shirt color", hex(g)))
+        .child(pick_btn);
+    let mut body = view_kit::rows()
+        .child(view_kit::segmented_row(
+            "Shirt",
+            view_kit::Segmented::new(
+                "ko-garment",
+                &["Black", "White", "Color"],
+                Some(garment_index(g)),
+                |s: &mut State, i| match i {
+                    0 => s.set_knockout(Some(knockout::BLACK)),
+                    1 => s.set_knockout(Some(knockout::WHITE)),
+                    _ => s.toggle_pick(Pick::Garment),
+                },
+            )
+            .help(2, "Pick the shirt color on the artwork"),
+        ))
+        .child(shirt)
+        .child(
+            SliderRow::new(
+                "ko-start",
+                "Knock out",
+                ko.start * 100.0,
+                0.0..=100.0,
+                |s: &mut State, v, done| s.edit_knockout(done, |k| k.start = v / 100.0),
+            )
+            .step(1.0)
+            .unit("%")
+            .default(knockout::DEFAULT_START * 100.0)
+            .help("Colors this close to the shirt (or closer) are removed completely")
+            .build(s, k),
+        )
+        .child(
+            SliderRow::new(
+                "ko-end",
+                "Keep solid",
+                ko.end * 100.0,
+                0.0..=100.0,
+                |s: &mut State, v, done| s.edit_knockout(done, |k| k.end = v / 100.0),
+            )
+            .step(1.0)
+            .unit("%")
+            .default(knockout::DEFAULT_END * 100.0)
+            .help("Colors this different from the shirt (or more) print solid; in between, they fade through dots")
+            .build(s, k),
+        )
+        .child(view_kit::segmented_row(
+            "Screen",
+            view_kit::Segmented::new(
+                "ko-screen",
+                &SCREENS,
+                Some(screen_index(ko.screen)),
+                |s: &mut State, i| {
+                    s.edit_knockout(true, |k| k.screen = screen_for(i, k.screen))
+                },
+            )
+            .help(0, "Round halftone dots")
+            .help(1, "Line screen")
+            .help(2, "Square dots")
+            .help(3, "FM (error diffusion): fine scattered dots instead of a regular screen"),
+        ));
+    if let Screen::Halftone { lpi, angle_deg, .. } = ko.screen {
+        body = body
+            .child(
+                SliderRow::new(
+                    "ko-lpi",
+                    "Frequency",
+                    lpi,
+                    15.0..=65.0,
+                    |s: &mut State, v, done| {
+                        s.edit_knockout(done, |k| {
+                            if let Screen::Halftone { lpi, .. } = &mut k.screen {
+                                *lpi = v;
+                            }
+                        })
+                    },
+                )
+                .step(1.0)
+                .unit("lpi")
+                .default(knockout::DEFAULT_LPI)
+                .help("Lines per inch: lower = bigger dots that hold powder better")
+                .build(s, k),
+            )
+            .child(
+                SliderRow::new(
+                    "ko-angle",
+                    "Angle",
+                    angle_deg,
+                    0.0..=90.0,
+                    |s: &mut State, v, done| {
+                        s.edit_knockout(done, |k| {
+                            if let Screen::Halftone { angle_deg, .. } = &mut k.screen {
+                                *angle_deg = v;
+                            }
+                        })
+                    },
+                )
+                .step(0.5)
+                .unit("°")
+                .default(knockout::DEFAULT_ANGLE)
+                .build(s, k),
+            );
+    }
+    if s.print.garment != Some(g) {
+        let preview = Button::new("Preview on this shirt")
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .help("Show the sheet on this shirt color (Preview → On garment)".to_string())
+            .on_press(move |s: &mut State| s.set_garment(Some(g)))
+            .build(k);
+        body = body.child(wide_button(preview));
+    }
+    let off = Button::new("Remove knockout")
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Small)
+        .on_press(|s: &mut State| s.set_knockout(None))
+        .build(k);
+    body = body.child(wide_button(off));
+    group(s, "Knockout", Some("on".to_string()), body)
 }

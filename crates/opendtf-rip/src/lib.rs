@@ -11,6 +11,7 @@ pub mod filters;
 pub mod halftone;
 pub mod histogram;
 pub mod job;
+pub mod knockout;
 pub mod separation;
 pub mod spot;
 pub mod tone;

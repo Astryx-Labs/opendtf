@@ -68,6 +68,58 @@ fn scene_halftoned(s: &mut State) {
     s.zoom = 3.0;
 }
 
+/// Headless: the dark photo knocked out for a black shirt (shadows fade
+/// out through dots) next to a halftoned circle, previewed on a black
+/// garment, with the Halftone tool's panel open.
+fn scene_knockout(s: &mut State) {
+    scene_sheet(s);
+    s.items[0].w_mm = 60.0;
+    add_photo(s);
+    let photo = s.items.len() - 1;
+    s.items[photo].w_mm = 150.0;
+    s.items[photo].x_mm = 70.0;
+    s.select(Some(0));
+    s.halftone.lpi = 25.0;
+    s.set_halftone(true);
+    s.select(Some(photo));
+    s.set_knockout(Some(opendtf_rip::knockout::BLACK));
+    s.set_garment(Some(crate::tools::GARMENTS[0].1));
+    s.tool = Tool::Halftone;
+    for it in &mut s.items {
+        it.process_now();
+    }
+    render_all_now(s);
+    s.zoom = 2.2;
+}
+
+/// Headless: a large solid design (a blue block with a red disc) with the
+/// halftoned white underbase, shown in the White preview, zoomed in so the
+/// dots and the solid rim at the edge show.
+fn scene_white_halftone(s: &mut State) {
+    let img = RgbaImage::from_fn(1000, 1000, |x, y| {
+        let (dx, dy) = (x as f32 - 500.0, y as f32 - 500.0);
+        if dx.hypot(dy) < 260.0 {
+            image::Rgba([210, 40, 50, 255])
+        } else if (60..940).contains(&x) && (60..940).contains(&y) {
+            image::Rgba([30, 70, 170, 255])
+        } else {
+            image::Rgba([0, 0, 0, 0])
+        }
+    });
+    let mut it = Item::new("solid block (procedural)", img, 100.0);
+    it.x_mm = 5.0;
+    it.y_mm = 5.0;
+    s.items.push(it);
+    s.select(Some(0));
+    s.print.white_screen = Some(opendtf_rip::underbase::WhiteScreen::default());
+    s.set_preview(2);
+    s.collapsed[0] = true;
+    s.collapsed[2] = false;
+    s.preview_folded = true;
+    render_all_now(s);
+    s.zoom = 3.0;
+}
+
 /// A dark, colorful night scene (a lit bridge over water), made procedurally
 /// so no photo has to live in the repo. Smooth gradients show grain; the
 /// near-black sky and water show how much white lifts the shadows.
@@ -809,6 +861,8 @@ pub const SCENES: &[Scene] = &[
     ("sheet", scene_sheet),
     ("halftone", scene_halftone),
     ("halftoned", scene_halftoned),
+    ("knockout", scene_knockout),
+    ("white-halftone", scene_white_halftone),
     ("photo", scene_photo),
     ("photo-old", scene_photo_old),
     ("photo-original", scene_photo_original),

@@ -4,7 +4,7 @@
 //!
 //! Order: upscale → orientation (rotate, flip) → crop → denoise → tone and
 //! color → invert → color replace → sharpen → background removal → edge
-//! choke → edge feather.
+//! choke → edge feather → solid edges → garment knockout.
 //!
 //! Point operations (levels, exposure, white balance, brightness, contrast,
 //! gamma, curves, saturation, vibrance, hue, invert) run as one fused pass:
@@ -208,6 +208,10 @@ pub struct Edits {
     /// transparency: a soft shadow or glow gets thin, scattered white (and
     /// powder) instead, a speckled halo around the art.
     pub solid_edges: Option<u8>,
+    /// Garment knockout: the parts that match the shirt color are removed,
+    /// fading through halftone dots ([`crate::knockout`]). Runs last, so the
+    /// result is fully opaque or fully clear.
+    pub knockout: Option<crate::knockout::Knockout>,
 }
 
 /// The default solid-edges cutoff: 50 % alpha.
@@ -306,9 +310,7 @@ pub fn apply_scaled(proxy: &RgbaImage, e: &Edits, k: f32) -> RgbaImage {
         return apply(proxy, &e.scaled(k));
     };
     let f = u.factor.clamp(1.0, crate::filters::UPSCALE_MAX);
-    let long = proxy.width().max(proxy.height()).max(1) as f32;
-    // The proxy's own enlargement: up to f, within the display cap.
-    let fp = f.min((PROXY_UPSCALE_MAX as f32 / long).max(1.0));
+    let fp = proxy_upscale(proxy, f);
     let (nw, nh) = (
         ((proxy.width() as f32 * fp).round() as u32).max(1),
         ((proxy.height() as f32 * fp).round() as u32).max(1),
@@ -322,6 +324,27 @@ pub fn apply_scaled(proxy: &RgbaImage, e: &Edits, k: f32) -> RgbaImage {
         ..e.scaled(kp)
     };
     apply_after_upscale(&img, &rest)
+}
+
+/// The proxy's own enlargement for an upscale of `f`: up to `f`, within the
+/// display cap.
+fn proxy_upscale(proxy: &RgbaImage, f: f32) -> f32 {
+    let long = proxy.width().max(proxy.height()).max(1) as f32;
+    f.min((PROXY_UPSCALE_MAX as f32 / long).max(1.0))
+}
+
+/// Pixels of [`apply_scaled`]'s result per pixel of the full-resolution
+/// [`apply`] result, for a proxy that is the source scaled by `k`. Effects
+/// that run after the edit stack (the artistic halftone) scale their pixel
+/// sizes by this, as the stack's own settings do.
+pub fn proxy_factor(proxy: &RgbaImage, e: &Edits, k: f32) -> f32 {
+    match e.upscale.filter(|u| u.factor > 1.0) {
+        Some(u) => {
+            let f = u.factor.clamp(1.0, crate::filters::UPSCALE_MAX);
+            k * proxy_upscale(proxy, f) / f
+        }
+        None => k,
+    }
 }
 
 fn apply_after_upscale(src: &RgbaImage, e: &Edits) -> RgbaImage {
@@ -363,6 +386,9 @@ fn apply_after_upscale(src: &RgbaImage, e: &Edits) -> RgbaImage {
     if let Some(t) = e.solid_edges {
         solid_edges(&mut img, t);
     }
+    if let Some(k) = &e.knockout {
+        crate::knockout::apply(&mut img, k);
+    }
     img
 }
 
@@ -377,6 +403,7 @@ impl Edits {
             e.choke_px = ((self.choke_px as f32 * k).round() as u32).max(1);
         }
         e.feather_px = self.feather_px * k;
+        e.knockout = self.knockout.map(|ko| ko.scaled(k));
         if let Some(d) = &mut e.denoise {
             d.radius = (d.radius * k).max(0.6);
         }

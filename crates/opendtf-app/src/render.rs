@@ -40,6 +40,8 @@ pub struct Settings {
     /// ICC color management (`None` = built-in conversion). With a profile,
     /// the garment preview is a soft proof through the printer profile.
     pub color: Option<ColorOptions>,
+    /// Halftoned white underbase (`None` = solid white).
+    pub white_screen: Option<opendtf_rip::underbase::WhiteScreen>,
 }
 
 impl Default for Settings {
@@ -57,6 +59,7 @@ impl Default for Settings {
             dark_reduce: 0.0,
             black_knockout: 0.1,
             color: None,
+            white_screen: None,
         }
     }
 }
@@ -161,6 +164,7 @@ pub fn job_options(s: &Settings, dpi_x: u32, dpi_y: u32) -> JobOptions {
     opt.underbase.dark_reduce = s.dark_reduce;
     opt.underbase.black_knockout = (s.black_knockout.clamp(0.0, 1.0) * 255.0).round() as u8;
     opt.color = s.color.clone();
+    opt.white_screen = s.white_screen;
     opt
 }
 
@@ -364,6 +368,29 @@ mod tests {
         );
         assert_eq!(r.garment.data.len() as u32, r.garment.w * r.garment.h * 4);
         assert!((r.height_mm - 20.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn halftoned_white_lowers_the_white_ink_and_keeps_the_color() {
+        let red = RgbaImage::from_pixel(120, 120, Px([220, 40, 40, 255]));
+        let st = |ws| Settings {
+            width_mm: 80.0,
+            white_screen: ws,
+            ..Default::default()
+        };
+        let solid = render(&red, st(None)).unwrap();
+        let ws = opendtf_rip::underbase::WhiteScreen {
+            coverage: 0.5,
+            ..Default::default()
+        };
+        let half = render(&red, st(Some(ws))).unwrap();
+        for c in 0..4 {
+            assert_eq!(solid.coverage[c], half.coverage[c], "CMYK {c} unchanged");
+        }
+        // About half the white (the solid edge adds a little).
+        let ratio = half.coverage[4] / solid.coverage[4];
+        assert!((0.45..0.62).contains(&ratio), "white {ratio}");
+        assert!(half.ink.white < solid.ink.white, "the estimate sees it");
     }
 
     #[test]

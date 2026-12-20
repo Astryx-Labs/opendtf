@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use opendtf_rip::edit::{ColorReplace, Curve, Denoise, Upscale};
+use opendtf_rip::knockout::Knockout;
 use opendtf_rip::vector::VectorArt;
 
 use crate::{Item, State, edit};
@@ -18,6 +19,8 @@ pub enum Pick {
     ReplaceFrom,
     /// The color it becomes.
     ReplaceTo,
+    /// The garment color of a knockout (Halftone tool).
+    Garment,
 }
 
 /// Panel state of the image tools (not part of the edit stack).
@@ -33,6 +36,15 @@ pub struct ToolState {
     pub curve_drop: bool,
     pub pick: Pick,
 }
+
+/// Garment colors offered for the preview: name and color.
+pub const GARMENTS: [(&str, [u8; 3]); 5] = [
+    ("Black", opendtf_rip::knockout::BLACK),
+    ("White", opendtf_rip::knockout::WHITE),
+    ("Heather gray", [0x9b, 0x9d, 0xa0]),
+    ("Navy", [0x1f, 0x2a, 0x44]),
+    ("Red", [0xb3, 0x1b, 0x1b]),
+];
 
 /// Channel names for the curves and levels selectors.
 pub const CHANNELS: [&str; 4] = ["RGB", "R", "G", "B"];
@@ -171,6 +183,64 @@ impl State {
             c[0],
             c[1],
             c[2]
+        ));
+    }
+
+    /// Preview the sheet on a garment color (`None`: the film look).
+    pub fn set_garment(&mut self, g: Option<[u8; 3]>) {
+        self.print.garment = g;
+    }
+
+    /// Turn the selected item's garment knockout on (defaults, the garment
+    /// color of `garment`) or off. One undo step.
+    pub fn set_knockout(&mut self, garment: Option<[u8; 3]>) {
+        let Some(dpi) = self.item().map(|it| it.edit_dpi()) else {
+            return;
+        };
+        self.edit(|e| {
+            e.knockout = garment.map(|g| match e.knockout {
+                Some(k) => Knockout {
+                    garment: g,
+                    px_per_inch: dpi,
+                    ..k
+                },
+                None => Knockout::for_garment(g, dpi),
+            });
+        });
+    }
+
+    /// Change the selected item's knockout (live while a slider moves). The
+    /// screen follows the item's current resolution.
+    pub fn edit_knockout(&mut self, done: bool, f: impl FnOnce(&mut Knockout)) {
+        let Some(dpi) = self.item().map(|it| it.edit_dpi()) else {
+            return;
+        };
+        self.edit_live(done, |e| {
+            if let Some(k) = &mut e.knockout {
+                f(k);
+                k.px_per_inch = dpi;
+            }
+        });
+    }
+
+    /// A click on item `i` at `(u, v)` while picking the garment color:
+    /// sample the artwork without the knockout itself.
+    pub fn pick_garment(&mut self, i: usize, u: f32, v: f32) {
+        let Some(it) = self.items.get(i) else { return };
+        let e = opendtf_rip::edit::Edits {
+            knockout: None,
+            ..it.edits
+        };
+        let img = edit::apply_scaled(&it.proxy, &e, it.proxy_scale());
+        let Some(c) = edit::sample(&img, u, v) else {
+            return;
+        };
+        self.select(Some(i));
+        self.tools.pick = Pick::None;
+        self.set_knockout(Some(c));
+        self.message = Some(format!(
+            "Knocking out the garment color #{:02X}{:02X}{:02X}.",
+            c[0], c[1], c[2]
         ));
     }
 
@@ -421,5 +491,90 @@ mod tests {
         s.toggle_pick(Pick::ReplaceFrom);
         s.pick_replace(0, 0.5, 0.2);
         assert_eq!(s.items[0].edits.color_replace.unwrap().from, r.from);
+    }
+
+    #[test]
+    fn knockout_is_a_live_edit_with_a_picked_garment() {
+        let mut s = State::default();
+        let img = image::RgbaImage::from_fn(200, 100, |x, _| {
+            let v = (x * 255 / 199) as u8;
+            image::Rgba([v, v, v, 255])
+        });
+        s.items.push(Item::new("ramp.png", img, 50.8)); // 200 px over 2 in
+        s.select(Some(0));
+        s.set_knockout(Some(opendtf_rip::knockout::BLACK));
+        let k = s.items[0].edits.knockout.expect("knockout on");
+        assert!((k.px_per_inch - 100.0).abs() < 0.01, "sized for the item");
+        s.items[0].process_now();
+        assert_eq!(s.items[0].semi_px, 0, "solid or clear only");
+        assert_eq!(
+            s.items[0].image.get_pixel(0, 50).0[3],
+            0,
+            "black is knocked out"
+        );
+        assert_eq!(s.items[0].image.get_pixel(199, 50).0[3], 255, "white stays");
+        // A slider drag is one undo step.
+        let steps = s.undo.len();
+        s.edit_knockout(false, |k| k.end = 0.5);
+        s.edit_knockout(false, |k| k.end = 0.6);
+        s.edit_knockout(true, |k| k.end = 0.7);
+        assert_eq!(s.undo.len(), steps + 1);
+        assert_eq!(s.items[0].edits.knockout.unwrap().end, 0.7);
+        // Picking samples the artwork without the knockout.
+        s.toggle_pick(Pick::Garment);
+        s.pick_garment(0, 0.995, 0.5);
+        assert_eq!(s.tools.pick, Pick::None);
+        assert!(s.items[0].edits.knockout.unwrap().garment[0] > 240);
+        // The tool's Reset clears it with the halftone.
+        s.tool = crate::Tool::Halftone;
+        s.reset_tool();
+        assert!(s.items[0].edits.knockout.is_none());
+    }
+
+    #[test]
+    fn halftone_is_live_and_sized_from_the_edited_artwork() {
+        let mut s = State::default();
+        let img = image::RgbaImage::from_pixel(100, 100, image::Rgba([90, 90, 90, 255]));
+        s.items.push(Item::new("low.png", img, 25.4)); // 100 dpi
+        s.select(Some(0));
+        s.set_halftone(true);
+        let h = s.items[0].halftone.expect("halftone on");
+        assert!((h.px_per_inch - 100.0).abs() < 0.01);
+        s.items[0].process_now();
+        // The halftone renders above the source size (small cells) …
+        assert!(s.items[0].image.width() > 100);
+        // … but the screen keeps sizing for the edited artwork.
+        let steps = s.undo.len();
+        s.halftone_live(false, |h| h.lpi = 40.0);
+        s.halftone_live(true, |h| h.lpi = 45.0);
+        assert_eq!(s.undo.len(), steps + 1, "one undo step per drag");
+        let h = s.items[0].halftone.unwrap();
+        assert_eq!(h.lpi, 45.0);
+        assert!((h.px_per_inch - 100.0).abs() < 0.01, "{}", h.px_per_inch);
+        assert_eq!(s.halftone_shown().lpi, 45.0);
+        // Off and on again, undoable.
+        s.set_halftone(false);
+        assert!(s.items[0].halftone.is_none());
+        assert!(s.undo());
+        assert!(s.items[0].halftone.is_some());
+    }
+
+    #[test]
+    fn garment_preview_is_saved_with_the_sheet() {
+        let mut s = State::default();
+        assert_eq!(s.print.garment, None, "film look by default");
+        s.set_garment(Some(GARMENTS[3].1));
+        let json = serde_json::to_string(&s.print).unwrap();
+        let back: crate::Print = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.garment, Some(GARMENTS[3].1));
+        // Older files without it load with the film look.
+        let old: crate::Print = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.garment, None);
+        assert_eq!(old.white_screen, None, "solid white unless turned on");
+        // The halftoned white is saved with the sheet too.
+        s.print.white_screen = Some(opendtf_rip::underbase::WhiteScreen::default());
+        let json = serde_json::to_string(&s.print).unwrap();
+        let back: crate::Print = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.white_screen, s.print.white_screen);
     }
 }

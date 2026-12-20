@@ -46,6 +46,9 @@ pub struct JobOptions {
     /// artwork's resolution. Used only in [`underbase::WhiteMode::SpotChannel`].
     pub spot_white: Option<underbase::SpotPlane>,
     pub underbase: underbase::UnderbaseOptions,
+    /// Halftoned white underbase: screen the white plane (after mode,
+    /// choke, spread and calibration). `None` = solid white, as before.
+    pub white_screen: Option<underbase::WhiteScreen>,
     /// ICC color management. `None` = the built-in uncalibrated conversion
     /// (`gcr` / `ink_limit` above), byte-identical to earlier builds. With a
     /// profile, `gcr` and `ink_limit` are unused: the profile does black
@@ -75,6 +78,7 @@ impl Default for JobOptions {
                 choke_px: 0,
                 ..Default::default()
             },
+            white_screen: None,
             color: None,
         }
     }
@@ -149,6 +153,9 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
     let mut white = underbase::white_plane(&dev, opt.white_mode, mask.as_ref(), &opt.underbase);
     if let Some(cm) = &opt.color {
         cm.calibrate_white(&mut white);
+    }
+    if let Some(ws) = &opt.white_screen {
+        underbase::screen_white(&mut white, ws, opt.dpi_x, opt.dpi_y);
     }
     // Wire channel order: K C M Y W. Level indices map through WIRE.
     // SmallOnly matches the vendor's drop usage (captures 001/003): binary
@@ -340,6 +347,76 @@ mod tests {
         let inked = w.iter().filter(|&&v| v != 0).count();
         let large = w.iter().filter(|&&v| v == 3).count();
         assert!(inked > 0 && large < w.len(), "dark gray gets partial white");
+    }
+
+    #[test]
+    fn halftoned_white_changes_only_the_white_and_keeps_the_coverage() {
+        // A solid red block on transparent, 40 mm wide.
+        let img = RgbaImage::from_fn(200, 200, |x, y| {
+            if (20..180).contains(&x) && (20..180).contains(&y) {
+                Rgba([200, 30, 40, 255])
+            } else {
+                Rgba([0, 0, 0, 0])
+            }
+        });
+        let base = JobOptions {
+            width_mm: 40.0,
+            ..Default::default()
+        };
+        let solid_bytes = build_job(&img, &base);
+        let solid = Job::parse(&solid_bytes).unwrap();
+        let ws = underbase::WhiteScreen {
+            solid_edge_px: 0,
+            ..Default::default()
+        };
+        let screened = build_job(
+            &img,
+            &JobOptions {
+                white_screen: Some(ws),
+                ..base.clone()
+            },
+        );
+        let screened = Job::parse(&screened).unwrap();
+        let bbox = |j: &Job| {
+            let (mut x0, mut x1, mut y0, mut y1) = (u32::MAX, 0, u32::MAX, 0);
+            for y in 0..j.header.rows {
+                for x in 0..j.header.width_px {
+                    if pixel(j.row(4, y), x, 2) != 0 {
+                        (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
+                    }
+                }
+            }
+            (x0, x1, y0, y1)
+        };
+        // The solid white's extent, plus the resampled edge pixel either way.
+        let (x0, x1, y0, y1) = bbox(&solid);
+        let inside = |x: u32, y: u32| x + 1 >= x0 && x <= x1 + 1 && y + 2 >= y0 && y <= y1 + 2;
+        let (mut before, mut after, mut outside) = (0usize, 0usize, 0usize);
+        for y in 0..solid.header.rows {
+            for c in 0..4 {
+                assert_eq!(
+                    solid.row(c, y),
+                    screened.row(c, y),
+                    "CMYK row {y} unchanged"
+                );
+            }
+            let (a, b) = (solid.row(4, y), screened.row(4, y));
+            for x in 0..solid.header.width_px {
+                let (wa, wb) = (pixel(a, x, 2), pixel(b, x, 2));
+                before += (wa != 0) as usize;
+                after += (wb != 0) as usize;
+                outside += (wb != 0 && !inside(x, y)) as usize;
+                if wb != 0 {
+                    assert_eq!(wb, 3, "white dots are large drops");
+                }
+            }
+        }
+        assert_eq!(outside, 0, "no white outside the artwork");
+        let share = after as f64 / before as f64;
+        assert!(
+            (share - ws.coverage as f64).abs() < 0.04,
+            "coverage {share}"
+        );
     }
 
     /// Job hashes of [`builtin_conversion_is_locked`], computed on the commit

@@ -28,7 +28,7 @@ fn bar_line() -> Color {
 pub(crate) fn hex(rgb: [u8; 3]) -> String {
     format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
 }
-fn rgb_color(rgb: [u8; 3]) -> Color {
+pub(crate) fn rgb_color(rgb: [u8; 3]) -> Color {
     c(((rgb[0] as u32) << 16) | ((rgb[1] as u32) << 8) | rgb[2] as u32)
 }
 pub(crate) fn swatch(rgb: [u8; 3], size: f32) -> El {
@@ -619,25 +619,31 @@ fn text_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
 }
 
 fn halftone_panel(s: &State, k: &Kit) -> Vec<El> {
-    let h = s.halftone;
-    let halftoned = s.item().is_some_and(|it| it.halftone.is_some());
-    let apply_help = if s.item().is_none() {
-        "Select an artwork first"
-    } else if s.halftoning() {
-        "Halftoning…"
-    } else if halftoned {
-        "Re-apply to the original artwork with these settings"
-    } else {
-        "Halftone the selected artwork"
-    };
-    let body = view_kit::rows()
+    let h = s.halftone_shown();
+    let on = s.item().is_some_and(|it| it.halftone.is_some());
+    let mut body = view_kit::rows().child(view_kit::switch_row(
+        k,
+        "ht-on",
+        "Halftone",
+        Some(if s.item().is_none() {
+            "Select an artwork first"
+        } else {
+            "Turn the artwork into a dot screen; every change shows live"
+        }),
+        on,
+        |s: &mut State| {
+            let on = s.item().is_some_and(|it| it.halftone.is_some());
+            s.set_halftone(!on)
+        },
+    ));
+    body = body
         .child(view_kit::segmented_row(
             "Pattern",
             view_kit::Segmented::new(
                 "ht-pattern",
                 &["Dots", "Lines", "Cross", "Grid"],
                 Some(h.pattern),
-                |s: &mut State, i| s.halftone.pattern = i,
+                |s: &mut State, i| s.halftone_live(true, |h| h.pattern = i),
             ),
         ))
         .child(
@@ -646,10 +652,11 @@ fn halftone_panel(s: &State, k: &Kit) -> Vec<El> {
                 "Frequency",
                 h.lpi,
                 10.0..=65.0,
-                |s: &mut State, v, _| s.halftone.lpi = v,
+                |s: &mut State, v, done| s.halftone_live(done, |h| h.lpi = v),
             )
             .step(1.0)
             .unit("lpi")
+            .default(crate::Halftone::default().lpi)
             .help("Lines per inch")
             .build(s, k),
         )
@@ -659,10 +666,11 @@ fn halftone_panel(s: &State, k: &Kit) -> Vec<El> {
                 "Angle",
                 h.angle,
                 0.0..=90.0,
-                |s: &mut State, v, _| s.halftone.angle = v,
+                |s: &mut State, v, done| s.halftone_live(done, |h| h.angle = v),
             )
             .step(1.0)
             .unit("°")
+            .default(crate::Halftone::default().angle)
             .build(s, k),
         )
         .child(view_kit::switch_row(
@@ -671,36 +679,11 @@ fn halftone_panel(s: &State, k: &Kit) -> Vec<El> {
             "Knock out",
             Some("The shirt shows between the dots"),
             h.knockout,
-            |s: &mut State| s.halftone.knockout = !s.halftone.knockout,
+            |s: &mut State| s.halftone_live(true, |h| h.knockout = !h.knockout),
         ));
-    let mut actions = row().w_full().gap(8.0);
-    if halftoned {
-        actions = actions.child(wide_button(
-            Button::new("Revert")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .disabled(s.halftoning())
-                .help("Put the original artwork back".to_string())
-                .on_press(|s: &mut State| s.revert_halftone())
-                .build(k),
-        ));
-    }
-    actions = actions.child(wide_button(
-        Button::new(if s.halftoning() {
-            "Applying…"
-        } else {
-            "Apply halftone"
-        })
-        .variant(ButtonVariant::Contrast)
-        .control_size(ControlSize::Small)
-        .disabled(s.item().is_none() || s.halftoning())
-        .help(apply_help.to_string())
-        .on_press(|s: &mut State| s.apply_halftone())
-        .build(k),
-    ));
     vec![
-        group(s, "Pattern", halftoned.then(|| "applied".to_string()), body),
-        actions_bar(actions),
+        crate::view_tools::knockout_group(s, k),
+        group(s, "Halftone", on.then(|| "on".to_string()), body),
     ]
 }
 
@@ -720,7 +703,7 @@ fn reset_label(t: Tool) -> Option<&'static str> {
         Tool::Adjust => Some("Reset"),
         Tool::RemoveBg | Tool::Wand => Some("Restore"),
         Tool::Crop => Some("Clear crop"),
-        Tool::Halftone => Some("Revert"),
+        Tool::Halftone => Some("Reset"),
         _ => None,
     }
 }

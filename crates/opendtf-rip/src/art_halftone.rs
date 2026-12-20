@@ -53,7 +53,7 @@ impl Pattern {
 
     /// Threshold at a point in the cell, `x`, `y` in −0.5..0.5 from the centre.
     /// The area of the cell where `threshold < c` is `c`.
-    fn threshold(self, x: f32, y: f32) -> f32 {
+    pub(crate) fn threshold(self, x: f32, y: f32) -> f32 {
         match self {
             Pattern::Dots => disc_area(x.hypot(y)),
             Pattern::Lines => 2.0 * y.abs(),

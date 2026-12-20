@@ -42,6 +42,9 @@ pub fn preview_panel(s: &State) -> El {
         |s: &mut State| s.preview_folded = !s.preview_folded,
     );
     let mut body = view_kit::rows().gap(8.0).child(mode_control(s));
+    if s.shows_image() {
+        body = body.child(garment_control(s));
+    }
     if s.items.is_empty() {
         body = body.child(view_kit::empty("Add artwork to see it here."));
     } else {
@@ -58,6 +61,45 @@ pub fn preview_panel(s: &State) -> El {
         }
     }
     view_kit::section(head, open, body).key("preview-panel")
+}
+
+/// "On garment": preview the artwork on a shirt color (Image view).
+fn garment_control(s: &State) -> El {
+    let cur = s.print.garment;
+    let mut chips = row().gap(6.0).center_y().child(chip(
+        "garment-off",
+        "Film",
+        44.0,
+        cur.is_none(),
+        "No garment: the artwork on the film".into(),
+        |s| s.set_garment(None),
+    ));
+    for (n, (name, rgb)) in crate::tools::GARMENTS.into_iter().enumerate() {
+        let on = cur == Some(rgb);
+        chips = chips.child(
+            crate::view_edit::swatch(rgb, 20.0)
+                .key(format!("garment-{n}"))
+                .role("button")
+                .label(format!("Preview on {name}"))
+                .focusable(true)
+                .border(
+                    if on { 2.0 } else { 1.0 },
+                    if on { select_col() } else { c(0x4a505c) },
+                )
+                .cursor(Cursor::Pointer)
+                .on_press(move |s: &mut State| s.set_garment(Some(rgb))),
+        );
+    }
+    if let Some(g) = cur.filter(|g| !crate::tools::GARMENTS.iter().any(|(_, c)| c == g)) {
+        chips = chips.child(crate::view_edit::swatch(g, 20.0).border(2.0, select_col()));
+    }
+    row()
+        .w_full()
+        .gap(10.0)
+        .center_y()
+        .child(label("On garment").max_lines(1))
+        .child(el().grow(1.0))
+        .child(chips)
 }
 
 /// Image / Print / White / K C M Y, or After / Before while editing.
@@ -200,7 +242,10 @@ fn navigator(s: &State) -> El {
         });
     for (i, it) in s.items.iter().enumerate() {
         let (x, y, iw, ih) = (it.x_mm * kz, it.y_mm * kz, it.w_mm * kz, it.h_mm() * kz);
-        let body = el().absolute(x, y).size(iw, ih).inert();
+        let mut body = el().absolute(x, y).size(iw, ih).inert();
+        if let Some(g) = crate::view::garment_backdrop(s) {
+            body = body.fill(g);
+        }
         sheet = sheet.child(match crate::view::item_pixels(s, i, it) {
             Some(p) => body.pixels_fit(p, SurfaceFit::Fill),
             None => body
