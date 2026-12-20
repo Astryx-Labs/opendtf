@@ -77,6 +77,30 @@ static STATE: Mutex<DriverState> = Mutex::new(DriverState {
     asked: false,
 });
 static WAKER: std::sync::OnceLock<rune::Waker> = std::sync::OnceLock::new();
+/// Screenshot scenes: show the Windows section on any OS, with an example
+/// state and no queries or switches.
+static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Screenshot scenes only: the printer on the Lancelot driver, ready to switch.
+pub fn demo() {
+    DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
+    with(|s| {
+        *s = DriverState {
+            kind: Some(DriverKind::Lancelot),
+            asked: true,
+            ..DriverState::default()
+        }
+    });
+}
+
+/// The Windows driver section is shown (on Windows, or in a demo scene).
+pub fn shown() -> bool {
+    cfg!(windows) || is_demo()
+}
+
+fn is_demo() -> bool {
+    DEMO.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 pub fn set_waker(w: rune::Waker) {
     let _ = WAKER.set(w);
@@ -103,6 +127,9 @@ pub fn snapshot() -> DriverState {
 
 /// Ask Windows again which driver the printer uses.
 pub fn refresh() {
+    if is_demo() {
+        return;
+    }
     let start = with(|s| !std::mem::replace(&mut s.querying, true));
     if !start {
         return;
@@ -125,6 +152,9 @@ pub fn refresh() {
 /// The folder with the driver scripts, when this is an installed build
 /// (`driver\` next to the executable). `None` in dev builds and off Windows.
 pub fn scripts_dir() -> Option<PathBuf> {
+    if is_demo() {
+        return Some(PathBuf::from("driver"));
+    }
     if !cfg!(windows) {
         return None;
     }
@@ -144,6 +174,9 @@ pub fn can_switch() -> bool {
 /// lets go of the printer first; `done` runs after, on the worker thread, so
 /// it can look again.
 pub fn switch(to: Target, done: impl FnOnce() + Send + 'static) {
+    if is_demo() {
+        return;
+    }
     let Some(dir) = scripts_dir() else { return };
     let start = with(|s| {
         if s.switching.is_some() {

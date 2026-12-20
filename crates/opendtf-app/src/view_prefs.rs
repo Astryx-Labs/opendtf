@@ -18,6 +18,8 @@ use crate::view::{c, kv, label, muted, txt};
 
 const SIDEBAR_W: f32 = 150.0;
 const CONTENT_W: f32 = 420.0;
+/// The tallest a tab's settings get before they scroll.
+const CONTENT_MAX_H: f32 = 520.0;
 
 pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !s.prefs.open {
@@ -33,13 +35,23 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                     .font(type_::TITLE)
                     .color(txt()),
             )
-            .child(match s.prefs.tab {
-                0 => defaults(s, k, layer),
-                1 => appearance(s, k),
-                2 => behavior(s, k, layer),
-                3 => printer(s, k),
-                _ => costs(s, k),
-            }),
+            .child(
+                // Long tabs (Printer) scroll instead of running over the footer.
+                col()
+                    .w_full()
+                    .max_h(CONTENT_MAX_H)
+                    .min_h(0.0)
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(match s.prefs.tab {
+                        0 => defaults(s, k, layer),
+                        1 => appearance(s, k),
+                        2 => behavior(s, k, layer),
+                        3 => printer(s, k),
+                        _ => costs(s, k),
+                    }),
+            ),
     );
     let footer = row()
         .w_full()
@@ -127,7 +139,17 @@ fn driver_section(k: &Kit) -> Vec<El> {
     };
     let mut out = vec![
         sep(),
-        heading("Printer driver"),
+        row()
+            .w_full()
+            .center_y()
+            .child(heading("Printer driver").grow(1.0))
+            .children(driver::scripts_dir().map(|_| {
+                Button::new("Check again")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|_: &mut State| driver::refresh())
+                    .build(k)
+                    .key("prefs-driver-refresh")
+            })),
         kv("Driver", now),
         hint(
             "A printer has one driver at a time: OpenDTF prints through OpenDTF's \
@@ -167,23 +189,28 @@ fn driver_section(k: &Kit) -> Vec<El> {
                     d.kind != Some(DriverKind::OpenDtf),
                 ))
                 .child(btn(
-                    "Switch back to Lancelot (for Colorbox)",
+                    "Switch back to Lancelot",
                     "prefs-driver-lancelot",
                     Target::Lancelot,
                     false,
-                ))
-                .child(el().grow(1.0))
-                .child(
-                    Button::new("Check again")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(|_: &mut State| driver::refresh())
-                        .build(k)
-                        .key("prefs-driver-refresh"),
-                ),
+                )),
         );
     }
     out.extend(d.note.map(|n| hint(n).key("prefs-driver-note")));
     out
+}
+
+/// A folder with the home folder shown as `~` (shorter, and no user name).
+fn short_home(d: &std::path::Path) -> String {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    match home.map(std::path::PathBuf::from) {
+        Some(h) if d.starts_with(&h) => {
+            let rest = d.strip_prefix(&h).unwrap_or(d);
+            let sep = std::path::MAIN_SEPARATOR;
+            format!("~{sep}{}", rest.display())
+        }
+        _ => d.display().to_string(),
+    }
 }
 
 fn heading(t: &str) -> El {
@@ -518,11 +545,11 @@ fn printer(s: &State, k: &Kit) -> El {
         ))
         .children(
             opendtf_protocol::startup::default_script_path()
-                .and_then(|p| p.parent().map(|d| d.display().to_string()))
+                .and_then(|p| p.parent().map(short_home))
                 .map(|d| hint(format!("Settings folder: {d}"))),
         )
         .children(
-            cfg!(windows)
+            crate::driver::shown()
                 .then(|| driver_section(k))
                 .into_iter()
                 .flatten(),

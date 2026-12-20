@@ -22,6 +22,7 @@ shots=(
   "gang-sheet:nest-shapes"
   "maintenance:maintenance"
   "light-theme:light-sheet:light"
+  "windows-driver:prefs-driver"
 )
 for s in "${shots[@]}"; do
   IFS=: read -r name scene theme <<<"$s"

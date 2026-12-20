@@ -940,6 +940,7 @@ pub const SCENES: &[Scene] = &[
     ("prefs", scene_prefs),
     ("prefs-light", scene_prefs_light),
     ("prefs-printer", scene_prefs_printer),
+    ("prefs-driver", scene_prefs_driver),
     ("prefs-behavior", scene_prefs_behavior),
     ("prefs-costs", scene_prefs_costs),
     ("project-unsaved", scene_project_unsaved),
@@ -1055,6 +1056,12 @@ fn scene_prefs_light(s: &mut State) {
 fn scene_prefs_printer(s: &mut State) {
     scene_prefs(s);
     s.prefs.tab = 3;
+}
+
+/// Preferences → Printer with the Windows driver switch (shown on any OS here).
+fn scene_prefs_driver(s: &mut State) {
+    scene_prefs_printer(s);
+    crate::driver::demo();
 }
 
 fn scene_prefs_behavior(s: &mut State) {
