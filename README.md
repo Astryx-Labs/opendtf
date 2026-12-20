@@ -13,6 +13,7 @@ OpenDTF is a free, open-source driver and RIP for the **Lancelot M1630 Pro** DTF
 - **Use the computer you already have.** A native app for Mac (Apple silicon and Intel, signed by Apple), Windows 10 and 11, and Linux. Run your shop from a MacBook, or move to Linux, and keep your printer.
 - **Plug in and print.** OpenDTF starts the printer itself, with no USB captures, no extra driver programs and no setup files. On Windows, the installer sets up the printer's USB driver for you.
 - **Prints straight from your Mac or Linux PC.** OpenDTF has its own USB driver for the M1630 Pro, so no Windows PC and no vendor software are needed. Other RIPs for the M1630 Pro still hand the job to the printer's Windows software.
+- **No length limits.** Print a gang sheet as long as your roll. OpenDTF streams each print to the printer as it goes, so there's no job file to fill your disk and no size cap.
 - **One app instead of two.** Colorbox splits the work between a RIP and a separate driver program. OpenDTF lays out, RIPs and drives the printer in one window, and streams each print straight to the printer without filling your disk with job files.
 - **Halftones and knockouts for softer, lighter prints (WIP).** Turn solid areas into halftone dots, knock out the garment color, and halftone the white underbase under large designs, so prints feel softer, breathe better and use less ink. Preview it all live on the shirt color.
 - **A modern RIP.** Non-destructive image editing, background removal, gang sheets with shape-aware nesting, and a live preview of every ink channel, built in.
@@ -48,6 +49,7 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Background removal | ? | ✓ (AI pack, Windows only) | ✓ (color, magic wand, edges) |
 | Built-in image editing (curves, levels, color, detail) | ? | ? | ✓ |
 | Text tool | ? | ? | ✓ |
+| Unlimited print length (streamed, no job files) | ? | ? | ✓ |
 | Ink, film, time and cost per print | ? | ? | ✓ |
 | Ghost pixel check and one-click fix | ? | ? | ✓ |
 | Live halftones (dots, lines, cross, grid) | — | ✓ | ✓ (WIP) |
