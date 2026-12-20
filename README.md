@@ -134,6 +134,8 @@ Get the latest release from **[Releases](https://github.com/Astryx-Labs/opendtf/
   Prefer a regular installer? Download `OpenDTF-…-windows-x86_64-setup.exe` from the release. It isn't code-signed, so your browser and Windows warn before it runs (see [Windows warnings](docs/WINDOWS.md#download-warnings-edge-and-smartscreen)). A portable `.zip` is there too.
 - **Linux:** the `.AppImage`, the `.deb` (Debian, Ubuntu) or the tarball. The `.deb` and the tarball's `install.sh` set up USB access for the printer.
 
+On the small laptops that often come with DTF printers (Intel N95, N100), see [tips for small laptops](docs/WINDOWS.md#small-laptops-intel-n95-n100-and-similar).
+
 OpenDTF is tested on the printer from macOS; the Windows and Linux packages are new, so please [report](https://github.com/Astryx-Labs/opendtf/issues) how they work for you.
 
 Then plug in the printer, open OpenDTF and print. OpenDTF is tested on our own M1630 Pro, but it does drive real hardware, so give [Safety](#safety) and the [Disclaimer](#disclaimer) a quick read before your first print. Color works out of the box: OpenDTF has a **built-in M1630 profile**, fitted to the printer's own profile package (on average about 1 ΔE2000 from it; [details](tools/color/BUILTIN_PROFILE.md)). If you have the package (`.pmm`) from the printer's software, OpenDTF finds and loads it on its own, or choose it under **Color**, to use it exactly.

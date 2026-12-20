@@ -168,7 +168,8 @@ if (-not $NoDriver -and (Test-Path $drvScript)) {
     Say ''
     Say 'OpenDTF needs the printer''s USB driver (WinUSB, part of Windows). Installing it'
     Say 'switches the printer from the Lancelot driver to OpenDTF''s, and asks for'
-    Say 'administrator rights once. Colorbox can''t print until you switch back: OpenDTF'
+    Say 'administrator rights once (close Colorbox first, or Windows asks for a restart).'
+    Say 'Colorbox can''t print until you switch back: OpenDTF'
     Say 'Preferences > Printer, or Start menu > Switch printer back to Lancelot driver.'
     if (Ask 'Switch the printer to OpenDTF''s driver now?' $true) {
         & $ps -NoProfile -ExecutionPolicy Bypass -File $drvScript

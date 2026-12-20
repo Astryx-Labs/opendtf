@@ -12,6 +12,7 @@ OpenDTF runs on 64-bit **Windows 10 and 11**. You can keep Colorbox installed ne
 - [Switching between OpenDTF and Colorbox](#switching-between-opendtf-and-colorbox)
 - [Update](#update)
 - [Uninstall](#uninstall)
+- [Small laptops (Intel N95, N100 and similar)](#small-laptops-intel-n95-n100-and-similar)
 - [Troubleshooting](#troubleshooting)
 - [Safety](#safety)
 - [Disclaimer](#disclaimer)
@@ -131,6 +132,30 @@ Go to **Settings → Apps → Installed apps → OpenDTF → Uninstall**, or use
 - Your settings (`%APPDATA%\OpenDTF`) stay.
 - The printer driver stays too. To give the printer back to Colorbox, [switch back](#switching-between-opendtf-and-colorbox) before you uninstall.
 
+## Small laptops (Intel N95, N100 and similar)
+
+OpenDTF runs on the small laptops that often come with DTF printers, but it is noticeably slower there than on a modern Mac or PC. Their processors, such as the Intel N95 and N100, have four slow cores and a basic graphics chip.
+
+**What to expect**
+
+| | Minimum | Recommended |
+|---|---|---|
+| Processor | 4 cores (Intel N95, N100) | 6 cores or more (Core i5, Ryzen 5 or newer) |
+| Memory | 8 GB | 16 GB |
+| Graphics | DirectX 12 (any Intel UHD or newer) | Intel Iris Xe, or any AMD or NVIDIA graphics |
+
+On a 4-core laptop, expect live edits on big artwork to lag a moment: curves, levels, halftones, upscaling and white previews. Layout and printing work at normal speed.
+
+**Free fixes that help the most**
+
+1. **Plug it in, and set Windows to best performance.** On battery, these chips slow themselves down a lot. Go to **Settings → System → Power & battery → Power mode → Best performance**.
+2. **Update the Intel graphics driver.** Laptops often ship with a driver that is years old. Get the newest one from [Intel's driver page](https://www.intel.com/content/www/us/en/support/detect.html) (Intel Driver & Support Assistant), or from Windows Update → Advanced options → Optional updates.
+3. **Close other programs,** especially Colorbox and web browsers. With 8 GB of memory, Windows starts swapping to disk when memory runs short, and everything slows down.
+4. **Use artwork at print size.** A 300 dpi image for a 12-inch print is plenty; much larger files only slow editing down. OpenDTF's Preflight flags artwork that is too small, not too big.
+5. **Turn off Windows' visual effects** if the whole PC feels slow: **Settings → Accessibility → Visual effects → Animation effects off**.
+
+OpenDTF ships Microsoft's modern DirectX shader compiler, so its window draws as smoothly as the graphics chip allows. If OpenDTF is still sluggish on your laptop, please [open an issue](https://github.com/Astryx-Labs/opendtf/issues) and say what feels slow (moving around, opening panels, editing, or printing), with your processor and memory from **Task Manager → Performance**.
+
 ## Troubleshooting
 
 | What you see | What to do |
@@ -140,6 +165,7 @@ Go to **Settings → Apps → Installed apps → OpenDTF → Uninstall**, or use
 | **The driver line doesn't change after a switch** | Click **Check again**, or unplug the USB cable and plug it back in. |
 | **"usb: endpoint already in use"** | Fixed in 1.0.0-rc.14. Update to the latest release. |
 | **The PowerShell install says "No checksum for …" or "The connection was closed"** | Fixed in 1.0.0-rc.14. Run the install line again. |
+| **OpenDTF feels sluggish** | See [Small laptops](#small-laptops-intel-n95-n100-and-similar): power mode, the Intel driver, and closing other programs. |
 | **Something else** | [Open an issue](https://github.com/Astryx-Labs/opendtf/issues) with a screenshot and your Windows version. |
 
 ## Safety

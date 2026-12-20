@@ -16,6 +16,10 @@ The Windows packages include wdi-simple.exe, built unmodified from libwdi
 WinUSB driver. It is a separate program under its own license; see
 driver\README-driver.txt in those packages.
 
+The Windows packages also include dxcompiler.dll and dxil.dll, Microsoft's
+DirectX Shader Compiler (https://github.com/microsoft/DirectXShaderCompiler),
+redistributed unmodified under its licenses (licenses\dxc in those packages).
+
 EXPERIMENTAL SOFTWARE, USE AT YOUR OWN RISK. OpenDTF controls printer
 hardware through a reverse-engineered protocol. It can damage printers, print
 heads, ink systems, cutters, media and other property, and can void

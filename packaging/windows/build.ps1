@@ -44,6 +44,30 @@ Copy-Item LICENSE, NOTICE $stage
 Copy-Item packaging\windows\README-windows.txt (Join-Path $stage 'README.txt')
 Copy-Item packaging\DISCLAIMER.txt $stage
 
+# Microsoft's DirectX Shader Compiler beside OpenDTF.exe ($env:OPENDTF_DXC_DIR,
+# the unzipped release): the UI then compiles its DirectX 12 shaders with DXC
+# instead of the slow legacy FXC compiler. Its licenses go in licenses\dxc.
+# Required in CI.
+$dxc = $env:OPENDTF_DXC_DIR
+if ($dxc -and (Test-Path $dxc)) {
+    foreach ($f in 'dxcompiler.dll', 'dxil.dll') {
+        $src = Join-Path $dxc "bin\x64\$f"
+        if (-not (Test-Path $src)) { throw "$f not found in OPENDTF_DXC_DIR" }
+        Copy-Item $src $stage
+    }
+    $lic = Join-Path $stage 'licenses\dxc'
+    New-Item -ItemType Directory -Force -Path $lic | Out-Null
+    foreach ($f in 'LICENSE-MS.txt', 'LICENSE-LLVM.txt', 'LICENCE-MIT.txt') {
+        $src = Join-Path $dxc $f
+        if (-not (Test-Path $src)) { throw "DXC license file $f not found" }
+        Copy-Item $src $lic
+    }
+} elseif ($env:CI) {
+    throw 'OPENDTF_DXC_DIR (the DirectX Shader Compiler) is required in CI'
+} else {
+    Write-Warning 'OPENDTF_DXC_DIR not set: the app will use the slower FXC shader compiler'
+}
+
 # The printer's USB driver installer: wdi-simple.exe built from libwdi
 # ($env:OPENDTF_WDI_SIMPLE, with its checkout in $env:OPENDTF_LIBWDI_DIR; the
 # release workflow builds both), the script that runs it, libwdi's licenses

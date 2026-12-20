@@ -205,8 +205,21 @@ jobs:
         run: |
           msbuild libwdi.sln /m /p:Configuration=Release,Platform=x64,BuildMacros="WDK_DIR=\"../wdk/Windows Kits/8.0\";LIBUSB0_DIR=\"../libusb0\";LIBUSBK_DIR=\"../libusbk/bin\""
           certutil -hashfile x64\Release\examples\wdi-simple.exe SHA256
+      # Microsoft's DirectX Shader Compiler (dxcompiler.dll, dxil.dll) beside
+      # OpenDTF.exe: the UI compiles its DirectX 12 shaders with it instead of
+      # the much slower legacy FXC (d3dcompiler_47.dll). Redistributable under
+      # its license (LICENSE-MS.txt), pinned by checksum.
+      - name: DirectX Shader Compiler
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'dxc.zip'
+          Invoke-WebRequest https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip -OutFile $zip
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash
+          if ($hash -ne 'C3A3A2AE487B80907671EB2B141749A875FE316F50DE228D1BF20EB96374F113') { throw "DXC checksum mismatch: $hash" }
+          Expand-Archive $zip (Join-Path $env:RUNNER_TEMP 'dxc')
       - run: pwsh packaging/windows/build.ps1
         env:
+          OPENDTF_DXC_DIR: ${{ runner.temp }}\dxc
           OPENDTF_WDI_SIMPLE: ${{ github.workspace }}\libwdi\x64\Release\examples\wdi-simple.exe
           OPENDTF_LIBWDI_DIR: ${{ github.workspace }}\libwdi
           OPENDTF_RELEASE_TAG: ${{ github.ref_name }}
@@ -228,7 +241,7 @@ jobs:
           if ($LASTEXITCODE) { throw "install.ps1 exited $LASTEXITCODE" }
           $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenDTF'
           $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'OpenDTF'
-          foreach ($p in (Join-Path $dir 'OpenDTF.exe'), (Join-Path $dir 'cli\opendtf.exe'), (Join-Path $dir 'uninstall.ps1'), (Join-Path $menu 'OpenDTF.lnk'), $key) {
+          foreach ($p in (Join-Path $dir 'OpenDTF.exe'), (Join-Path $dir 'cli\opendtf.exe'), (Join-Path $dir 'dxcompiler.dll'), (Join-Path $dir 'dxil.dll'), (Join-Path $dir 'uninstall.ps1'), (Join-Path $menu 'OpenDTF.lnk'), $key) {
             if (-not (Test-Path $p)) { throw "missing after install: $p" }
           }
           if ((Get-ItemProperty $key).DisplayVersion -ne '${{ needs.version.outputs.tag }}') { throw 'wrong DisplayVersion' }

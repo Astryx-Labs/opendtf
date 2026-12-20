@@ -11,6 +11,9 @@ printer while it runs and keep a hand near the power switch.
 
 OpenDTF.exe       the desktop app
 cli\opendtf.exe   the command-line tool (run "cli\opendtf --help")
+dxcompiler.dll,   Microsoft's DirectX Shader Compiler, redistributed unmodified
+dxil.dll          under its license (licenses\dxc): OpenDTF's window compiles its
+                  graphics shaders with it
 
 USB driver (required to print)
 ------------------------------
@@ -28,6 +31,9 @@ reach the printer until you switch back. You can switch either way at any time:
     Lancelot driver".
   * Or run driver\install-driver.ps1 / driver\restore-vendor-driver.ps1
     (right-click > Run with PowerShell).
+
+Close Colorbox before you switch. While it holds the printer, Windows can't
+change the driver right away and asks you to restart the PC.
 
 Each switch asks for administrator rights once. Installed with the printer
 unplugged? Plug it in; if OpenDTF can't reach it, switch again with the printer

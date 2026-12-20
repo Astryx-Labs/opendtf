@@ -152,10 +152,9 @@ fn driver_section(k: &Kit) -> Vec<El> {
             })),
         kv("Driver", now),
         hint(
-            "A printer has one driver at a time: OpenDTF prints through OpenDTF's \
-             driver (WinUSB), Colorbox through the Lancelot driver. Switch any \
-             time; Windows asks for administrator rights. You can keep Colorbox \
-             installed.",
+            "One driver at a time: OpenDTF prints through WinUSB, Colorbox through \
+             the Lancelot driver. Close Colorbox before you switch, or Windows asks \
+             for a restart. You can keep Colorbox installed.",
         ),
     ];
     if driver::scripts_dir().is_none() {

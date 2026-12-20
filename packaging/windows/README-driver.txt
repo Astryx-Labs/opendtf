@@ -7,7 +7,9 @@ USB driver that is part of Windows. The installer sets it up for you.
 A printer has one driver at a time. Installing OpenDTF's driver while the
 printer is plugged in switches it from the Lancelot driver (Cypress CyUSB3,
 installed with Colorbox) to WinUSB, and Colorbox can't reach the printer until
-you switch back. Both directions ask for administrator rights once:
+you switch back. Close Colorbox before you switch: while it holds the printer,
+Windows can't change the driver right away and asks for a restart. Both
+directions ask for administrator rights once:
 
   To OpenDTF:   OpenDTF Preferences > Printer > Use with OpenDTF, or Start menu >
                 "Install OpenDTF printer driver", or install-driver.ps1 here.
