@@ -268,3 +268,17 @@ jobs:
             `SHA256SUMS.txt` lists the checksum of every file.
 
             > **Experimental software, use at your own risk.** OpenDTF moves real hardware through a reverse-engineered protocol and can damage your printer, void its warranty or waste ink and media. It comes with no warranty, and the authors accept no liability for any damage or loss. Features and the UI may change at any time. Read the README's Disclaimer and Safety sections before you print.
+      # GitHub's "latest" release skips pre-releases, so until a stable
+      # release exists, the newest release candidate becomes latest: the
+      # README's releases/latest download links (install.ps1) need one.
+      - name: Mark as latest while no stable release exists
+        if: needs.version.outputs.prerelease == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # No latest yet, or the latest is itself a release candidate.
+          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq '.tag_name' 2>/dev/null || true)
+          if [ -z "$latest" ] || [[ "$latest" == *-* ]]; then
+            gh release edit "${{ github.ref_name }}" --prerelease=false --latest
+          fi

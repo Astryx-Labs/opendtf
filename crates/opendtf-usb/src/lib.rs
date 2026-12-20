@@ -124,6 +124,32 @@ pub struct Board {
     /// op in its own short packet; a reader dropped after the first packet
     /// would discard the rest, so readers are kept for the session.
     readers: Vec<(u8, nusb::io::EndpointRead<Bulk>)>,
+    /// One long-lived writer per OUT endpoint. Claiming an endpoint for each
+    /// write and dropping it after fails on Windows: WinUSB releases the
+    /// endpoint only once its transfers' completions have run on the thread
+    /// pool, so the next claim can find it "already in use".
+    writers: Vec<(u8, nusb::io::EndpointWrite<Bulk>)>,
+}
+
+/// How long to keep trying to claim an endpoint that is still being released.
+const CLAIM_WAIT: Duration = Duration::from_secs(2);
+
+/// Claim an endpoint, retrying while the platform still holds it from a
+/// handle being dropped (WinUSB finishes that on its thread pool).
+fn claim<D: nusb::transfer::EndpointDirection>(
+    iface: &nusb::Interface,
+    endpoint: u8,
+) -> Result<nusb::Endpoint<Bulk, D>, UsbError> {
+    let start = std::time::Instant::now();
+    loop {
+        match iface.endpoint::<Bulk, D>(endpoint) {
+            Ok(ep) => return Ok(ep),
+            Err(e) if e.kind() == nusb::ErrorKind::Busy && start.elapsed() < CLAIM_WAIT => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
 }
 
 impl Board {
@@ -137,6 +163,7 @@ impl Board {
         Ok(Self {
             iface,
             readers: Vec::new(),
+            writers: Vec::new(),
         })
     }
 }
@@ -215,12 +242,36 @@ impl Board {
         data: &[u8],
         timeout: Duration,
     ) -> Result<(), UsbError> {
-        use std::io::Write;
-        let ep = self.iface.endpoint::<Bulk, Out>(endpoint)?;
-        let mut w = ep.writer(64 * 1024).with_write_timeout(timeout);
-        w.write_all(data)?;
-        w.flush_end()?;
-        Ok(())
+        self.write(endpoint, data, timeout, true)
+    }
+
+    /// Write to an OUT endpoint through its long-lived writer. After a failed
+    /// write the writer is dropped (its transfers may be stuck); the next
+    /// write claims the endpoint again.
+    fn write(
+        &mut self,
+        endpoint: u8,
+        data: &[u8],
+        timeout: Duration,
+        end: bool,
+    ) -> Result<(), UsbError> {
+        let idx = match self.writers.iter().position(|(e, _)| *e == endpoint) {
+            Some(i) => i,
+            None => {
+                let ep = claim::<Out>(&self.iface, endpoint)?;
+                self.writers.push((endpoint, ep.writer(64 * 1024)));
+                self.writers.len() - 1
+            }
+        };
+        let w = &mut self.writers[idx].1;
+        w.set_write_timeout(timeout);
+        let r = w
+            .write_all(data)
+            .and_then(|()| if end { w.flush_end() } else { w.flush() });
+        if r.is_err() {
+            self.writers.remove(idx);
+        }
+        r.map_err(UsbError::from)
     }
 }
 
@@ -228,11 +279,7 @@ impl opendtf_protocol::Transport for Board {
     type Error = UsbError;
 
     fn bulk_out(&mut self, endpoint: u8, data: &[u8], timeout: Duration) -> Result<(), UsbError> {
-        let ep = self.iface.endpoint::<Bulk, Out>(endpoint)?;
-        let mut w = ep.writer(64 * 1024).with_write_timeout(timeout);
-        w.write_all(data)?;
-        w.flush()?;
-        Ok(())
+        self.write(endpoint, data, timeout, false)
     }
 
     fn bulk_in(
@@ -244,7 +291,7 @@ impl opendtf_protocol::Transport for Board {
         let idx = match self.readers.iter().position(|(e, _)| *e == endpoint) {
             Some(i) => i,
             None => {
-                let ep = self.iface.endpoint::<Bulk, In>(endpoint)?;
+                let ep = claim::<In>(&self.iface, endpoint)?;
                 self.readers
                     .push((endpoint, ep.reader(512).with_num_transfers(4)));
                 self.readers.len() - 1
