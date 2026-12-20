@@ -282,3 +282,25 @@ jobs:
           if [ -z "$latest" ] || [[ "$latest" == *-* ]]; then
             gh release edit "${{ github.ref_name }}" --prerelease=false --latest
           fi
+
+  # The real user flow, after publishing: download install.ps1 from the
+  # release and let it download and checksum the zip itself (Windows
+  # PowerShell 5.1). The build job's test installs from a local zip.
+  install-from-release:
+    name: install from the published release (Windows)
+    needs: [publish]
+    runs-on: windows-latest
+    steps:
+      - name: irm install.ps1 | install, then uninstall
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/install.ps1"
+          $script = Join-Path $env:RUNNER_TEMP 'install.ps1'
+          Invoke-RestMethod $url -OutFile $script
+          $dir = Join-Path $env:RUNNER_TEMP 'OpenDTF'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -AcceptDisclaimer -NoDriver -NoLaunch -InstallDir $dir
+          if ($LASTEXITCODE) { throw "install.ps1 exited $LASTEXITCODE" }
+          if (-not (Test-Path (Join-Path $dir 'OpenDTF.exe'))) { throw 'OpenDTF.exe was not installed' }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'uninstall.ps1')
+          Write-Host 'install from the release: OK'

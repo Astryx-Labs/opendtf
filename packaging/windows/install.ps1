@@ -78,10 +78,13 @@ try {
         $zip = Join-Path $tmp $ZipName
         Say "Downloading $ZipName ..."
         Invoke-WebRequest -UseBasicParsing "$Base/$ZipName" -OutFile $zip
-        $sums = (Invoke-WebRequest -UseBasicParsing "$Base/SHA256SUMS.txt").Content
+        # GitHub serves release files as application/octet-stream, which
+        # Windows PowerShell 5.1 returns as bytes, not text.
+        $raw = (Invoke-WebRequest -UseBasicParsing "$Base/SHA256SUMS.txt").Content
+        $sums = if ($raw -is [byte[]]) { [Text.Encoding]::UTF8.GetString($raw) } else { [string]$raw }
         $line = ($sums -split "`n") | Where-Object { $_ -match [regex]::Escape($ZipName) } | Select-Object -First 1
         if (-not $line) { throw "No checksum for $ZipName in SHA256SUMS.txt" }
-        $want = ($line -split '\s+')[0].ToLower()
+        $want = ($line.Trim() -split '\s+')[0].ToLower()
         $got = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
         if ($want -ne $got) { throw "Checksum mismatch for $ZipName (expected $want, got $got). Not installed." }
         Say 'Checksum OK.'
