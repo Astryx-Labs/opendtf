@@ -13,7 +13,7 @@
 
 OpenDTF is a free, open-source driver and RIP for the **Lancelot M1630 Pro** DTF printer: an independent re-implementation of the driver and RIP software that ships with it, reverse-engineered for interoperability. It runs natively on **macOS, Windows and Linux**, so your print shop isn't tied to a Windows PC. Lay out your designs, fix them up, and print, all in one modern app built in Rust.
 
-**[Download for macOS](https://github.com/Astryx-Labs/opendtf/releases/latest)** · **[Download for Windows](https://github.com/Astryx-Labs/opendtf/releases/latest)** · **[Download for Linux](https://github.com/Astryx-Labs/opendtf/releases/latest)**
+**[Download for macOS](https://github.com/Astryx-Labs/opendtf/releases/latest)** · **[Download for Windows](https://github.com/Astryx-Labs/opendtf/releases/latest)** · **[Download for Linux](https://github.com/Astryx-Labs/opendtf/releases/latest)** · **[User guide (PDF)](docs/OpenDTF-User-Guide.pdf)**
 
 ![OpenDTF: lay out artwork on the roll, with a live print preview and ink use](docs/screenshots/workspace.png)
 

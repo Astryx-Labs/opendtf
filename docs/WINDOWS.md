@@ -1,5 +1,7 @@
 # OpenDTF on Windows
 
+For everything else in OpenDTF (layout, editing, white, printing, maintenance), see the **[User guide (PDF)](OpenDTF-User-Guide.pdf)**.
+
 Everything Windows users need: installing, the download warnings, the printer driver, switching between OpenDTF and Colorbox, updating and uninstalling.
 
 > **Experimental software, use at your own risk.** OpenDTF moves real printer hardware through a reverse-engineered protocol. It can damage your printer, void its warranty or waste ink and media. It comes with no warranty, and the authors accept no liability for any damage or loss. Read [Safety](#safety) and the [Disclaimer](#disclaimer) before your first print.
