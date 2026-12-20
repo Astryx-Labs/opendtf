@@ -400,38 +400,8 @@ fn text_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             move |s| s.set_text_align(a),
         ));
     }
-    let open_color = s.open == Some("bar-color");
-    let color = Popover::new("bar-color")
-        .trigger(
-            view_edit::swatch(s.text.color, 20.0)
-                .key("bar-color-open")
-                .role("button")
-                .label("Text color")
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .help("Text color".to_string())
-                .help_delay(QUICK_TIP)
-                .on_press(|s: &mut State| {
-                    s.open = if s.open == Some("bar-color") {
-                        None
-                    } else {
-                        Some("bar-color")
-                    }
-                }),
-        )
-        .placement(Placement::BottomStart)
-        .width(240.0)
-        .child(col().padding(8.0).child(view_edit::color_swatches(
-            "bar-text-color",
-            s.text.color,
-            |s, c| {
-                s.text.color = c;
-                s.text_live("color", true);
-            },
-        )))
-        .open(open_color)
-        .on_close(|s: &mut State| s.open = None)
-        .build(k, layer);
+    let color =
+        crate::colorpick::color_well(s, k, layer, crate::colorpick::ColorTarget::TextFill, 20.0);
     // The outline (on/off, width, color) lives in the Text panel, as
     // Photoshop keeps stroke out of its options bar.
     row()

@@ -22,8 +22,10 @@
 #![forbid(unsafe_code)]
 
 mod color;
+mod colorpick;
 mod cost;
 mod device;
+mod driver;
 mod edit;
 mod fontpick;
 mod gang;
@@ -1018,6 +1020,13 @@ pub struct State {
     /// slider's own setter).
     pub value_edit: Option<String>,
     pub value_field: NumberFieldState,
+    /// The open color picker.
+    pub picker: Option<colorpick::Picker>,
+    /// Its H S B R G B fields.
+    pub picker_fields: [NumberFieldState; 6],
+    /// Its hex field, and whether that's being typed in.
+    pub picker_hex: TextEdit,
+    pub picker_hex_focused: bool,
     /// The in-window menu bar (when the OS has no native one).
     pub menubar: MenubarState,
     pub help: Option<Help>,
@@ -1224,6 +1233,10 @@ impl Default for State {
             bar_fields: std::array::from_fn(|_| NumberFieldState::new(None)),
             bar_text_size: NumberFieldState::new(None),
             bar_stroke: NumberFieldState::new(None),
+            picker: None,
+            picker_fields: std::array::from_fn(|_| NumberFieldState::new(None)),
+            picker_hex: TextEdit::new(""),
+            picker_hex_focused: false,
             crop_ratio_fields: std::array::from_fn(|_| NumberFieldState::new(None)),
             crop_custom: None,
             text,
@@ -1360,6 +1373,30 @@ impl State {
             });
         }
         self.message = Some("Starting the printer…".into());
+    }
+
+    /// Windows: switch the printer's USB driver (Preferences → Printer). The
+    /// printer service lets go of the printer while the switch runs, then
+    /// looks at it again. Refused while a job prints.
+    pub fn switch_driver(&mut self, to: driver::Target) {
+        if print::busy() {
+            self.message = Some("Switch the driver after the print job has finished.".into());
+            return;
+        }
+        if !driver::can_switch() {
+            return;
+        }
+        if let Ok(mut d) = self.device.lock() {
+            d.hands_off = true;
+        }
+        let dev = self.device.clone();
+        driver::switch(to, move || {
+            if let Ok(mut d) = dev.lock() {
+                d.hands_off = false;
+                d.request = Some(device::Request::Recheck);
+            }
+        });
+        self.message = Some("Switching the printer driver (Windows asks for permission)…".into());
     }
 
     /// The sheet as the print pipeline sees it, plus the edits still to
@@ -2091,7 +2128,11 @@ impl State {
 
     /// Esc: cancel the crop, then leave the tool, then deselect.
     pub fn escape(&mut self) {
-        if self.tool == Tool::Crop && self.crop != FULL {
+        if matches!(self.tools.pick, tools::Pick::Color(_)) {
+            self.tools.pick = tools::Pick::None;
+        } else if self.picker.is_some() {
+            self.close_picker();
+        } else if self.tool == Tool::Crop && self.crop != FULL {
             self.crop = FULL;
             self.sync_crop_fields();
         } else if self.tool != Tool::Select {
@@ -2508,13 +2549,18 @@ impl State {
             .map(|it| it.y_mm + it.h_mm())
             .fold(None, |a: Option<f32>, b| Some(a.map_or(b, |a| a.max(b))))
             .map_or(0.0, |b| b + self.spacing_mm);
-        let l = gang::nest_boxes(
-            &sizes,
-            self.gang_width(),
-            self.spacing_mm,
-            self.gang.turns,
-            self.gang.order,
-        );
+        // The Auto-nest settings: shape-aware when that mode is chosen
+        // (it keeps the box layout when that comes out shorter), packed as a
+        // group below the existing content, which doesn't move.
+        let l = self.nest_group(start).unwrap_or_else(|| {
+            gang::nest_boxes(
+                &sizes,
+                self.gang_width(),
+                self.spacing_mm,
+                self.gang.turns,
+                self.gang.order,
+            )
+        });
         for (it, p) in self.items[start..].iter_mut().zip(&l.at) {
             if p.turn % 4 != 0 {
                 it.turn(p.turn);
@@ -3090,11 +3136,27 @@ impl State {
                             it.h_free = Some(h);
                         } else {
                             // Keep the scale: same mm per pixel as before.
-                            let mm_per_px = it.w_mm / it.source.width().max(1) as f32;
-                            let hk = it.h_free.map(|h| h / it.source.height().max(1) as f32);
-                            it.w_mm = img.width() as f32 * mm_per_px;
+                            // (In the item's orientation: a quarter turn swaps
+                            // the raster's sides.)
+                            let turned = !it.edits.quarter_turns.is_multiple_of(2);
+                            let across = |im: &RgbaImage| {
+                                let (w, h) = (im.width().max(1) as f32, im.height().max(1) as f32);
+                                if turned { (h, w) } else { (w, h) }
+                            };
+                            let (ow, oh) = across(&it.source);
+                            let (nw, nh) = across(&img);
+                            let mm_per_px = it.w_mm / ow;
+                            let hk = it.h_free.map(|h| h / oh);
+                            let old_w = it.w_mm;
+                            it.w_mm = nw * mm_per_px;
                             if let Some(hk) = hk {
-                                it.h_free = Some(img.height() as f32 * hk);
+                                it.h_free = Some(nh * hk);
+                            }
+                            // Point text grows from its alignment (Photoshop):
+                            // centered text keeps its center, right-aligned
+                            // its right edge. The top stays put.
+                            if let Some(a) = text_anchor(it, &spec) {
+                                it.x_mm -= (it.w_mm - old_w) * a;
                             }
                         }
                         it.name = format!("Text · {}", first_line(&spec.text));
@@ -3154,8 +3216,18 @@ impl State {
         if !textart_can_redraw(it) {
             return false;
         }
-        let have_w = it.source.width().max(1) as f32;
-        let have_h = it.source.height().max(1) as f32;
+        // The part of the raster that shows, in the item's orientation: a
+        // quarter turn swaps its sides, a crop keeps a fraction of them. The
+        // turn and crop are edits on the raster, so they apply unchanged to
+        // the redrawn one (the crop is in fractions of the image).
+        let turned = !it.edits.quarter_turns.is_multiple_of(2);
+        let (sw, sh) = (
+            it.source.width().max(1) as f32,
+            it.source.height().max(1) as f32,
+        );
+        let (ow, oh) = if turned { (sh, sw) } else { (sw, sh) };
+        let [_, _, cw, ch] = it.edits.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+        let (have_w, have_h) = (ow * cw.max(1e-3), oh * ch.max(1e-3));
         let want_w = it.w_mm / 25.4 * textart::PRINT_TEXT_DPI;
         let old_dpi = if spec.dpi > 0.0 {
             spec.dpi
@@ -3166,8 +3238,10 @@ impl State {
         let mut next = spec.clone();
         next.dpi = dpi;
         if let Some(h) = it.h_free {
-            let want_aspect = it.w_mm / h.max(0.01);
-            next.scale_x = (spec.scale_x * want_aspect / (have_w / have_h)).clamp(0.05, 20.0);
+            let r = (it.w_mm / h.max(0.01)) / (have_w / have_h);
+            // Turned a quarter, the text's width runs down the item.
+            let r = if turned { 1.0 / r } else { r };
+            next.scale_x = (spec.scale_x * r).clamp(0.05, 20.0);
         }
         let aspect_off = (next.scale_x / spec.scale_x.max(1e-3) - 1.0).abs() > 0.01;
         let dpi_off = (dpi / old_dpi - 1.0).abs() > 0.1;
@@ -4627,8 +4701,27 @@ pub fn fit_aspect(c: [f32; 4], h: u8, r: f32) -> [f32; 4] {
 /// A text item can be redrawn from its outlines (freeform width, sharp at
 /// any size) unless it was turned a quarter or cropped; then it's resized
 /// as an image.
+/// Where point text `spec` on `it` stays fixed as its width changes, as a
+/// fraction of the width from the left (0 left, ½ center, 1 right), or
+/// `None` (box text keeps its box; text turned a quarter grows downward).
+fn text_anchor(it: &Item, spec: &TextSpec) -> Option<f32> {
+    if spec.box_pt.is_some() || !it.edits.quarter_turns.is_multiple_of(2) {
+        return None;
+    }
+    let a = match spec.align {
+        textart::TextAlign::Left => 0.0,
+        textart::TextAlign::Center => 0.5,
+        textart::TextAlign::Right => 1.0,
+    };
+    // Turned half round or flipped across, the text's left is on the right.
+    let mirrored = (it.edits.quarter_turns % 4 == 2) != it.edits.flip_h;
+    Some(if mirrored { 1.0 - a } else { a })
+}
+
+/// Text items are redrawn from their outlines at any size, stretch, quarter
+/// turn and crop (the turn and crop then apply to the sharp raster).
 fn textart_can_redraw(it: &Item) -> bool {
-    it.text.is_some() && it.edits.quarter_turns.is_multiple_of(2) && it.edits.crop.is_none()
+    it.text.is_some()
 }
 
 fn first_line(t: &str) -> String {
@@ -4763,6 +4856,7 @@ fn main() {
             s.live_job.set_waker(waker.clone());
             s.text_job.set_waker(waker.clone());
             textart::set_waker(waker.clone());
+            driver::set_waker(waker.clone());
             s.settle.set_waker(waker.clone());
             s.prepare_job.set_waker(waker.clone());
             s.gang.job.set_waker(waker.clone());
@@ -5078,6 +5172,107 @@ mod tests {
         );
         let aspect = it.source.width() as f32 / it.source.height() as f32;
         assert!((aspect - 4.0).abs() < 0.15, "{aspect}");
+    }
+
+    #[test]
+    fn point_text_grows_from_its_alignment() {
+        for (align, k) in [
+            (textart::TextAlign::Left, 0.0),
+            (textart::TextAlign::Center, 0.5),
+            (textart::TextAlign::Right, 1.0),
+        ] {
+            let Some(mut s) = text_state("AB") else {
+                return;
+            };
+            s.text.align = align;
+            s.text_live("align", true);
+            let it = &s.items[0];
+            let (x0, y0, w0) = (it.x_mm, it.y_mm, it.w_mm);
+            for t in ["ABC", "ABCDEFG"] {
+                s.text_edit = TextEdit::new(t);
+                s.text_live("typing", false);
+            }
+            let it = &s.items[0];
+            assert!(it.w_mm > w0 + 1.0, "{align:?}: grew");
+            let (a, b) = (x0 + w0 * k, it.x_mm + it.w_mm * k);
+            assert!((a - b).abs() < 0.05, "{align:?}: anchor {a} -> {b}");
+            assert!((it.y_mm - y0).abs() < 1e-4, "{align:?}: top stays");
+        }
+    }
+
+    #[test]
+    fn turned_and_cropped_text_is_redrawn_sharp() {
+        let Some(mut s) = text_state("SHARP") else {
+            return;
+        };
+        s.items[0].turn(1);
+        s.items[0].edits.crop = Some([0.0, 0.0, 1.0, 0.5]);
+        // Make it big: the redraw must cover the visible part at print
+        // resolution (in the turned item, the raster's height runs across).
+        let w_mm = 60.0;
+        let before = s.items[0].source.height();
+        s.items[0].w_mm = w_mm;
+        s.enqueue(0);
+        let it = &s.items[0];
+        assert_eq!(it.edits.quarter_turns % 2, 1, "turn kept");
+        assert!(it.edits.crop.is_some(), "crop kept");
+        assert!(it.edits.stretch.is_none());
+        let want = w_mm / 25.4 * textart::PRINT_TEXT_DPI;
+        let across = it.source.height() as f32;
+        assert!(
+            across > before as f32 * 1.5,
+            "redrawn larger: {before} -> {across}"
+        );
+        assert!(across >= want * 0.9, "{across} px for {want}");
+    }
+
+    #[test]
+    fn batch_import_nests_by_shape_when_that_mode_is_on() {
+        let mut s = State {
+            spacing_mm: 5.0,
+            ..Default::default()
+        };
+        let w = s.gang_width();
+        let l = |n| {
+            Item::new(
+                format!("L{n}"),
+                gang::shape_art(0, 200, [20, 90, 200]),
+                w * 0.66,
+            )
+        };
+        s.push_item(Item::new(
+            "old",
+            image::RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 0, 255])),
+            20.0,
+        ));
+        let old = (s.items[0].x_mm, s.items[0].y_mm);
+        let floor = s.items[0].y_mm + s.items[0].h_mm();
+        let lay = |s: &mut State| {
+            s.items.truncate(1);
+            for n in 0..4 {
+                s.push_item(l(n));
+            }
+            s.lay_out_new(1);
+            let bottom = s.items[1..]
+                .iter()
+                .map(|it| it.y_mm + it.h_mm())
+                .fold(0.0f32, f32::max);
+            for it in &s.items[1..] {
+                assert!(it.y_mm >= floor, "{} at {}", it.name, it.y_mm);
+            }
+            assert_eq!(
+                (s.items[0].x_mm, s.items[0].y_mm),
+                old,
+                "existing art stays"
+            );
+            bottom
+        };
+        s.gang.turns = gang::Turns::Any;
+        s.gang.mode = gang::Mode::Boxes;
+        let boxes = lay(&mut s);
+        s.gang.mode = gang::Mode::Shapes;
+        let shapes = lay(&mut s);
+        assert!(shapes < boxes - 20.0, "shapes {shapes} vs boxes {boxes}");
     }
 
     #[test]

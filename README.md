@@ -136,7 +136,7 @@ OpenDTF is tested on the printer from macOS; the Windows and Linux packages are 
 
 Then plug in the printer, open OpenDTF and print. OpenDTF is tested on our own M1630 Pro, but it does drive real hardware, so give [Safety](#safety) and the [Disclaimer](#disclaimer) a quick read before your first print. Color works out of the box: OpenDTF has a **built-in M1630 profile**, fitted to the printer's own profile package (on average about 1 ΔE2000 from it; [details](tools/color/BUILTIN_PROFILE.md)). If you have the package (`.pmm`) from the printer's software, OpenDTF finds and loads it on its own, or choose it under **Color**, to use it exactly.
 
-On a Windows PC that also runs Colorbox, the printer keeps the vendor's driver, so Colorbox keeps working; see the README in the Windows download to switch it to OpenDTF. To build from source, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Also using Colorbox on that PC? Keep it installed. A printer has one driver at a time, so the driver step switches the printer to OpenDTF; switch it back for Colorbox (and to OpenDTF again) any time in OpenDTF's **Preferences → Printer**, or from the Start menu. To build from source, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Safety
 

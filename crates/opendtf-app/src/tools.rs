@@ -21,6 +21,9 @@ pub enum Pick {
     ReplaceTo,
     /// The garment color of a knockout (Halftone tool).
     Garment,
+    /// The color picker's eyedropper: a click anywhere on the artwork
+    /// picks for this target, whatever the tool.
+    Color(crate::colorpick::ColorTarget),
 }
 
 /// Panel state of the image tools (not part of the edit stack).

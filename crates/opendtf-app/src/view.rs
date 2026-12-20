@@ -146,7 +146,7 @@ fn link_chip(s: &State) -> (u32, String) {
         Link::Unverified { r400f, r40c0 } => {
             (0xe0a030, format!("{name} · status {r400f:02X}/{r40c0:02X}"))
         }
-        Link::InUse if cfg!(windows) => (0xe0a030, format!("{name} · needs the printer driver?")),
+        Link::InUse if cfg!(windows) => (0xe0a030, format!("{name} · uses another driver?")),
         Link::InUse => (0x9aa1ad, format!("{name} · in use elsewhere")),
         Link::Busy => (
             0xd9a441,
@@ -447,6 +447,19 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
                 .w_full()
                 .wrap(),
         );
+    }
+    // Windows: the printer is on USB but OpenDTF can't open it, usually
+    // because it still uses the Lancelot driver.
+    if cfg!(windows) && s.link == Link::InUse && crate::driver::scripts_dir().is_some() {
+        body = body.child(item(
+            "menu-driver",
+            "Switch to OpenDTF driver…",
+            "",
+            "Switch the printer's USB driver from the Lancelot driver to OpenDTF's (Windows asks \
+             for permission). Colorbox can't print until you switch back in Preferences → Printer.",
+            crate::driver::can_switch(),
+            |s| s.switch_driver(crate::driver::Target::OpenDtf),
+        ));
     }
     body = body
         .child(film)
@@ -1403,7 +1416,8 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
     };
     let picking = matches!(s.tool, Tool::Eyedropper | Tool::RemoveBg | Tool::Wand)
         || (s.tool == Tool::Adjust && s.tools.pick != crate::tools::Pick::None)
-        || (s.tool == Tool::Halftone && s.tools.pick == crate::tools::Pick::Garment);
+        || (s.tool == Tool::Halftone && s.tools.pick == crate::tools::Pick::Garment)
+        || matches!(s.tools.pick, crate::tools::Pick::Color(_));
     let mut body = el()
         .key(format!("placed-{i}"))
         .role("img")
@@ -1430,6 +1444,11 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
         let z = s.zoom;
         let (u, v) = (d.x / d.w.max(1.0), d.y / d.h.max(1.0));
         match (s.tool, d.phase) {
+            // The color picker's eyedropper, armed: whatever the tool.
+            (_, Phase::Down) if matches!(s.tools.pick, crate::tools::Pick::Color(_)) => {
+                s.picker_sample(i, u, v)
+            }
+            (_, _) if matches!(s.tools.pick, crate::tools::Pick::Color(_)) => {}
             // Picking tools act on the pixel under the pointer.
             (Tool::Eyedropper, Phase::Down) => s.pick_color(i, u, v),
             (Tool::Adjust, Phase::Down) if s.tools.pick != crate::tools::Pick::None => {
@@ -2862,7 +2881,7 @@ fn inspector(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(crate::view_preview::preview_panel(s))
+        .child(crate::view_preview::preview_panel(s, k, layer))
         .child(section(0, s, arrange(s, k), None))
         .child(section(
             1,

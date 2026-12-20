@@ -91,6 +91,8 @@ pub enum Request {
     Start,
     /// Extract the script from this capture, save it, then run it.
     StartFrom(PathBuf),
+    /// Look at the printer again now (after a driver switch).
+    Recheck,
 }
 
 /// Shared between the UI and the service thread.
@@ -118,6 +120,8 @@ pub struct Shared {
     pub panel_request: Option<PanelAction>,
     /// The UI asks the panel to show this briefly (e.g. why it refused).
     pub panel_note: Option<String>,
+    /// Let go of the printer and leave it alone (a driver switch runs).
+    pub hands_off: bool,
 }
 
 impl Default for Shared {
@@ -135,6 +139,7 @@ impl Default for Shared {
             feed_mm: opendtf_usb::jog::FEED_STEPS_MM[1],
             panel_request: None,
             panel_note: None,
+            hands_off: false,
         }
     }
 }
@@ -186,7 +191,7 @@ pub fn probe_printer() -> Option<String> {
 /// Why the printer can't be opened although it is on USB. On Windows that is
 /// usually the driver: OpenDTF needs WinUSB, which the installer sets up.
 pub const NO_ACCESS: &str = if cfg!(windows) {
-    "OpenDTF can't open the printer: it needs the OpenDTF printer driver (Start menu → Install OpenDTF printer driver), or another program is using it."
+    "OpenDTF can't open the printer: it probably uses the Lancelot driver (for Colorbox) or none. Switch it in Preferences → Printer → Use with OpenDTF; or another program is using it."
 } else {
     "The printer is in use by another program (the opendtf CLI?)."
 };
@@ -345,12 +350,24 @@ impl Service {
                 continue;
             }
             self.ours = false;
+            if self.shared.lock().is_ok_and(|s| s.hands_off) {
+                self.release();
+                self.panel_session = false;
+                std::thread::sleep(TICK);
+                continue;
+            }
             let request = self.shared.lock().ok().and_then(|mut s| s.request.take());
             if let Some(r) = request {
                 self.release();
                 match r {
                     Request::Start => self.start_up(None),
                     Request::StartFrom(p) => self.start_up(Some(p)),
+                    Request::Recheck => {
+                        self.panel_session = false;
+                        self.check_needed = true;
+                        self.last_check = None;
+                        self.last_probe = None;
+                    }
                 }
                 continue;
             }

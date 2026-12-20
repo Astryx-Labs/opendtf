@@ -138,6 +138,10 @@ $drvScript = Join-Path $InstallDir 'driver\install-driver.ps1'
 if (Test-Path $drvScript) {
     Link 'Install OpenDTF printer driver' $ps "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$drvScript`"" $ico
 }
+$restoreScript = Join-Path $InstallDir 'driver\restore-vendor-driver.ps1'
+if (Test-Path $restoreScript) {
+    Link 'Switch printer back to Lancelot driver' $ps "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$restoreScript`"" $ico
+}
 
 # Settings > Apps.
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenDTF'
@@ -160,9 +164,10 @@ Say "OpenDTF $Shown is installed (Start menu > OpenDTF)."
 if (-not $NoDriver -and (Test-Path $drvScript)) {
     Say ''
     Say 'OpenDTF needs the printer''s USB driver (WinUSB, part of Windows). Installing it'
-    Say 'asks for administrator rights once. A printer that already uses the vendor''s'
-    Say 'driver keeps it (see README.txt).'
-    if (Ask 'Install the printer driver now?' $true) {
+    Say 'switches the printer from the Lancelot driver to OpenDTF''s, and asks for'
+    Say 'administrator rights once. Colorbox can''t print until you switch back: OpenDTF'
+    Say 'Preferences > Printer, or Start menu > Switch printer back to Lancelot driver.'
+    if (Ask 'Switch the printer to OpenDTF''s driver now?' $true) {
         & $ps -NoProfile -ExecutionPolicy Bypass -File $drvScript
     } else {
         Say 'Later: Start menu > Install OpenDTF printer driver.'

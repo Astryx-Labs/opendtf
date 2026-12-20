@@ -6,13 +6,13 @@ use opendtf_rip::art_halftone::Pattern;
 use opendtf_rip::edit::{ColorReplace, Curve, Levels};
 use opendtf_rip::histogram::{BINS, Histogram};
 use opendtf_rip::knockout::{self, Screen};
-use rune::{Color, Cursor, Drag, El, Shape, Tx, canvas_with, col, el, row};
+use rune::{Color, Cursor, Drag, El, Shape, Tx, canvas_with, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use crate::State;
 use crate::tools::{CHANNELS, Pick, UPSCALE_TARGET_DPI};
 use crate::view::{c, muted};
-use crate::view_edit::{TEXT_COLORS, changed_note, group, hex, pair, swatch, wide_button};
+use crate::view_edit::{changed_note, group, hex, pair, swatch, wide_button};
 use crate::view_kit::{self, SliderRow};
 
 const CURVE_H: f32 = 210.0;
@@ -398,7 +398,7 @@ fn color_chip(rgb: Option<[u8; 3]>, name: &str, sub: String) -> El {
         )
 }
 
-pub fn replace_group(s: &State, k: &Kit) -> El {
+pub fn replace_group(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let r = s.item().and_then(|it| it.edits.color_replace);
     let pick = s.tools.pick;
     let has = s.item().is_some();
@@ -426,29 +426,24 @@ pub fn replace_group(s: &State, k: &Kit) -> El {
         )));
         return group(s, "Replace color", None, body);
     };
-    let mut swatches = row().w_full().gap(6.0).center_y();
-    for (n, col_) in TEXT_COLORS.iter().enumerate() {
-        let on = r.to == Some(*col_);
-        swatches = swatches.child(
-            swatch(*col_, 20.0)
-                .key(format!("replace-to-{n}"))
-                .role("button")
-                .label(hex(*col_))
-                .focusable(true)
-                .border(
-                    if on { 2.0 } else { 1.0 },
-                    if on { c(0x4c8dff) } else { c(0x4a505c) },
-                )
-                .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut State| {
-                    s.edit(|e| {
-                        if let Some(r) = &mut e.color_replace {
-                            r.to = Some(TEXT_COLORS[n]);
-                        }
-                    })
-                }),
+    let swatches = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(crate::colorpick::color_well(
+            s,
+            k,
+            layer,
+            crate::colorpick::ColorTarget::ReplaceTo,
+            24.0,
+        ))
+        .child(
+            text(match r.to {
+                Some(t) => hex(t),
+                None => "No target color".to_string(),
+            })
+            .color(muted()),
         );
-    }
     let shift_only = Button::new("Shift only")
         .variant(if r.to.is_none() {
             ButtonVariant::Contrast
@@ -781,7 +776,7 @@ fn screen_for(i: usize, cur: Screen) -> Screen {
 
 /// The Knockout group: remove the garment color from the artwork, fading
 /// through halftone dots, so the shirt shows through.
-pub fn knockout_group(s: &State, k: &Kit) -> El {
+pub fn knockout_group(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let has = s.item().is_some();
     let ko = s.item().and_then(|it| it.edits.knockout);
     let picking = s.tools.pick == Pick::Garment;
@@ -838,7 +833,13 @@ pub fn knockout_group(s: &State, k: &Kit) -> El {
         .w_full()
         .gap(8.0)
         .center_y()
-        .child(color_chip(Some(g), "Shirt color", hex(g)))
+        .child(crate::colorpick::color_well(
+            s,
+            k,
+            layer,
+            crate::colorpick::ColorTarget::Knockout,
+            24.0,
+        ))
         .child(pick_btn);
     let mut body = view_kit::rows()
         .child(view_kit::segmented_row(

@@ -52,6 +52,10 @@ pub struct Prefs {
     /// Run a manual cut (no film feed) when the printer's Film Cutting
     /// Switch is pressed. Off by default: the switch is then ignored.
     pub manual_cutter: bool,
+    /// The color picker's recent colors, newest first.
+    pub recent_colors: Vec<[u8; 3]>,
+    /// The color picker's saved swatches.
+    pub swatches: Vec<[u8; 3]>,
 }
 
 impl Default for Prefs {
@@ -67,6 +71,8 @@ impl Default for Prefs {
             open_last: false,
             keep_alive: true,
             manual_cutter: false,
+            recent_colors: Vec::new(),
+            swatches: Vec::new(),
         }
     }
 }
@@ -267,6 +273,8 @@ mod tests {
             open_last: true,
             keep_alive: false,
             manual_cutter: true,
+            recent_colors: vec![[1, 2, 3], [250, 0, 9]],
+            swatches: vec![[16, 32, 64]],
         }
     }
 

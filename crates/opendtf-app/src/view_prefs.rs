@@ -113,6 +113,79 @@ fn sidebar(s: &State) -> El {
     list
 }
 
+/// Windows: which USB driver the printer uses, and the switch between
+/// OpenDTF's and the Lancelot driver (for Colorbox).
+fn driver_section(k: &Kit) -> Vec<El> {
+    use crate::driver::{self, DriverKind, Target};
+    let d = driver::snapshot();
+    let now = match (&d.switching, &d.kind) {
+        (Some(Target::OpenDtf), _) => "Switching to OpenDTF's driver…".to_string(),
+        (Some(Target::Lancelot), _) => "Switching to the Lancelot driver…".to_string(),
+        (None, _) if d.querying && d.kind.is_none() => "Checking…".to_string(),
+        (None, Some(k)) => k.describe(),
+        (None, None) => "Unknown (Windows didn't say)".to_string(),
+    };
+    let mut out = vec![
+        sep(),
+        heading("Printer driver"),
+        kv("Driver", now),
+        hint(
+            "A printer has one driver at a time: OpenDTF prints through OpenDTF's \
+             driver (WinUSB), Colorbox through the Lancelot driver. Switch any \
+             time; Windows asks for administrator rights. You can keep Colorbox \
+             installed.",
+        ),
+    ];
+    if driver::scripts_dir().is_none() {
+        out.push(hint(
+            "The switch comes with the installed app (driver folder not found next to OpenDTF.exe).",
+        ));
+    } else {
+        let on = d.switching.is_none();
+        let btn = |title: &'static str, key: &'static str, to: Target, primary: bool| {
+            let mut b = Button::new(title).variant(if primary {
+                ButtonVariant::Neutral
+            } else {
+                ButtonVariant::Ghost
+            });
+            if on {
+                b = b.on_press(move |s: &mut State| s.switch_driver(to));
+            } else {
+                b = b.disabled(true);
+            }
+            b.build(k).key(key)
+        };
+        out.push(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(btn(
+                    "Use with OpenDTF",
+                    "prefs-driver-opendtf",
+                    Target::OpenDtf,
+                    d.kind != Some(DriverKind::OpenDtf),
+                ))
+                .child(btn(
+                    "Switch back to Lancelot (for Colorbox)",
+                    "prefs-driver-lancelot",
+                    Target::Lancelot,
+                    false,
+                ))
+                .child(el().grow(1.0))
+                .child(
+                    Button::new("Check again")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|_: &mut State| driver::refresh())
+                        .build(k)
+                        .key("prefs-driver-refresh"),
+                ),
+        );
+    }
+    out.extend(d.note.map(|n| hint(n).key("prefs-driver-note")));
+    out
+}
+
 fn heading(t: &str) -> El {
     text(t.to_string()).font(type_::LABEL).color(txt())
 }
@@ -447,6 +520,12 @@ fn printer(s: &State, k: &Kit) -> El {
             opendtf_protocol::startup::default_script_path()
                 .and_then(|p| p.parent().map(|d| d.display().to_string()))
                 .map(|d| hint(format!("Settings folder: {d}"))),
+        )
+        .children(
+            cfg!(windows)
+                .then(|| driver_section(k))
+                .into_iter()
+                .flatten(),
         )
         .child(sep())
         .child(heading("Panel"))

@@ -1060,53 +1060,86 @@ impl State {
 
     /// Distinct shapes and which one each item is.
     fn shape_sources(&self) -> (Vec<ShapeSrc>, Vec<usize>) {
-        let mut srcs: Vec<ShapeSrc> = Vec::new();
-        let mut keys: Vec<(&Item, f32)> = Vec::new();
-        let mut of = Vec::with_capacity(self.items.len());
-        for it in &self.items {
-            let h = it.h_mm();
-            let same = keys.iter().position(|(k, kh)| {
-                Arc::ptr_eq(&k.source, &it.source)
-                    && k.edits == it.edits
-                    && k.halftone == it.halftone
-                    && (k.w_mm - it.w_mm).abs() < 0.01
-                    && (kh - h).abs() < 0.01
-            });
-            if let Some(s) = same {
-                of.push(s);
-                continue;
-            }
-            let src = if !it.stale() {
-                ShapeSrc {
-                    image: it.image.clone(),
-                    edits: None,
-                    w_mm: it.w_mm,
-                    h_mm: h,
-                }
-            } else if it.edits.is_identity() {
-                ShapeSrc {
-                    image: it.proxy.clone(),
-                    edits: None,
-                    w_mm: it.w_mm,
-                    h_mm: h,
-                }
-            } else {
-                let k =
-                    (MASK_PX * 2) as f32 / it.source.width().max(it.source.height()).max(1) as f32;
-                ShapeSrc {
-                    image: it.source.clone(),
-                    edits: Some(it.edits.scaled(k.min(1.0))),
-                    w_mm: it.w_mm,
-                    h_mm: h,
-                }
-            };
-            keys.push((it, h));
-            srcs.push(src);
-            of.push(srcs.len() - 1);
-        }
-        (srcs, of)
+        shape_sources_of(&self.items)
     }
 
+    /// Nest the items from `start` on as a group, with the Auto-nest
+    /// settings (shapes or boxes, turns, order, gap), positions relative to
+    /// the group's top-left. The items before `start` are not involved (a
+    /// batch import packs its new items below them).
+    pub fn nest_group(&self, start: usize) -> Option<Layout> {
+        let items = &self.items[start..];
+        if items.is_empty() {
+            return None;
+        }
+        let (srcs, of) = if self.gang.mode == Mode::Shapes {
+            shape_sources_of(items)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let input = NestInput {
+            sizes: items.iter().map(|it| [it.w_mm, it.h_mm()]).collect(),
+            width: self.gang_width(),
+            gap: self.spacing_mm,
+            mode: self.gang.mode,
+            turns: self.gang.turns,
+            order: self.gang.order,
+            srcs,
+            of,
+        };
+        input.run(&|_| true).map(|n| n.layout)
+    }
+}
+
+/// Distinct shapes among `items` and which one each item is.
+fn shape_sources_of(items: &[Item]) -> (Vec<ShapeSrc>, Vec<usize>) {
+    let mut srcs: Vec<ShapeSrc> = Vec::new();
+    let mut keys: Vec<(&Item, f32)> = Vec::new();
+    let mut of = Vec::with_capacity(items.len());
+    for it in items {
+        let h = it.h_mm();
+        let same = keys.iter().position(|(k, kh)| {
+            Arc::ptr_eq(&k.source, &it.source)
+                && k.edits == it.edits
+                && k.halftone == it.halftone
+                && (k.w_mm - it.w_mm).abs() < 0.01
+                && (kh - h).abs() < 0.01
+        });
+        if let Some(s) = same {
+            of.push(s);
+            continue;
+        }
+        let src = if !it.stale() {
+            ShapeSrc {
+                image: it.image.clone(),
+                edits: None,
+                w_mm: it.w_mm,
+                h_mm: h,
+            }
+        } else if it.edits.is_identity() {
+            ShapeSrc {
+                image: it.proxy.clone(),
+                edits: None,
+                w_mm: it.w_mm,
+                h_mm: h,
+            }
+        } else {
+            let k = (MASK_PX * 2) as f32 / it.source.width().max(it.source.height()).max(1) as f32;
+            ShapeSrc {
+                image: it.source.clone(),
+                edits: Some(it.edits.scaled(k.min(1.0))),
+                w_mm: it.w_mm,
+                h_mm: h,
+            }
+        };
+        keys.push((it, h));
+        srcs.push(src);
+        of.push(srcs.len() - 1);
+    }
+    (srcs, of)
+}
+
+impl State {
     /// Auto-nest with the dialog's settings. Boxes run at once; shapes run
     /// on a worker (progress in the dialog, cancellable).
     pub fn auto_nest(&mut self) {

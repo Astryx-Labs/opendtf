@@ -3,11 +3,13 @@
 # driver). Uses wdi-simple from libwdi (https://github.com/pbatard/libwdi,
 # LGPL-3.0), the library behind Zadig, which sits next to this script.
 #
-# If the printer is plugged in and has no driver, it is switched to WinUSB now.
-# If it isn't plugged in, the driver is added to Windows' driver store and
-# picked up the next time the printer is connected. A printer that already
-# uses the vendor's driver keeps it (Device Manager, or Zadig's "Replace
-# Driver", switches it).
+# If the printer is plugged in, it is switched to WinUSB now, also from the
+# Lancelot driver (Cypress CyUSB3): the vendor's software (Colorbox) then can't
+# reach it until you switch back with restore-vendor-driver.ps1 (or OpenDTF
+# Preferences > Printer). If it isn't plugged in, the driver is added to
+# Windows' driver store for when it is; on a PC that also has the Lancelot
+# driver, Windows may still pick that one, so plug the printer in and run this
+# again.
 #
 #   powershell -ExecutionPolicy Bypass -File install-driver.ps1 [-Quiet]
 param([switch]$Quiet)
@@ -21,7 +23,7 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 if (-not $admin) {
     $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
     if ($Quiet) { $psArgs += '-Quiet' }
-    $p = Start-Process powershell.exe -ArgumentList $psArgs -Verb RunAs -Wait -PassThru
+    $p = Start-Process powershell.exe -ArgumentList $psArgs -Verb RunAs -Wait -PassThru -WindowStyle Hidden
     exit $p.ExitCode
 }
 
@@ -43,11 +45,11 @@ if (-not $Quiet) {
     Add-Type -AssemblyName PresentationFramework
     if ($ok) {
         [System.Windows.MessageBox]::Show(
-            "The printer driver is installed. Plug in the printer (or unplug and replug it) and open OpenDTF.",
+            "The printer now uses OpenDTF's driver. Plug in the printer (or unplug and replug it) and open OpenDTF. To print from Colorbox again, switch back in OpenDTF Preferences > Printer.",
             'OpenDTF', 'OK', 'Information') | Out-Null
     } else {
         [System.Windows.MessageBox]::Show(
-            "The printer driver could not be installed (code $($p.ExitCode)). If the printer uses the vendor's driver, switch it with Zadig (https://zadig.akeo.ie): Options > List All Devices, pick 04B4 00F1, WinUSB, Replace Driver.",
+            "The printer driver could not be installed (code $($p.ExitCode)). Plug in the printer and try again, or switch it with Zadig (https://zadig.akeo.ie): Options > List All Devices, pick 04B4 00F1, WinUSB, Replace Driver.",
             'OpenDTF', 'OK', 'Warning') | Out-Null
     }
 }

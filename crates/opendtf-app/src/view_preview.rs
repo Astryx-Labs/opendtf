@@ -12,6 +12,7 @@ use crate::scope::{InkLimit, InkStats};
 use crate::view::{c, label, muted, txt};
 use crate::view_kit;
 use crate::{HistMode, PREVIEWS, State};
+use rune_kit::Kit;
 
 /// Content width inside the 320 pt panel.
 const INNER: f32 = view_kit::INNER;
@@ -32,7 +33,7 @@ fn warn() -> Color {
 }
 
 /// The panel, collapsible like the inspector sections.
-pub fn preview_panel(s: &State) -> El {
+pub fn preview_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let open = !s.preview_folded;
     let head = view_kit::header(
         "sec-preview",
@@ -43,7 +44,7 @@ pub fn preview_panel(s: &State) -> El {
     );
     let mut body = view_kit::rows().gap(8.0).child(mode_control(s));
     if s.shows_image() {
-        body = body.child(garment_control(s));
+        body = body.child(garment_control(s, k, layer));
     }
     if s.items.is_empty() {
         body = body.child(view_kit::empty("Add artwork to see it here."));
@@ -64,7 +65,7 @@ pub fn preview_panel(s: &State) -> El {
 }
 
 /// "On garment": preview the artwork on a shirt color (Image view).
-fn garment_control(s: &State) -> El {
+fn garment_control(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let cur = s.print.garment;
     let mut chips = row().gap(6.0).center_y().child(chip(
         "garment-off",
@@ -90,9 +91,14 @@ fn garment_control(s: &State) -> El {
                 .on_press(move |s: &mut State| s.set_garment(Some(rgb))),
         );
     }
-    if let Some(g) = cur.filter(|g| !crate::tools::GARMENTS.iter().any(|(_, c)| c == g)) {
-        chips = chips.child(crate::view_edit::swatch(g, 20.0).border(2.0, select_col()));
-    }
+    // Any other shirt color: the picker (its swatch shows the custom color).
+    let custom = cur.filter(|g| !crate::tools::GARMENTS.iter().any(|(_, c)| c == g));
+    let well =
+        crate::colorpick::color_well(s, k, layer, crate::colorpick::ColorTarget::Garment, 20.0);
+    chips = chips.child(match custom {
+        Some(_) => well.border(2.0, select_col()),
+        None => well,
+    });
     row()
         .w_full()
         .gap(10.0)

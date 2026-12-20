@@ -2,18 +2,21 @@ OpenDTF printer driver (Windows)
 ================================
 
 OpenDTF reaches the printer (USB 04B4:00F1) through WinUSB, Microsoft's generic
-USB driver that is part of Windows. The installer sets it up for you. To redo
-it (for example after plugging the printer into a PC that skipped the step),
-use Start menu > "Install OpenDTF printer driver", or right-click
-install-driver.ps1 in this folder > Run with PowerShell. It asks for
-administrator rights once.
+USB driver that is part of Windows. The installer sets it up for you.
 
-A printer that already uses the printer vendor's driver keeps it, so the
-vendor's software keeps working. To use OpenDTF on such a PC, switch the printer
-with Zadig (https://zadig.akeo.ie): Options > List All Devices, pick 04B4 00F1,
-WinUSB, Replace Driver. While the printer uses WinUSB, the vendor's software
-can't reach it; to go back, open Device Manager, right-click the printer >
-Uninstall device (tick "delete the driver"), then reinstall the vendor driver.
+A printer has one driver at a time. Installing OpenDTF's driver while the
+printer is plugged in switches it from the Lancelot driver (Cypress CyUSB3,
+installed with Colorbox) to WinUSB, and Colorbox can't reach the printer until
+you switch back. Both directions ask for administrator rights once:
+
+  To OpenDTF:   OpenDTF Preferences > Printer > Use with OpenDTF, or Start menu >
+                "Install OpenDTF printer driver", or install-driver.ps1 here.
+  To Lancelot:  OpenDTF Preferences > Printer > Switch back to Lancelot, or Start
+                menu > "Switch printer back to Lancelot driver", or
+                restore-vendor-driver.ps1 here. It removes OpenDTF's driver
+                package (opendtf_printer.inf) and lets Windows pick the Lancelot
+                driver again; if that driver isn't installed, reinstall it from
+                the printer's driver package (Colorbox's USB_Driver folder).
 
 wdi-simple.exe
 --------------

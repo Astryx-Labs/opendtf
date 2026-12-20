@@ -53,7 +53,7 @@ if ($wdi -and (Test-Path $wdi)) {
     $drv = Join-Path $stage 'driver'
     New-Item -ItemType Directory -Force -Path $drv | Out-Null
     Copy-Item $wdi (Join-Path $drv 'wdi-simple.exe')
-    Copy-Item packaging\windows\install-driver.ps1, packaging\windows\README-driver.txt $drv
+    Copy-Item packaging\windows\install-driver.ps1, packaging\windows\restore-vendor-driver.ps1, packaging\windows\README-driver.txt $drv
     foreach ($f in 'COPYING', 'COPYING-LGPL') {
         $src = Join-Path $env:OPENDTF_LIBWDI_DIR $f
         if (-not (Test-Path $src)) { throw "libwdi license file $f not found (OPENDTF_LIBWDI_DIR)" }

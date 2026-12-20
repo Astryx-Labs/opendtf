@@ -45,7 +45,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 #ifexist Stage + "\driver\wdi-simple.exe"
-Name: "usbdriver"; Description: "Install the printer's USB driver (WinUSB, needed to print)"; GroupDescription: "Printer:"
+Name: "usbdriver"; Description: "Switch the printer to OpenDTF's USB driver (WinUSB, needed to print; Colorbox can't print until you switch back in OpenDTF Preferences)"; GroupDescription: "Printer:"
 #endif
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
@@ -57,13 +57,15 @@ Name: "{autoprograms}\OpenDTF"; Filename: "{app}\OpenDTF.exe"; IconFilename: "{a
 Name: "{autoprograms}\OpenDTF README"; Filename: "{app}\README.txt"
 #ifexist Stage + "\driver\wdi-simple.exe"
 Name: "{autoprograms}\Install OpenDTF printer driver"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\driver\install-driver.ps1"""; WorkingDir: "{app}\driver"; IconFilename: "{app}\OpenDTF.ico"; Comment: "Install the printer's WinUSB driver (asks for administrator rights)"
+Name: "{autoprograms}\Switch printer back to Lancelot driver"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\driver\restore-vendor-driver.ps1"""; WorkingDir: "{app}\driver"; IconFilename: "{app}\OpenDTF.ico"; Comment: "Give the printer back to the Lancelot driver so Colorbox can print (asks for administrator rights)"
 #endif
 Name: "{autodesktop}\OpenDTF"; Filename: "{app}\OpenDTF.exe"; IconFilename: "{app}\OpenDTF.ico"; Tasks: desktopicon
 
 [Run]
-; The printer's USB driver: switches a plugged-in printer that has no driver to
-; WinUSB, or pre-installs it for when the printer is connected. A printer that
-; already uses the vendor's driver keeps it.
+; The printer's USB driver: switches a plugged-in printer to WinUSB, also from
+; the Lancelot driver (Colorbox then can't print until you switch back:
+; OpenDTF Preferences > Printer, or the Start menu entry), or pre-installs it
+; for when the printer is connected.
 #ifexist Stage + "\driver\wdi-simple.exe"
 Filename: "{app}\driver\wdi-simple.exe"; Parameters: "--name ""DTF printer (OpenDTF)"" --manufacturer ""OpenDTF"" --vid 0x04B4 --pid 0x00F1 --type 0 --inf opendtf_printer.inf --dest ""{tmp}\usb_driver"" --timeout 120000 --progressbar={wizardhwnd}"; StatusMsg: "Installing the printer's USB driver (this can take a minute)..."; Flags: runhidden waituntilterminated; Tasks: usbdriver
 #endif

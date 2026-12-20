@@ -15,19 +15,27 @@ cli\opendtf.exe   the command-line tool (run "cli\opendtf --help")
 USB driver (required to print)
 ------------------------------
 OpenDTF talks to the printer (USB 04B4:00F1) through WinUSB, Windows' own
-generic USB driver. The installer sets it up ("Install the printer's USB
-driver", on by default), whether or not the printer is plugged in.
+generic USB driver. The installer sets it up ("Switch the printer to OpenDTF's
+USB driver", on by default), whether or not the printer is plugged in.
 
-  * Installed with the printer unplugged? Just plug it in.
-  * Skipped the step, or using the zip? Start menu > "Install OpenDTF printer
-    driver", or run driver\install-driver.ps1 (right-click > Run with
-    PowerShell). It asks for administrator rights once.
-  * The printer already uses the vendor's driver (the vendor's software is
-    installed)? It keeps it, so that software keeps working. To use OpenDTF
-    instead, switch it with Zadig (https://zadig.akeo.ie): Options > List All
-    Devices, pick 04B4 00F1, WinUSB, Replace Driver. To go back, open Device
-    Manager, right-click the printer > Uninstall device (tick "delete the
-    driver"), then reinstall the vendor driver.
+A printer has one driver at a time. If the Lancelot driver (installed with
+Colorbox) is on this PC, switching to OpenDTF's driver means Colorbox can't
+reach the printer until you switch back. You can switch either way at any time:
+
+  * OpenDTF Preferences > Printer > "Use with OpenDTF" or "Switch back to
+    Lancelot (for Colorbox)". It shows which driver the printer uses now.
+  * Start menu > "Install OpenDTF printer driver" or "Switch printer back to
+    Lancelot driver".
+  * Or run driver\install-driver.ps1 / driver\restore-vendor-driver.ps1
+    (right-click > Run with PowerShell).
+
+Each switch asks for administrator rights once. Installed with the printer
+unplugged? Plug it in; if OpenDTF can't reach it, switch again with the printer
+connected.
+
+Keeping Colorbox? You can keep it installed next to OpenDTF (OpenDTF needs about
+70 MB); there's no need to uninstall it to make room. Only the driver switch
+decides which program can print.
 
 See driver\README-driver.txt for details.
 

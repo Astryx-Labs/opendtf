@@ -197,7 +197,7 @@ pub(crate) fn wide_button(e: El) -> El {
     col().grow(1.0).shrink().min_w(0.0).child(e.w_full())
 }
 
-fn adjust_panel(s: &State, k: &Kit) -> Vec<El> {
+fn adjust_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     let (light, nl) = adjust_sliders(s, k, &LIGHT);
     let (color, nc) = adjust_sliders(s, k, &COLOR);
     let (detail, nd) = adjust_sliders(s, k, &DETAIL);
@@ -257,7 +257,7 @@ fn adjust_panel(s: &State, k: &Kit) -> Vec<El> {
         crate::view_tools::levels_group(s, k),
         crate::view_tools::curves_group(s, k),
         group(s, "Color", changed_note(nc), color),
-        crate::view_tools::replace_group(s, k),
+        crate::view_tools::replace_group(s, k, layer),
         group(s, "Detail", changed_note(nd), detail),
         crate::view_tools::upscale_group(s, k),
         group(s, "Transform", changed_note(nt), transform),
@@ -497,43 +497,6 @@ fn eyedropper_panel(s: &State, k: &Kit) -> Vec<El> {
     vec![group(s, "Picked color", None, body)]
 }
 
-pub(crate) const TEXT_COLORS: [[u8; 3]; 8] = [
-    [255, 255, 255],
-    [0, 0, 0],
-    [220, 40, 60],
-    [249, 214, 0],
-    [0, 168, 230],
-    [224, 0, 140],
-    [40, 170, 90],
-    [255, 140, 0],
-];
-
-/// A row of color swatches; `pick` sets the color.
-pub(crate) fn color_swatches(
-    key: &'static str,
-    current: [u8; 3],
-    pick: fn(&mut State, [u8; 3]),
-) -> El {
-    let mut swatches = row().gap(6.0).center_y();
-    for (n, col_) in TEXT_COLORS.iter().enumerate() {
-        let picked = current == *col_;
-        swatches = swatches.child(
-            swatch(*col_, 20.0)
-                .key(format!("{key}-{n}"))
-                .role("button")
-                .label(hex(*col_))
-                .focusable(true)
-                .border(
-                    if picked { 2.0 } else { 1.0 },
-                    if picked { c(0x4c8dff) } else { c(0x4a505c) },
-                )
-                .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut State| pick(s, TEXT_COLORS[n])),
-        );
-    }
-    swatches
-}
-
 /// The font field and its list, for `place` ("font": the Text panel,
 /// "font-bar": the options bar), `width` points wide when open.
 pub(crate) fn font_popover(
@@ -681,7 +644,7 @@ pub(crate) fn font_popover(
         .build(k, layer)
 }
 
-fn text_panel(s: &State, k: &Kit, _layer: &mut Vec<El>) -> Vec<El> {
+fn text_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     // New text is made on the canvas (click, or drag a box); this field
     // edits the text being edited or selected too.
     let input = TextInput::new(&s.text_edit)
@@ -769,10 +732,13 @@ fn text_panel(s: &State, k: &Kit, _layer: &mut Vec<El>) -> Vec<El> {
             )
             .child(view_kit::control_row(
                 "Color",
-                color_swatches("text-stroke-color", s.text.stroke_color, |s, c| {
-                    s.text.stroke_color = c;
-                    s.text_live("stroke-color", true);
-                }),
+                crate::colorpick::color_well(
+                    s,
+                    k,
+                    layer,
+                    crate::colorpick::ColorTarget::TextStroke,
+                    20.0,
+                ),
             ));
     }
     let mut out = vec![group(s, "Text", None, view_kit::rows().child(input))];
@@ -789,7 +755,7 @@ fn text_panel(s: &State, k: &Kit, _layer: &mut Vec<El>) -> Vec<El> {
     out
 }
 
-fn halftone_panel(s: &State, k: &Kit) -> Vec<El> {
+fn halftone_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     let h = s.halftone_shown();
     let on = s.item().is_some_and(|it| it.halftone.is_some());
     let mut body = view_kit::rows().child(view_kit::switch_row(
@@ -853,7 +819,7 @@ fn halftone_panel(s: &State, k: &Kit) -> Vec<El> {
             |s: &mut State| s.halftone_live(true, |h| h.knockout = !h.knockout),
         ));
     vec![
-        crate::view_tools::knockout_group(s, k),
+        crate::view_tools::knockout_group(s, k, layer),
         group(s, "Halftone", on.then(|| "on".to_string()), body),
     ]
 }
@@ -944,13 +910,13 @@ fn panel_header(s: &State, k: &Kit) -> El {
 /// collapsible groups under a header with Reset and Done.
 pub fn edit_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let groups = match s.tool {
-        Tool::Adjust => adjust_panel(s, k),
+        Tool::Adjust => adjust_panel(s, k, layer),
         Tool::Crop => crop_panel(s, k),
         Tool::RemoveBg => bg_panel(s, k, false),
         Tool::Wand => bg_panel(s, k, true),
         Tool::Eyedropper => eyedropper_panel(s, k),
         Tool::Text => text_panel(s, k, layer),
-        Tool::Halftone => halftone_panel(s, k),
+        Tool::Halftone => halftone_panel(s, k, layer),
         Tool::Select | Tool::Pan => Vec::new(),
     };
     // Text and halftone don't need a selection to show their controls.
@@ -959,7 +925,7 @@ pub fn edit_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     // the Text tool shows only its own groups.
     let mut body = col().w_full();
     if s.tool != Tool::Text {
-        body = body.child(crate::view_preview::preview_panel(s));
+        body = body.child(crate::view_preview::preview_panel(s, k, layer));
     }
     if needs_item && s.item().is_none() {
         body = body.child(
