@@ -67,6 +67,10 @@ Name: "{autodesktop}\OpenDTF"; Filename: "{app}\OpenDTF.exe"; IconFilename: "{ap
 ; OpenDTF Preferences > Printer, or the Start menu entry), or pre-installs it
 ; for when the printer is connected.
 #ifexist Stage + "\driver\wdi-simple.exe"
-Filename: "{app}\driver\wdi-simple.exe"; Parameters: "--name ""DTF printer (OpenDTF)"" --manufacturer ""OpenDTF"" --vid 0x04B4 --pid 0x00F1 --type 0 --inf opendtf_printer.inf --dest ""{tmp}\usb_driver"" --timeout 120000 --progressbar={wizardhwnd}"; StatusMsg: "Installing the printer's USB driver (this can take a minute)..."; Flags: runhidden waituntilterminated; Tasks: usbdriver
+; Run through install-driver.ps1 (setup is already elevated): it offers to close
+; Colorbox first (its driver keeps the printer busy, and the switch then only
+; stages the driver), removes old OpenDTF driver packages, and checks that the
+; printer really switched, saying so in a message.
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\driver\install-driver.ps1"""; WorkingDir: "{app}\driver"; StatusMsg: "Installing the printer's USB driver (this can take a minute)..."; Flags: runhidden waituntilterminated; Tasks: usbdriver
 #endif
 Filename: "{app}\OpenDTF.exe"; Description: "{cm:LaunchProgram,OpenDTF}"; Flags: nowait postinstall skipifsilent

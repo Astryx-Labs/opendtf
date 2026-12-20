@@ -173,6 +173,23 @@ if (-not $NoDriver -and (Test-Path $drvScript)) {
     Say 'Preferences > Printer > Connection, or Start menu > Switch printer back to Lancelot driver.'
     if (Ask 'Switch the printer to OpenDTF''s driver now?' $true) {
         & $ps -NoProfile -ExecutionPolicy Bypass -File $drvScript
+        $drv = $LASTEXITCODE
+        Say ''
+        if ($drv -eq 0) {
+            Say 'The printer now uses OpenDTF''s driver.'
+        } elseif ($drv -eq 2) {
+            Say 'OpenDTF''s driver is installed, but the printer didn''t switch yet. Close Colorbox,'
+            Say 'then in OpenDTF use Preferences > Printer > Connection > Use with OpenDTF.'
+        } elseif ($drv -eq 3) {
+            Say 'The printer driver wasn''t changed: Colorbox is still running. Close it, then in'
+            Say 'OpenDTF use Preferences > Printer > Connection > Use with OpenDTF.'
+        } elseif ($drv -eq 4) {
+            Say 'OpenDTF''s driver is installed; it will be used when you plug in the printer. If'
+            Say 'OpenDTF can''t reach the printer, use Preferences > Printer > Connection > Use with OpenDTF.'
+        } else {
+            Say "The printer driver could not be installed (code $drv). Close Colorbox, plug in the"
+            Say 'printer, then try Start menu > Install OpenDTF printer driver.'
+        }
     } else {
         Say 'Later: Start menu > Install OpenDTF printer driver.'
     }

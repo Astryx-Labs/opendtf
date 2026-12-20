@@ -67,6 +67,26 @@ pub struct DriverState {
     pub note: Option<String>,
     /// The state was asked for at least once.
     asked: bool,
+    /// When the last query finished (for the re-check while the printer isn't
+    /// on OpenDTF's driver).
+    last_query: Option<std::time::Instant>,
+}
+
+/// While the printer isn't on OpenDTF's driver, look again this often, so a
+/// switch that finishes late (Windows binds the driver seconds after the
+/// installer, or after Colorbox lets go) shows up without a restart.
+pub const RECHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether to ask Windows again now: not while a query or a switch runs, and
+/// only while the printer isn't on OpenDTF's driver.
+pub fn should_recheck(
+    kind: Option<&DriverKind>,
+    busy: bool,
+    since_last: Option<std::time::Duration>,
+) -> bool {
+    !busy
+        && !matches!(kind, Some(DriverKind::OpenDtf))
+        && since_last.is_none_or(|d| d >= RECHECK_EVERY)
 }
 
 static STATE: Mutex<DriverState> = Mutex::new(DriverState {
@@ -75,6 +95,7 @@ static STATE: Mutex<DriverState> = Mutex::new(DriverState {
     switching: None,
     note: None,
     asked: false,
+    last_query: None,
 });
 static WAKER: std::sync::OnceLock<rune::Waker> = std::sync::OnceLock::new();
 /// Screenshot scenes: show the Windows section on any OS, with an example
@@ -116,10 +137,20 @@ fn with<R>(f: impl FnOnce(&mut DriverState) -> R) -> R {
     f(&mut STATE.lock().unwrap_or_else(|p| p.into_inner()))
 }
 
-/// The current state; asks Windows the first time (in the background).
+/// The current state; asks Windows the first time (in the background), and
+/// again every [`RECHECK_EVERY`] while the printer isn't on OpenDTF's driver.
 pub fn snapshot() -> DriverState {
     let first = with(|s| !std::mem::replace(&mut s.asked, true));
-    if first {
+    let again = !first
+        && !is_demo()
+        && with(|s| {
+            should_recheck(
+                s.kind.as_ref(),
+                s.querying || s.switching.is_some(),
+                s.last_query.map(|t| t.elapsed()),
+            )
+        });
+    if first || again {
         refresh();
     }
     with(|s| s.clone())
@@ -138,11 +169,20 @@ pub fn refresh() {
         .name("opendtf-driver-query".into())
         .spawn(|| {
             let kind = query();
+            let again = !matches!(kind, Some(DriverKind::OpenDtf));
             with(|s| {
                 s.kind = kind;
                 s.querying = false;
+                s.last_query = Some(std::time::Instant::now());
             });
             wake();
+            // Not on OpenDTF's driver yet: redraw after the interval so a
+            // visible Connection page asks again (nothing is asked while it's
+            // hidden: only `snapshot` starts a query).
+            if again {
+                std::thread::sleep(RECHECK_EVERY);
+                wake();
+            }
         });
     if spawned.is_err() {
         with(|s| s.querying = false);
@@ -200,6 +240,7 @@ pub fn switch(to: Target, done: impl FnOnce() + Send + 'static) {
                 s.kind = kind;
                 s.switching = None;
                 s.note = Some(note);
+                s.last_query = Some(std::time::Instant::now());
             });
             done();
             wake();
@@ -227,6 +268,21 @@ pub fn outcome(to: Target, code: Option<i32>, now: Option<&DriverKind>) -> Strin
         }
         (Target::Lancelot, Some(DriverKind::NotPlugged)) if code == Some(0) => {
             "OpenDTF's driver was removed. Plug in the printer and Windows uses the Lancelot driver, if it's installed."
+                .into()
+        }
+        // install-driver.ps1's own answers (it checks the printer after the
+        // install): 2 staged but not switched, 3 Colorbox still running,
+        // 4 the printer isn't connected.
+        (Target::OpenDtf, _) if code == Some(2) => {
+            "OpenDTF's driver is installed, but the printer didn't switch yet. Close Colorbox, then press Use with OpenDTF again."
+                .into()
+        }
+        (Target::OpenDtf, _) if code == Some(3) => {
+            "Nothing was changed: Colorbox is still running and keeps the printer busy. Close it, then press Use with OpenDTF again."
+                .into()
+        }
+        (Target::OpenDtf, _) if code == Some(4) => {
+            "OpenDTF's driver is installed; it's used when you plug in the printer. If OpenDTF can't reach it then, press Use with OpenDTF again."
                 .into()
         }
         (Target::Lancelot, Some(DriverKind::NoDriver)) => {
@@ -337,6 +393,46 @@ mod tests {
         let missing = outcome(Target::Lancelot, Some(1), Some(&DriverKind::NoDriver));
         assert!(missing.contains("USB_Driver"), "{missing}");
         assert!(outcome(Target::OpenDtf, None, None).contains("PowerShell"));
+    }
+
+    #[test]
+    fn outcome_reads_the_install_scripts_answers() {
+        let lancelot = Some(&DriverKind::Lancelot);
+        let staged = outcome(Target::OpenDtf, Some(2), lancelot);
+        assert!(
+            staged.contains("didn't switch") && staged.contains("Close Colorbox"),
+            "{staged}"
+        );
+        let busy = outcome(Target::OpenDtf, Some(3), lancelot);
+        assert!(busy.contains("Nothing was changed"), "{busy}");
+        let unplugged = outcome(Target::OpenDtf, Some(4), Some(&DriverKind::NotPlugged));
+        assert!(unplugged.contains("plug in the printer"), "{unplugged}");
+        // A bind that landed anyway wins over the code.
+        let done = outcome(Target::OpenDtf, Some(2), Some(&DriverKind::OpenDtf));
+        assert!(done.starts_with("Switched"), "{done}");
+        // Other codes stay errors.
+        assert!(outcome(Target::OpenDtf, Some(5), lancelot).contains("code 5"));
+    }
+
+    #[test]
+    fn rechecks_only_until_the_printer_is_on_opendtf() {
+        use std::time::Duration;
+        let s = |secs| Some(Duration::from_secs(secs));
+        assert!(should_recheck(Some(&DriverKind::Lancelot), false, s(3)));
+        assert!(should_recheck(Some(&DriverKind::NotPlugged), false, s(10)));
+        assert!(should_recheck(None, false, None));
+        assert!(
+            !should_recheck(Some(&DriverKind::Lancelot), false, s(1)),
+            "throttled"
+        );
+        assert!(
+            !should_recheck(Some(&DriverKind::Lancelot), true, s(10)),
+            "busy"
+        );
+        assert!(
+            !should_recheck(Some(&DriverKind::OpenDtf), false, s(60)),
+            "done"
+        );
     }
 
     #[test]

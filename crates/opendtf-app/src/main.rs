@@ -1142,6 +1142,9 @@ pub struct State {
     panel_cancel_asked: bool,
     /// The jog & feed panel (toolbar) is open.
     pub jog_open: bool,
+    /// A printer-menu arrow held down: what it moves and the worker's signal
+    /// (the UI refreshes its heartbeat until the arrow is released).
+    pub hold: Option<(print::HoldMove, std::sync::Arc<print::HoldSignal>)>,
     /// Carriage jog step (index into `opendtf_usb::jog::JOG_STEPS_MM`).
     pub jog_step: usize,
     /// Film feed step (index into `opendtf_usb::jog::FEED_STEPS_MM`).
@@ -1281,6 +1284,7 @@ impl Default for State {
             cancel_confirm: false,
             panel_cancel_asked: false,
             jog_open: false,
+            hold: None,
             jog_step: 1,
             feed_step: 1,
             tools: tools::ToolState::default(),
@@ -1678,6 +1682,52 @@ impl State {
     }
 
     /// Run a jog / feed / home & cap on the print worker.
+    /// A printer-menu arrow has been held past [`print::HOLD_DELAY`]: keep
+    /// moving until it's released (see [`print::start_hold`]).
+    pub fn begin_hold(&mut self, m: print::HoldMove) {
+        self.end_hold();
+        if let Err(e) = self.manual_ready() {
+            self.message = Some(e.into());
+            return;
+        }
+        self.banner = None;
+        let signal = std::sync::Arc::new(print::HoldSignal::default());
+        match print::start_hold(m, signal.clone(), self.waker.clone()) {
+            Ok(shared) => {
+                let progress = shared.lock().map(|p| p.clone()).unwrap_or_default();
+                self.print_progress = Some(shared);
+                self.print_flow = PrintFlow::Manual {
+                    op: print::ManualOp::Hold(m),
+                    progress,
+                };
+                self.hold = Some((m, signal));
+            }
+            Err(e) => self.message = Some(e),
+        }
+    }
+
+    /// The held arrow was released (or the press was canceled: Escape,
+    /// focus loss, the menu closing): stop after the move in flight.
+    pub fn end_hold(&mut self) {
+        if let Some((_, signal)) = self.hold.take() {
+            signal.release();
+        }
+    }
+
+    /// While an arrow is held: refresh the worker's heartbeat and ask to be
+    /// polled again well inside [`print::HOLD_DEADMAN`].
+    pub fn tick_hold(&mut self, tx: &mut Tx) {
+        let Some((_, signal)) = &self.hold else {
+            return;
+        };
+        if signal.released() {
+            self.hold = None;
+            return;
+        }
+        signal.beat();
+        tx.wake_after(std::time::Duration::from_millis(80));
+    }
+
     pub fn manual(&mut self, op: print::ManualOp) {
         if let Err(e) = self.manual_ready() {
             self.message = Some(e.into());
@@ -1792,10 +1842,16 @@ impl State {
                                 print::ManualOp::ManualCut => {
                                     "Film cut (manual cutter); head capped.".to_string()
                                 }
-                                print::ManualOp::Jog(_) => format!(
+                                print::ManualOp::Jog(_)
+                                | print::ManualOp::Hold(
+                                    print::HoldMove::CarriageAway | print::HoldMove::CarriageHome,
+                                ) => format!(
                                     "{} · the head is uncapped: Home & cap when done.",
                                     now.last
                                 ),
+                                print::ManualOp::Hold(print::HoldMove::FilmForward) => {
+                                    now.last.clone()
+                                }
                             })
                         }
                         Err(e) => {
@@ -5038,6 +5094,7 @@ fn main() {
         poll: Some(|s: &mut State, _, tx: &mut Tx| {
             let mut changed = s.poll_jobs();
             changed |= s.tick_caret(tx);
+            s.tick_hold(tx);
             changed |= s.poll_print();
             changed |= s.poll_update();
             changed |= project::tick(s, tx);
@@ -6927,5 +6984,21 @@ mod tests {
         assert_eq!(keys::action(&key(Key::Delete)), Some(keys::Action::Delete));
         s.remove_selection();
         assert_eq!(s.items.len(), 1);
+    }
+
+    #[test]
+    fn a_hold_needs_a_ready_printer_and_ending_it_releases_the_worker() {
+        let mut s = State::default();
+        // No printer: refused, nothing held.
+        s.begin_hold(print::HoldMove::CarriageAway);
+        assert!(s.hold.is_none());
+        assert!(s.message.is_some());
+        // A hold in flight: ending it releases the worker's signal at once.
+        let signal = std::sync::Arc::new(print::HoldSignal::default());
+        s.hold = Some((print::HoldMove::FilmForward, signal.clone()));
+        s.end_hold();
+        assert!(s.hold.is_none() && signal.released() && !signal.keep());
+        // Ending twice is harmless.
+        s.end_hold();
     }
 }

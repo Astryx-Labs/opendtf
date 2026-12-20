@@ -20,6 +20,13 @@ directions ask for administrator rights once:
                 driver again; if that driver isn't installed, reinstall it from
                 the printer's driver package (Colorbox's USB_Driver folder).
 
+install-driver.ps1 checks for Colorbox (and its background driver) first and
+offers to close it, removes OpenDTF driver packages the printer no longer uses,
+and afterwards checks which driver the printer really uses. It exits 0 when the
+printer uses OpenDTF's driver, 2 when the driver is installed but the printer
+didn't switch (close Colorbox and run it again), 3 when Colorbox was left
+running and nothing changed, and 4 when the printer isn't connected.
+
 wdi-simple.exe
 --------------
 wdi-simple.exe is built unmodified from libwdi 1.5.1, the library behind Zadig,

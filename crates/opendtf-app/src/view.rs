@@ -312,27 +312,46 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
     let (jog, feed) = (s.jog_mm(), s.feed_mm());
     const CHECKED: &str = "Moves are checked: the cap tray goes down first, the carriage stays \
         inside the calibrated travel, and every move is verified.";
-    // A square arrow button.
-    let arrow =
-        |key: &'static str, ic: &'static Icon, help: String, on: bool, f: fn(&mut State)| {
-            let mut b = row()
-                .key(key)
-                .size(30.0, 28.0)
-                .radius(6.0)
-                .center()
-                .fill(c(0x262b35))
-                .child(rune::icon(ic, 16.0).color(if on { txt() } else { muted() }))
-                .help(help)
-                .help_delay(QUICK_TIP);
-            if on {
-                b = b
-                    .role("button")
-                    .cursor(Cursor::Pointer)
-                    .hover_fill(c(0x303644))
-                    .on_press(move |s: &mut State| f(s));
+    // A square arrow button: a click makes one step; held past
+    // `print::HOLD_DELAY` (when `hold` is set), it keeps moving until released.
+    let held_now = s.hold.as_ref().map(|h| h.0);
+    let arrow = |key: &'static str,
+                 ic: &'static Icon,
+                 help: String,
+                 on: bool,
+                 hold: Option<print::HoldMove>,
+                 f: fn(&mut State)| {
+        let pressed = hold.is_some() && hold == held_now;
+        let mut b = row()
+            .key(key)
+            .size(30.0, 28.0)
+            .radius(6.0)
+            .center()
+            .fill(c(if pressed { 0x3a4252 } else { 0x262b35 }))
+            .child(rune::icon(ic, 16.0).color(if on || pressed { txt() } else { muted() }))
+            .help(help)
+            .help_delay(QUICK_TIP);
+        if on || pressed {
+            b = b
+                .role("button")
+                .cursor(Cursor::Pointer)
+                .hover_fill(c(if pressed { 0x3a4252 } else { 0x303644 }))
+                .press_fill(c(0x3a4252))
+                .on_press(move |s: &mut State| f(s));
+            if let Some(m) = hold {
+                // Down at the hold threshold; Up on release, or a canceled Up
+                // on Escape, focus loss, the menu closing or a modal opening.
+                b = b.long_press_delay(print::HOLD_DELAY).on_long_press_drag(
+                    move |s: &mut State, d: &mut rune::Drag, _| match d.phase {
+                        rune::Phase::Down => s.begin_hold(m),
+                        rune::Phase::Up => s.end_hold(),
+                        _ => {}
+                    },
+                );
             }
-            b
-        };
+        }
+        b
+    };
     let steps = |key: &'static str, names: &[&str], cur: usize, f: fn(&mut State, usize)| {
         SegmentedControl::new(names, Some(cur))
             .on_pick(move |s: &mut State, i, _| f(s, i))
@@ -360,13 +379,17 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
             &icons::FEED_BACK,
             "Reverse film feed isn't supported (forward only)".into(),
             false,
+            None,
             |_| {},
         ),
         arrow(
             "feed-fwd",
             &icons::FEED_FWD,
-            format!("Feed the film forward {feed:.0} mm. {CHECKED}"),
+            format!(
+                "Feed the film forward {feed:.0} mm. Click for one step, hold to keep feeding. {CHECKED}"
+            ),
             ok,
+            Some(print::HoldMove::FilmForward),
             |s| {
                 s.jog_open = false;
                 s.manual(print::ManualOp::Feed(s.feed_mm()))
@@ -379,15 +402,21 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
         arrow(
             "jog-left",
             &icons::LEFT,
-            format!("Carriage {jog:.0} mm toward home. {CHECKED}"),
+            format!(
+                "Carriage {jog:.0} mm toward home. Click for one step, hold to keep moving. {CHECKED}"
+            ),
             ok,
+            Some(print::HoldMove::CarriageHome),
             |s| s.manual(print::ManualOp::Jog(-s.jog_mm())),
         ),
         arrow(
             "jog-right",
             &icons::RIGHT,
-            format!("Carriage {jog:.0} mm away from home. {CHECKED}"),
+            format!(
+                "Carriage {jog:.0} mm away from home. Click for one step, hold to keep moving. {CHECKED}"
+            ),
             ok,
+            Some(print::HoldMove::CarriageAway),
             |s| s.manual(print::ManualOp::Jog(s.jog_mm())),
         ),
         steps("jog-step", &jn, s.jog_step, |s, i| s.jog_step = i),

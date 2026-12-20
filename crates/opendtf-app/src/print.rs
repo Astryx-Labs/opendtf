@@ -1009,6 +1009,68 @@ pub enum ManualOp {
     /// The Film Cutting Switch: cut where the film is, no feeds
     /// (`Printer::cut_manual`, CAPTURE010 §4).
     ManualCut,
+    /// A printer-menu arrow held down: keeps moving until released
+    /// ([`start_hold`]; never run through [`run_manual`]).
+    Hold(HoldMove),
+}
+
+/// What a held printer-menu arrow moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldMove {
+    CarriageAway,
+    CarriageHome,
+    FilmForward,
+}
+
+/// The worker stops a hold when the app's heartbeat is older than this: a
+/// stalled or lost UI can't keep the carriage moving.
+pub const HOLD_DEADMAN: std::time::Duration = std::time::Duration::from_millis(300);
+/// How long an arrow must be held before it keeps moving; a shorter press
+/// is a click (one step).
+pub const HOLD_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The app's side of a hold: released, plus a heartbeat the UI refreshes
+/// while the arrow is still down (the deadman).
+#[derive(Debug)]
+pub struct HoldSignal {
+    released: AtomicBool,
+    beat: Mutex<Instant>,
+}
+
+impl Default for HoldSignal {
+    fn default() -> Self {
+        Self {
+            released: AtomicBool::new(false),
+            beat: Mutex::new(Instant::now()),
+        }
+    }
+}
+
+impl HoldSignal {
+    /// The arrow is still held.
+    pub fn beat(&self) {
+        if let Ok(mut b) = self.beat.lock() {
+            *b = Instant::now();
+        }
+    }
+    /// Released (or canceled): stop after the move in flight.
+    pub fn release(&self) {
+        self.released.store(true, Ordering::SeqCst);
+    }
+    pub fn released(&self) -> bool {
+        self.released.load(Ordering::SeqCst)
+    }
+    /// Test helper: make the heartbeat `d` old.
+    #[cfg(test)]
+    pub fn age(&self, d: std::time::Duration) {
+        if let Ok(mut b) = self.beat.lock() {
+            *b = Instant::now() - d;
+        }
+    }
+    /// Keep moving: not released and the heartbeat is fresh.
+    pub fn keep(&self) -> bool {
+        !self.released() && self.beat.lock().is_ok_and(|b| b.elapsed() < HOLD_DEADMAN)
+    }
 }
 
 /// Most film the panel's UP key may pull back in a row (60 mm, the
@@ -1028,11 +1090,21 @@ impl ManualOp {
             ManualOp::FeedBack(mm) => format!("Film back {mm:.0} mm"),
             ManualOp::HomeAndCap => "Carriage home, capping".into(),
             ManualOp::ManualCut => "Cutting the film (manual cutter)".into(),
+            ManualOp::Hold(HoldMove::CarriageAway) => {
+                "Moving the carriage away from home (release to stop)".into()
+            }
+            ManualOp::Hold(HoldMove::CarriageHome) => {
+                "Moving the carriage toward home (release to stop)".into()
+            }
+            ManualOp::Hold(HoldMove::FilmForward) => "Feeding the film (release to stop)".into(),
         }
     }
     pub fn title(self) -> &'static str {
         match self {
-            ManualOp::Jog(_) => "Carriage move",
+            ManualOp::Jog(_) | ManualOp::Hold(HoldMove::CarriageAway | HoldMove::CarriageHome) => {
+                "Carriage move"
+            }
+            ManualOp::Hold(HoldMove::FilmForward) => "Film feed",
             ManualOp::Feed(_) | ManualOp::FeedBack(_) => "Film feed",
             ManualOp::HomeAndCap => "Home & cap",
             ManualOp::ManualCut => "Manual cut",
@@ -1078,6 +1150,9 @@ pub fn run_manual(
                 .map(|_| set_reversed(done + mm))
         }
         ManualOp::HomeAndCap => printer.home_and_cap(log).map(|_| ()),
+        ManualOp::Hold(_) => {
+            return Err("a held move runs only while its arrow is held".into());
+        }
         ManualOp::ManualCut => printer.cut_manual(log, ctl).map(|r| {
             log(&format!(
                 "manual cut done: cutter on {:.1} s, film not moved",
@@ -1086,6 +1161,58 @@ pub fn run_manual(
         }),
     }
     .map_err(|e| e.to_string())
+}
+
+/// Run a hold on an open printer (the real one on the print worker, the
+/// simulator in tests): back-to-back checked moves while `signal` says the
+/// arrow is still held (released, a stale heartbeat or a cancel stop it after
+/// the move in flight).
+pub fn run_hold(
+    printer: &mut opendtf_usb::printer::Printer,
+    m: HoldMove,
+    signal: &HoldSignal,
+    log: &mut dyn FnMut(&str),
+    ctl: &JobControl,
+) -> Result<(), String> {
+    let mut keep = || signal.keep() && !ctl.cancel_requested();
+    match m {
+        HoldMove::CarriageAway | HoldMove::CarriageHome => printer
+            .jog_hold(m == HoldMove::CarriageAway, &mut keep, log)
+            .map(|(end, at)| {
+                if end == opendtf_usb::jog::HoldEnd::Limit {
+                    log(&format!("carriage at {at}: the travel limit"));
+                }
+            }),
+        HoldMove::FilmForward => printer.feed_hold(&mut keep, log).map(|_| {
+            if let Ok(mut g) = REVERSED_MM.lock() {
+                *g = 0.0;
+            }
+        }),
+    }
+    .map_err(|e| e.to_string())
+}
+
+/// Start a hold on the print worker (claims the same busy flag as a job).
+pub fn start_hold(
+    m: HoldMove,
+    signal: Arc<HoldSignal>,
+    wake: Option<rune::Waker>,
+) -> Result<Arc<Mutex<Progress>>, String> {
+    spawn_job(
+        "opendtf-hold",
+        1,
+        wake,
+        |_, _| {},
+        move |log, ctl| {
+            let mut printer = open_printer()?;
+            if let Some(w) = &printer.profile_warning {
+                log(&format!("WARNING: {w}"));
+            }
+            let r = run_hold(&mut printer, m, &signal, log, ctl);
+            drop(printer);
+            r
+        },
+    )
 }
 
 /// Open the printer for the print worker. The printer service thread may
@@ -1205,6 +1332,80 @@ fn run(prep: &Prepared, log: &mut dyn FnMut(&str), ctl: &JobControl) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hold_keeps_going_only_while_released_is_unset_and_the_heartbeat_is_fresh() {
+        let s = HoldSignal::default();
+        assert!(s.keep());
+        s.age(HOLD_DEADMAN + std::time::Duration::from_millis(50));
+        assert!(!s.keep(), "a stale heartbeat stops it (lost UI)");
+        s.beat();
+        assert!(s.keep());
+        s.release();
+        assert!(!s.keep() && s.released());
+        s.beat();
+        assert!(!s.keep(), "a release is final");
+    }
+
+    #[test]
+    fn held_moves_run_on_the_simulator_and_stop_when_told() {
+        use opendtf_usb::sim_wire::sim_printer;
+        let ctl = JobControl::new();
+        let mut log = |_: &str| {};
+        // Held away: back-to-back chunks to the travel limit, no rule broken.
+        let (mut p, sim) = sim_printer(13_000);
+        let held = HoldSignal::default();
+        run_hold(&mut p, HoldMove::CarriageAway, &held, &mut log, &ctl).unwrap();
+        let far = sim.lock().unwrap().x;
+        assert!(far > 12_000.0, "{far}");
+        // Released, a stale heartbeat or a cancel: nothing more moves.
+        let released = HoldSignal::default();
+        released.release();
+        run_hold(&mut p, HoldMove::CarriageHome, &released, &mut log, &ctl).unwrap();
+        let stale = HoldSignal::default();
+        stale.age(HOLD_DEADMAN * 2);
+        run_hold(&mut p, HoldMove::CarriageHome, &stale, &mut log, &ctl).unwrap();
+        let canceled = JobControl::new();
+        canceled.cancel();
+        run_hold(
+            &mut p,
+            HoldMove::CarriageHome,
+            &HoldSignal::default(),
+            &mut log,
+            &canceled,
+        )
+        .unwrap();
+        assert_eq!(sim.lock().unwrap().x, far);
+        // Film: held forward feeds up to the cap.
+        run_hold(
+            &mut p,
+            HoldMove::FilmForward,
+            &HoldSignal::default(),
+            &mut log,
+            &ctl,
+        )
+        .unwrap();
+        let s = sim.lock().unwrap();
+        assert!(s.violations.is_empty(), "{:?}", s.violations);
+        assert!(s.pump_runs.is_empty(), "the pump never runs");
+        assert!(
+            !s.writes
+                .iter()
+                .any(|w| (0x40D0..=0x40DF).contains(&w.addr) || (0x5000..=0x5FFF).contains(&w.addr)),
+            "no flash writes"
+        );
+        // A held move never runs as a one-shot manual action.
+        drop(s);
+        assert!(
+            run_manual(
+                &mut p,
+                ManualOp::Hold(HoldMove::FilmForward),
+                &mut log,
+                &ctl
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn slower_speeds_take_longer_per_pass() {

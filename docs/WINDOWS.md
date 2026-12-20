@@ -163,6 +163,7 @@ OpenDTF ships Microsoft's modern DirectX shader compiler, so its window draws as
 | What you see | What to do |
 |---|---|
 | **"uses another driver?"**, or the printer isn't found | The printer is on the Lancelot driver. Close Colorbox, then **Preferences → Printer → Connection → Use with OpenDTF**. |
+| **The installer says the printer didn't switch** | OpenDTF's driver is installed, but Colorbox (or its background driver) still had the printer. Close Colorbox, then **Preferences → Printer → Connection → Use with OpenDTF**. The installer now offers to close Colorbox for you first. |
 | **Windows asks to restart after a switch** | Colorbox (or another program) still had the printer open. Restart to finish, and close Colorbox before switching next time. |
 | **The driver line doesn't change after a switch** | Click **Check again**, or unplug the USB cable and plug it back in. |
 | **"usb: endpoint already in use"** | Fixed in 1.0.0-rc.14. Update to the latest release. |
