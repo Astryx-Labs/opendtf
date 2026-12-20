@@ -1,0 +1,74 @@
+# Developing OpenDTF
+
+How to build OpenDTF from source, how it is put together, and what is still being worked on. For what OpenDTF is and how to install it, see the [README](../README.md). Before contributing, read [CONTRIBUTING.md](../CONTRIBUTING.md) and the [clean-room rules](CLEAN_ROOM.md).
+
+## Build from source
+
+```sh
+git clone https://github.com/Astryx-Labs/opendtf.git
+cd opendtf
+cargo run --release -p opendtf-app       # the desktop app
+cargo build --release                    # the core crates and the `opendtf` CLI
+```
+
+- **Toolchain:** Rust 1.99.1, pinned by `rust-toolchain.toml`. If your shell sets `RUSTUP_TOOLCHAIN`, unset it or use `cargo +1.99.1 …`.
+- **Linux:**
+  1. Install `libudev-dev` (Debian/Ubuntu) or the equivalent.
+  2. Install the udev rule, so the printer works without root:
+
+     ```sh
+     sudo cp packaging/linux/70-opendtf.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+     ```
+- **macOS:** no driver or permission is needed.
+- **Windows:** OpenDTF uses WinUSB, Windows' own generic USB driver. The installer sets it up for the printer (a checkbox, on by default), with [libwdi](https://github.com/pbatard/libwdi), the library behind Zadig. A printer that already uses the vendor's driver keeps it; switch it with [Zadig](https://zadig.akeo.ie) to use OpenDTF, and the vendor software can't reach it while it's switched. See `packaging/windows/README-windows.txt`. The Windows installer isn't code-signed yet, so SmartScreen may warn the first time (More info → Run anyway).
+- **Packages:** `packaging/macos/build.sh` builds `OpenDTF.app` and a `.dmg`; `packaging/linux/build.sh` builds an AppImage-ready folder and a tarball; `packaging/windows/build.ps1` builds the installer (with [Inno Setup](https://jrsoftware.org/isinfo.php) 6) and the zip. See [packaging/README.md](../packaging/README.md). How releases are built: [docs/RELEASING.md](RELEASING.md).
+
+## Printer start-up and color profile
+
+- **Start-up: built in.** OpenDTF starts the M1630 Pro with its own generated start-up (board set-up and the print head's drive waveforms), so no USB capture or vendor file is needed. It was checked step for step against the vendor driver's start-up and verified on the printer; see [tools/startup/STARTUP.md](../tools/startup/STARTUP.md). A recorded `startup-script.bin` in the settings folder (`opendtf init --capture … --save-script`) overrides it.
+- **Your printer's color profile package** (optional). Choose it in the app under Color. If the package was built for a CMYK reference, as the M1630 Pro's is ("ISO Coated v2 (ECI)", Perceptual), OpenDTF converts through that reference and the package's device link the way Colorbox does, and finds the reference itself in the system's ICC folders: `~/Library/ColorSync/Profiles` or `/Library/ColorSync/Profiles` on macOS, `C:\Windows\System32\spool\drivers\color` on Windows, `~/.local/share/icc` or `/usr/share/color/icc` on Linux, OpenDTF's own `profiles` folder, or the package's folder. The ECI's ISO Coated v2 profile is a free download from [eci.org](https://www.eci.org/en/downloads); OpenDTF doesn't ship it. With a profile loaded, the ink cap defaults to 100% (the profile limits the ink itself).
+
+See [hardware.md](hardware.md).
+
+## Safety in the code
+
+OpenDTF moves real hardware: the carriage, the capping station, the ink pump and the film feed.
+- Commands that move the printer are **dry runs** on a simulated printer unless you pass `--i-am-at-the-printer`.
+- Moves are computed from the printer's live position, within the limits of the calibrated carriage travel. Captured motion is never replayed.
+- The ink pump is always switched off on exit and has a time limit.
+- OpenDTF never writes to the board's flash memory.
+- **Stay at the printer** the first time you run anything. Keep the cover closed and a hand near the power switch.
+
+There is still no warranty (see [LICENSE](../LICENSE)). You use OpenDTF at your own risk.
+
+## Status and roadmap
+
+- **Now supported (from capture 009):** feather as two quality steps, Standard (Colorbox 70) and Fine (Colorbox 100); unidirectional printing; and the automatic cutter (feed 100 mm, cut, pull back 60 mm), also as "Cut film now" in the maintenance panel and `opendtf cut`. Feather values other than 70 and 100 aren't decoded, so they aren't offered.
+- **Now supported (from capture 010):** the printer's front-panel buttons and the Film Cutting Switch. While the printer is idle, LEFT / RIGHT move the carriage by the jog step, DOWN / UP move the film by the feed step (back at most 60 mm in a row), RETURN brings the carriage home and caps, and ENTER opens an OpenDTF panel menu (nozzle check, head clean, cut film, home & cap). During a print, RETURN then ENTER cancels it safely. The switch runs a manual cut (no film feed) when Preferences → Printer → "Manual cutter" is on (off by default). `opendtf watch-keys [--ack]` shows the raw keys. The manual cut is confirmed on the printer; the panel acknowledge during a print job is not yet.
+- **Not decoded yet:** print speeds (Low / Medium / High), the strong "power" ink flush and holiday mode. These are being decoded from USB captures now.
+- **Only one printer so far:** the M1630 Pro. Other single-XP600 FX3 printers probably work with small changes; reports are welcome.
+
+## CLI
+
+```sh
+opendtf probe                        # find the printer's board (read-only)
+opendtf nozzle-check                 # dry run on the simulated printer
+opendtf nozzle-check --i-am-at-the-printer
+opendtf clean --i-am-at-the-printer
+opendtf travel-test --i-am-at-the-printer   # calibrate the carriage travel
+opendtf --help                       # every command
+```
+
+## Repository layout
+
+| Path | What it is |
+|---|---|
+| `crates/opendtf-usb` | USB transport (nusb), the print and maintenance sequences, a simulated board for tests |
+| `crates/opendtf-protocol` | Pure protocol: registers, pass and weave geometry, motion limits, panel display |
+| `crates/opendtf-head` | XP600 head geometry |
+| `crates/opendtf-rip` | Color separation, ICC, white underbase, halftoning, image editing |
+| `crates/opendtf-capture` | Reads USBPcap / usbmon captures, for protocol research |
+| `crates/opendtf-cli` | The `opendtf` command |
+| `crates/opendtf-app` | The desktop app |
+| `docs/` | Scope, the clean-room process, the protocol notes |
+| `tools/` | Capture analysis scripts and the decoded specs, each with a verify script |

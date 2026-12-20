@@ -1,134 +1,108 @@
 # OpenDTF
 
-**An open-source driver and RIP for DTF printers, for macOS, Windows and Linux.**
+**Your DTF printer, on any computer.**
 
-OpenDTF drives single-XP600 DTF printers on Cypress FX3 control boards directly over USB. You don't need the vendor's RIP software. The first supported printer is the **Lancelot M1630 Pro** (13" roll). OpenDTF is written in Rust, and its desktop app is built with [Rune](https://github.com/anomalyco/rune).
+OpenDTF is a free, open-source driver and RIP for the **Lancelot M1630 Pro** DTF printer: a clean-room re-implementation of the driver and RIP software that ships with it. It runs natively on **macOS, Windows and Linux**, so your print shop isn't tied to a Windows PC. Lay out your designs, fix them up, and print, all in one modern app built in Rust.
 
 > [!WARNING]
-> **Experimental software. You use it entirely at your own risk.** OpenDTF controls real hardware through a reverse-engineered protocol that no manufacturer documents or supports. It can damage your printer, print head, ink system, cutter, film or other property, void your warranty, or cause injury, and it can waste ink and media. The software is provided "as is", without warranty of any kind, and the authors and contributors accept no liability for any damage or loss. Features, settings and the user interface may change at any time without notice, including in 1.x releases. Read the [Disclaimer](#disclaimer) and [Safety](#safety) before you connect a printer.
+> **Experimental software, used at your own risk.** OpenDTF controls your printer through a reverse-engineered protocol that no manufacturer supports. It can damage your printer or its print head, waste ink and media, and void your warranty, and it comes with no warranty of any kind. Features and the interface may change in any release. Read [Safety](#safety) and the [Disclaimer](#disclaimer) before you connect a printer.
 
-> **Status: experimental, but it prints.** On the M1630 Pro, OpenDTF handles start-up and capping, single-pass and 8-pass weave printing in color and white (normal and double white, Standard or Fine feather, bidirectional or unidirectional), nozzle check, head cleaning, film feed, the automatic and manual cutter, and the printer's front-panel buttons. Some printer settings aren't decoded yet; see [what's missing](#whats-missing). Expect rough edges, and read [Safety](#safety) before you connect a printer.
+**[Download for macOS](https://github.com/Astryx-Labs/opendtf/releases/latest)** · **[Download for Windows](https://github.com/Astryx-Labs/opendtf/releases/latest)** · **[Download for Linux](https://github.com/Astryx-Labs/opendtf/releases/latest)**
 
-OpenDTF is an independent, [clean-room](docs/CLEAN_ROOM.md) project. It isn't affiliated with any printer manufacturer or RIP vendor, and contains no vendor code, firmware or data.
+![OpenDTF: lay out artwork on the roll, with a live print preview and ink use](docs/screenshots/workspace.png)
+
+## Why OpenDTF
+
+- **Use the computer you already have.** A native app for Mac (Apple silicon and Intel, signed by Apple), Windows 10 and 11, and Linux. Run your shop from a MacBook, or move to Linux, and keep your printer.
+- **Plug in and print.** OpenDTF starts the printer itself, with no USB captures, no extra driver programs and no setup files. On Windows, the installer sets up the printer's USB driver for you.
+- **One app instead of two.** Colorbox splits the work between a RIP and a separate driver program. OpenDTF lays out, RIPs and drives the printer in one window, and streams each print straight to the printer without filling your disk with job files.
+- **A modern RIP.** Non-destructive image editing, background removal, gang sheets with shape-aware nesting, and a live preview of every ink channel, built in.
+- **Know your costs before you print.** Ink, film, time and cost for every print, plus preflight checks that catch low-resolution art and soft edges that would print as a speckled white halo.
+- **Built in Rust.** Fast, memory-safe and native, with no runtime to install. The source is open under the Apache 2.0 license, so anyone can check it, fix it and improve it.
+
+## OpenDTF and Colorbox Pro v1.2
+
+Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. OpenDTF covers the printing features you rely on in it and runs on every major platform:
+
+| | Colorbox Pro v1.2 | OpenDTF |
+|---|:---:|:---:|
+| **macOS** (Apple silicon and Intel) | — | ✓ |
+| **Linux** | — | ✓ |
+| **Windows** | ✓ | ✓ |
+| Open source and free | — | ✓ (Apache 2.0) |
+| RIP and printer control in one app | — (RIP plus a separate driver program) | ✓ |
+| 720 × 1440 dpi weave, CMYK + white | ✓ | ✓ |
+| White modes: under color, fill, gradient ±, spot channel, inverse | ✓ | ✓ |
+| White ink volume: normal or double | ✓ | ✓ |
+| Choke and spread (white inflation) | ✓ | ✓ |
+| Feathering | ✓ | ✓ (Colorbox's 70 and 100) |
+| Bidirectional or unidirectional printing | ✓ | ✓ |
+| Automatic and manual film cutter | ✓ | ✓ |
+| Printer color profiles (`.pmm`) with the ISO Coated v2 reference, as Colorbox uses them | ✓ | ✓ |
+| Per-channel ink volume, mirror | ✓ | ✓ |
+| Nozzle check, head cleaning, load ink, film feed, carriage jog | ✓ | ✓ |
+| The printer's front-panel buttons | ✓ | ✓ |
+
+## Everything else in OpenDTF
+
+**Built-in image editing** (non-destructive and live)
+- Crop, rotate and flip; background removal by color, magic wand or edges.
+- Levels, curves over a histogram, exposure, contrast, saturation and vibrance; color replace; sharpen and denoise.
+- Upscaling for low-resolution art, and text.
+- Opens PNG, JPEG, TIFF, WebP, GIF, HEIC, SVG and PDF; SVG and PDF stay sharp at any size.
+- One-click fixes for semi-transparent edges, so soft shadows and glows don't print as a white halo.
+
+**Gang sheets**
+- Multi-select, align and distribute, copies, and step and repeat.
+- Auto-nest by bounding box or by the artwork's actual shape, with rotation, to save film.
+
+**Color and white**
+- ICC color management (LittleCMS) with your printer's profile package; finds the ISO Coated v2 reference on its own.
+- Artistic halftones (dot, line, cross, square, diamond) with knock-out to the garment.
+- TIFF spot-white channels ("W1" or "White").
+
+**Production**
+- Projects, recent files, autosave and crash recovery, and print presets.
+- Ink, film, time and cost estimates, with your own prices.
+- Pause, resume and cancel safely mid-print; unlimited roll length.
+- Dark and light themes.
 
 ## Screenshots
 
 | | |
 |---|---|
-| ![Sheet layout with the print preview](docs/screenshots/workspace.png) | ![Curves over the histogram, live on the photo](docs/screenshots/editing.png) |
-| **Workspace:** lay out artwork on the roll, with live ink previews | **Editing:** curves, levels, color and detail, non-destructive |
-| ![White underbase modes](docs/screenshots/white.png) | ![Print dialog with ink, film and cost](docs/screenshots/print.png) |
-| **White:** six underbase modes, choke and spread, double white | **Print:** passes, time, ink, film and cost before you print |
-| ![Shape-aware auto-nest](docs/screenshots/gang-sheet.png) | ![Maintenance panel](docs/screenshots/maintenance.png) |
-| **Gang sheets:** shape-aware auto-nest with rotation | **Maintenance:** nozzle check, head cleaning, load ink, cut |
+| ![Curves over the histogram, live on the photo](docs/screenshots/editing.png) | ![White underbase modes](docs/screenshots/white.png) |
+| **Editing:** curves, levels, color and detail, non-destructive | **White:** six underbase modes, choke and spread, double white |
+| ![Print dialog with ink, film and cost](docs/screenshots/print.png) | ![Shape-aware auto-nest](docs/screenshots/gang-sheet.png) |
+| **Print:** passes, time, ink, film and cost before you print | **Gang sheets:** shape-aware auto-nest with rotation |
+| ![Maintenance panel](docs/screenshots/maintenance.png) | ![The light theme](docs/screenshots/light-theme.png) |
+| **Maintenance:** nozzle check, head cleaning, load ink, cut | **Light theme** |
 
-![The light theme](docs/screenshots/light-theme.png)
+## Printers
 
-The screenshots are rendered from the app's built-in demo scenes; `tools/screenshots.sh` regenerates them.
-
-## Features
-
-**Printing**
-- Direct USB, with no kernel driver. The board starts up when the app opens and the head is capped when it closes.
-- 720 × 1440 dpi, 8-pass weave. White underbase with normal or double white volume.
-- Unlimited roll length. Jobs are cropped to the artwork, so position on the sheet doesn't limit the printable width.
-- Streaming: prints are RIPped and sent on the fly. No job cache fills your disk.
-- Pause, resume and cancel, with a safe abort (pump off, carriage home, head capped).
-- Maintenance: nozzle check, head cleaning, load ink, carriage jog, film feed, home and cap.
-
-**RIP and color**
-- ICC color management (LittleCMS), working with your printer's own profile package.
-- Six white modes (under color, fill, gradient ±, spot channel, inverse), plus choke or spread and per-channel ink limits.
-- TIFF spot-white channels ("W1" / "White").
-- An artistic halftone generator (dot, line, cross, square, diamond) with knock-out to the garment.
-
-**Built-in image editing** (non-destructive and live)
-- Crop, rotate and flip; background removal (color key, magic wand, edge-aware).
-- Levels, curves, exposure, contrast, saturation and vibrance; color replace; sharpen and denoise.
-- Upscaling for low-resolution art; text.
-- Opens PNG, JPEG, TIFF, WebP, GIF, HEIC, SVG and PDF. SVG and PDF stay sharp at any size.
-
-**Gang sheets**
-- Multi-select, align and distribute; copies; step and repeat.
-- Auto-nest, either by bounding box or by the artwork's shape, with rotation.
-
-**Production**
-- Project files (`.odtf`), recent files, autosave and crash recovery, print presets.
-- Ink, film, time and cost estimates for every print.
-- Preflight warnings (low dpi, semi-transparent pixels, too wide for the printer).
+- **Lancelot M1630 Pro** (13" roll, single Epson XP600 head): fully supported and tested.
+- **Sister models:** printers sold under other brands, such as B Transfer's, appear to be the same machine with the same control board, and are likely to work. They haven't been tested yet. If you have one, please [tell us how it goes](https://github.com/Astryx-Labs/opendtf/issues).
 
 ## Install
 
-Download a release from [Releases](https://github.com/Astryx-Labs/opendtf/releases): a `.dmg` for macOS (Apple silicon and Intel, signed and notarized), an installer (`-setup.exe`) or a portable `.zip` for Windows, and an `.AppImage`, `.deb` or tarball for Linux. Or build from source:
+Get the latest release from **[Releases](https://github.com/Astryx-Labs/opendtf/releases/latest)**:
 
-```sh
-git clone https://github.com/Astryx-Labs/opendtf.git
-cd opendtf
-cargo run --release -p opendtf-app       # the desktop app
-cargo build --release                    # the core crates and the `opendtf` CLI
-```
+- **macOS:** open the `.dmg` and drag OpenDTF to Applications. Signed and notarized by Apple; works on Apple silicon and Intel Macs.
+- **Windows:** run `OpenDTF-…-windows-x86_64-setup.exe`. It installs the app and the printer's USB driver. Until the installer is code-signed, Windows may show "Windows protected your PC": click **More info → Run anyway**. A portable `.zip` is there too.
+- **Linux:** the `.AppImage`, the `.deb` (Debian, Ubuntu) or the tarball. The `.deb` and the tarball's `install.sh` set up USB access for the printer.
 
-- **Toolchain:** Rust 1.99.1, pinned by `rust-toolchain.toml`. If your shell sets `RUSTUP_TOOLCHAIN`, unset it or use `cargo +1.99.1 …`.
-- **Linux:**
-  1. Install `libudev-dev` (Debian/Ubuntu) or the equivalent.
-  2. Install the udev rule, so the printer works without root:
+OpenDTF is tested on the printer from macOS; the Windows and Linux packages are new, so please [report](https://github.com/Astryx-Labs/opendtf/issues) how they work for you.
 
-     ```sh
-     sudo cp packaging/linux/70-opendtf.rules /etc/udev/rules.d/ && sudo udevadm control --reload
-     ```
-- **macOS:** no driver or permission is needed.
-- **Windows:** OpenDTF uses WinUSB, Windows' own generic USB driver. The installer sets it up for the printer (a checkbox, on by default), with [libwdi](https://github.com/pbatard/libwdi), the library behind Zadig. A printer that already uses the vendor's driver keeps it; switch it with [Zadig](https://zadig.akeo.ie) to use OpenDTF, and the vendor software can't reach it while it's switched. See `packaging/windows/README-windows.txt`. The Windows installer isn't code-signed yet, so SmartScreen may warn the first time (More info → Run anyway).
-- **Packages:** `packaging/macos/build.sh` builds `OpenDTF.app` and a `.dmg`; `packaging/linux/build.sh` builds an AppImage-ready folder and a tarball; `packaging/windows/build.ps1` builds the installer (with [Inno Setup](https://jrsoftware.org/isinfo.php) 6) and the zip. See [packaging/README.md](packaging/README.md). How releases are built: [docs/RELEASING.md](docs/RELEASING.md).
+Then plug in the printer, open OpenDTF and print. To load your printer's color profile, choose it under **Color**.
 
-### Printer start-up and color profile
-
-- **Start-up: built in.** OpenDTF starts the M1630 Pro with its own generated start-up (board set-up and the print head's drive waveforms), so no USB capture or vendor file is needed. It was checked step for step against the vendor driver's start-up and verified on the printer; see [tools/startup/STARTUP.md](tools/startup/STARTUP.md). A recorded `startup-script.bin` in the settings folder (`opendtf init --capture … --save-script`) overrides it.
-- **Your printer's color profile package** (optional). Choose it in the app under Color. If the package was built for a CMYK reference, as the M1630 Pro's is ("ISO Coated v2 (ECI)", Perceptual), OpenDTF converts through that reference and the package's device link the way Colorbox does, and finds the reference itself in the system's ICC folders: `~/Library/ColorSync/Profiles` or `/Library/ColorSync/Profiles` on macOS, `C:\Windows\System32\spool\drivers\color` on Windows, `~/.local/share/icc` or `/usr/share/color/icc` on Linux, OpenDTF's own `profiles` folder, or the package's folder. The ECI's ISO Coated v2 profile is a free download from [eci.org](https://www.eci.org/en/downloads); OpenDTF doesn't ship it. With a profile loaded, the ink cap defaults to 100% (the profile limits the ink itself).
-
-See [docs/hardware.md](docs/hardware.md).
+On a Windows PC that also runs Colorbox, the printer keeps the vendor's driver, so Colorbox keeps working; see the README in the Windows download to switch it to OpenDTF. To build from source, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Safety
 
-OpenDTF moves real hardware: the carriage, the capping station, the ink pump and the film feed.
-- Commands that move the printer are **dry runs** on a simulated printer unless you pass `--i-am-at-the-printer`.
-- Moves are computed from the printer's live position, within the limits of the calibrated carriage travel. Captured motion is never replayed.
-- The ink pump is always switched off on exit and has a time limit.
-- OpenDTF never writes to the board's flash memory.
-- **Stay at the printer** the first time you run anything. Keep the cover closed and a hand near the power switch.
-
-There is still no warranty (see [LICENSE](LICENSE)). You use OpenDTF at your own risk.
-
-## What's missing
-
-- **Now supported (from capture 009):** feather as two quality steps, Standard (Colorbox 70) and Fine (Colorbox 100); unidirectional printing; and the automatic cutter (feed 100 mm, cut, pull back 60 mm), also as "Cut film now" in the maintenance panel and `opendtf cut`. Feather values other than 70 and 100 aren't decoded, so they aren't offered.
-- **Now supported (from capture 010):** the printer's front-panel buttons and the Film Cutting Switch. While the printer is idle, LEFT / RIGHT move the carriage by the jog step, DOWN / UP move the film by the feed step (back at most 60 mm in a row), RETURN brings the carriage home and caps, and ENTER opens an OpenDTF panel menu (nozzle check, head clean, cut film, home & cap). During a print, RETURN then ENTER cancels it safely. The switch runs a manual cut (no film feed) when Preferences → Printer → "Manual cutter" is on (off by default). `opendtf watch-keys [--ack]` shows the raw keys. The manual cut is confirmed on the printer; the panel acknowledge during a print job is not yet.
-- **Not decoded yet:** print speeds (Low / Medium / High), the strong "power" ink flush and holiday mode. These are being decoded from USB captures now.
-- **Only one printer so far:** the M1630 Pro. Other single-XP600 FX3 printers probably work with small changes; reports are welcome.
-
-## CLI
-
-```sh
-opendtf probe                        # find the printer's board (read-only)
-opendtf nozzle-check                 # dry run on the simulated printer
-opendtf nozzle-check --i-am-at-the-printer
-opendtf clean --i-am-at-the-printer
-opendtf travel-test --i-am-at-the-printer   # calibrate the carriage travel
-opendtf --help                       # every command
-```
-
-## Repository layout
-
-| Path | What it is |
-|---|---|
-| `crates/opendtf-usb` | USB transport (nusb), the print and maintenance sequences, a simulated board for tests |
-| `crates/opendtf-protocol` | Pure protocol: registers, pass and weave geometry, motion limits, panel display |
-| `crates/opendtf-head` | XP600 head geometry |
-| `crates/opendtf-rip` | Color separation, ICC, white underbase, halftoning, image editing |
-| `crates/opendtf-capture` | Reads USBPcap / usbmon captures, for protocol research |
-| `crates/opendtf-cli` | The `opendtf` command |
-| `crates/opendtf-app` | The desktop app |
-| `docs/` | Scope, the clean-room process, the protocol notes |
-| `tools/` | Capture analysis scripts and the decoded specs, each with a verify script |
+OpenDTF moves real hardware: the carriage, the capping station, the ink pump, the film feed and the cutter.
+- **Stay at the printer while it runs,** especially the first time. Keep the cover closed and a hand near the power switch.
+- OpenDTF computes every move from the printer's live position, within its calibrated travel, switches the pump off on every exit, and never writes to the printer's flash memory.
+- If anything sounds, moves or looks wrong, switch the printer off.
 
 ## Disclaimer
 
@@ -142,7 +116,7 @@ OpenDTF is an experimental, community project. By downloading, building, install
   - lost production, lost profit, lost data, or business interruption;
   - voided manufacturer or dealer warranties and service agreements;
   - injury to people or damage to property.
-- **You are responsible for your printer.** You alone decide whether to run OpenDTF on your hardware. Read the [Safety](#safety) section, stay at the printer while it runs, keep a hand near the power switch, and stop immediately if anything sounds, moves or behaves unexpectedly. Don't leave a printer running OpenDTF unattended.
+- **You are responsible for your printer.** You alone decide whether to run OpenDTF on your hardware. Read [Safety](#safety), stay at the printer while it runs, keep a hand near the power switch, and stop immediately if anything sounds, moves or behaves unexpectedly. Don't leave a printer running OpenDTF unattended.
 - **Reverse-engineered behavior.** The protocol, motion limits, cutter, pump and maintenance sequences were worked out from observing one printer. Your printer's firmware, board revision, hardware or calibration may differ, and the same commands may then behave differently or unsafely.
 - **Things change.** Features, settings, file formats, defaults and the user interface may change, be renamed or be removed in any release without notice. Settings and projects saved by one version may not open in another.
 - **Color and output.** Color profiles, ink limits, white layers and print settings are provided as a convenience. Check your output before production runs; you are responsible for the results.
@@ -153,10 +127,10 @@ If you don't accept these terms, don't use OpenDTF.
 
 ## Contributing
 
-Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and the [clean-room rules](docs/CLEAN_ROOM.md) in particular.
+Bug reports, printer reports and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [clean-room rules](docs/CLEAN_ROOM.md) first; [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) covers building, the code layout and the roadmap.
 
 ## License
 
 [Apache License 2.0](LICENSE). See [NOTICE](NOTICE). The license's disclaimer of warranty (section 7) and limitation of liability (section 8) apply in full; see also the [Disclaimer](#disclaimer).
 
-Product names are used only to describe compatibility. They remain the property of their owners.
+OpenDTF is an independent, [clean-room](docs/CLEAN_ROOM.md) project, not affiliated with or endorsed by Lancelot, B Transfer, Colorbox or any other printer maker, dealer or RIP vendor, and contains no vendor code, firmware or data. Product names are used only to describe compatibility and remain the property of their owners.
