@@ -17,6 +17,10 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   OPENDTF_TOOLCHAIN: "1.99.1"
+  # Stamped into the app and CLI (About, --version): the release as tagged,
+  # e.g. v1.0.0-rc.9, and the commit (crates/opendtf-protocol/src/version.rs).
+  OPENDTF_BUILD_VERSION: ${{ github.ref_name }}
+  OPENDTF_BUILD_COMMIT: ${{ github.sha }}
 
 jobs:
   version:
@@ -205,10 +209,37 @@ jobs:
         env:
           OPENDTF_WDI_SIMPLE: ${{ github.workspace }}\libwdi\x64\Release\examples\wdi-simple.exe
           OPENDTF_LIBWDI_DIR: ${{ github.workspace }}\libwdi
+          OPENDTF_RELEASE_TAG: ${{ github.ref_name }}
+      # The one-line installer, end to end on Windows PowerShell 5.1 (what
+      # users have): install from the zip just built, check the app, Start
+      # menu and Settings > Apps entries, uninstall, check it's all gone.
+      - name: test install.ps1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($f in 'target\release\windows\install.ps1', 'packaging\windows\install-driver.ps1') {
+            $errs = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errs) | Out-Null
+            if ($errs) { throw "${f}: $($errs -join '; ')" }
+          }
+          $zip = Get-ChildItem target\release\windows\*-windows-x86_64.zip | Select-Object -First 1
+          $dir = Join-Path $env:RUNNER_TEMP 'opendtf-install-test'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File target\release\windows\install.ps1 -AcceptDisclaimer -NoDriver -NoLaunch -ZipPath $zip.FullName -InstallDir $dir
+          if ($LASTEXITCODE) { throw "install.ps1 exited $LASTEXITCODE" }
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenDTF'
+          $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'OpenDTF'
+          foreach ($p in (Join-Path $dir 'OpenDTF.exe'), (Join-Path $dir 'cli\opendtf.exe'), (Join-Path $dir 'uninstall.ps1'), (Join-Path $menu 'OpenDTF.lnk'), $key) {
+            if (-not (Test-Path $p)) { throw "missing after install: $p" }
+          }
+          if ((Get-ItemProperty $key).DisplayVersion -ne '${{ needs.version.outputs.tag }}') { throw 'wrong DisplayVersion' }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'uninstall.ps1')
+          Start-Sleep -Seconds 5
+          foreach ($p in $dir, $menu, $key) { if (Test-Path $p) { throw "left after uninstall: $p" } }
+          Write-Host 'install.ps1: install and uninstall OK'
       - shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target\release\windows\*.zip, target\release\windows\*-setup.exe dist\
+          Copy-Item target\release\windows\*.zip, target\release\windows\*-setup.exe, target\release\windows\install.ps1 dist\
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: dist/*, if-no-files-found: error }
 
@@ -231,7 +262,7 @@ jobs:
           body: |
             **Downloads**
             - **macOS** (Apple silicon and Intel): `OpenDTF-…-macos-universal.dmg`. Signed and notarized by Apple when the release was built with signing credentials; otherwise right-click the app → Open the first time.
-            - **Windows**: `OpenDTF-…-windows-x86_64-setup.exe` (installer; it also installs the printer's USB driver, so it asks for administrator rights), or the portable `OpenDTF-…-windows-x86_64.zip` (run `driver\install-driver.ps1` once). The installer isn't code-signed yet, so Windows SmartScreen may warn: click More info → Run anyway.
+            - **Windows**: in PowerShell, `irm https://github.com/Astryx-Labs/opendtf/releases/download/${{ github.ref_name }}/install.ps1 | iex` (no SmartScreen prompt), or `OpenDTF-…-windows-x86_64-setup.exe` (installer; it also installs the printer's USB driver, so it asks for administrator rights), or the portable `OpenDTF-…-windows-x86_64.zip` (run `driver\install-driver.ps1` once). The installer isn't code-signed yet, so Windows SmartScreen may warn: click More info → Run anyway.
             - **Linux**: the `.AppImage`, the `.deb`, or the tarball. The `.deb` and the tarball's `install.sh` add the udev rule for USB access.
 
             `SHA256SUMS.txt` lists the checksum of every file.

@@ -1268,7 +1268,10 @@ fn about_body() -> El {
     col()
         .w_full()
         .gap(8.0)
-        .child(value(format!("OpenDTF {}", env!("CARGO_PKG_VERSION"))))
+        .child(value(format!(
+            "OpenDTF {}",
+            opendtf_protocol::version::long()
+        )))
         .child(
             label(
                 "A clean-room DTF RIP and direct USB driver for the M1630 Pro (Epson XP600 head): \

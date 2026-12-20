@@ -49,11 +49,26 @@ pub struct JobOptions {
     /// Halftoned white underbase: screen the white plane (after mode,
     /// choke, spread and calibration). `None` = solid white, as before.
     pub white_screen: Option<underbase::WhiteScreen>,
-    /// ICC color management. `None` = the built-in uncalibrated conversion
-    /// (`gcr` / `ink_limit` above), byte-identical to earlier builds. With a
-    /// profile, `gcr` and `ink_limit` are unused: the profile does black
-    /// generation and the package's calibration does the ink limit.
+    /// ICC color management. `None` = the built-in conversion chosen by
+    /// [`Self::builtin_color`]. With a profile, `gcr` and `ink_limit` are
+    /// unused: the profile does black generation and the package's
+    /// calibration does the ink limit.
     pub color: Option<color::ColorOptions>,
+    /// The conversion used without a printer profile.
+    pub builtin_color: BuiltinColor,
+}
+
+/// The conversion used when no printer profile is loaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BuiltinColor {
+    /// Simple RGB → CMYK with gray replacement (`gcr`) and `ink_limit`,
+    /// byte-identical to earlier builds (the CLI's default).
+    #[default]
+    Naive,
+    /// OpenDTF's fitted M1630 Pro model ([`crate::builtin_m1630`]): close to
+    /// the printer's own profile package, limits included. Use with a 100 %
+    /// `dot_max`.
+    M1630,
 }
 
 impl Default for JobOptions {
@@ -80,6 +95,7 @@ impl Default for JobOptions {
             },
             white_screen: None,
             color: None,
+            builtin_color: BuiltinColor::Naive,
         }
     }
 }
@@ -87,6 +103,14 @@ impl Default for JobOptions {
 /// Halftone level index (0 = none, 1 = small, 2 = large) to the on-wire 2-bit
 /// value. The vendor RIP uses 0 / 2 / 3 and never 1 (captures 001 and 003).
 const WIRE: [u8; 3] = [0, 2, 3];
+
+/// The conversion without a printer profile ([`JobOptions::builtin_color`]).
+fn builtin_cmyk(dev: &RgbaImage, opt: &JobOptions) -> separation::Cmyk {
+    match opt.builtin_color {
+        BuiltinColor::Naive => separation::naive_cmyk(dev, opt.gcr, opt.ink_limit),
+        BuiltinColor::M1630 => crate::builtin_m1630::separate(dev),
+    }
+}
 
 /// Render `img` into a complete job (header + data), ready to send to :9100.
 pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
@@ -112,9 +136,9 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
         // transform; fall back rather than print nothing.
         Some(cm) => cm.separate(&dev).unwrap_or_else(|e| {
             eprintln!("color management failed ({e}); using the built-in conversion");
-            separation::naive_cmyk(&dev, opt.gcr, opt.ink_limit)
+            builtin_cmyk(&dev, opt)
         }),
-        None => separation::naive_cmyk(&dev, opt.gcr, opt.ink_limit),
+        None => builtin_cmyk(&dev, opt),
     };
     let cap = opt.dot_max.clamp(0.0, 1.0);
     let [vk, vc, vm, vy] = opt.ink_volume;

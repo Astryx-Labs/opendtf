@@ -6,6 +6,7 @@
 #
 # Output: target/release/windows/OpenDTF-<version>-windows-x86_64-setup.exe
 #         target/release/windows/OpenDTF-<version>-windows-x86_64.zip
+#         target/release/windows/install.ps1 (the one-line PowerShell installer)
 # The installer needs Inno Setup 6 (ISCC.exe on PATH, in its default folder,
 # or $env:ISCC); without it only the zip is built.
 $ErrorActionPreference = 'Stop'
@@ -90,6 +91,13 @@ if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path $stage -DestinationPath $zip
 Write-Host "zip: $zip"
 
+# The one-line installer (install.ps1) for this release: it downloads the
+# zip above from the release tagged $env:OPENDTF_RELEASE_TAG (v<version>).
+$tag = if ($env:OPENDTF_RELEASE_TAG) { $env:OPENDTF_RELEASE_TAG } else { "v$version" }
+(Get-Content -Raw packaging\windows\install.ps1).Replace('@VERSION@', $version).Replace('@TAG@', $tag) |
+    Set-Content -Encoding utf8 (Join-Path $out 'install.ps1')
+Write-Host "install script: $(Join-Path $out 'install.ps1') ($tag)"
+
 $iscc = if ($env:ISCC) { $env:ISCC } else {
     $c = Get-Command iscc -ErrorAction SilentlyContinue
     if ($c) { $c.Source } else {
@@ -99,7 +107,9 @@ $iscc = if ($env:ISCC) { $env:ISCC } else {
 }
 if ($iscc) {
     Write-Host "==> installer ($iscc)"
-    & $iscc /Q "/DAppVersion=$version" "/DStage=$stage" "/DOutDir=$out" packaging\windows\opendtf.iss
+    # The version Windows shows (Settings > Apps): the release as tagged.
+    $shown = if ($env:OPENDTF_BUILD_VERSION) { $env:OPENDTF_BUILD_VERSION.TrimStart('v') } else { $version }
+    & $iscc /Q "/DAppVersion=$version" "/DShownVersion=$shown" "/DStage=$stage" "/DOutDir=$out" packaging\windows\opendtf.iss
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
     Write-Host "installer: $(Join-Path $out "OpenDTF-$version-windows-x86_64-setup.exe")"
 } elseif ($env:CI) {

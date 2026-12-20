@@ -40,6 +40,7 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. Op
 | Bidirectional or unidirectional printing | ✓ | ✓ |
 | Automatic and manual film cutter | ✓ | ✓ |
 | Printer color profiles (`.pmm`) with the ISO Coated v2 reference, as Colorbox uses them | ✓ | ✓ |
+| Accurate color with no profile files (built-in M1630 profile) | — | ✓ |
 | Per-channel ink volume, mirror | ✓ | ✓ |
 | Nozzle check, head cleaning, load ink, film feed, carriage jog | ✓ | ✓ |
 | The printer's front-panel buttons | ✓ | ✓ |
@@ -99,12 +100,20 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. Op
 Get the latest release from **[Releases](https://github.com/Astryx-Labs/opendtf/releases/latest)**:
 
 - **macOS:** open the `.dmg` and drag OpenDTF to Applications. Signed and notarized by Apple; works on Apple silicon and Intel Macs.
-- **Windows:** run `OpenDTF-…-windows-x86_64-setup.exe`. It installs the app and the printer's USB driver. Until the installer is code-signed, Windows may show "Windows protected your PC": click **More info → Run anyway**. A portable `.zip` is there too.
+- **Windows 10 and 11:** open **PowerShell** (Start menu → type "PowerShell"), paste this line and press Enter:
+
+  ```powershell
+  irm https://github.com/Astryx-Labs/opendtf/releases/latest/download/install.ps1 | iex
+  ```
+
+  It downloads OpenDTF, checks it, installs it for you (no administrator rights needed) with a Start menu entry and an uninstaller in **Settings → Apps**, and offers to install the printer's USB driver (Windows asks for permission once). No "Windows protected your PC" warning.
+
+  Prefer a regular installer? Download `OpenDTF-…-windows-x86_64-setup.exe` from the release. It isn't code-signed, so Windows shows "Windows protected your PC" the first time: click **More info → Run anyway**. A portable `.zip` is there too.
 - **Linux:** the `.AppImage`, the `.deb` (Debian, Ubuntu) or the tarball. The `.deb` and the tarball's `install.sh` set up USB access for the printer.
 
 OpenDTF is tested on the printer from macOS; the Windows and Linux packages are new, so please [report](https://github.com/Astryx-Labs/opendtf/issues) how they work for you.
 
-Then plug in the printer, open OpenDTF and print. To load your printer's color profile, choose it under **Color**.
+Then plug in the printer, open OpenDTF and print. Color works out of the box: OpenDTF has a **built-in M1630 profile**, fitted to the printer's own profile package (on average about 1 ΔE2000 from it; [details](tools/color/BUILTIN_PROFILE.md)). If you have the package (`.pmm`) from the printer's software, OpenDTF finds and loads it on its own, or choose it under **Color**, to use it exactly.
 
 On a Windows PC that also runs Colorbox, the printer keeps the vendor's driver, so Colorbox keeps working; see the README in the Windows download to switch it to OpenDTF. To build from source, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 

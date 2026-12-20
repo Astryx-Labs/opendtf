@@ -696,7 +696,7 @@ impl State {
         Ok(ProjectFile {
             format: FORMAT.into(),
             version: VERSION,
-            app_version: env!("CARGO_PKG_VERSION").into(),
+            app_version: opendtf_protocol::version::display(),
             embed_images: self.project.embed,
             sheet: SheetFile {
                 media: self.media,
@@ -1255,16 +1255,18 @@ pub mod tests {
     }
 
     #[test]
-    fn color_chain_is_saved_and_old_files_stay_direct() {
-        // A project from before the reference chain.
+    fn color_chain_is_saved_and_old_files_get_the_reference_route() {
+        // A project from before the reference chain gets today's default:
+        // the reference route (the printer profile alone until a reference
+        // is loaded).
         let old: ColorFile =
             serde_json::from_str(r#"{"source": "srgb", "intent": "perceptual"}"#).unwrap();
-        assert_eq!(old.chain, "direct");
+        assert_eq!(old.chain, "reference");
         assert!(old.reference_file.is_none());
         let mut c = crate::color::ColorSettings::new();
-        c.use_reference = true;
+        c.use_reference = false;
         old.apply(&mut c);
-        assert!(!c.use_reference && c.reference.is_none());
+        assert!(c.use_reference && c.reference.is_none());
 
         let mut c = crate::color::ColorSettings::new();
         c.use_reference = true;

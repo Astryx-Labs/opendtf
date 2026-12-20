@@ -32,7 +32,7 @@ driver", on by default), whether or not the printer is plugged in.
 See driver\README-driver.txt for details.
 
 Settings are kept in %APPDATA%\OpenDTF. To uninstall, use Settings > Apps >
-OpenDTF (installer), or delete the folder (zip). See DISCLAIMER.txt.
+OpenDTF (installer or install.ps1), or delete the folder (zip). See DISCLAIMER.txt.
 
 Safety: OpenDTF moves real hardware. Stay at the printer the first time you
 use it, with the cover closed and a hand near the power switch.

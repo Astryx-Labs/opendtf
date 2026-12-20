@@ -1087,6 +1087,50 @@ fn separation_transform(o: &ColorOptions) -> Result<Arc<SepXf>, ColorError> {
     Ok(xf)
 }
 
+/// CIELab (D50, relative colorimetric) of raw inks K C M Y (0..=1, after the
+/// package's calibration, as [`ColorOptions::separate`] produces them) on
+/// this printer: the inks go back through the calibration curves to the
+/// profile's device values, then through the printer profile. For measuring
+/// how close two separations print (ΔE), as the proof does for the screen.
+pub fn ink_to_lab(
+    printer: &PrinterProfile,
+    inks: &[[f32; 4]],
+) -> Result<Vec<[f64; 3]>, ColorError> {
+    let d50 = CIExyY {
+        x: 0.3457,
+        y: 0.3585,
+        Y: 1.0,
+    };
+    let lab = Profile::new_lab4_context(GlobalContext::new(), &d50)
+        .map_err(|e| ColorError::Profile(format!("can't make a Lab profile: {e}")))?;
+    let xf: Transform<[u16; 4], [f64; 3], GlobalContext, DisallowCache> =
+        Transform::new_flags_context(
+            GlobalContext::new(),
+            &printer.icc.open(),
+            PixelFormat::CMYK_16,
+            &lab,
+            PixelFormat::Lab_DBL,
+            lcms2::Intent::RelativeColorimetric,
+            Flags::NO_CACHE,
+        )
+        .map_err(|e| ColorError::Profile(format!("can't build the Lab transform: {e}")))?;
+    let cal = printer.calibration.as_ref();
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 65535.0).round() as u16;
+    let dev: Vec<[u16; 4]> = inks
+        .iter()
+        .map(|ink| {
+            let lin: [f32; 4] = std::array::from_fn(|i| match cal {
+                Some(c) => c.unapply(i, ink[i]),
+                None => ink[i],
+            });
+            [q(lin[1]), q(lin[2]), q(lin[3]), q(lin[0])]
+        })
+        .collect();
+    let mut out = vec![[0.0f64; 3]; dev.len()];
+    xf.transform_pixels(&dev, &mut out);
+    Ok(out)
+}
+
 fn proof_transform(printer: &IccProfile) -> Result<Arc<ProofXf>, ColorError> {
     static CACHE: OnceLock<Mutex<HashMap<u64, Arc<ProofXf>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);

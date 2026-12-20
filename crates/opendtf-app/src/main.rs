@@ -564,8 +564,10 @@ impl Default for Print {
     fn default() -> Self {
         Self {
             mirror: true,
-            // Ink cap in large-drop units (small + large drops); see JobOptions::dot_max.
-            dot_max: 0.6, // raise after a test print shows the film takes more ink
+            // Ink cap in large-drop units (small + large drops); see
+            // JobOptions::dot_max. Both the built-in M1630 profile and a
+            // loaded package limit ink themselves, so the cap is open.
+            dot_max: view::PROFILE_DOT_MAX,
             inflate_px: 0,
             ink_volume: [0; 4],
             white_mode: 0,
@@ -1168,6 +1170,15 @@ impl State {
         let mut s = Self::default();
         if !headless() {
             s.color.load_saved();
+            if let Some(p) = s.color.auto_printer() {
+                s.message = Some(format!(
+                    "Loaded your printer profile {} (Color → Printer to change it).",
+                    p.file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                ));
+                s.color.save();
+            }
             if s.color.printer.is_some() {
                 // A remembered printer profile: full-scale ink as when it
                 // was chosen (see view::PROFILE_DOT_MAX), and its reference

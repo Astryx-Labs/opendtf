@@ -153,7 +153,8 @@ fn link_chip(s: &State) -> (u32, String) {
     }
 }
 
-/// Ink cap with a printer profile loaded: the profile limits ink itself.
+/// Ink cap default: the built-in M1630 profile and a loaded printer profile
+/// both limit ink themselves (100 % matched the art in test prints).
 pub const PROFILE_DOT_MAX: f32 = 1.0;
 
 pub fn label(t: impl Into<String>) -> El {
@@ -749,7 +750,7 @@ fn startup_banner(s: &State, k: &Kit) -> Option<El> {
     let (title, msg, fill, edge, ink) = match &s.link {
         Link::NeedScript => (
             "Start-up",
-            "Choose your start-up capture once (a USB capture of Colorbox starting the printer)."
+            "Choose your start-up capture once (a USB capture of the vendor software starting the printer)."
                 .to_string(),
             0x1d2a3a,
             0x2e4a7a,
@@ -788,7 +789,7 @@ fn startup_banner(s: &State, k: &Kit) -> Option<El> {
             .child(if need {
                 Button::new("Choose capture…")
                     .variant(ButtonVariant::Contrast)
-                    .help("Pick a .pcap/.pcapng of Colorbox starting the printer; it's read once and kept in your app-support folder".to_string())
+                    .help("Pick a .pcap/.pcapng of the vendor software starting the printer; it's read once and kept in your app-support folder".to_string())
                     .on_press(|_: &mut State, tx: &mut Tx| capture_dialog(tx))
                     .build(k)
             } else {
@@ -1811,12 +1812,7 @@ fn ink_volume(s: &State, k: &Kit) -> El {
             .build(s, k),
         );
     }
-    let managed = s.color.printer.is_some();
-    let dot_max_default = if managed {
-        PROFILE_DOT_MAX
-    } else {
-        crate::Print::default().dot_max
-    } * 100.0;
+    let dot_max_default = PROFILE_DOT_MAX * 100.0;
     body.child(view_kit::info_row(
         "Coverage",
         cov.map(|c| {
@@ -1859,12 +1855,10 @@ fn ink_volume(s: &State, k: &Kit) -> El {
         .step(5.0)
         .unit("%")
         .default(dot_max_default)
-        .help(if managed {
-            "Ink cap per channel. With a printer profile its curves and ink limits \
-             already limit the ink, so 100% is the default."
-        } else {
-            "Ink cap per channel (built-in conversion; 60% is the default)."
-        })
+        .help(
+            "Ink cap per channel. The printer profile (built in, or the loaded \
+             package) already limits the ink, so 100% is the default.",
+        )
         .build(s, k),
     )
 }
@@ -2189,6 +2183,7 @@ fn printer_profile_dialog(tx: &mut Tx) {
                 let mut ok = false;
                 s.set_color(|c| {
                     ok = c.load_printer(&f);
+                    c.auto_profile = true;
                     // Like Colorbox: the package's own reference chain
                     // (e.g. ISO Coated v2, Perceptual) when it is installed.
                     if ok {
@@ -2234,6 +2229,20 @@ fn source_profile_dialog(tx: &mut Tx) {
 
 /// The CMYK reference profile for the reference chain (an .icc such as
 /// ISOcoated_v2_eci.icc).
+/// A note under the reference rows only when something needs attention: no
+/// reference yet, or one the package's device link wasn't made for (then the
+/// conversion goes through the printer profile instead).
+fn reference_note(cm: &crate::color::ColorSettings) -> Option<String> {
+    let link = cm.printer.as_ref()?.device_link.as_ref();
+    match (&cm.reference, link) {
+        (None, _) => Some(
+            "Choose the reference profile; until then the printer profile is used directly.".into(),
+        ),
+        (Some(r), Some(l)) if !l.accepts(r) => cm.route_note(),
+        _ => None,
+    }
+}
+
 fn reference_profile_dialog(tx: &mut Tx) {
     let options = FileDialogOptions {
         title: "Reference CMYK profile".into(),
@@ -2291,9 +2300,12 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     if managed {
         body = body.child(
             row().w_full().child(el().w(view_kit::LABEL_W)).child(
-                small("Use built-in (uncalibrated)")
+                small("Use built-in profile")
                     .on_press(|s: &mut State| {
-                        s.set_color(|c| c.printer = None);
+                        s.set_color(|c| {
+                            c.printer = None;
+                            c.auto_profile = false;
+                        });
                         s.set_print(|p| p.dot_max = crate::Print::default().dot_max);
                     })
                     .build(k),
@@ -2311,7 +2323,7 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     if !managed {
         return body.child(view_kit::note(
-            "Built-in conversion: simple RGB → CMYK with gray replacement and a 180 % ink limit. Load the printer profile for accurate color.",
+            "OpenDTF's built-in M1630 profile, fitted to the printer's own profile package: close to it (on average about 1 ΔE), ink limits included. Load the package (.pmm) to use it exactly.",
         ));
     }
 
@@ -2347,10 +2359,13 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .unwrap_or(0);
     let cal = cm.printer.as_ref().and_then(|p| p.calibration.as_ref());
     let chain_opts = [
-        view_kit::Opt::new("Direct", Some("RGB → printer profile")),
         view_kit::Opt::new(
-            "Via reference (like Colorbox)",
-            Some("RGB → reference CMYK → the package's device link → printer (matches Colorbox)"),
+            "Reference",
+            Some("Recommended · through the reference profile and the package's device link"),
+        ),
+        view_kit::Opt::new(
+            "Printer profile only",
+            Some("Straight to the printer profile"),
         ),
     ];
     body = body.child(view_kit::select_row(
@@ -2360,8 +2375,8 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         "color-chain",
         "Conversion",
         &chain_opts,
-        cm.use_reference as usize,
-        |s: &mut State, i, _: &mut Tx| s.set_color(|c| c.use_reference = i == 1),
+        usize::from(!cm.use_reference),
+        |s: &mut State, i, _: &mut Tx| s.set_color(|c| c.use_reference = i == 0),
     ));
     if cm.use_reference {
         let shown = cm.reference.as_ref().map_or_else(
@@ -2407,7 +2422,7 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 view_kit::Opt::new(
                     i.name(),
                     Some(match i {
-                        Intent::Perceptual => "Colorbox's default · smooth whole-gamut fit",
+                        Intent::Perceptual => "Default · smooth whole-gamut fit",
                         Intent::RelativeColorimetric => {
                             "Exact in the reference gamut, clips the rest"
                         }
@@ -2431,12 +2446,7 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                     s.set_color(|c| c.variant = v);
                 },
             ))
-            .child(view_kit::row_note(match cm.route_note() {
-                Some(n) => format!("{n}. Experimental until test prints confirm it."),
-                None => {
-                    "Choose the reference profile; until then the direct conversion is used.".into()
-                }
-            }));
+            .children(reference_note(cm).map(view_kit::row_note));
     }
     body = body.child(view_kit::select_row(
         s,

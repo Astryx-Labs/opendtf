@@ -12,8 +12,11 @@
 [Setup]
 AppId={{6B1E7C1A-3F4D-4E0B-9C55-0D7F5EEDB1E5}
 AppName=OpenDTF
-AppVersion={#AppVersion}
-AppVerName=OpenDTF {#AppVersion}
+#ifndef ShownVersion
+  #define ShownVersion AppVersion
+#endif
+AppVersion={#ShownVersion}
+AppVerName=OpenDTF {#ShownVersion}
 AppPublisher=The OpenDTF contributors
 AppPublisherURL=https://github.com/Astryx-Labs/opendtf
 AppSupportURL=https://github.com/Astryx-Labs/opendtf/issues

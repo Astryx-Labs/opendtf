@@ -164,6 +164,8 @@ pub fn job_options(s: &Settings, dpi_x: u32, dpi_y: u32) -> JobOptions {
     opt.underbase.dark_reduce = s.dark_reduce;
     opt.underbase.black_knockout = (s.black_knockout.clamp(0.0, 1.0) * 255.0).round() as u8;
     opt.color = s.color.clone();
+    // Without a printer profile: OpenDTF's built-in M1630 profile.
+    opt.builtin_color = opendtf_rip::job::BuiltinColor::M1630;
     opt.white_screen = s.white_screen;
     opt
 }
@@ -395,7 +397,12 @@ mod tests {
 
     #[test]
     fn ink_use_reads_like_the_separation() {
-        // Solid red: M + Y, held to the built-in 180 % total ink limit.
+        // Solid red through the built-in M1630 profile: mostly M and Y, as
+        // much ink as the model gives (the estimate reads before the cap).
+        let want: f32 = opendtf_rip::builtin_m1630::ink([255, 0, 0])
+            .iter()
+            .sum::<f32>()
+            * 100.0;
         let red = RgbaImage::from_pixel(60, 60, Px([255, 0, 0, 255]));
         for large_drops in [true, false] {
             let r = render(
@@ -410,10 +417,14 @@ mod tests {
             .unwrap();
             let ink = r.ink;
             assert!(
-                (ink.total() - 180.0).abs() < 12.0,
-                "drops {large_drops}: {ink:?}"
+                (ink.total() - want).abs() < 8.0,
+                "drops {large_drops}: {ink:?} (model {want})"
             );
             assert!(ink.channels[0] < 3.0 && ink.channels[1] < 3.0, "{ink:?}");
+            assert!(
+                ink.channels[2] > ink.channels[3] && ink.channels[3] > 10.0,
+                "{ink:?}"
+            );
             assert!(ink.max >= ink.total() - 1.0 && ink.max < 200.0, "{ink:?}");
             assert!((ink.white - 100.0).abs() < 1.0, "{ink:?}");
             assert!((ink.area_mm2 - 900.0).abs() < 30.0, "{ink:?}");
@@ -434,7 +445,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert!((r.ink.total() - 180.0).abs() < 15.0, "{:?}", r.ink);
+        assert!((r.ink.total() - want).abs() < 10.0, "{:?}", r.ink);
         assert!((r.ink.area_mm2 - 225.0).abs() < 20.0, "{:?}", r.ink);
     }
 }

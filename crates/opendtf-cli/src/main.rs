@@ -9,7 +9,7 @@ use opendtf_rip::{halftone, separation, underbase};
 #[derive(Parser)]
 #[command(
     name = "opendtf",
-    version,
+    version = opendtf_protocol::version::long_str(),
     about = "Open DTF printer driver and RIP (clean-room)"
 )]
 struct Cli {
