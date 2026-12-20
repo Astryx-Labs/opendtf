@@ -16,6 +16,7 @@ OpenDTF is a free, open-source driver and RIP for the **Lancelot M1630 Pro** DTF
 - **Use the computer you already have.** A native app for Mac (Apple silicon and Intel, signed by Apple), Windows 10 and 11, and Linux. Run your shop from a MacBook, or move to Linux, and keep your printer.
 - **Plug in and print.** OpenDTF starts the printer itself, with no USB captures, no extra driver programs and no setup files. On Windows, the installer sets up the printer's USB driver for you.
 - **One app instead of two.** Colorbox splits the work between a RIP and a separate driver program. OpenDTF lays out, RIPs and drives the printer in one window, and streams each print straight to the printer without filling your disk with job files.
+- **Halftones and knockouts for softer, lighter prints (WIP).** Turn solid areas and the white underbase into halftone dots, and knock out the garment color, so prints feel softer, breathe better and use less ink.
 - **A modern RIP.** Non-destructive image editing, background removal, gang sheets with shape-aware nesting, and a live preview of every ink channel, built in.
 - **Know your costs before you print.** Ink, film, time and cost for every print, plus preflight checks that catch low-resolution art and soft edges that would print as a speckled white halo.
 - **Built in Rust.** Fast, memory-safe and native, with no runtime to install. The source is open under the Apache 2.0 license, so anyone can check it, fix it and improve it.
@@ -52,13 +53,17 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. Op
 - Opens PNG, JPEG, TIFF, WebP, GIF, HEIC, SVG and PDF; SVG and PDF stay sharp at any size.
 - One-click fixes for semi-transparent edges, so soft shadows and glows don't print as a white halo.
 
+**Halftones and knockouts (WIP)**
+- Artistic halftones: dot, line, cross and square screens, with lines per inch and angle.
+- Knockouts to the garment: let the shirt color show through instead of printing it, for a lighter, softer print.
+- Coming: halftoned white underbase and white, black and color knockouts built for DTF, in one click.
+
 **Gang sheets**
 - Multi-select, align and distribute, copies, and step and repeat.
 - Auto-nest by bounding box or by the artwork's actual shape, with rotation, to save film.
 
 **Color and white**
 - ICC color management (LittleCMS) with your printer's profile package; finds the ISO Coated v2 reference on its own.
-- Artistic halftones (dot, line, cross, square, diamond) with knock-out to the garment.
 - TIFF spot-white channels ("W1" or "White").
 
 **Production**
