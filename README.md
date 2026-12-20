@@ -110,6 +110,8 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | **Print:** passes, time, ink, film and cost before you print | **Gang sheets:** shape-aware auto-nest with rotation |
 | ![Maintenance panel](docs/screenshots/maintenance.png) | ![The light theme](docs/screenshots/light-theme.png) |
 | **Maintenance:** nozzle check, head cleaning, load ink, cut | **Light theme** |
+| ![Switching the printer between OpenDTF and the Lancelot driver](docs/screenshots/windows-driver.png) | |
+| **Windows driver switch:** move the printer between OpenDTF and Colorbox in one click | |
 
 ## Printers
 
@@ -136,7 +138,7 @@ OpenDTF is tested on the printer from macOS; the Windows and Linux packages are 
 
 Then plug in the printer, open OpenDTF and print. OpenDTF is tested on our own M1630 Pro, but it does drive real hardware, so give [Safety](#safety) and the [Disclaimer](#disclaimer) a quick read before your first print. Color works out of the box: OpenDTF has a **built-in M1630 profile**, fitted to the printer's own profile package (on average about 1 ΔE2000 from it; [details](tools/color/BUILTIN_PROFILE.md)). If you have the package (`.pmm`) from the printer's software, OpenDTF finds and loads it on its own, or choose it under **Color**, to use it exactly.
 
-Also using Colorbox on that PC? Keep it installed. A printer has one driver at a time, so the driver step switches the printer to OpenDTF; switch it back for Colorbox (and to OpenDTF again) any time in OpenDTF's **Preferences → Printer**, or from the Start menu. To build from source, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Also using Colorbox on that PC? Keep it installed. A printer has one driver at a time, so the driver step switches the printer to OpenDTF; switch it back for Colorbox (and to OpenDTF again) any time in OpenDTF's **Preferences → Printer** ([screenshot](docs/screenshots/windows-driver.png)), or from the Start menu. To build from source, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Safety
 
