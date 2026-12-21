@@ -391,7 +391,9 @@ pub fn default_script_path() -> Option<PathBuf> {
 /// What the app should do about start-up, from two read-only registers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
-    /// Already started (`0x400F` = 0x13 at home or 0x19 idle).
+    /// Already started (`0x400F` = 0x13 at home, 0x19 idle, or 0x17: idle
+    /// after a requested stop, as a released hold-to-move leaves it;
+    /// CAPTURE014).
     Started,
     /// Power-on state (`0x400F` = 0x10, motor `0x40C0` = 0x3A): run start-up.
     NotStarted,
@@ -404,7 +406,7 @@ pub enum Decision {
 /// not started = 0x10 with 0x40C0 = 0x3A (power-on, before homing).
 pub fn needs_startup(r400f: u8, r40c0: u8) -> Decision {
     match (r400f, r40c0) {
-        (0x13 | 0x19, _) => Decision::Started,
+        (0x13 | 0x17 | 0x19, _) => Decision::Started,
         (0x10, 0x3A) => Decision::NotStarted,
         _ => Decision::Unknown { r400f, r40c0 },
     }
@@ -512,6 +514,8 @@ mod tests {
         assert_eq!(needs_startup(0x13, 0x38), Decision::Started);
         assert_eq!(needs_startup(0x19, 0x3A), Decision::Started);
         assert_eq!(needs_startup(0x13, 0x3A), Decision::Started);
+        // Idle after a requested stop (a released hold-to-move).
+        assert_eq!(needs_startup(0x17, 0x3A), Decision::Started);
         assert_eq!(needs_startup(0x10, 0x3A), Decision::NotStarted);
         // 0x10 with the motor already enabled, or other values: don't guess.
         assert_eq!(

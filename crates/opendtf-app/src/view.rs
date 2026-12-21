@@ -399,25 +399,26 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
     );
     let carriage = move_row(
         "Carriage",
+        // As the printer's panel: ◀ moves away from home, ▶ toward home.
         arrow(
             "jog-left",
             &icons::LEFT,
-            format!(
-                "Carriage {jog:.0} mm toward home. Click for one step, hold to keep moving. {CHECKED}"
-            ),
-            ok,
-            Some(print::HoldMove::CarriageHome),
-            |s| s.manual(print::ManualOp::Jog(-s.jog_mm())),
-        ),
-        arrow(
-            "jog-right",
-            &icons::RIGHT,
             format!(
                 "Carriage {jog:.0} mm away from home. Click for one step, hold to keep moving. {CHECKED}"
             ),
             ok,
             Some(print::HoldMove::CarriageAway),
             |s| s.manual(print::ManualOp::Jog(s.jog_mm())),
+        ),
+        arrow(
+            "jog-right",
+            &icons::RIGHT,
+            format!(
+                "Carriage {jog:.0} mm toward home. Click for one step, hold to keep moving. {CHECKED}"
+            ),
+            ok,
+            Some(print::HoldMove::CarriageHome),
+            |s| s.manual(print::ManualOp::Jog(-s.jog_mm())),
         ),
         steps("jog-step", &jn, s.jog_step, |s, i| s.jog_step = i),
     );

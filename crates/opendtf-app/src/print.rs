@@ -1002,8 +1002,9 @@ pub enum ManualOp {
     Jog(f64),
     /// Film forward by this many mm.
     Feed(f64),
-    /// Film back by this many mm (front-panel UP): from home only, at most
-    /// [`REVERSE_MAX_MM`] in a row since the last forward feed.
+    /// Film back by this many mm (front-panel UP): from home only. No
+    /// cumulative limit: the film goes back as freely as forward (as in
+    /// Colorbox).
     FeedBack(f64),
     HomeAndCap,
     /// The Film Cutting Switch: cut where the film is, no feeds
@@ -1012,6 +1013,9 @@ pub enum ManualOp {
     /// A printer-menu arrow held down: keeps moving until released
     /// ([`start_hold`]; never run through [`run_manual`]).
     Hold(HoldMove),
+    /// A front-panel arrow held down: one move until the key is released
+    /// (the worker reads the key itself, CAPTURE014).
+    PanelHold(HoldMove),
 }
 
 /// What a held printer-menu arrow moves.
@@ -1020,6 +1024,22 @@ pub enum HoldMove {
     CarriageAway,
     CarriageHome,
     FilmForward,
+    /// Film back (front-panel UP; from home).
+    FilmBack,
+}
+
+impl HoldMove {
+    pub fn running(self) -> &'static str {
+        match self {
+            HoldMove::CarriageAway => "Moving the carriage away from home (release to stop)",
+            HoldMove::CarriageHome => "Moving the carriage toward home (release to stop)",
+            HoldMove::FilmForward => "Feeding the film (release to stop)",
+            HoldMove::FilmBack => "Pulling the film back (release to stop)",
+        }
+    }
+    pub fn carriage(self) -> bool {
+        matches!(self, HoldMove::CarriageAway | HoldMove::CarriageHome)
+    }
 }
 
 /// The worker stops a hold when the app's heartbeat is older than this: a
@@ -1073,13 +1093,6 @@ impl HoldSignal {
     }
 }
 
-/// Most film the panel's UP key may pull back in a row (60 mm, the
-/// driver's reverse-feed limit), counted since the last forward feed.
-pub const REVERSE_MAX_MM: f64 = 60.0;
-
-/// Film pulled back since the last forward feed (process-wide).
-static REVERSED_MM: Mutex<f64> = Mutex::new(0.0);
-
 impl ManualOp {
     /// Status-bar verb while it runs.
     pub fn running(self) -> String {
@@ -1090,21 +1103,14 @@ impl ManualOp {
             ManualOp::FeedBack(mm) => format!("Film back {mm:.0} mm"),
             ManualOp::HomeAndCap => "Carriage home, capping".into(),
             ManualOp::ManualCut => "Cutting the film (manual cutter)".into(),
-            ManualOp::Hold(HoldMove::CarriageAway) => {
-                "Moving the carriage away from home (release to stop)".into()
-            }
-            ManualOp::Hold(HoldMove::CarriageHome) => {
-                "Moving the carriage toward home (release to stop)".into()
-            }
-            ManualOp::Hold(HoldMove::FilmForward) => "Feeding the film (release to stop)".into(),
+            ManualOp::Hold(m) | ManualOp::PanelHold(m) => m.running().into(),
         }
     }
     pub fn title(self) -> &'static str {
         match self {
-            ManualOp::Jog(_) | ManualOp::Hold(HoldMove::CarriageAway | HoldMove::CarriageHome) => {
-                "Carriage move"
-            }
-            ManualOp::Hold(HoldMove::FilmForward) => "Film feed",
+            ManualOp::Hold(m) | ManualOp::PanelHold(m) if m.carriage() => "Carriage move",
+            ManualOp::Jog(_) => "Carriage move",
+            ManualOp::Hold(_) | ManualOp::PanelHold(_) => "Film feed",
             ManualOp::Feed(_) | ManualOp::FeedBack(_) => "Film feed",
             ManualOp::HomeAndCap => "Home & cap",
             ManualOp::ManualCut => "Manual cut",
@@ -1115,43 +1121,68 @@ impl ManualOp {
 /// Run a manual action on an open printer (the real one on the print
 /// worker, the simulator in tests). Every action is the driver's checked
 /// path: `jog` (clamped to the profile's travel), `feed_film`,
-/// `feed_media(Reverse)` (from home, ≤ 60 mm), `home_and_cap`, `cut_manual`.
+/// `feed_media(Reverse)` (from home), `home_and_cap`, `cut_manual`.
 pub fn run_manual(
     printer: &mut opendtf_usb::printer::Printer,
     op: ManualOp,
     log: &mut dyn FnMut(&str),
     ctl: &JobControl,
 ) -> Result<(), String> {
-    let reversed = || REVERSED_MM.lock().map(|g| *g).unwrap_or(REVERSE_MAX_MM);
-    let set_reversed = |v: f64| {
-        if let Ok(mut g) = REVERSED_MM.lock() {
-            *g = v;
-        }
-    };
     match op {
         ManualOp::Jog(mm) => printer
             .jog(opendtf_usb::jog::mm_to_counts(mm), log)
             .map(|at| log(&format!("carriage at {at} (head uncapped)"))),
-        ManualOp::Feed(mm) => printer.feed_film(mm, log).map(|_| set_reversed(0.0)),
-        ManualOp::FeedBack(mm) => {
-            let done = reversed();
-            if done + mm > REVERSE_MAX_MM + 1e-6 {
-                return Err(format!(
-                    "Film back {mm:.0} mm refused: {done:.0} mm already pulled back since the \
-                     last forward feed (at most {REVERSE_MAX_MM:.0} mm in a row). Feed forward first."
-                ));
-            }
-            printer
-                .feed_media(
-                    mm,
-                    opendtf_protocol::motion::FeedDirection::Reverse,
-                    log,
-                )
-                .map(|_| set_reversed(done + mm))
-        }
+        ManualOp::Feed(mm) => printer.feed_film(mm, log).map(|_| ()),
+        ManualOp::FeedBack(mm) => printer
+            .feed_media(mm, opendtf_protocol::motion::FeedDirection::Reverse, log)
+            .map(|_| ()),
         ManualOp::HomeAndCap => printer.home_and_cap(log).map(|_| ()),
         ManualOp::Hold(_) => {
             return Err("a held move runs only while its arrow is held".into());
+        }
+        ManualOp::PanelHold(m) => {
+            use opendtf_usb::keys::KeyState;
+            // Held = the key register still reports a key after each
+            // acknowledge; the first idle read (0x60) is the release, as the
+            // vendor (CAPTURE014). A value that is neither (seen mid-move on
+            // some boards) is not a release by itself: only if it lasts
+            // PANEL_OTHER_GRACE, so a glitch can't cut a hold short.
+            let mut other_since: Option<std::time::Duration> = None;
+            let mut keep = |p: &mut opendtf_usb::printer::Printer| {
+                if ctl.cancel_requested() {
+                    return false;
+                }
+                match p.poll_key_state() {
+                    Ok(KeyState::Pressed(_)) => {
+                        other_since = None;
+                        true
+                    }
+                    Ok(KeyState::Other(_)) => {
+                        let now = p.now();
+                        now - *other_since.get_or_insert(now) < PANEL_OTHER_GRACE
+                    }
+                    Ok(KeyState::Idle) | Err(_) => false,
+                }
+            };
+            // During the auto-cap wait only a FRESH press counts as "another
+            // move asked for": the arrow still held after the carriage
+            // stopped at home (or its last report) is the same press.
+            let mut seen_idle = false;
+            let mut interrupt = |p: &mut opendtf_usb::printer::Printer| {
+                if ctl.cancel_requested() {
+                    return true;
+                }
+                match p.poll_key_state() {
+                    Ok(KeyState::Idle) => {
+                        seen_idle = true;
+                        false
+                    }
+                    Ok(KeyState::Pressed(_)) => seen_idle,
+                    Ok(KeyState::Other(_)) => false,
+                    Err(_) => true,
+                }
+            };
+            return hold_with(printer, m, None, &mut keep, &mut interrupt, log);
         }
         ManualOp::ManualCut => printer.cut_manual(log, ctl).map(|r| {
             log(&format!(
@@ -1164,9 +1195,10 @@ pub fn run_manual(
 }
 
 /// Run a hold on an open printer (the real one on the print worker, the
-/// simulator in tests): back-to-back checked moves while `signal` says the
-/// arrow is still held (released, a stale heartbeat or a cancel stop it after
-/// the move in flight).
+/// simulator in tests): **one** bounded move while `signal` says the arrow is
+/// still held (released, a stale heartbeat or a cancel stop it). An
+/// on-screen carriage hold is capped at
+/// [`opendtf_usb::jog::HOLD_X_MAX_MM`] per hold.
 pub fn run_hold(
     printer: &mut opendtf_usb::printer::Printer,
     m: HoldMove,
@@ -1174,23 +1206,76 @@ pub fn run_hold(
     log: &mut dyn FnMut(&str),
     ctl: &JobControl,
 ) -> Result<(), String> {
-    let mut keep = || signal.keep() && !ctl.cancel_requested();
-    match m {
-        HoldMove::CarriageAway | HoldMove::CarriageHome => printer
-            .jog_hold(m == HoldMove::CarriageAway, &mut keep, log)
-            .map(|(end, at)| {
-                if end == opendtf_usb::jog::HoldEnd::Limit {
-                    log(&format!("carriage at {at}: the travel limit"));
-                }
-            }),
-        HoldMove::FilmForward => printer.feed_hold(&mut keep, log).map(|_| {
-            if let Ok(mut g) = REVERSED_MM.lock() {
-                *g = 0.0;
-            }
-        }),
-    }
-    .map_err(|e| e.to_string())
+    let mut keep = |_: &mut opendtf_usb::printer::Printer| signal.keep() && !ctl.cancel_requested();
+    let mut interrupt = |_: &mut opendtf_usb::printer::Printer| ctl.cancel_requested();
+    hold_with(
+        printer,
+        m,
+        Some(opendtf_usb::jog::HOLD_X_MAX_MM),
+        &mut keep,
+        &mut interrupt,
+        log,
+    )
 }
+
+/// The shared hold: carriage or film, the reverse budget, and the auto-cap
+/// after a home-ward carriage hold that reached the travel limit (the
+/// vendor caps 1.5 s after arriving home), unless `interrupt` says another
+/// move is wanted first.
+fn hold_with(
+    printer: &mut opendtf_usb::printer::Printer,
+    m: HoldMove,
+    cap_mm: Option<f64>,
+    keep: &mut dyn FnMut(&mut opendtf_usb::printer::Printer) -> bool,
+    interrupt: &mut dyn FnMut(&mut opendtf_usb::printer::Printer) -> bool,
+    log: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    use opendtf_usb::jog::{HOLD_AUTOCAP_AFTER, HOLD_FEED_MAX_MM, HoldEnd};
+    /// Counts past the home-ward limit that still count as "at home" for the
+    /// auto-cap (≈ 3.5 mm): letting go as the carriage arrives.
+    const HOLD_HOME_ZONE: i32 = 100;
+    match m {
+        HoldMove::CarriageAway | HoldMove::CarriageHome => {
+            let away = m == HoldMove::CarriageAway;
+            let (end, at) = printer
+                .jog_hold(away, cap_mm, keep, log)
+                .map_err(|e| e.to_string())?;
+            if end == HoldEnd::Limit {
+                log(&format!("carriage at {at}: the travel limit"));
+            }
+            // Home-ward and ended at (or right next to) home, however the
+            // hold ended (letting go on arrival counts as a release): park
+            // and cap like the vendor driver, so the head never sits uncapped
+            // at home and a film-back hold (home only) works right after.
+            let home_zone = printer.limits().min_target + HOLD_HOME_ZONE;
+            if !away && (end == HoldEnd::Limit || at <= home_zone) {
+                printer
+                    .cap_after_hold(HOLD_AUTOCAP_AFTER, interrupt, log)
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        }
+        HoldMove::FilmForward | HoldMove::FilmBack => {
+            let back = m == HoldMove::FilmBack;
+            let (end, mm) = printer
+                .feed_hold(back, HOLD_FEED_MAX_MM, keep, log)
+                .map_err(|e| e.to_string())?;
+            if end == HoldEnd::Cap {
+                // Bounded per hold (a lost stop moves at most one segment):
+                // say so, instead of stopping silently.
+                log(&format!(
+                    "Film {}: limit reached ({mm:.0} mm). Hold again to keep going.",
+                    if back { "back" } else { "forward" }
+                ));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// A front-panel hold: how long the key register may read something that is
+/// neither a key nor idle before that counts as a release.
+const PANEL_OTHER_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// Start a hold on the print worker (claims the same busy flag as a job).
 pub fn start_hold(
@@ -1348,16 +1433,78 @@ mod tests {
     }
 
     #[test]
+    fn a_home_ward_hold_to_the_limit_caps_and_film_back_runs_freely() {
+        use opendtf_usb::sim_wire::sim_printer;
+        let ctl = JobControl::new();
+        let mut log = |_: &str| {};
+        let (mut p, sim) = sim_printer(13_000);
+        run_manual(&mut p, ManualOp::Jog(60.0), &mut log, &ctl).unwrap();
+        assert!(!sim.lock().unwrap().capped_now());
+        // Held home within one segment: reaches the limit, then caps.
+        run_hold(
+            &mut p,
+            HoldMove::CarriageHome,
+            &HoldSignal::default(),
+            &mut log,
+            &ctl,
+        )
+        .unwrap();
+        assert!(sim.lock().unwrap().capped_now(), "auto-capped");
+        // Film back right after (parked at home): no cumulative budget, as
+        // in Colorbox. Each hold is bounded at 100 mm and says so at the
+        // bound; holding again keeps going.
+        for _ in 0..3 {
+            let mut lines = Vec::new();
+            run_hold(
+                &mut p,
+                HoldMove::FilmBack,
+                &HoldSignal::default(),
+                &mut |l| lines.push(l.to_string()),
+                &ctl,
+            )
+            .unwrap();
+            assert!(
+                lines
+                    .last()
+                    .is_some_and(|l| l.starts_with("Film back: limit reached")),
+                "{lines:?}"
+            );
+        }
+        {
+            let s = sim.lock().unwrap();
+            assert_eq!(s.reverse_feeds.len(), 3);
+            assert!(
+                s.reverse_feeds.iter().all(|&st| st <= 28_665),
+                "{:?}",
+                s.reverse_feeds
+            );
+        }
+        // Forward still works the same.
+        run_hold(
+            &mut p,
+            HoldMove::FilmForward,
+            &HoldSignal::default(),
+            &mut log,
+            &ctl,
+        )
+        .unwrap();
+        let s = sim.lock().unwrap();
+        assert!(s.violations.is_empty(), "{:?}", s.violations);
+        assert!(s.pump_runs.is_empty());
+    }
+
+    #[test]
     fn held_moves_run_on_the_simulator_and_stop_when_told() {
         use opendtf_usb::sim_wire::sim_printer;
         let ctl = JobControl::new();
         let mut log = |_: &str| {};
-        // Held away: back-to-back chunks to the travel limit, no rule broken.
+        // Held away: one move, capped per on-screen hold, no rule broken.
         let (mut p, sim) = sim_printer(13_000);
         let held = HoldSignal::default();
         run_hold(&mut p, HoldMove::CarriageAway, &held, &mut log, &ctl).unwrap();
         let far = sim.lock().unwrap().x;
-        assert!(far > 12_000.0, "{far}");
+        let cap = opendtf_usb::jog::mm_to_counts(opendtf_usb::jog::HOLD_X_MAX_MM) as f64;
+        assert!((far - (2.0 + cap)).abs() <= 15.0, "{far}");
         // Released, a stale heartbeat or a cancel: nothing more moves.
         let released = HoldSignal::default();
         released.release();
@@ -1376,7 +1523,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(sim.lock().unwrap().x, far);
-        // Film: held forward feeds up to the cap.
+        // Film: one held forward feed, up to the cap.
         run_hold(
             &mut p,
             HoldMove::FilmForward,

@@ -1030,7 +1030,7 @@ impl Printer {
         ctl.set_phase(Phase::Resuming);
         log("resuming");
         let st = self.read(&[0x400F])?[0];
-        if st & 0x24 != 0 {
+        if crate::printer::status_blocking(st) {
             return Err(PassError::Check(format!(
                 "resume: printer reports a blocking state (400f={st:#04x})"
             )));
@@ -1215,7 +1215,7 @@ impl Printer {
         // 0x400F: 0x19 idle / 0x13 at home are the only resting values the
         // vendor ever saw; bits 2 and 5 (e.g. 0x37) mean the board refuses
         // moves (seen 2026-12-18; cause not yet known: cover open?).
-        if st[0] & 0x24 != 0 {
+        if crate::printer::status_blocking(st[0]) {
             return Err(PassError::Check(format!(
                 "printer reports a blocking state (400f={:#04x}): is the cover open or something in the way?",
                 st[0]

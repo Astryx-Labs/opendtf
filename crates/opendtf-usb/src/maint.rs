@@ -725,7 +725,7 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
     /// carriage at home.
     fn precheck(&mut self) -> R<i32> {
         let f = self.io.rd(0x400F)?;
-        if f & 0x24 != 0 {
+        if crate::printer::status_blocking(f) {
             return Err(MaintError::Refused(format!(
                 "printer reports a blocking state (400F={f:#04x}): cover open or something in the way?"
             )));

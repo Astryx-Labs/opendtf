@@ -29,6 +29,25 @@ struct Motion {
     end: u64,
     /// 0x400F when it ends.
     code: u8,
+    /// Where the move started (an X stop keeps it, for `0x4058`).
+    origin: f64,
+    /// An X stop request (`400B` bit 2 without go) is decelerating it:
+    /// `0x400F` reads 0x16 until it ends (CAPTURE014 §2.1).
+    stopping: bool,
+}
+
+/// A running film feed, for the stop (`40A4` 04 → 00, CAPTURE014 §2.2) and
+/// the film position counter `0x4A04`.
+#[derive(Debug, Clone, Copy)]
+struct Feed {
+    start: u64,
+    steps: u32,
+    /// Steps per ms.
+    rate: f64,
+    reverse: bool,
+    /// Steps it will make in all (less than `steps` once stopped).
+    total: f64,
+    stopping: bool,
 }
 
 /// A pass armed on the simulated head board.
@@ -109,6 +128,17 @@ pub struct Sim {
     pub passes_done: Vec<Armed>,
     /// Feed motor busy until this time.
     feed_until: Option<u64>,
+    /// The feed running now (or the last one).
+    feed: Option<Feed>,
+    /// Film position counter (`0x4A04`, steps: forward +, reverse −), at the
+    /// start of `feed`.
+    film_base: i64,
+    /// X stop requests received (`400B` bit 2 without go while X moves).
+    pub x_stops: u32,
+    /// Film stop requests received (`40A4` = 04 while feeding).
+    pub feed_stops: u32,
+    /// A stop request is ignored (a lost write): the move runs to its end.
+    pub ignore_stops: bool,
     /// Every film feed started (motor steps).
     pub feeds: Vec<u32>,
     /// Raster bytes received on EP 0x01.
@@ -137,6 +167,11 @@ pub struct Sim {
     cut_level: bool,
     /// Key acknowledges received.
     pub key_acks: u32,
+    /// The held key is released at this time (ms), for tests of a hold that
+    /// the worker stops on the first released read.
+    pub key_release_at: Option<u64>,
+    /// A fresh key press (tap) that happens at this time (ms).
+    pub press_at: Option<(u64, u8)>,
 }
 
 impl Default for Sim {
@@ -192,6 +227,11 @@ impl Sim {
             fired: 0,
             passes_done: Vec::new(),
             feed_until: None,
+            feed: None,
+            film_base: 3_616,
+            x_stops: 0,
+            feed_stops: 0,
+            ignore_stops: false,
             feeds: Vec::new(),
             raster_bytes: 0,
             reverse_feeds: Vec::new(),
@@ -204,6 +244,8 @@ impl Sim {
             key_held: None,
             cut_level: false,
             key_acks: 0,
+            key_release_at: None,
+            press_at: None,
         }
     }
 
@@ -419,9 +461,13 @@ impl Sim {
             self.violate(format!("feed of {steps} steps with the cutter on"));
         }
         if long {
-            // Media feeds (the cut's +100 / −60 mm): carriage parked and
-            // still, nothing armed.
-            if self.x.abs() > 15.0 || self.motion.is_some_and(|m| m.axis == Axis::X) {
+            // Media feeds (the cut's +100 / −60 mm, a held film arrow):
+            // carriage still, nothing armed; a reverse feed only with the
+            // carriage parked (a forward hold may run with it away, like a
+            // print feed).
+            if (dir != 0x1A && self.x.abs() > 15.0)
+                || self.motion.is_some_and(|m| m.axis == Axis::X)
+            {
                 self.violate(format!(
                     "media feed of {steps} steps (40A1={dir:#04x}) with the carriage at {}",
                     self.x
@@ -442,16 +488,12 @@ impl Sim {
                 self.events.push(format!("feed {steps}"));
             }
             0x18 => {
-                if steps == 0 || steps > 17_199 {
-                    self.violate(format!("reverse feed of {steps} steps (> 60 mm)"));
-                }
-                // Never more than 60 mm back in a row (the cut pulls back
-                // at most what it fed: checked by its own tests).
-                if self.reverse_run + steps > 17_199 {
-                    self.violate(format!(
-                        "reverse feed of {steps} steps after {} steps back since the last forward feed (> 60 mm)",
-                        self.reverse_run
-                    ));
+                // One reverse feed is at most 100 mm (a held film-back
+                // arrow; the cut's own pull-back is 60 mm and its tests
+                // check it pulls back at most what it fed). No cumulative
+                // limit: the film may go back as freely as forward.
+                if steps == 0 || steps > 28_665 {
+                    self.violate(format!("reverse feed of {steps} steps (> 100 mm)"));
                 }
                 self.reverse_run += steps;
                 self.reverse_feeds.push(steps);
@@ -463,7 +505,88 @@ impl Sim {
         // ≈ 4 000 steps/s for the print feeds, ≈ 7 500 for long feeds (the
         // vendor's 100 mm took 3.8 s).
         let per = if steps > 3_000 { 0.133 } else { 0.25 };
-        self.feed_until = Some(self.t + 40 + (steps as f64 * per) as u64);
+        self.film_base = self.film_pos();
+        let dur = 40 + (steps as f64 * per) as u64;
+        self.feed_until = Some(self.t + dur);
+        self.feed = Some(Feed {
+            start: self.t,
+            steps,
+            rate: steps as f64 / dur as f64,
+            reverse: dir == 0x18,
+            total: steps as f64,
+            stopping: false,
+        });
+    }
+
+    /// Film position counter now (`0x4A04`).
+    fn film_pos(&self) -> i64 {
+        match self.feed {
+            Some(f) => {
+                let made = (((self.t - f.start) as f64) * f.rate).min(f.total);
+                self.film_base + if f.reverse { -made } else { made }.round() as i64
+            }
+            None => self.film_base,
+        }
+    }
+
+    /// `40A4` = 04 while feeding: decelerate over ≈ 0.22 s (≈ 900 steps at
+    /// the long-feed speed), then idle (CAPTURE014 §2.2).
+    fn feed_stop(&mut self) {
+        let Some(mut f) = self.feed else { return };
+        if !self.feeding() || f.stopping {
+            return;
+        }
+        self.feed_stops += 1;
+        self.events.push("feed stop".into());
+        if self.ignore_stops {
+            return;
+        }
+        let made = ((self.t - f.start) as f64) * f.rate;
+        let decel_ms = 220.0;
+        f.total = (made + f.rate * decel_ms / 2.0).min(f.steps as f64);
+        f.stopping = true;
+        // The rate model is linear: end the feed when `total` is reached.
+        let end = f.start + (f.total / f.rate).ceil() as u64;
+        self.feed_until = Some(end.max(self.t + decel_ms as u64));
+        // Account the steps actually made in the counters.
+        let short = f.steps as i64 - f.total.round() as i64;
+        if f.reverse {
+            self.film_steps += short;
+            self.reverse_run = self.reverse_run.saturating_sub(short as u32);
+        } else {
+            self.film_steps -= short;
+        }
+        self.feed = Some(f);
+    }
+
+    /// `400B` bit 2 without go while the carriage moves: decelerate over
+    /// ≈ 0.14 s (≈ 800 counts at the vendor's 248 mm/s), end with 0x17.
+    fn x_stop(&mut self) {
+        let Some(m) = self.motion else { return };
+        if m.axis != Axis::X || m.stopping {
+            return;
+        }
+        self.x_stops += 1;
+        self.events.push("x stop".into());
+        if self.ignore_stops {
+            return;
+        }
+        let now = self.at(Axis::X);
+        let speed = (m.to - m.from).abs() / (m.end - m.start).max(1) as f64; // counts/ms
+        let decel_ms = 141.0;
+        let left = (m.to - now).abs();
+        let d = (speed * decel_ms / 2.0).min(left);
+        let to = if m.to > m.from { now + d } else { now - d };
+        self.motion = Some(Motion {
+            axis: Axis::X,
+            from: now,
+            to,
+            start: self.t,
+            end: self.t + decel_ms as u64,
+            code: 0x17,
+            origin: m.origin,
+            stopping: true,
+        });
     }
 
     /// The cutter (`401E` bit 4) is on.
@@ -529,7 +652,14 @@ impl Sim {
         {
             match m.axis {
                 Axis::Tray => self.tray = m.to,
-                Axis::X => self.x = m.to,
+                Axis::X => {
+                    self.x = m.to;
+                    // Steps the move made (`0x4058..5B`, CAPTURE014 §2.1).
+                    let steps = ((m.to - m.origin).abs() * X_STEPS_PER_COUNT).round() as u32;
+                    for (i, b) in steps.to_le_bytes().iter().enumerate() {
+                        self.regs.insert(0x4058 + i as u16, *b);
+                    }
+                }
             }
             self.r400f = m.code;
             self.motion = None;
@@ -641,6 +771,8 @@ impl Sim {
                 start: self.t,
                 end: self.t + dur.max(300),
                 code,
+                origin: self.tray,
+                stopping: false,
             });
         } else {
             let away = v & 0x02 != 0;
@@ -713,6 +845,8 @@ impl Sim {
                 start: self.t,
                 end: self.t + 30 + (len * per_step) as u64,
                 code: 0x19,
+                origin: self.x,
+                stopping: false,
             });
         }
     }
@@ -774,8 +908,12 @@ impl Sim {
                 }
             }
             0x400B if v & 0x01 != 0 => self.trigger(v),
+            // X stop request: load (bit 2) without go while the carriage
+            // moves (CAPTURE014 §2.1).
+            0x400B if v & 0x84 == 0x04 && before & 0x04 == 0 => self.x_stop(),
             0x410B if v == 0x01 || v == 0x11 => self.arm(v),
             0x40A4 if v == 0x01 => self.feed_go(),
+            0x40A4 if v == 0x04 => self.feed_stop(),
             0x4008 if v == 0x51 => {
                 self.data_reset = true;
                 self.words_rx = 0;
@@ -789,6 +927,9 @@ impl Sim {
                     self.violate(format!("4008={v:#04x}: only 0x15 acknowledges a key"));
                 }
                 self.key_acks += 1;
+                if self.key_release_at.is_some_and(|t| self.t >= t) {
+                    self.key_held = None;
+                }
                 if self.key_latch & 0xF0 == 0x70 {
                     self.key_latch = self.key_held.unwrap_or(0x60);
                 }
@@ -825,14 +966,22 @@ impl MaintIo for Sim {
             return Ok(v);
         }
         Ok(match addr {
-            0x400F => {
-                if self.motion.is_some() {
-                    0x10
-                } else {
-                    self.r400f
+            0x400F => match self.motion {
+                Some(m) if m.stopping => 0x16,
+                Some(_) => 0x10,
+                None => self.r400f,
+            },
+            0x4A04..=0x4A07 => (self.film_pos() as u32).to_le_bytes()[(addr - 0x4A04) as usize],
+            0x400D => {
+                if let Some((t, code)) = self.press_at
+                    && self.t >= t
+                {
+                    self.press_at = None;
+                    self.key_latch = code;
+                    self.key_held = None;
                 }
+                self.key_latch
             }
-            0x400D => self.key_latch,
             0x4A0D => self.reg(0x4A0D) | if self.cut_level { 0x20 } else { 0 },
             0x40B3 => self.reg(0x40B3) | if self.cut_level { 0x10 } else { 0 },
             0x4A0C => {

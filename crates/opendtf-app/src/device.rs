@@ -487,7 +487,9 @@ impl Service {
                 self.check_needed = false;
                 match d {
                     // Blocking states (safety / end stop): show, never act.
-                    Decision::Unknown { r400f, r40c0 } if r400f & 0x24 != 0 => {
+                    Decision::Unknown { r400f, r40c0 }
+                        if opendtf_usb::printer::status_blocking(r400f) =>
+                    {
                         self.idle_since = None;
                         self.set_link(Link::Unverified { r400f, r40c0 })
                     }

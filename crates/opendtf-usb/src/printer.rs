@@ -64,6 +64,14 @@ fn hexs(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// Does `0x400F` report a blocking state (cover open, safety stop:
+/// bits 2 or 5, e.g. 0x37)? 0x17 is not one: it is how a carriage move ends
+/// after a stop request (a released hold, CAPTURE014 §2.1), until the next
+/// move.
+pub fn status_blocking(v: u8) -> bool {
+    v & 0x24 != 0 && v != 0x17
+}
+
 impl Printer {
     /// Open the M1630 Pro board (04b4:00f1) and drop any stale replies.
     ///

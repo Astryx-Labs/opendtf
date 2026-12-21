@@ -247,7 +247,7 @@ impl Printer {
         let keys = self.drain_keys()?;
         let mut st = self.read(&[0x400F, Y_STATUS, 0x401E])?;
         st.insert(2, keys);
-        if st[0] & 0x24 != 0 {
+        if crate::printer::status_blocking(st[0]) {
             return Err(PassError::Check(format!(
                 "{what} refused: the printer reports a blocking state (400f={:#04x})",
                 st[0]

@@ -344,6 +344,26 @@ pub fn plan_media_feed(steps: u32, direction: FeedDirection) -> Result<YFeed, Fe
     })
 }
 
+/// Plan one held-arrow film move (CAPTURE014 §4: the vendor's hold is the
+/// media profile with an open length; the same profile both ways). Bounded
+/// here at [`MEDIA_FEED_MAX_STEPS`] (100 mm) in **either** direction, so a
+/// lost stop moves at most one segment; the user holds again to go on.
+pub fn plan_media_hold(steps: u32, direction: FeedDirection) -> Result<YFeed, FeedError> {
+    if !(2..=MEDIA_FEED_MAX_STEPS).contains(&steps) {
+        return Err(FeedError::MediaOutOfRange(
+            steps as f64 / Y_STEPS_PER_MM,
+            direction,
+        ));
+    }
+    let table = (steps / 2).min(MEDIA_TABLE_MAX);
+    Ok(YFeed {
+        steps,
+        table_len: table as u16,
+        divider: (Y_DIVIDER_EXACT * (2.0 * table as f64).sqrt()) as u32,
+        direction,
+    })
+}
+
 /// Register writes for a feed, grouped as the driver sends them: settings with
 /// load (`0x40A4` = 04) in one transfer, then go (01), then idle (00).
 pub fn y_feed_writes(f: &YFeed) -> [Vec<(u16, u8)>; 3] {

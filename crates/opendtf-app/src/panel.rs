@@ -13,16 +13,17 @@
 //!
 //! | Key    | Action |
 //! |--------|--------|
-//! | LEFT   | carriage AWAY by the jog step (`Printer::jog`, clamped to the travel) |
-//! | RIGHT  | carriage toward home by the jog step (only when away) |
-//! | DOWN   | film forward by the feed step |
-//! | UP     | film back by the feed step (from home, ≤ 60 mm in a row) |
+//! | LEFT   | carriage AWAY: tap = the jog step, held = one fluid move to the travel limit until released |
+//! | RIGHT  | carriage toward home (only when away): tap = the jog step, held = until released; reaching home caps 1.5 s later |
+//! | DOWN   | film forward: tap = the feed step, held = until released (≤ 100 mm) |
+//! | UP     | film back (from home; as freely as forward): tap = the feed step, held = until released (≤ 100 mm per hold) |
 //! | ENTER  | the OpenDTF panel menu |
 //! | RETURN | Home & cap when the carriage is away; nothing at home |
 //!
-//! One step per press; while an arrow stays held, it repeats every
-//! [`REPEAT_EVERY`] only if `0x400D` reports it again right after an
-//! acknowledge. During a print the driver handles RETURN / ENTER (cancel,
+//! A tap is one step; an arrow still held after [`HOLD_AFTER`] becomes one
+//! fluid move ([`PanelAction::Hold`]) that runs until the key is released,
+//! like the vendor's driver (CAPTURE014). The worker reads the key itself
+//! and stops the motor on the first released read. During a print the driver handles RETURN / ENTER (cancel,
 //! `opendtf_usb::control::JobControl::panel_key`); every other key is
 //! ignored while anything runs.
 
@@ -37,8 +38,12 @@ use opendtf_usb::printer::{Printer, PrinterError};
 pub const TICK: Duration = Duration::from_millis(40);
 /// Key poll period (the vendor polls 400D every ≈ 80 ms).
 pub const KEY_EVERY: Duration = Duration::from_millis(80);
-/// A held arrow repeats at most this often.
+/// A held arrow repeats at most this often (ENTER/RETURN never repeat; the
+/// arrows become a fluid hold first, see [`HOLD_AFTER`]).
 pub const REPEAT_EVERY: Duration = Duration::from_millis(250);
+/// An arrow still held this long after its press is a hold (one fluid
+/// move); released sooner, it is a tap (one step).
+pub const HOLD_AFTER: Duration = Duration::from_millis(250);
 /// Panel refresh (and carriage position read) while idle.
 pub const REFRESH_EVERY: Duration = Duration::from_millis(1500);
 /// Panel heartbeat (session frame), as Colorbox.
@@ -64,6 +69,9 @@ pub enum PanelAction {
     Cut,
     /// The Film Cutting Switch: cut where the film is (no feeds).
     ManualCut,
+    /// An arrow held down: one fluid move until the key is released
+    /// (CAPTURE014: start on press, stop on the first released poll).
+    Hold(crate::print::HoldMove),
 }
 
 impl PanelAction {
@@ -71,7 +79,8 @@ impl PanelAction {
     pub fn panel_title(self) -> &'static str {
         match self {
             PanelAction::Jog(_) | PanelAction::HomeAndCap => "Move X",
-            PanelAction::Feed(_) | PanelAction::FeedBack(_) => "Move Y",
+            PanelAction::Hold(m) if m.carriage() => "Move X",
+            PanelAction::Feed(_) | PanelAction::FeedBack(_) | PanelAction::Hold(_) => "Move Y",
             PanelAction::NozzleCheck => "Nozzle check",
             PanelAction::Clean => "Clean...",
             PanelAction::Cut | PanelAction::ManualCut => "Cutting...",
@@ -351,6 +360,13 @@ pub struct PanelKeys {
     shown: Option<[String; 4]>,
     /// The device was out of our hands since the last tick.
     regain: bool,
+    /// An arrow pressed at the Ready screen, waiting to see whether it is a
+    /// tap or a hold.
+    pending: Option<(Key, Duration)>,
+    /// The last action was a fluid hold: once it ends, the arrow (maybe
+    /// still down) must be released before anything acts again; it never
+    /// turns into tap steps.
+    after_hold: bool,
 }
 
 impl PanelKeys {
@@ -365,8 +381,11 @@ impl PanelKeys {
     /// manual action or another program). `ours` = it runs an action this
     /// panel asked for.
     pub fn lost(&mut self, ours: bool) {
-        self.gate.lost(ours);
+        // After a hold the key that ran it never repeats as taps.
+        self.gate
+            .lost(ours && !std::mem::take(&mut self.after_hold));
         self.regain = true;
+        self.pending = None;
         self.shown = None;
         self.pos = None;
         if !ours {
@@ -419,7 +438,41 @@ impl PanelKeys {
             // Redraw (the panel falls back to "Offline Mode" if not refreshed).
             self.shown = None;
         }
-        if action.is_none() && self.last_keys.is_none_or(|t| now - t >= KEY_EVERY) {
+        if action.is_none()
+            && let Some((k, at)) = self.pending
+            && self
+                .last_keys
+                .is_none_or(|t| now - t >= Duration::from_millis(40))
+        {
+            // Tap or hold? The key is reported again after each acknowledge
+            // while it stays down.
+            self.last_keys = Some(now);
+            match p.poll_key_state()? {
+                KeyState::Pressed(k2) if k2 == k => {
+                    if now - at >= HOLD_AFTER {
+                        self.pending = None;
+                        self.gate.acted(k, now);
+                        let cx = self.ctx(cfg);
+                        action = hold_of(self.panel.key(k, &cx, now));
+                        self.after_hold = action.is_some();
+                    }
+                }
+                st => {
+                    // Released (or another value): a tap, one step.
+                    self.pending = None;
+                    self.gate.see(
+                        match st {
+                            KeyState::Pressed(k2) => Some(k2),
+                            _ => None,
+                        },
+                        now,
+                    );
+                    self.gate.acted(k, now);
+                    let cx = self.ctx(cfg);
+                    action = self.panel.key(k, &cx, now);
+                }
+            }
+        } else if action.is_none() && self.last_keys.is_none_or(|t| now - t >= KEY_EVERY) {
             self.last_keys = Some(now);
             let gate = match p.poll_key_state()? {
                 KeyState::Pressed(k) => self.gate.see(Some(k), now),
@@ -444,9 +497,23 @@ impl PanelKeys {
                 Gate::Ignore => None,
             };
             if let Some(k) = act {
-                self.gate.acted(k, now);
-                let cx = self.ctx(cfg);
-                action = self.panel.key(k, &cx, now);
+                let arrow = matches!(k, Key::Left | Key::Right | Key::Down | Key::Up);
+                let ready = self.panel.screen == Screen::Ready;
+                if arrow && ready && matches!(gate, Gate::Press(_)) {
+                    // Wait for the next reads: a tap or a hold.
+                    self.pending = Some((k, now));
+                } else if arrow && ready {
+                    // Still held since before (a tap, then held: its step
+                    // ran meanwhile): one fluid hold, never repeated taps.
+                    self.gate.acted(k, now);
+                    let cx = self.ctx(cfg);
+                    action = hold_of(self.panel.key(k, &cx, now));
+                    self.after_hold = action.is_some();
+                } else {
+                    self.gate.acted(k, now);
+                    let cx = self.ctx(cfg);
+                    action = self.panel.key(k, &cx, now);
+                }
             }
         }
         let away = self.ctx(cfg).away;
@@ -469,6 +536,19 @@ impl PanelKeys {
         }
         Ok(action)
     }
+}
+
+/// The fluid hold for an arrow's step action (the same checks: far limit,
+/// home first, …). `None` when the step itself is refused.
+fn hold_of(step: Option<PanelAction>) -> Option<PanelAction> {
+    use crate::print::HoldMove;
+    Some(PanelAction::Hold(match step? {
+        PanelAction::Jog(mm) if mm > 0.0 => HoldMove::CarriageAway,
+        PanelAction::Jog(_) => HoldMove::CarriageHome,
+        PanelAction::Feed(_) => HoldMove::FilmForward,
+        PanelAction::FeedBack(_) => HoldMove::FilmBack,
+        _ => return None,
+    }))
 }
 
 #[cfg(test)]
@@ -630,6 +710,7 @@ mod tests {
             PanelAction::FeedBack(mm) => ManualOp::FeedBack(mm),
             PanelAction::HomeAndCap => ManualOp::HomeAndCap,
             PanelAction::ManualCut => ManualOp::ManualCut,
+            PanelAction::Hold(m) => ManualOp::PanelHold(m),
             other => panic!("not a manual op: {other:?}"),
         };
         run_manual(p, op, &mut |_| {}, &JobControl::new())
@@ -644,7 +725,119 @@ mod tests {
     }
 
     #[test]
-    fn a_left_press_jogs_once_and_a_held_left_repeats_and_stops_at_the_limit() {
+    fn down_tapped_feeds_one_step_and_held_feeds_until_released() {
+        let (mut p, sim, mut k) = setup();
+        let c = cfg(false);
+        sim.lock().unwrap().press_key(0x75);
+        assert_eq!(
+            run_ticks(&mut k, &mut p, &c, 10),
+            Some(PanelAction::Feed(5.0))
+        );
+        k.lost(true);
+        run_ticks(&mut k, &mut p, &c, 10);
+        sim.lock().unwrap().hold_key(0x75);
+        let a = run_ticks(&mut k, &mut p, &c, 20).unwrap();
+        assert_eq!(a, PanelAction::Hold(crate::print::HoldMove::FilmForward));
+        k.lost(true);
+        let t = sim.lock().unwrap().t;
+        sim.lock().unwrap().key_release_at = Some(t + 800);
+        run_action(&mut p, a).unwrap();
+        let s = sim.lock().unwrap();
+        assert_eq!(s.feed_stops, 1, "stopped on release");
+        let mm = s.film_steps as f64 / opendtf_protocol::motion::Y_STEPS_PER_MM;
+        assert!(mm > 3.0 && mm < 60.0, "{mm}");
+        assert!(s.violations.is_empty(), "{:?}", s.violations);
+    }
+
+    #[test]
+    fn right_held_to_home_caps_after_the_hold() {
+        let (mut p, sim, mut k) = setup();
+        let c = cfg(false);
+        run_action(&mut p, PanelAction::Jog(50.0)).unwrap();
+        k.lost(true);
+        run_ticks(&mut k, &mut p, &c, 40);
+        sim.lock().unwrap().hold_key(0x72);
+        let a = run_ticks(&mut k, &mut p, &c, 20).unwrap();
+        assert_eq!(a, PanelAction::Hold(crate::print::HoldMove::CarriageHome));
+        k.lost(true);
+        // Released 0.2 s after it reaches home: the cap waits for no key.
+        let t = sim.lock().unwrap().t;
+        sim.lock().unwrap().key_release_at = Some(t + 2_000);
+        run_action(&mut p, a).unwrap();
+        let s = sim.lock().unwrap();
+        assert!(s.violations.is_empty(), "{:?}", s.violations);
+        assert!(s.x.abs() <= 60.0, "{}", s.x);
+    }
+
+    #[test]
+    fn a_tap_then_a_hold_is_one_step_then_one_fluid_move_never_repeated_steps() {
+        let (mut p, sim, mut k) = setup();
+        let c = cfg(false);
+        // A tap: one jog.
+        sim.lock().unwrap().press_key(0x79);
+        let a = run_ticks(&mut k, &mut p, &c, 10).unwrap();
+        assert_eq!(a, PanelAction::Jog(50.0));
+        k.lost(true);
+        // Pressed again and held while that step runs (no idle seen between).
+        sim.lock().unwrap().hold_key(0x79);
+        run_action(&mut p, a).unwrap();
+        let x1 = sim.lock().unwrap().x;
+        // Still held after the step: one fluid hold, not another jog.
+        let a = run_ticks(&mut k, &mut p, &c, 20).unwrap();
+        assert_eq!(a, PanelAction::Hold(crate::print::HoldMove::CarriageAway));
+        k.lost(true);
+        let t = sim.lock().unwrap().t;
+        sim.lock().unwrap().key_release_at = Some(t + 1_000);
+        run_action(&mut p, a).unwrap();
+        let s = sim.lock().unwrap();
+        assert_eq!(s.x_stops, 1, "one fluid move, stopped on release");
+        assert!(s.x > x1 + 200.0, "moved fluidly: {} -> {}", x1, s.x);
+        assert!(s.violations.is_empty(), "{:?}", s.violations);
+        drop(s);
+        // Released: nothing more happens.
+        assert_eq!(run_ticks(&mut k, &mut p, &c, 20), None, "no steps after");
+    }
+
+    #[test]
+    fn a_film_tap_then_a_hold_is_one_feed_then_one_fluid_feed() {
+        let (mut p, sim, mut k) = setup();
+        let c = cfg(false);
+        sim.lock().unwrap().press_key(0x75);
+        let a = run_ticks(&mut k, &mut p, &c, 10).unwrap();
+        assert_eq!(a, PanelAction::Feed(5.0));
+        k.lost(true);
+        sim.lock().unwrap().hold_key(0x75);
+        run_action(&mut p, a).unwrap();
+        let a = run_ticks(&mut k, &mut p, &c, 20).unwrap();
+        assert_eq!(a, PanelAction::Hold(crate::print::HoldMove::FilmForward));
+        k.lost(true);
+        let t = sim.lock().unwrap().t;
+        sim.lock().unwrap().key_release_at = Some(t + 800);
+        run_action(&mut p, a).unwrap();
+        assert!(sim.lock().unwrap().violations.is_empty());
+        assert_eq!(run_ticks(&mut k, &mut p, &c, 20), None, "no steps after");
+    }
+
+    #[test]
+    fn a_quick_double_tap_is_two_discrete_steps() {
+        let (mut p, sim, mut k) = setup();
+        let c = cfg(false);
+        for _ in 0..2 {
+            // Released between the taps: the panel sees it idle first.
+            run_ticks(&mut k, &mut p, &c, 3);
+            sim.lock().unwrap().press_key(0x79);
+            let a = run_ticks(&mut k, &mut p, &c, 10).unwrap();
+            assert_eq!(a, PanelAction::Jog(50.0));
+            k.lost(true);
+            run_action(&mut p, a).unwrap();
+        }
+        let x = sim.lock().unwrap().x;
+        assert!((2_800.0..2_900.0).contains(&x), "two 50 mm steps: {x}");
+        assert_eq!(run_ticks(&mut k, &mut p, &c, 20), None);
+    }
+
+    #[test]
+    fn a_left_tap_jogs_once_and_a_held_left_is_one_fluid_move_that_stops_on_release() {
         let (mut p, sim, mut k) = setup();
         let c = cfg(false);
         // One press (released before the next poll): exactly one jog.
@@ -666,26 +859,33 @@ mod tests {
         assert!((1_400.0..1_450.0).contains(&x1), "{x1}");
         // The ready screen now offers Home.
         assert!(sim.lock().unwrap().panel.last().unwrap().contains("Ready"));
-        // LEFT held: repeated jogs, each from the latched position, until
-        // the far limit; then nothing more, never past max travel.
+        // LEFT held: one fluid hold, run by the worker until the key is
+        // released; released mid-move, the carriage stops between.
         sim.lock().unwrap().hold_key(0x79);
-        let mut jogs = 0;
-        for _ in 0..40 {
-            match run_ticks(&mut k, &mut p, &c, 20) {
-                Some(a) => {
-                    assert_eq!(a, PanelAction::Jog(50.0));
-                    k.lost(true);
-                    run_action(&mut p, a).unwrap();
-                    jogs += 1;
-                }
-                None => break,
-            }
+        let a = run_ticks(&mut k, &mut p, &c, 20).unwrap();
+        assert_eq!(a, PanelAction::Hold(crate::print::HoldMove::CarriageAway));
+        k.lost(true);
+        let t = sim.lock().unwrap().t;
+        sim.lock().unwrap().key_release_at = Some(t + 1_200);
+        run_action(&mut p, a).unwrap();
+        let x2 = sim.lock().unwrap().x;
+        assert!(x2 > x1 + 200.0 && x2 < 12_900.0, "stopped between: {x2}");
+        assert_eq!(sim.lock().unwrap().x_stops, 1, "stopped on release");
+        // Held again, never released: runs to the far limit, never past it.
+        {
+            let mut g = sim.lock().unwrap();
+            g.key_release_at = None;
+            g.release_key();
         }
+        run_ticks(&mut k, &mut p, &c, 10);
+        sim.lock().unwrap().hold_key(0x79);
+        let a = run_ticks(&mut k, &mut p, &c, 20).unwrap();
+        k.lost(true);
+        run_action(&mut p, a).unwrap();
         sim.lock().unwrap().release_key();
         let s = sim.lock().unwrap();
         assert!(s.x_max <= 13_000.0, "x_max {}", s.x_max);
         assert!((12_980.0..=13_000.0).contains(&s.x), "{}", s.x);
-        assert!((8..=9).contains(&jogs), "{jogs} jogs");
         assert!(s.violations.is_empty(), "{:?}", s.violations);
         drop(s);
         // At the limit: LEFT shows a note and moves nothing.
@@ -730,7 +930,7 @@ mod tests {
     }
 
     #[test]
-    fn down_and_up_feed_with_the_60_mm_reverse_limit() {
+    fn down_and_up_feed_freely_back_and_forth() {
         let (mut p, sim, mut k) = setup();
         let c = Config {
             feed_mm: 20.0,
@@ -740,7 +940,8 @@ mod tests {
         let a = run_ticks(&mut k, &mut p, &c, 10).unwrap();
         assert_eq!(a, PanelAction::Feed(20.0));
         run_action(&mut p, a).unwrap();
-        // UP ×4 at 20 mm: the 4th would make 80 mm back in a row: refused.
+        // UP ×4 at 20 mm: 80 mm back after 20 forward. No cumulative limit
+        // (as in Colorbox): every one runs.
         let mut results = Vec::new();
         for _ in 0..4 {
             run_ticks(&mut k, &mut p, &c, 5);
@@ -750,15 +951,14 @@ mod tests {
             k.lost(true);
             results.push(run_action(&mut p, a));
         }
-        assert!(results[..3].iter().all(Result::is_ok), "{results:?}");
-        assert!(results[3].as_ref().unwrap_err().contains("60 mm"));
+        assert!(results.iter().all(Result::is_ok), "{results:?}");
         let s = sim.lock().unwrap();
-        assert_eq!(s.reverse_feeds.len(), 3);
+        assert_eq!(s.reverse_feeds.len(), 4);
         assert!(s.reverse_feeds.iter().all(|&n| n <= 17_199));
         assert!(s.violations.is_empty(), "{:?}", s.violations);
         assert_eq!(s.reg(0x40A1), 0x1A, "direction forward again");
         drop(s);
-        // A forward feed resets the budget.
+        // Forward again works as before.
         sim.lock().unwrap().press_key(0x75);
         run_ticks(&mut k, &mut p, &c, 10);
         let a = run_ticks(&mut k, &mut p, &c, 10);
@@ -858,5 +1058,128 @@ mod tests {
         assert_eq!(s.cutter_runs.len(), 1);
         assert!(s.feeds.is_empty() && s.reverse_feeds.is_empty(), "no feeds");
         s.safe_at_rest().unwrap();
+    }
+
+    fn run_hold_op(p: &mut Printer, a: PanelAction) -> (Result<(), String>, Vec<String>) {
+        let op = match a {
+            PanelAction::Hold(m) => ManualOp::PanelHold(m),
+            other => panic!("not a hold: {other:?}"),
+        };
+        let mut log = Vec::new();
+        let r = run_manual(p, op, &mut |l| log.push(l.to_string()), &JobControl::new());
+        (r, log)
+    }
+
+    #[test]
+    fn capped_held_left_uncaps_then_runs_one_fluid_move_and_never_taps() {
+        let (mut p, sim, mut k) = setup();
+        let c = cfg(false);
+        run_action(&mut p, PanelAction::HomeAndCap).unwrap();
+        assert!(sim.lock().unwrap().capped_now(), "capped first");
+        k.lost(true);
+        run_ticks(&mut k, &mut p, &c, 20);
+        sim.lock().unwrap().hold_key(0x79);
+        let a = run_ticks(&mut k, &mut p, &c, 20).unwrap();
+        assert_eq!(a, PanelAction::Hold(crate::print::HoldMove::CarriageAway));
+        k.lost(true);
+        let t = sim.lock().unwrap().t;
+        sim.lock().unwrap().key_release_at = Some(t + 3_000);
+        let (r, log) = run_hold_op(&mut p, a);
+        r.unwrap();
+        assert!(
+            log.iter().any(|l| l.contains("lowering the cap tray")),
+            "{log:?}"
+        );
+        let (x, stops) = {
+            let g = sim.lock().unwrap();
+            (g.x, g.x_stops)
+        };
+        assert!(x > 2_000.0 && x < 13_000.0, "one fluid move: {x}");
+        assert_eq!(stops, 1, "stopped once, on release");
+        // Still held after the hold ended (released later): no tap steps.
+        {
+            let mut g = sim.lock().unwrap();
+            g.key_release_at = None;
+            g.hold_key(0x79);
+        }
+        assert_eq!(
+            run_ticks(&mut k, &mut p, &c, 30),
+            None,
+            "no taps after a hold"
+        );
+        assert_eq!(sim.lock().unwrap().x, x, "nothing moved");
+        // Released, then a fresh tap acts again.
+        sim.lock().unwrap().release_key();
+        run_ticks(&mut k, &mut p, &c, 5);
+        sim.lock().unwrap().press_key(0x79);
+        assert_eq!(
+            run_ticks(&mut k, &mut p, &c, 10),
+            Some(PanelAction::Jog(50.0))
+        );
+        assert!(sim.lock().unwrap().violations.is_empty());
+    }
+
+    #[test]
+    fn right_held_home_caps_while_still_held_but_not_on_a_fresh_press() {
+        // Still holding RIGHT after the carriage stops at home: capped.
+        let (mut p, sim, mut k) = setup();
+        let c = cfg(false);
+        run_action(&mut p, PanelAction::Jog(50.0)).unwrap();
+        k.lost(true);
+        run_ticks(&mut k, &mut p, &c, 40);
+        sim.lock().unwrap().hold_key(0x72);
+        let a = run_ticks(&mut k, &mut p, &c, 20).unwrap();
+        k.lost(true);
+        let t = sim.lock().unwrap().t;
+        // Released only 2.5 s after the start: well after it reached home.
+        sim.lock().unwrap().key_release_at = Some(t + 2_500);
+        let (r, log) = run_hold_op(&mut p, a);
+        r.unwrap();
+        {
+            let g = sim.lock().unwrap();
+            assert!(g.capped_now(), "capped: {log:?}");
+            assert!(g.x.abs() <= 15.0, "parked at home: {}", g.x);
+            assert!(g.violations.is_empty(), "{:?}", g.violations);
+        }
+        // Released at home, then a fresh press during the wait: no cap.
+        let (mut p, sim, mut k) = setup();
+        run_action(&mut p, PanelAction::Jog(50.0)).unwrap();
+        k.lost(true);
+        run_ticks(&mut k, &mut p, &c, 40);
+        sim.lock().unwrap().hold_key(0x72);
+        let a = run_ticks(&mut k, &mut p, &c, 20).unwrap();
+        k.lost(true);
+        let t = sim.lock().unwrap().t;
+        sim.lock().unwrap().key_release_at = Some(t + 1_000);
+        // The worker sees the release, then a new DOWN press 0.5 s later.
+        let fresh = t + 2_200;
+        let sim2 = sim.clone();
+        let op = match a {
+            PanelAction::Hold(m) => ManualOp::PanelHold(m),
+            _ => unreachable!(),
+        };
+        let mut log = Vec::new();
+        let mut pressed = false;
+        run_manual(
+            &mut p,
+            op,
+            &mut |l| {
+                log.push(l.to_string());
+                if !pressed && l.contains("the head is uncapped") {
+                    pressed = true;
+                    let mut g = sim2.lock().unwrap();
+                    g.key_release_at = None;
+                    g.press_at = Some((fresh, 0x75));
+                }
+            },
+            &JobControl::new(),
+        )
+        .unwrap();
+        let g = sim.lock().unwrap();
+        assert!(
+            log.iter().any(|l| l.contains("not capping")),
+            "a fresh press stops the auto-cap: {log:?}"
+        );
+        assert!(!g.capped_now());
     }
 }

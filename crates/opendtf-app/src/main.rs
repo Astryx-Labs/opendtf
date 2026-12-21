@@ -1145,6 +1145,10 @@ pub struct State {
     /// A printer-menu arrow held down: what it moves and the worker's signal
     /// (the UI refreshes its heartbeat until the arrow is released).
     pub hold: Option<(print::HoldMove, std::sync::Arc<print::HoldSignal>)>,
+    /// The held arrow's move waits for a step still running (a click just
+    /// before the hold): it starts the moment the printer is free, if the
+    /// arrow is still held, instead of being refused.
+    pub hold_queued: bool,
     /// Carriage jog step (index into `opendtf_usb::jog::JOG_STEPS_MM`).
     pub jog_step: usize,
     /// Film feed step (index into `opendtf_usb::jog::FEED_STEPS_MM`).
@@ -1285,6 +1289,7 @@ impl Default for State {
             panel_cancel_asked: false,
             jog_open: false,
             hold: None,
+            hold_queued: false,
             jog_step: 1,
             feed_step: 1,
             tools: tools::ToolState::default(),
@@ -1686,12 +1691,32 @@ impl State {
     /// moving until it's released (see [`print::start_hold`]).
     pub fn begin_hold(&mut self, m: print::HoldMove) {
         self.end_hold();
+        let signal = std::sync::Arc::new(print::HoldSignal::default());
         if let Err(e) = self.manual_ready() {
-            self.message = Some(e.into());
+            // A click's step still running (tap, then hold): wait for it,
+            // then go fluid, rather than refusing the hold.
+            if matches!(
+                self.print_flow,
+                PrintFlow::Manual {
+                    op: print::ManualOp::Jog(_)
+                        | print::ManualOp::Feed(_)
+                        | print::ManualOp::FeedBack(_),
+                    ..
+                }
+            ) {
+                self.hold = Some((m, signal));
+                self.hold_queued = true;
+            } else {
+                self.message = Some(e.into());
+            }
             return;
         }
+        self.start_hold_now(m, signal);
+    }
+
+    fn start_hold_now(&mut self, m: print::HoldMove, signal: std::sync::Arc<print::HoldSignal>) {
+        self.hold_queued = false;
         self.banner = None;
-        let signal = std::sync::Arc::new(print::HoldSignal::default());
         match print::start_hold(m, signal.clone(), self.waker.clone()) {
             Ok(shared) => {
                 let progress = shared.lock().map(|p| p.clone()).unwrap_or_default();
@@ -1709,6 +1734,7 @@ impl State {
     /// The held arrow was released (or the press was canceled: Escape,
     /// focus loss, the menu closing): stop after the move in flight.
     pub fn end_hold(&mut self) {
+        self.hold_queued = false;
         if let Some((_, signal)) = self.hold.take() {
             signal.release();
         }
@@ -1722,9 +1748,15 @@ impl State {
         };
         if signal.released() {
             self.hold = None;
+            self.hold_queued = false;
             return;
         }
         signal.beat();
+        if self.hold_queued && self.manual_ready().is_ok() {
+            // The click's step finished and the arrow is still held: fluid now.
+            let (m, signal) = self.hold.take().expect("held");
+            self.start_hold_now(m, signal);
+        }
         tx.wake_after(std::time::Duration::from_millis(80));
     }
 
@@ -1842,14 +1874,19 @@ impl State {
                                 print::ManualOp::ManualCut => {
                                     "Film cut (manual cutter); head capped.".to_string()
                                 }
-                                print::ManualOp::Jog(_)
-                                | print::ManualOp::Hold(
-                                    print::HoldMove::CarriageAway | print::HoldMove::CarriageHome,
-                                ) => format!(
+                                print::ManualOp::Jog(_) => format!(
                                     "{} · the head is uncapped: Home & cap when done.",
                                     now.last
                                 ),
-                                print::ManualOp::Hold(print::HoldMove::FilmForward) => {
+                                print::ManualOp::Hold(m) | print::ManualOp::PanelHold(m)
+                                    if m.carriage() && !now.last.contains("capped") =>
+                                {
+                                    format!(
+                                        "{} · the head is uncapped: Home & cap when done.",
+                                        now.last
+                                    )
+                                }
+                                print::ManualOp::Hold(_) | print::ManualOp::PanelHold(_) => {
                                     now.last.clone()
                                 }
                             })
@@ -1962,6 +1999,10 @@ impl State {
             A::HomeAndCap => {
                 self.manual(print::ManualOp::HomeAndCap);
                 print::ManualOp::HomeAndCap.running()
+            }
+            A::Hold(m) => {
+                self.manual(print::ManualOp::PanelHold(m));
+                print::ManualOp::PanelHold(m).running()
             }
             A::ManualCut => {
                 self.manual(print::ManualOp::ManualCut);
@@ -6984,6 +7025,30 @@ mod tests {
         assert_eq!(keys::action(&key(Key::Delete)), Some(keys::Action::Delete));
         s.remove_selection();
         assert_eq!(s.items.len(), 1);
+    }
+
+    #[test]
+    fn a_hold_pressed_during_a_clicks_step_waits_for_it_instead_of_being_refused() {
+        let mut s = State {
+            print_flow: PrintFlow::Manual {
+                op: print::ManualOp::Jog(20.0),
+                progress: Default::default(),
+            },
+            ..State::default()
+        };
+        s.begin_hold(print::HoldMove::CarriageAway);
+        assert!(s.hold_queued, "queued behind the step");
+        assert!(s.hold.is_some() && s.message.is_none());
+        // Released before the step finished: nothing starts.
+        s.end_hold();
+        assert!(!s.hold_queued && s.hold.is_none());
+        // Anything else busy (maintenance): refused as before.
+        s.print_flow = PrintFlow::Manual {
+            op: print::ManualOp::HomeAndCap,
+            progress: Default::default(),
+        };
+        s.begin_hold(print::HoldMove::CarriageAway);
+        assert!(!s.hold_queued && s.hold.is_none() && s.message.is_some());
     }
 
     #[test]
