@@ -199,6 +199,59 @@ pub fn night_photo(w: u32, h: u32) -> RgbaImage {
     })
 }
 
+/// Real artwork for the screenshot scenes, when `OPENDTF_SCENE_ART` points at
+/// a folder with one subfolder per shot (`workspace/`, `editing/`, `white/`,
+/// `gang-sheet/`). The files stay outside the repository (photo licenses);
+/// without the variable the scenes use the procedural test art.
+pub fn scene_art(shot: &str) -> Vec<std::path::PathBuf> {
+    let Some(root) = std::env::var_os("OPENDTF_SCENE_ART") else {
+        return Vec::new();
+    };
+    let Ok(rd) = std::fs::read_dir(Path::new(&root).join(shot)) else {
+        return Vec::new();
+    };
+    let mut v: Vec<_> = rd
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                matches!(
+                    e.to_ascii_lowercase().as_str(),
+                    "png" | "jpg" | "jpeg" | "webp" | "tif" | "tiff"
+                )
+            })
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+/// The first real photo for `shot`, placed at `w_mm` wide; true if one was added.
+fn add_scene_art(s: &mut State, shot: &str, w_mm: f32) -> bool {
+    let Some(p) = scene_art(shot).into_iter().next() else {
+        return false;
+    };
+    let before = s.items.len();
+    s.add(&[p]);
+    if s.items.len() == before {
+        return false;
+    }
+    let it = s.items.last_mut().expect("added");
+    it.w_mm = w_mm;
+    it.x_mm = 5.0;
+    it.y_mm = 5.0;
+    s.select(Some(s.items.len() - 1));
+    true
+}
+
+/// Load the procedural night photo (or the real one for `shot`) as the only
+/// item on the sheet.
+pub fn add_photo_for(s: &mut State, shot: &str) {
+    if add_scene_art(s, shot, 240.0) {
+        return;
+    }
+    add_photo(s);
+}
+
 /// Load the procedural night photo as the only item on the sheet.
 pub fn add_photo(s: &mut State) {
     let mut it = Item::new("night-bridge (procedural)", night_photo(1200, 800), 240.0);
@@ -213,7 +266,7 @@ pub fn add_photo(s: &mut State) {
 fn scene_photo(s: &mut State) {
     s.collapsed[1] = false;
     s.collapsed[2] = false;
-    add_photo(s);
+    add_photo_for(s, "workspace");
     render_all_now(s);
     s.set_preview(1);
 }
@@ -336,7 +389,15 @@ fn scene_white_double(s: &mut State) {
 fn scene_white_modes(s: &mut State) {
     s.print.white_mode = 3;
     s.print.inflate_px = 4;
-    scene_small_sheet(s);
+    if add_scene_art(s, "white", 150.0) {
+        render_all_now(s);
+        // A lifted cut-out has soft edges: apply Preflight's own fix (solid
+        // edges), as a user would, so the shot shows no ghost-pixel warning.
+        s.make_edges_solid();
+        render_all_now(s);
+    } else {
+        scene_small_sheet(s);
+    }
     s.select(Some(0));
     s.collapsed = [true, true, false, true, true, true];
     s.preview_folded = true;
@@ -1064,7 +1125,13 @@ fn scene_light_cost(s: &mut State) {
 }
 
 fn scene_prefs(s: &mut State) {
-    scene_sheet(s);
+    // A real photo behind the dialog when one is supplied (no test art, no
+    // low-resolution warning in the backdrop).
+    if add_scene_art(s, "workspace", 240.0) {
+        render_all_now(s);
+    } else {
+        scene_sheet(s);
+    }
     s.open_prefs();
 }
 
@@ -1172,10 +1239,13 @@ fn scene_white_off(s: &mut State) {
 /// Curves group with its graph over the histogram (Light and Levels folded).
 fn scene_curves(s: &mut State) {
     use opendtf_rip::edit::Curve;
-    add_photo(s);
+    let real = !scene_art("editing").is_empty();
+    add_photo_for(s, "editing");
     s.set_tool(Tool::Adjust);
     s.edit_selected(|e| {
-        e.adjust.exposure = 1.0;
+        // The night test photo needs lifting; a real daylight photo only the
+        // S-curve (exposure would wash it out).
+        e.adjust.exposure = if real { 0.0 } else { 1.0 };
         e.adjust.curves[0] =
             Curve::from_points(&[[0.0, 0.0], [0.25, 0.17], [0.62, 0.74], [1.0, 1.0]]);
         e.adjust.curves[3] = Curve::from_points(&[[0.0, 0.06], [0.5, 0.58], [1.0, 1.0]]);

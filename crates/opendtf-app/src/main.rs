@@ -4592,6 +4592,10 @@ impl State {
                 .map(f32::to_bits)
                 .hash(&mut h);
             (Arc::as_ptr(&it.proxy) as usize).hash(&mut h);
+            // The check samples the working image; a re-made one (after a
+            // turn, crop or other edit) must recompute.
+            (Arc::as_ptr(&it.image) as usize).hash(&mut h);
+            it.stale().hash(&mut h);
         }
         let key = h.finish();
         if let Some((k, v)) = self.overlap_cache.borrow().as_ref()
@@ -4750,25 +4754,28 @@ pub const OVERLAP_STEP_MM: f32 = 0.5;
 /// does: alpha above the underbase threshold).
 const OVERLAP_ALPHA: u8 = 8;
 
-/// The alpha of `it` at sheet point (x, y) mm, from its display copy.
-fn alpha_at(it: &Item, x: f32, y: f32) -> u8 {
-    let img = if it.proxy.width() > 0 {
-        &it.proxy
-    } else {
-        &it.image
-    };
+/// The alpha of `it` at sheet point (x, y) mm, from its working image: the
+/// artwork with its edits applied (turns, flips, crop, background removal…),
+/// so it matches the item's placed geometry. (The proxy is the *unedited*
+/// source; sampling it against a turned item's size gave false overlaps after
+/// a nest rotated art.) `None` while the working image is still being made.
+fn alpha_at(it: &Item, x: f32, y: f32) -> Option<u8> {
+    if it.stale() {
+        return None;
+    }
+    let img = &it.image;
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 {
-        return 0;
+        return Some(0);
     }
     let u = (x - it.x_mm) / it.w_mm.max(1e-3);
     let v = (y - it.y_mm) / it.h_mm().max(1e-3);
     if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
-        return 0;
+        return Some(0);
     }
     let px = ((u * w as f32) as u32).min(w - 1);
     let py = ((v * h as f32) as u32).min(h - 1);
-    img.get_pixel(px, py).0[3]
+    Some(img.get_pixel(px, py).0[3])
 }
 
 /// Whether the ink of `a` and `b` overlaps anywhere.
@@ -4781,10 +4788,16 @@ fn ink_overlap(a: &Item, b: &Item) -> bool {
         return false;
     }
     let mut y = y0 + OVERLAP_STEP_MM / 2.0;
+    // Not checkable until both working images exist (a moment after an edit
+    // or a nest's turns): no finding yet rather than a false one.
+    if a.stale() || b.stale() {
+        return false;
+    }
     while y < y1 {
         let mut x = x0 + OVERLAP_STEP_MM / 2.0;
         while x < x1 {
-            if alpha_at(a, x, y) > OVERLAP_ALPHA && alpha_at(b, x, y) > OVERLAP_ALPHA {
+            let ink = |it: &Item| alpha_at(it, x, y).is_some_and(|al| al > OVERLAP_ALPHA);
+            if ink(a) && ink(b) {
                 return true;
             }
             x += OVERLAP_STEP_MM;
@@ -6829,6 +6842,85 @@ mod tests {
         assert!(s.preflight_checks().iter().any(|(ok, m, f)| !ok
             && m.ends_with(INK_OVERLAP_TAIL)
             && *f == Some(PreflightFix::SelectOverlapping)));
+    }
+
+    #[test]
+    fn a_turned_item_is_checked_in_its_turned_orientation() {
+        // 200 × 100 px, 20 mm wide: ink only in the left quarter (an L-free
+        // bar), soft-edged (an alpha ramp) like lifted cut-outs.
+        let art = RgbaImage::from_fn(200, 100, |x, _| {
+            let a = if x < 50 {
+                255
+            } else if x < 60 {
+                (255 - (x - 50) * 25) as u8
+            } else {
+                0
+            };
+            image::Rgba([30, 120, 200, a])
+        });
+        let mut a = Item::new("a", art, 20.0);
+        // A quarter turn clockwise: 10 mm wide, 20 mm tall, the ink now in
+        // the TOP quarter (y 0..5 mm).
+        a.turn(1);
+        a.process_now();
+        assert!(!a.stale());
+        (a.x_mm, a.y_mm) = (0.0, 0.0);
+        assert!((a.w_mm - 10.0).abs() < 0.01 && (a.h_mm() - 20.0).abs() < 0.01);
+        let solid = RgbaImage::from_pixel(40, 40, image::Rgba([0, 0, 0, 255]));
+        let mut b = Item::new("b", solid, 4.0);
+        b.process_now();
+        // b in a's bottom part (y 12..16 mm): transparent there once turned.
+        // (Sampling the unturned source, as before, read the left-quarter
+        // ink across a's whole height and called this an overlap.)
+        (b.x_mm, b.y_mm) = (1.0, 12.0);
+        assert!(!ink_overlap(&a, &b), "a's turned ink is at the top");
+        // b on a's top quarter: a real overlap.
+        b.y_mm = 1.0;
+        assert!(ink_overlap(&a, &b));
+    }
+
+    #[test]
+    fn a_shape_nest_of_soft_edged_turned_art_has_no_ink_overlap() {
+        // Irregular, soft-edged art (a ring segment and a wedge) that the
+        // nester turns to pack: Preflight must not flag its own layout.
+        let ring = RgbaImage::from_fn(240, 120, |x, y| {
+            let (dx, dy) = (x as f32 - 120.0, y as f32 - 120.0);
+            let r = (dx * dx + dy * dy).sqrt();
+            let d = (r - 95.0).abs();
+            let a = if d < 18.0 {
+                255.0
+            } else {
+                (255.0 - (d - 18.0) * 40.0).max(0.0)
+            };
+            image::Rgba([220, 60, 60, a as u8])
+        });
+        let wedge = RgbaImage::from_fn(160, 220, |x, y| {
+            let edge = x as f32 - y as f32 * 0.6;
+            let a = if edge < 0.0 {
+                255.0
+            } else {
+                (255.0 - edge * 30.0).max(0.0)
+            };
+            image::Rgba([60, 160, 90, a as u8])
+        });
+        let mut s = State::default();
+        for i in 0..8 {
+            let (img, w) = if i % 2 == 0 {
+                (ring.clone(), 70.0)
+            } else {
+                (wedge.clone(), 45.0)
+            };
+            s.items.push(Item::new(format!("art-{i}"), img, w));
+        }
+        s.gang.mode = gang::Mode::Shapes;
+        s.gang.turns = gang::Turns::Any;
+        s.nest_now();
+        scenes::render_all_now(&mut s);
+        assert!(
+            s.items.iter().any(|it| it.edits.quarter_turns % 4 != 0),
+            "the nest turned some art"
+        );
+        assert_eq!(s.ink_overlaps(), Vec::<(usize, usize)>::new());
     }
 
     #[test]

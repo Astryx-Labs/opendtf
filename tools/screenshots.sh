@@ -4,7 +4,11 @@
 #
 #   tools/screenshots.sh
 #
-# Output: docs/screenshots/<name>.png, 1600 px wide.
+# Output: docs/screenshots/<name>.png, 1600 px wide. With
+# OPENDTF_SCREENSHOT_FULL=<dir>, also the full 2x renders as <dir>/<name>.png.
+# With OPENDTF_SCENE_ART=<dir> (subfolders workspace/ editing/ white/
+# gang-sheet/), the scenes use those real photos instead of the test art;
+# keep that folder outside the repository (photo licenses).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -29,6 +33,10 @@ for s in "${shots[@]}"; do
   IFS=: read -r name scene theme <<<"$s"
   tmp="$(mktemp -t opendtf-shot).png"
   OPENDTF_THEME="${theme:-dark}" "$app" --snap "$tmp" --scene "$scene" >/dev/null
+  if [ -n "${OPENDTF_SCREENSHOT_FULL:-}" ]; then
+    mkdir -p "$OPENDTF_SCREENSHOT_FULL"
+    cp "$tmp" "$OPENDTF_SCREENSHOT_FULL/$name.png"
+  fi
   # Downscale for the README (the snapshot is 2880 px wide at 2x).
   if command -v sips >/dev/null 2>&1; then
     sips -Z 1600 "$tmp" --out "$out/$name.png" >/dev/null
