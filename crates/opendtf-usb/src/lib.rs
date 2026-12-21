@@ -14,7 +14,7 @@ pub mod sim_wire;
 pub mod startup;
 pub mod travel;
 
-use std::io::{Read, Write};
+use std::io::{BufRead, Write};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -264,6 +264,7 @@ impl Board {
             }
         };
         let w = &mut self.writers[idx].1;
+        // A plain field store in nusb (no system call).
         w.set_write_timeout(timeout);
         let r = w
             .write_all(data)
@@ -298,11 +299,16 @@ impl opendtf_protocol::Transport for Board {
             }
         };
         let r = &mut self.readers[idx].1;
+        // A plain field store in nusb (no system call).
         r.set_read_timeout(timeout);
-        let mut buf = vec![0; max_len];
-        let n = r.read(&mut buf)?;
-        buf.truncate(n);
-        Ok(buf)
+        // What `read` into a `max_len` buffer returns (the rest of one
+        // completed transfer, at most `max_len`), copied straight from the
+        // reader's buffer instead of through a zeroed 512-byte one.
+        let got = r.fill_buf()?;
+        let n = got.len().min(max_len);
+        let out = got[..n].to_vec();
+        r.consume(n);
+        Ok(out)
     }
 }
 

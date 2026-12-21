@@ -29,25 +29,36 @@ mod driver;
 mod edit;
 mod fontpick;
 mod gang;
+mod hotfolder;
 mod icons;
 mod import;
+mod importer;
 mod keys;
 mod media;
 mod menus;
+mod overlap;
 mod pan;
 mod panel;
+#[cfg(test)]
+mod perf_tests;
 mod prefs;
 mod presets;
 mod print;
 mod project;
 mod queue;
 mod render;
+mod safety;
 mod scenes;
 mod scope;
+mod snap;
+mod store;
+mod support;
 mod textart;
 mod textedit;
 mod theme;
 mod tools;
+#[cfg(test)]
+mod undo_tests;
 mod update;
 mod view;
 mod view_edit;
@@ -105,6 +116,36 @@ pub const WHITE_MODE_HINTS: [&str; 6] = [
 ];
 /// Undo depth.
 const UNDO_MAX: usize = 100;
+/// Memory undo and redo may keep alive on their own (images the sheet no
+/// longer uses), at most: 1 GiB, or 15 % of the RAM when that is less.
+fn undo_bytes_max() -> u64 {
+    static MAX: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MAX.get_or_init(|| {
+        let gib = 1 << 30;
+        ram_bytes().map_or(gib, |r| (r / 100 * 15).clamp(256 << 20, gib))
+    })
+}
+
+/// Physical memory, where it is cheap to ask (Linux).
+fn ram_bytes() -> Option<u64> {
+    let t = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kb: u64 = t
+        .lines()
+        .find_map(|l| l.strip_prefix("MemTotal:"))?
+        .trim()
+        .trim_end_matches("kB")
+        .trim()
+        .parse()
+        .ok()?;
+    Some(kb * 1024)
+}
+
+/// Garment proofs kept over all items, bytes (the least recently made
+/// go first; the shown color's always stay).
+const PROOF_BYTES_MAX: u64 = 256 << 20;
+
+/// Orders garment proofs by when they were made.
+static PROOF_CLOCK: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone)]
 pub struct Preview {
@@ -127,6 +168,8 @@ pub struct GarmentProof {
     pub garment: [u8; 3],
     pub px: Pixels,
     pub fresh: bool,
+    /// When it was made ([`PROOF_CLOCK`]).
+    made: u64,
 }
 
 /// A shirt dark enough (CIE L* below 50) that halftone dots should come
@@ -170,6 +213,7 @@ impl Preview {
                 garment,
                 px,
                 fresh: true,
+                made: PROOF_CLOCK.fetch_add(1, Ordering::Relaxed),
             },
         );
         self.proofs.truncate(PROOF_CACHE);
@@ -294,8 +338,13 @@ pub struct Item {
 impl Item {
     pub fn new(name: impl Into<String>, img: RgbaImage, w_mm: f32) -> Self {
         let source = Arc::new(img);
-        let proxy = Arc::new(art_img(&source));
-        let before = Pixels::from_rgba(proxy.width(), proxy.height(), proxy.as_raw().clone());
+        // Small artwork is its own proxy (no copy).
+        let proxy = if source.width().max(source.height()) <= ART_PX {
+            source.clone()
+        } else {
+            Arc::new(art_img(&source))
+        };
+        let before = Pixels::from_rgba(proxy.width(), proxy.height(), proxy.as_raw().to_vec());
         let semi = semi_px_of(&source);
         let src_hist = Arc::new(Histogram::compute(&proxy));
         Self {
@@ -1066,14 +1115,107 @@ pub enum HistMode {
 /// Inspector sections, in order; `true` = collapsed.
 pub const SECTIONS: [&str; 6] = ["Layout", "Ink volume", "White", "Color", "Output", "Media"];
 
-/// What undo restores: the items (with their edits, images and previews)
-/// and the selection.
+/// Each pixel buffer an item holds: (identity, bytes).
+fn item_buffers(it: &Item, f: &mut dyn FnMut((u8, usize), u64)) {
+    let img = |f: &mut dyn FnMut((u8, usize), u64), a: &Arc<RgbaImage>| {
+        f((0, Arc::as_ptr(a) as usize), a.as_raw().len() as u64)
+    };
+    let px = |f: &mut dyn FnMut((u8, usize), u64), p: &Pixels| {
+        let (w, h) = p.size();
+        f((1, p.signature().0 as usize), w as u64 * h as u64 * 4)
+    };
+    img(f, &it.source);
+    img(f, &it.image);
+    img(f, &it.proxy);
+    px(f, &it.art);
+    px(f, &it.before);
+    if let Some(sp) = &it.spot {
+        f(
+            (2, Arc::as_ptr(&sp.source) as usize),
+            sp.source.as_raw().len() as u64,
+        );
+    }
+    if let Some(p) = &it.preview {
+        px(f, &p.garment);
+        for l in &p.layers {
+            px(f, l);
+        }
+        for g in &p.proofs {
+            px(f, &g.px);
+        }
+        let c = &p.cells;
+        f(
+            (3, Arc::as_ptr(c) as usize),
+            c.cells.len() as u64 * 20 + c.proof.as_ref().map_or(0, |v| v.len() as u64),
+        );
+    }
+}
+
+/// What undo restores: the items (with their edits, images and previews),
+/// the selection and the sheet's settings. `label` names the change that
+/// made it ("Undo White mode").
 #[derive(Clone)]
 struct Snapshot {
     items: Vec<Item>,
     selection: Vec<usize>,
     ink_gen: u64,
+    sheet: SheetSettings,
+    label: Option<&'static str>,
 }
+
+/// The sheet-level settings undo covers: what the inspector and the Print
+/// dialog change and a project saves (not app preferences or printer
+/// calibration).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SheetSettings {
+    pub print: Print,
+    pub media: Media,
+    pub spacing_mm: f32,
+    pub color: project::ColorFile,
+}
+
+impl SheetSettings {
+    /// The undo step's name for going from `a` to `b` (one group changed),
+    /// or "Print settings" when several did.
+    pub fn label(a: &Self, b: &Self) -> &'static str {
+        let (p, q) = (&a.print, &b.print);
+        let mut v: Vec<&'static str> = Vec::new();
+        let mut add = |changed: bool, name: &'static str| {
+            if changed && !v.contains(&name) {
+                v.push(name)
+            }
+        };
+        add(p.white_off != q.white_off, "White underbase");
+        add(p.white_mode != q.white_mode, "White mode");
+        add(p.spot_invert != q.spot_invert, "Invert spot channel");
+        add(p.inflate_px != q.inflate_px, "White inflation");
+        add(p.dark_reduce != q.dark_reduce, "White under darks");
+        add(p.black_knockout != q.black_knockout, "Black knockout");
+        add(p.white_volume != q.white_volume, "White volume");
+        add(p.white_screen != q.white_screen, "Halftone white");
+        add(p.ink_volume != q.ink_volume, "Ink volume");
+        add(p.dot_max != q.dot_max, "Ink cap");
+        add(p.large_drops != q.large_drops, "Drop sizes");
+        add(p.mirror != q.mirror, "Mirror");
+        add(p.feather != q.feather, "Feathering");
+        add(p.direction != q.direction, "Print direction");
+        add(p.speed != q.speed, "Print speed");
+        add(p.auto_cut != q.auto_cut, "Auto cut");
+        add(p.margin_mm != q.margin_mm, "Start margin");
+        add(p.garment != q.garment, "Garment color");
+        add(a.media != b.media, "Media");
+        add(a.spacing_mm != b.spacing_mm, "Gap");
+        add(a.color != b.color, "Color management");
+        match v.as_slice() {
+            [one] => one,
+            _ => "Print settings",
+        }
+    }
+}
+
+/// Changes to the same sheet setting this close together are one undo step
+/// (a slider or color drag that applies as it moves).
+const SHEET_COALESCE: Duration = Duration::from_millis(1000);
 
 pub struct State {
     /// Media width across the carriage, mm (follows `media`).
@@ -1149,6 +1291,8 @@ pub struct State {
     /// X, Y, W, H fields for the selected item, in display units.
     pub fields: [NumberFieldState; 4],
     pub gesture: Option<Gesture>,
+    /// Smart guides of the drag in progress (`snap.rs`).
+    pub snap_guides: Vec<snap::Guide>,
     pub message: Option<String>,
     pub usb: Option<String>,
     /// Printer state from the service thread (start-up, ready, ...).
@@ -1201,8 +1345,17 @@ pub struct State {
     pub crop_custom: Option<[f32; 2]>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
+    /// [`undo_bytes_max`] (tests lower it).
+    undo_bytes_max: u64,
     /// Before a gesture: committed to undo if the gesture changed something.
     pending: Option<Snapshot>,
+    /// The sheet settings as of the last undo step (a change from these is
+    /// the next step), and the last setting step's name and time
+    /// (coalescing).
+    sheet_base: SheetSettings,
+    last_sheet: Option<(&'static str, Instant)>,
+    /// > 0: setting changes are gathered into one step (`sheet_batch`).
+    sheet_hold: u32,
     /// A slider drag is in progress (one undo step for the whole drag).
     editing: bool,
     /// Coalesce repeated nudges into one undo step.
@@ -1261,6 +1414,10 @@ pub struct State {
     /// Curves, levels and color-replace panel state.
     pub tools: tools::ToolState,
     prepare_job: Latest<Result<print::Prepared, String>>,
+    /// Start-up's search for printer profile packages.
+    printer_scan: Latest<Vec<PathBuf>>,
+    /// Artwork and projects loading on workers.
+    imports: importer::Imports,
     /// The running job's progress, written by the print worker.
     print_progress: Option<Arc<Mutex<print::Progress>>>,
     /// Shared with the printer service thread (`device.rs`).
@@ -1282,14 +1439,18 @@ pub struct State {
     pub update_seen: u64,
     /// Preferences (defaults, theme, behavior) and their window.
     pub prefs: prefs::PrefsUi,
-    /// [`State::ink_overlaps`] for the last layout it saw (key, pairs).
+    /// [`State::ink_overlaps`] for the last layout it saw.
     pub overlap_cache: std::cell::RefCell<Option<OverlapCache>>,
+    /// The overlap check's ink masks, by working image.
+    ink_masks: std::cell::RefCell<overlap::MaskCache>,
     /// The status bar's Preflight popover is open.
     pub preflight_open: bool,
     /// The job queue and the print history (`queue.rs`).
     pub jobs: queue::Queue,
     /// A queued job being composed and woven for the printer.
     queue_prep: Latest<Result<print::Prepared, String>>,
+    /// The hot folder's watcher (started the first time it's switched on).
+    pub hot: Option<hotfolder::Watcher>,
     /// "Print sheet": the sheet as it was when the dialog opened; it joins
     /// the queue as its active job when the print is confirmed.
     pub print_now: Option<queue::QueueJob>,
@@ -1349,6 +1510,7 @@ impl Default for State {
             zoom_menu: false,
             fields: std::array::from_fn(|_| NumberFieldState::new(None)),
             gesture: None,
+            snap_guides: Vec::new(),
             message: None,
             usb: None,
             link: device::Link::Absent,
@@ -1381,7 +1543,16 @@ impl Default for State {
             text,
             undo: Vec::new(),
             redo: Vec::new(),
+            undo_bytes_max: undo_bytes_max(),
             pending: None,
+            sheet_base: SheetSettings {
+                print: Print::default(),
+                media,
+                spacing_mm: 5.0,
+                color: project::ColorFile::default(),
+            },
+            last_sheet: None,
+            sheet_hold: 0,
             editing: false,
             last_nudge: None,
             ink_gen: 0,
@@ -1413,6 +1584,8 @@ impl Default for State {
             feed_step: 1,
             tools: tools::ToolState::default(),
             prepare_job: Latest::default(),
+            printer_scan: Latest::default(),
+            imports: Default::default(),
             print_progress: None,
             device: device::Handle::default(),
             waker: None,
@@ -1425,15 +1598,18 @@ impl Default for State {
             update_seen: 0,
             prefs: prefs::PrefsUi::default(),
             overlap_cache: Default::default(),
+            ink_masks: Default::default(),
             preflight_open: false,
             jobs: queue::Queue::default(),
             queue_prep: Latest::default(),
+            hot: None,
             print_now: None,
             #[cfg(test)]
             sim_printer: None,
             #[cfg(test)]
             sim_pause_at_start: false,
         };
+        s.settle_sheet();
         s.project.mark_saved(s.fingerprint());
         s
     }
@@ -1447,28 +1623,12 @@ impl State {
         let mut s = Self::default();
         if !headless() {
             s.color.load_saved();
-            if let Some(p) = s.color.auto_printer() {
-                s.message = Some(format!(
-                    "Loaded your printer profile {} (Color → Printer to change it).",
-                    p.file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default()
-                ));
-                s.color.save();
+            if s.color.wants_auto_printer() {
+                // Looking through Downloads, Desktop, Documents (and the
+                // vendor's folders on Windows) can take seconds: on a worker.
+                s.printer_scan.request((), |()| color::printer_candidates());
             }
-            if s.color.printer.is_some() {
-                // A remembered printer profile: full-scale ink as when it
-                // was chosen (see view::PROFILE_DOT_MAX), and its reference
-                // chain if none was chosen yet (first launch on this
-                // machine, or a settings file from before auto-reference).
-                s.print.dot_max = view::PROFILE_DOT_MAX;
-                if s.color.reference.is_none() {
-                    let dirs = s.color.reference_dirs();
-                    if s.color.auto_reference(&dirs) {
-                        s.color.save();
-                    }
-                }
-            }
+            s.printer_profile_defaults();
             if let Some(dir) = project::settings_dir() {
                 s.project.open_store(&dir);
                 s.presets.load(&dir);
@@ -1477,6 +1637,15 @@ impl State {
                 s.init_prefs(&dir);
                 s.jobs = queue::Queue::load(&dir.join(queue::DIR));
                 s.jobs.ui.film_field.set_value(s.jobs.film_left_m);
+                // Extracted ZIP archives are temporary.
+                let root = import::imports_root();
+                std::thread::spawn(move || import::clean_imports(&root, import::KEEP_IMPORTS));
+            }
+            // Settings files that were damaged or newer: say so once.
+            let warnings = store::take_warnings();
+            if !warnings.is_empty() {
+                s.banner_title = "Settings recovered".into();
+                s.banner = Some(warnings.join("\n"));
             }
         }
         // Headless renders never touch USB (not even listing devices).
@@ -1484,8 +1653,53 @@ impl State {
             s.scan_usb();
         }
         s.sync_media_fields();
+        s.settle_sheet();
         s.project.mark_saved(s.fingerprint());
         s
+    }
+
+    /// A printer profile is loaded: full-scale ink as when it was chosen
+    /// (see view::PROFILE_DOT_MAX), and its reference chain if none was
+    /// chosen yet (first launch on this machine, or a settings file from
+    /// before auto-reference).
+    fn printer_profile_defaults(&mut self) {
+        if self.color.printer.is_some() {
+            self.print.dot_max = view::PROFILE_DOT_MAX;
+            if self.color.reference.is_none() {
+                let dirs = self.color.reference_dirs();
+                if self.color.auto_reference(&dirs) {
+                    self.color.save();
+                }
+            }
+        }
+    }
+
+    /// The start-up search for a printer profile finished: load the best
+    /// package found (unless one was chosen meanwhile).
+    fn poll_printer_scan(&mut self) -> bool {
+        let Some(found) = self.printer_scan.take() else {
+            return false;
+        };
+        let clean = !self.is_dirty();
+        let Some(p) = self.color.auto_printer_from(found) else {
+            return false;
+        };
+        self.message = Some(format!(
+            "Loaded your printer profile {} (Color → Printer to change it).",
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        ));
+        self.color.save();
+        self.printer_profile_defaults();
+        for i in 0..self.items.len() {
+            self.enqueue(i);
+        }
+        // Part of starting up, not an edit.
+        if clean {
+            self.project.mark_saved(self.fingerprint());
+        }
+        true
     }
 
     pub fn scan_usb(&mut self) {
@@ -1534,6 +1748,14 @@ impl State {
     pub fn switch_driver(&mut self, to: driver::Target) {
         if print::busy() {
             self.message = Some("Switch the driver after the print job has finished.".into());
+            return;
+        }
+        if self.jobs.armed || self.jobs.active.is_some() {
+            self.message = Some(
+                "The print queue is running. Pause the queue and let the current job finish, \
+                 then switch the driver."
+                    .into(),
+            );
             return;
         }
         if !driver::can_switch() {
@@ -1917,7 +2139,7 @@ impl State {
     /// The Print dialog closed without printing: forget its snapshot.
     fn drop_print_now(&mut self) {
         if let Some(j) = self.print_now.take() {
-            self.jobs.forget_files(&[j.info.id]);
+            self.jobs.forget_files(&[j.info.files_id()]);
         }
     }
 
@@ -2139,6 +2361,9 @@ impl State {
         };
         if let Some(a) = request {
             self.panel_action(a);
+            changed = true;
+        }
+        if self.take_fast_startup_failure() {
             changed = true;
         }
         changed
@@ -2675,13 +2900,34 @@ impl State {
             items: self.items.clone(),
             selection: self.selection.clone(),
             ink_gen: self.ink_gen,
+            sheet: self.sheet_now(),
+            label: None,
+        }
+    }
+
+    /// The sheet settings as they are now.
+    pub fn sheet_now(&self) -> SheetSettings {
+        SheetSettings {
+            print: self.print,
+            media: self.media,
+            spacing_mm: self.spacing_mm,
+            color: project::ColorFile::of(&self.color),
         }
     }
 
     /// Remember the sheet before a change (one undo step).
     pub fn checkpoint(&mut self) {
+        self.sheet_changed();
         let snap = self.snapshot();
         self.push_undo(snap);
+    }
+
+    /// [`Self::checkpoint`], naming the step ("Undo Align").
+    pub fn checkpoint_as(&mut self, label: &'static str) {
+        self.checkpoint();
+        if let Some(u) = self.undo.last_mut() {
+            u.label = Some(label);
+        }
     }
 
     fn push_undo(&mut self, snap: Snapshot) {
@@ -2689,13 +2935,117 @@ impl State {
         if self.undo.len() > UNDO_MAX {
             self.undo.remove(0);
         }
+        // Full-resolution images only the history holds: drop the oldest
+        // steps while they add up to more than the budget.
+        while self.undo.len() > 1 && self.history_bytes() > self.undo_bytes_max {
+            self.undo.remove(0);
+        }
         self.redo.clear();
         self.last_nudge = None;
         self.text_gesture = None;
+        self.last_sheet = None;
+    }
+
+    /// A sheet setting may have changed (the setters call this): one undo
+    /// step per change, named after the setting. Repeats of the same
+    /// setting within [`SHEET_COALESCE`] are one step; a repeat that lands
+    /// back where the step started drops it.
+    pub fn sheet_changed(&mut self) {
+        if self.sheet_hold > 0 {
+            return;
+        }
+        let now = self.sheet_now();
+        if now == self.sheet_base {
+            return;
+        }
+        let label = SheetSettings::label(&self.sheet_base, &now);
+        self.sheet_step(now, label);
+    }
+
+    fn sheet_step(&mut self, now: SheetSettings, label: &'static str) {
+        let coalesce = self
+            .last_sheet
+            .is_some_and(|(l, t)| l == label && t.elapsed() < SHEET_COALESCE)
+            && self.undo.last().is_some_and(|u| u.label == Some(label));
+        if coalesce {
+            if self.undo.last().is_some_and(|u| u.sheet == now) {
+                self.undo.pop();
+            }
+        } else {
+            let base = std::mem::replace(&mut self.sheet_base, now.clone());
+            let snap = Snapshot {
+                sheet: base,
+                label: Some(label),
+                ..self.snapshot()
+            };
+            self.push_undo(snap);
+        }
+        self.sheet_base = now;
+        self.last_sheet = Some((label, Instant::now()));
+    }
+
+    /// Several setting changes as one undo step called `label` (a preset,
+    /// the Preferences' defaults).
+    pub fn sheet_batch(&mut self, label: &'static str, f: impl FnOnce(&mut Self)) {
+        self.sheet_changed();
+        let before = (self.sheet_hold == 0).then(|| (self.items.clone(), self.selection.clone()));
+        self.sheet_hold += 1;
+        f(self);
+        self.sheet_hold -= 1;
+        if let Some((items, selection)) = before {
+            let now = self.sheet_now();
+            if now != self.sheet_base {
+                self.last_sheet = None;
+                self.sheet_step(now, label);
+                // The items as they were (a narrower media clamps them).
+                if let Some(u) = self.undo.last_mut() {
+                    u.items = items;
+                    u.selection = selection;
+                }
+            }
+        }
+    }
+
+    /// The settings as they are now start the history (a project was
+    /// loaded or created): no undo step for getting here.
+    pub fn settle_sheet(&mut self) {
+        self.sheet_base = self.sheet_now();
+        self.last_sheet = None;
+        self.undo.clear();
+        self.redo.clear();
+    }
+
+    /// End the current setting step: the next change is a step of its own.
+    pub fn sheet_break(&mut self) {
+        self.last_sheet = None;
+    }
+
+    /// Bytes of images undo and redo keep alive that the sheet itself no
+    /// longer uses (each image counted once).
+    fn history_bytes(&self) -> u64 {
+        let mut live = std::collections::HashSet::new();
+        for it in &self.items {
+            item_buffers(it, &mut |k, _| {
+                live.insert(k);
+            });
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut total = 0;
+        for snap in self.undo.iter().chain(&self.redo) {
+            for it in &snap.items {
+                item_buffers(it, &mut |k, b| {
+                    if !live.contains(&k) && seen.insert(k) {
+                        total += b;
+                    }
+                });
+            }
+        }
+        total
     }
 
     /// Start of a pointer gesture: undoable if it changes something.
     pub fn begin_gesture(&mut self) {
+        self.sheet_changed();
         self.pending = Some(self.snapshot());
     }
 
@@ -2706,6 +3056,14 @@ impl State {
         {
             self.push_undo(snap);
         }
+    }
+
+    /// [`Self::end_gesture`], naming the step.
+    pub fn end_gesture_as(&mut self, changed: bool, label: &'static str) {
+        if let Some(p) = self.pending.as_mut() {
+            p.label = Some(label);
+        }
+        self.end_gesture(changed);
     }
 
     /// One undo step for a whole slider drag: call on every change.
@@ -2723,29 +3081,84 @@ impl State {
         !self.redo.is_empty()
     }
 
+    /// Edit menu: "Undo White mode" (or plain "Undo").
+    pub fn undo_title(&self) -> String {
+        match self.undo.last().and_then(|u| u.label) {
+            Some(l) => format!("Undo {l}"),
+            None => "Undo".into(),
+        }
+    }
+
+    /// Edit menu: "Redo White mode" (or plain "Redo").
+    pub fn redo_title(&self) -> String {
+        match self.redo.last().and_then(|u| u.label) {
+            Some(l) => format!("Redo {l}"),
+            None => "Redo".into(),
+        }
+    }
+
     pub fn undo(&mut self) -> bool {
+        // A setting changed in place (mid-drag) is a step of its own first.
+        self.sheet_changed();
         let Some(snap) = self.undo.pop() else {
             return false;
         };
-        let now = self.snapshot();
+        let label = snap.label;
+        let now = Snapshot {
+            label,
+            ..self.snapshot()
+        };
         self.redo.push(now);
         self.restore(snap);
-        self.message = Some("Undone.".into());
+        self.message = Some(match label {
+            Some(l) => format!("Undone: {l}."),
+            None => "Undone.".into(),
+        });
         true
     }
 
     pub fn redo(&mut self) -> bool {
+        self.sheet_changed();
         let Some(snap) = self.redo.pop() else {
             return false;
         };
-        let now = self.snapshot();
+        let label = snap.label;
+        let now = Snapshot {
+            label,
+            ..self.snapshot()
+        };
         self.undo.push(now);
         self.restore(snap);
-        self.message = Some("Redone.".into());
+        self.message = Some(match label {
+            Some(l) => format!("Redone: {l}."),
+            None => "Redone.".into(),
+        });
         true
     }
 
+    /// Put the sheet settings back (undo / redo): no undo step of their own.
+    /// Returns (every preview must re-render, the garment changed).
+    fn restore_sheet(&mut self, sh: SheetSettings) -> (bool, bool) {
+        let mut all = false;
+        let garment = self.print.garment != sh.print.garment;
+        self.apply_print(|p| *p = sh.print);
+        if self.media != sh.media {
+            self.media = sh.media;
+            self.roll_mm = self.media.width_mm().max(10.0);
+            self.sync_media_fields();
+        }
+        self.spacing_mm = sh.spacing_mm;
+        if project::ColorFile::of(&self.color) != sh.color {
+            self.apply_color_settings(|c| sh.color.apply(c));
+            all = true;
+        }
+        self.sheet_base = self.sheet_now();
+        self.last_sheet = None;
+        (all, garment)
+    }
+
     fn restore(&mut self, snap: Snapshot) {
+        let (rerender, garment) = self.restore_sheet(snap.sheet);
         self.items = snap.items;
         let n = self.items.len();
         self.selection = snap.selection.into_iter().filter(|&i| i < n).collect();
@@ -2756,7 +3169,8 @@ impl State {
         self.queue.clear();
         for i in 0..self.items.len() {
             let it = &self.items[i];
-            if snap.ink_gen != self.ink_gen
+            if rerender
+                || snap.ink_gen != self.ink_gen
                 || it.preview.is_none()
                 || (it.preview_w - it.w_mm).abs() >= 0.5
             {
@@ -2764,6 +3178,9 @@ impl State {
             }
         }
         self.pump_proc();
+        if garment {
+            self.request_proofs();
+        }
         self.sync_fields();
     }
 
@@ -2807,88 +3224,6 @@ impl State {
         it.w_mm = it.w_mm.clamp(5.0, self.roll_mm.max(5.0));
         self.items.push(it);
         self.enqueue(self.items.len() - 1);
-    }
-
-    /// Add artwork: files, folders, ZIP archives and multipage PDFs, each
-    /// file as many times as its name asks ("Logo 6 copies.png"). A batch
-    /// (a folder, an archive, several files or pages) is laid out below what
-    /// is already on the sheet. One undo step.
-    pub fn add(&mut self, paths: &[PathBuf]) {
-        let root = project::settings_dir()
-            .map(|d| d.join("imports"))
-            .unwrap_or_else(|| std::env::temp_dir().join("opendtf-imports"));
-        let batch = import::expand(paths, &root);
-        let before = self.items.len();
-        let mut first = true;
-        let mut err = None;
-        for e in &batch.entries {
-            let (it, icc) = match self.load_entry(e) {
-                Ok(x) => x,
-                Err(m) => {
-                    err = Some(m);
-                    continue;
-                }
-            };
-            if first {
-                self.checkpoint();
-                first = false;
-            }
-            for _ in 0..e.qty.max(1) {
-                self.push_item(it.clone());
-            }
-            // Embedded profile is keyed to the untouched source image (shared
-            // by the copies), so edits (which make a new working image) keep it.
-            if icc.is_some() {
-                let source = self.items[self.items.len() - 1].source.clone();
-                self.color.register_embedded(&source, icc);
-            }
-        }
-        let added = self.items.len() - before;
-        if added == 0 {
-            self.message = err
-                .or_else(|| batch.notes.first().cloned())
-                .or_else(|| Some("Nothing to add there: no supported artwork.".into()));
-            return;
-        }
-        if batch.is_batch || added > 1 {
-            self.lay_out_new(before);
-        }
-        self.select(Some(self.items.len() - 1));
-        if batch.is_batch || added > 1 {
-            let mut m = format!(
-                "Added {added} item{} from \u{2018}{}\u{2019}.",
-                if added == 1 { "" } else { "s" },
-                batch.label
-            );
-            if let Some(n) = batch.notes.first().or(err.as_ref()) {
-                m += &format!(" {n}");
-            }
-            self.message = Some(m);
-        } else if let Some(n) = batch.notes.first().or(err.as_ref()) {
-            self.message = Some(n.clone());
-        }
-    }
-
-    /// One artwork of a batch, with the ICC profile its file carried.
-    fn load_entry(&self, e: &import::Entry) -> Result<(Item, Option<Vec<u8>>), String> {
-        let open = |m: String| format!("Couldn't open {}: {m}", e.path.display());
-        match opendtf_rip::vector::VectorArt::open_page(&e.path, e.page.unwrap_or(0)) {
-            // SVG / PDF: keep the vector, rasterize at the print size.
-            Ok(Some(v)) => {
-                let mut it = tools::vector_item(v, self.roll_mm).map_err(open)?;
-                it.name = e.name.clone();
-                it.path = Some(e.path.clone());
-                return Ok((it, None));
-            }
-            Ok(None) => {}
-            Err(m) => return Err(open(m)),
-        }
-        let Artwork { image, spot, icc } = load_artwork(&e.path)?;
-        let w_mm = (image.width() as f32 / 300.0 * 25.4).round();
-        let mut it = Item::new(e.name.clone(), image, w_mm);
-        it.spot = spot;
-        it.path = Some(e.path.clone());
-        Ok((it, icc))
     }
 
     /// Pack items `start..` (just added) by bounding box with the sheet's
@@ -3889,6 +4224,9 @@ impl State {
 
     /// Change the media; items are kept inside the new width.
     pub fn set_media(&mut self, f: impl FnOnce(&mut Media)) {
+        // Undo needs the items as they were before the width clamps them.
+        self.sheet_changed();
+        let before = self.snapshot();
         f(&mut self.media);
         let mm = self.media.width_mm().max(10.0);
         self.roll_mm = mm;
@@ -3898,6 +4236,19 @@ impl State {
         }
         self.sync_fields();
         self.sync_media_fields();
+        if self.sheet_hold == 0 && self.media != self.sheet_base.media {
+            let now = self.sheet_now();
+            let label = SheetSettings::label(&self.sheet_base, &now);
+            let pushed = self.undo.len();
+            self.sheet_step(now, label);
+            // The step holds the items as they were before clamping.
+            if self.undo.len() > pushed
+                && let Some(u) = self.undo.last_mut()
+            {
+                u.items = before.items;
+                u.selection = before.selection;
+            }
+        }
     }
 
     pub fn sync_media_fields(&mut self) {
@@ -3947,7 +4298,15 @@ impl State {
             .map_or(0.0, |b| b[2])
     }
 
+    /// Change the sheet's print settings (one undo step, named after the
+    /// setting; see [`Self::sheet_changed`]).
     pub fn set_print(&mut self, f: impl FnOnce(&mut Print)) {
+        self.apply_print(f);
+        self.sheet_changed();
+    }
+
+    /// [`Self::set_print`] without an undo step (undo itself, loading).
+    fn apply_print(&mut self, f: impl FnOnce(&mut Print)) {
         let before = self.print;
         f(&mut self.print);
         let p = self.print;
@@ -4753,6 +5112,12 @@ impl State {
 
     /// Change color management: save the choice and re-render every item.
     pub fn set_color(&mut self, f: impl FnOnce(&mut color::ColorSettings)) {
+        self.apply_color_settings(f);
+        self.sheet_changed();
+    }
+
+    /// [`Self::set_color`] without an undo step.
+    fn apply_color_settings(&mut self, f: impl FnOnce(&mut color::ColorSettings)) {
         f(&mut self.color);
         // Only the real app (with its settings folder) writes settings:
         // never tests or headless renders.
@@ -4829,6 +5194,7 @@ impl State {
     /// weren't set by hand switch their Dots from to suit the shirt.
     pub fn set_garment(&mut self, g: Option<[u8; 3]>) {
         self.print.garment = g;
+        self.sheet_changed();
         self.request_proofs();
         self.auto_dots();
     }
@@ -4878,6 +5244,7 @@ impl State {
                 p.add_proof(g, Pixels::from_rgba(px.w, px.h, px.data));
             }
         }
+        self.trim_proofs();
         // The color changed again meanwhile: make that one too.
         if self.print.garment != Some(g) {
             self.request_proofs();
@@ -4893,6 +5260,42 @@ impl State {
                 let px = render::composite(&p.cells, Some(g));
                 p.add_proof(g, Pixels::from_rgba(px.w, px.h, px.data));
             }
+        }
+        self.trim_proofs();
+    }
+
+    /// Keep all items' garment proofs within [`PROOF_BYTES_MAX`]: the
+    /// least recently made go first, the shown color's stay.
+    fn trim_proofs(&mut self) {
+        let shown = self.print.garment;
+        let mut all: Vec<(u64, u64)> = Vec::new();
+        let mut total = 0;
+        for p in self.items.iter().filter_map(|it| it.preview.as_ref()) {
+            for g in &p.proofs {
+                let (w, h) = g.px.size();
+                let b = w as u64 * h as u64 * 4;
+                total += b;
+                if Some(g.garment) != shown {
+                    all.push((g.made, b));
+                }
+            }
+        }
+        if total <= PROOF_BYTES_MAX {
+            return;
+        }
+        all.sort_unstable();
+        let mut cut = None;
+        for (made, b) in all {
+            if total <= PROOF_BYTES_MAX {
+                break;
+            }
+            total -= b;
+            cut = Some(made);
+        }
+        let Some(cut) = cut else { return };
+        for p in self.items.iter_mut().filter_map(|it| it.preview.as_mut()) {
+            p.proofs
+                .retain(|g| Some(g.garment) == shown || g.made > cut);
         }
     }
 
@@ -4914,36 +5317,42 @@ impl State {
     /// Pairs of items whose INK overlaps on the sheet: opaque pixels of both
     /// at the same spot, sampled every [`OVERLAP_STEP_MM`]. Boxes that only
     /// overlap where one of them is transparent (an uncropped PNG's margin)
-    /// don't count. Cached until an item moves, resizes or changes.
+    /// don't count. Cached until an item moves, resizes or changes; computed
+    /// once per frame (the view asks per item) and not while a drag runs
+    /// (the last answer stands until the release).
     pub fn ink_overlaps(&self) -> Vec<(usize, usize)> {
+        let frame = self.project.poll_gen();
+        if let Some(c) = self.overlap_cache.borrow().as_ref()
+            && ((frame != 0 && c.frame == frame) || self.gesture.is_some())
+        {
+            return c.pairs.clone();
+        }
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for it in &self.items {
             [it.x_mm, it.y_mm, it.w_mm, it.h_mm()]
                 .map(f32::to_bits)
                 .hash(&mut h);
-            (Arc::as_ptr(&it.proxy) as usize).hash(&mut h);
             // The check samples the working image; a re-made one (after a
             // turn, crop or other edit) must recompute.
             (Arc::as_ptr(&it.image) as usize).hash(&mut h);
             it.stale().hash(&mut h);
         }
         let key = h.finish();
-        if let Some((k, v)) = self.overlap_cache.borrow().as_ref()
-            && *k == key
+        let mut cache = self.overlap_cache.borrow_mut();
+        if let Some(c) = cache.as_mut()
+            && c.key == key
         {
-            return v.clone();
+            c.frame = frame;
+            return c.pairs.clone();
         }
-        let mut out = Vec::new();
-        for a in 0..self.items.len() {
-            for b in a + 1..self.items.len() {
-                if ink_overlap(&self.items[a], &self.items[b]) {
-                    out.push((a, b));
-                }
-            }
-        }
-        *self.overlap_cache.borrow_mut() = Some((key, out.clone()));
-        out
+        let pairs = overlap::ink_overlaps(&self.items, &mut self.ink_masks.borrow_mut());
+        *cache = Some(OverlapCache {
+            key,
+            frame,
+            pairs: pairs.clone(),
+        });
+        pairs
     }
 
     /// Select the items whose ink overlaps another's (Preflight's fix).
@@ -5076,20 +5485,27 @@ pub fn thousands(n: u64) -> String {
 }
 
 /// The layout key and the overlapping item pairs it gave.
-pub type OverlapCache = (u64, Vec<(usize, usize)>);
+pub struct OverlapCache {
+    key: u64,
+    /// The poll generation it was last confirmed in.
+    frame: u64,
+    pairs: Vec<(usize, usize)>,
+}
 
 /// Sampling step of the ink-overlap check, mm.
 pub const OVERLAP_STEP_MM: f32 = 0.5;
 
 /// Whether a pixel counts as ink for the overlap check (as the white layer
 /// does: alpha above the underbase threshold).
-const OVERLAP_ALPHA: u8 = 8;
+pub const OVERLAP_ALPHA: u8 = 8;
 
 /// The alpha of `it` at sheet point (x, y) mm, from its working image: the
 /// artwork with its edits applied (turns, flips, crop, background removal…),
 /// so it matches the item's placed geometry. (The proxy is the *unedited*
 /// source; sampling it against a turned item's size gave false overlaps after
 /// a nest rotated art.) `None` while the working image is still being made.
+/// The reference [`overlap::ink_overlaps`] is tested against.
+#[cfg(test)]
 fn alpha_at(it: &Item, x: f32, y: f32) -> Option<u8> {
     if it.stale() {
         return None;
@@ -5109,7 +5525,8 @@ fn alpha_at(it: &Item, x: f32, y: f32) -> Option<u8> {
     Some(img.get_pixel(px, py).0[3])
 }
 
-/// Whether the ink of `a` and `b` overlaps anywhere.
+/// Whether the ink of `a` and `b` overlaps anywhere (the reference).
+#[cfg(test)]
 fn ink_overlap(a: &Item, b: &Item) -> bool {
     let x0 = a.x_mm.max(b.x_mm);
     let y0 = a.y_mm.max(b.y_mm);
@@ -5447,6 +5864,11 @@ fn sync_text() -> bool {
 }
 
 fn main() {
+    if !headless() {
+        support::init(project::settings_dir().as_deref());
+    }
+    // A crash of the UI while a job prints stops the job safely first.
+    safety::install_panic_hook();
     let spec = AppSpec {
         scenes: scenes::SCENES,
         // Runs for keys the focused control didn't take (or every key while
@@ -5462,6 +5884,7 @@ fn main() {
             update::set_waker(waker.clone());
             s.settle.set_waker(waker.clone());
             s.prepare_job.set_waker(waker.clone());
+            s.printer_scan.set_waker(waker.clone());
             s.queue_prep.set_waker(waker.clone());
             s.gang.job.set_waker(waker.clone());
             s.waker = Some(waker.clone());
@@ -5475,6 +5898,10 @@ fn main() {
                 s.launch_update_check();
                 project::spawn_ticker(waker.clone());
                 device::spawn(s.device.clone(), waker);
+                support::info(format!(
+                    "start-up: window ready {} ms after launch",
+                    support::started().elapsed().as_millis()
+                ));
             }
         }),
         poll: Some(|s: &mut State, _, tx: &mut Tx| {
@@ -5490,13 +5917,19 @@ fn main() {
             }
             changed |= s.tick_toast(tx);
             changed |= s.poll_update();
+            changed |= s.poll_printer_scan();
+            changed |= s.poll_imports();
             changed |= project::tick(s, tx);
+            changed |= s.poll_hot_folder();
+            support::observe(s);
             menus::refresh(s);
             changed
         }),
-        ..AppSpec::new("OpenDTF", (1440.0, 900.0), State::new, view::view)
+        ..AppSpec::new("OpenDTF", (1440.0, 900.0), take_launch_state, view::view)
     };
-    let init = State::default();
+    // The real start-up state: the menus are built from it, then the app
+    // takes it (one state built at launch, not a throwaway one too).
+    let init = State::new();
     let launch_prefs = prefs::Prefs::load_default();
     if !headless() {
         // Wayland app_id / X11 WM_CLASS: matches the desktop entry
@@ -5526,7 +5959,22 @@ fn main() {
             rune::Titlebar::new(view_edit::MENU_H)
         });
     menus::install(app.handle(), &init);
+    LAUNCH_STATE.with(|l| *l.borrow_mut() = Some(init));
     app.run();
+}
+
+thread_local! {
+    /// The state `main` built for the menus, until the app takes it.
+    static LAUNCH_STATE: std::cell::RefCell<Option<State>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The app's initial state: the one `main` built, else a new one (headless
+/// scenes ask for one per scene).
+fn take_launch_state() -> State {
+    match LAUNCH_STATE.with(|l| l.borrow_mut().take()) {
+        Some(s) => s,
+        None => State::new(),
+    }
 }
 
 #[cfg(test)]

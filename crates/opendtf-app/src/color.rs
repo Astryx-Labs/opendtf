@@ -216,10 +216,24 @@ impl ColorSettings {
     /// the Desktop or in the vendor software's folders. Returns the path
     /// loaded.
     pub fn auto_printer(&mut self) -> Option<PathBuf> {
-        if self.printer.is_some() || !self.auto_profile {
+        if !self.wants_auto_printer() {
             return None;
         }
-        let found = find_printer_packages(&profile_search_dirs());
+        self.auto_printer_from(printer_candidates())
+    }
+
+    /// No printer profile yet and automatic loading is on: start-up looks
+    /// for a package (see [`ColorSettings::auto_printer`]).
+    pub fn wants_auto_printer(&self) -> bool {
+        self.printer.is_none() && self.auto_profile
+    }
+
+    /// [`ColorSettings::auto_printer`] with the search already done (on a
+    /// worker: [`printer_candidates`]).
+    pub fn auto_printer_from(&mut self, found: Vec<PathBuf>) -> Option<PathBuf> {
+        if !self.wants_auto_printer() {
+            return None;
+        }
         let path = found.into_iter().find(|p| self.load_printer(p))?;
         self.error = None;
         Some(path)
@@ -412,6 +426,12 @@ fn profile_search_dirs() -> Vec<(PathBuf, usize, bool)> {
         }
     }
     d
+}
+
+/// Printer profile packages in the usual places, best first (slow: walks
+/// folders; run it off the UI thread).
+pub fn printer_candidates() -> Vec<PathBuf> {
+    find_printer_packages(&profile_search_dirs())
 }
 
 /// Folder names that look like the printer's software.

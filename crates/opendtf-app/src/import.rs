@@ -83,14 +83,25 @@ pub fn expand(inputs: &[PathBuf], extract_root: &Path) -> Batch {
         } else if is_zip(p) {
             b.is_batch = true;
             match extract_zip(p, extract_root) {
-                Ok((got, skipped)) => {
-                    if skipped > 0 {
+                Ok(x) => {
+                    if x.skipped > 0 {
                         b.notes.push(format!(
-                            "{}: skipped {skipped} file(s) that aren't artwork or had unsafe names",
-                            name_of(p)
+                            "{}: skipped {} file(s) that aren't artwork, had unsafe names or were damaged",
+                            name_of(p),
+                            x.skipped
                         ));
                     }
-                    files.extend(got);
+                    if !x.too_big.is_empty() {
+                        b.notes.push(format!(
+                            "{}: left out {} file(s) too large to unpack ({} MB each, {} GB in all): {}",
+                            name_of(p),
+                            x.too_big.len(),
+                            ZIP_MEMBER_MAX >> 20,
+                            ZIP_TOTAL_MAX >> 30,
+                            x.too_big.join(", ")
+                        ));
+                    }
+                    files.extend(x.files);
                 }
                 Err(e) => b.notes.push(format!("{}: {e}", name_of(p))),
             }
@@ -259,15 +270,40 @@ pub fn safe_member_path(name: &str) -> Option<PathBuf> {
     (!out.as_os_str().is_empty()).then_some(out)
 }
 
-/// Extract the artwork in a ZIP archive into a fresh folder under `root`.
-/// Returns the extracted files and how many members were skipped.
-pub fn extract_zip(zip: &Path, root: &Path) -> Result<(Vec<PathBuf>, usize), String> {
+/// Largest artwork taken out of a ZIP archive (uncompressed).
+pub const ZIP_MEMBER_MAX: usize = 512 << 20;
+/// Most bytes one archive may unpack to, all members together.
+pub const ZIP_TOTAL_MAX: u64 = 2 << 30;
+
+/// What [`extract_zip`] took out and left.
+#[derive(Debug, Default)]
+pub struct Extracted {
+    pub files: Vec<PathBuf>,
+    /// Members that aren't artwork or had unsafe names.
+    pub skipped: usize,
+    /// Artwork left out for its size (or the archive's total), by name.
+    pub too_big: Vec<String>,
+}
+
+/// Extract the artwork in a ZIP archive into a fresh folder under `root`,
+/// one member at a time: nothing over [`ZIP_MEMBER_MAX`], and no more than
+/// [`ZIP_TOTAL_MAX`] in all (the rest is skipped and named).
+pub fn extract_zip(zip: &Path, root: &Path) -> Result<Extracted, String> {
+    extract_zip_capped(zip, root, ZIP_MEMBER_MAX, ZIP_TOTAL_MAX)
+}
+
+pub fn extract_zip_capped(
+    zip: &Path,
+    root: &Path,
+    member_max: usize,
+    total_max: u64,
+) -> Result<Extracted, String> {
     let len = std::fs::metadata(zip).map_err(|e| e.to_string())?.len();
     if len > MAX_ZIP_BYTES {
         return Err("the archive is too large (over 1.5 GB)".into());
     }
     let data = std::fs::read(zip).map_err(|e| e.to_string())?;
-    let members = opendtf_rip::color::unzip(&data).map_err(|e| e.to_string())?;
+    let members = opendtf_rip::color::zip_members(&data).map_err(|e| e.to_string())?;
     let stem = zip
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -280,42 +316,101 @@ pub fn extract_zip(zip: &Path, root: &Path) -> Result<(Vec<PathBuf>, usize), Str
         dest = root.join(format!("{stem} {n}"));
         n += 1;
     }
-    let mut files = Vec::new();
-    let mut skipped = 0;
-    for (name, bytes) in members {
-        if name.ends_with('/') {
+    let mut out = Extracted::default();
+    let mut total: u64 = 0;
+    for m in &members {
+        if m.name.ends_with('/') {
             continue;
         }
-        let Some(rel) = safe_member_path(&name) else {
-            skipped += 1;
+        let Some(rel) = safe_member_path(&m.name) else {
+            out.skipped += 1;
             continue;
         };
-        if !is_artwork(&rel) {
-            skipped += 1;
+        if !is_artwork(&rel) || out.files.len() >= MAX_FILES {
+            out.skipped += 1;
             continue;
         }
-        if files.len() >= MAX_FILES {
-            skipped += 1;
-            continue;
-        }
-        let out = dest.join(&rel);
+        let out_path = dest.join(&rel);
         // `rel` is relative with no `..`, so this always holds.
-        if !out.starts_with(&dest) {
-            skipped += 1;
+        if !out_path.starts_with(&dest) {
+            out.skipped += 1;
             continue;
         }
-        if let Some(d) = out.parent() {
+        let left = total_max.saturating_sub(total);
+        let cap = (member_max as u64).min(left) as usize;
+        if m.size > cap {
+            out.too_big.push(name_of(&rel));
+            continue;
+        }
+        // Inflated alone and written at once: one member in memory.
+        let bytes = match opendtf_rip::color::zip_read(&data, m, cap) {
+            Ok(b) => b,
+            Err(e) => {
+                // Over the cap (declared or as inflated), or damaged: this
+                // member only, the rest of the archive still comes in.
+                let e = e.to_string();
+                if e.contains("too large") || e.contains("HasMoreOutput") {
+                    out.too_big.push(name_of(&rel));
+                } else {
+                    out.skipped += 1;
+                }
+                continue;
+            }
+        };
+        total += bytes.len() as u64;
+        if let Some(d) = out_path.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
-        std::fs::write(&out, bytes).map_err(|e| e.to_string())?;
-        files.push(out);
+        std::fs::write(&out_path, bytes).map_err(|e| e.to_string())?;
+        out.files.push(out_path);
     }
-    Ok((files, skipped))
+    Ok(out)
+}
+
+/// How long extracted archives are kept.
+pub const KEEP_IMPORTS: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+
+/// The folder ZIP archives are extracted into.
+pub fn imports_root() -> PathBuf {
+    crate::project::settings_dir()
+        .map(|d| d.join("imports"))
+        .unwrap_or_else(|| std::env::temp_dir().join("opendtf-imports"))
+}
+
+/// A file extracted from an archive (temporary: see [`clean_imports`]).
+pub fn is_temp_import(p: &Path) -> bool {
+    p.starts_with(imports_root())
+}
+
+/// Remove extracted archives older than `keep` under `root` (at start-up).
+/// Returns how many folders went.
+pub fn clean_imports(root: &Path, keep: std::time::Duration) -> usize {
+    let Ok(rd) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let mut n = 0;
+    for e in rd.flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age > keep);
+        if old
+            && e.file_type().is_ok_and(|t| t.is_dir())
+            && std::fs::remove_dir_all(e.path()).is_ok()
+        {
+            n += 1;
+        }
+    }
+    n
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use std::time::Duration;
 
     fn temp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("opendtf-import-{name}-{}", std::process::id()));
@@ -486,6 +581,53 @@ pub(crate) mod tests {
         // A second import goes to a new folder.
         let again = expand(std::slice::from_ref(&zip), &root);
         assert!(again.entries[0].path.starts_with(root.join("Order 1043 2")));
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn zip_members_over_the_caps_are_skipped_not_the_archive() {
+        let d = temp("zipcap");
+        let zip = d.join("Big.zip");
+        let small = vec![7u8; 100];
+        let big = vec![9u8; 5000];
+        std::fs::write(
+            &zip,
+            zip_of(&[
+                ("a.png", &small),
+                ("huge.png", &big),
+                ("b.png", &small),
+                ("c.png", &small),
+            ]),
+        )
+        .unwrap();
+        // Per member: 1000 bytes; in all: 250 (two small ones).
+        let x = extract_zip_capped(&zip, &d.join("imports"), 1000, 250).unwrap();
+        let names: Vec<String> = x.files.iter().map(|f| name_of(f)).collect();
+        assert_eq!(names, ["a.png", "b.png"]);
+        assert_eq!(x.too_big, ["huge.png", "c.png"]);
+        assert!(!d.join("imports/Big/huge.png").exists());
+        // The real caps leave room for large artwork.
+        let x = extract_zip(&zip, &d.join("imports")).unwrap();
+        assert_eq!(x.files.len(), 4);
+        assert!(x.too_big.is_empty());
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn old_extracted_archives_are_cleaned_up() {
+        let d = temp("clean");
+        std::fs::create_dir_all(d.join("Old order")).unwrap();
+        std::fs::create_dir_all(d.join("New order")).unwrap();
+        std::fs::write(d.join("loose.png"), b"x").unwrap();
+        let week_ago = std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 3600);
+        std::fs::File::open(d.join("Old order"))
+            .unwrap()
+            .set_modified(week_ago)
+            .unwrap();
+        assert_eq!(clean_imports(&d, KEEP_IMPORTS), 1);
+        assert!(!d.join("Old order").exists());
+        assert!(d.join("New order").exists() && d.join("loose.png").exists());
+        assert_eq!(clean_imports(&d.join("missing"), KEEP_IMPORTS), 0);
         std::fs::remove_dir_all(d).ok();
     }
 

@@ -250,7 +250,7 @@ fn recovery_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
 
 /// The project's name, "• edited" while there are unsaved changes.
 pub fn project_chip(s: &State) -> El {
-    let dirty = s.is_dirty();
+    let dirty = s.dirty_shown();
     row()
         .key("project-chip")
         .gap(6.0)

@@ -8,7 +8,10 @@
 //!   saved start-up script; anything unrecognized only offers "Start printer".
 //! * **Start-up**: replays the user's saved script (`opendtf_usb::startup`,
 //!   which refuses print data and windows past 12.5 s). Never while a print
-//!   job runs, and print jobs wait while it runs ([`starting`]).
+//!   job runs, and print jobs wait while it runs ([`starting`]). Each one
+//!   logs where its time went (`startup.log`, Settings › Connection). The
+//!   experimental fast start-up (a setting, off by default) replaces the
+//!   built-in one and is turned off again if it fails.
 //! * **Keep-alive and panel keys**: while ready and idle (and the panel
 //!   keep-alive preference is on), the service **holds the device open**
 //!   and runs [`crate::panel::PanelKeys`] every [`crate::panel::TICK`]:
@@ -122,6 +125,12 @@ pub struct Shared {
     pub panel_note: Option<String>,
     /// Let go of the printer and leave it alone (a driver switch runs).
     pub hands_off: bool,
+    /// Settings → "Fast head start-up (experimental)" (off by default).
+    pub fast_startup: bool,
+    /// The fast start-up failed: the UI turns the setting off (and saves).
+    pub fast_failed: bool,
+    /// Where the last start-up's time went (one line, also in startup.log).
+    pub last_startup: Option<String>,
 }
 
 impl Default for Shared {
@@ -140,6 +149,9 @@ impl Default for Shared {
             panel_request: None,
             panel_note: None,
             hands_off: false,
+            fast_startup: false,
+            fast_failed: false,
+            last_startup: None,
         }
     }
 }
@@ -263,6 +275,88 @@ pub fn script_saved() -> bool {
     default_script_path().is_some_and(|p| p.exists())
 }
 
+/// Waveform bytes per transfer for the fast start-up: 1 unless
+/// `OPENDTF_FAST_STARTUP_BYTES` says otherwise (clamped to 1..=16).
+pub fn fast_bytes() -> usize {
+    std::env::var("OPENDTF_FAST_STARTUP_BYTES")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(1)
+        .clamp(1, opendtf_protocol::startup_m1630::FAST_MAX_BYTES)
+}
+
+/// What the user sees when the fast start-up fails.
+pub const FAST_FAILED: &str = "Fast start-up failed; using the standard start-up next time.";
+
+/// The start-up log (`startup.log` next to the start-up script): one line
+/// per start-up with where its time went.
+pub fn startup_log_path() -> Option<PathBuf> {
+    default_script_path().and_then(|p| p.parent().map(|d| d.join("startup.log")))
+}
+
+/// Append `line` to the start-up log (kept under 256 KB: the older half is
+/// dropped). Best effort.
+fn log_startup(line: &str) {
+    eprintln!("{line}");
+    let Some(path) = startup_log_path() else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+    if text.len() > 256 * 1024 {
+        let cut = text.len() / 2;
+        let cut = text[cut..].find('\n').map_or(text.len(), |i| cut + i + 1);
+        text.drain(..cut);
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    text.push_str(&format!("{stamp} {line}\n"));
+    let _ = std::fs::write(&path, text);
+}
+
+/// How a start-up came about, for its log line.
+#[derive(Debug, Clone, Copy)]
+enum Trigger {
+    /// The user asked (Start printer).
+    User,
+    /// The service started it: the printer was seen `seen` ago and had been
+    /// idle for `idle` ([`STARTUP_IDLE`]).
+    Auto { seen: Duration, idle: Duration },
+}
+
+/// The one-line breakdown of a start-up.
+fn breakdown(
+    mode: &str,
+    total: Duration,
+    open: Duration,
+    report: &opendtf_usb::startup::Report,
+    trigger: Trigger,
+) -> String {
+    let s = |d: Duration| format!("{:.2} s", d.as_secs_f64());
+    let before = match trigger {
+        Trigger::User => "started by the user".to_string(),
+        Trigger::Auto { seen, idle } => format!(
+            "automatic: printer seen {} before, waited {} idle (the app waits {} s idle, checks every {} s)",
+            s(seen),
+            s(idle),
+            STARTUP_IDLE.as_secs(),
+            PROBE_EVERY.as_secs()
+        ),
+    };
+    format!(
+        "Start-up ({mode}) {} · open {} · {} · runner {} · {} transfers · {before}",
+        s(total),
+        s(open),
+        report.timing.summary(),
+        s(report.elapsed),
+        report.sent,
+    )
+}
+
 /// Start the service thread.
 pub fn spawn(shared: Handle, wake: rune::Waker) {
     let _ = std::thread::Builder::new()
@@ -274,6 +368,8 @@ struct Service {
     shared: Handle,
     wake: rune::Waker,
     last_probe: Option<Instant>,
+    /// When the probe last saw the printer appear.
+    seen_at: Option<Instant>,
     /// When the printer was first seen idle in a row (start-up waits for 10 s).
     idle_since: Option<Instant>,
     last_check: Option<Instant>,
@@ -295,6 +391,7 @@ impl Service {
             shared,
             wake,
             last_probe: None,
+            seen_at: None,
             idle_since: None,
             last_check: None,
             check_needed: true,
@@ -360,8 +457,8 @@ impl Service {
             if let Some(r) = request {
                 self.release();
                 match r {
-                    Request::Start => self.start_up(None),
-                    Request::StartFrom(p) => self.start_up(Some(p)),
+                    Request::Start => self.start_up(None, Trigger::User),
+                    Request::StartFrom(p) => self.start_up(Some(p), Trigger::User),
                     Request::Recheck => {
                         self.panel_session = false;
                         self.check_needed = true;
@@ -459,6 +556,7 @@ impl Service {
         }
         if now.is_some() {
             // (Re)appeared: read its state.
+            self.seen_at = Some(Instant::now());
             self.check_needed = true;
             self.last_check = None;
             self.update(|s| {
@@ -517,7 +615,11 @@ impl Service {
                             return;
                         }
                         self.idle_since = None;
-                        self.start_up(None);
+                        let trigger = Trigger::Auto {
+                            seen: self.seen_at.map(|t| t.elapsed()).unwrap_or_default(),
+                            idle: since.elapsed(),
+                        };
+                        self.start_up(None, trigger);
                     }
                 }
             }
@@ -525,18 +627,30 @@ impl Service {
     }
 
     /// Run the start-up (extracting the script from `capture` first if given).
-    fn start_up(&mut self, capture: Option<PathBuf>) {
+    fn start_up(&mut self, capture: Option<PathBuf>, trigger: Trigger) {
+        let t0 = Instant::now();
         if capture.is_some() {
             self.update(|s| s.note = Some("Reading the start-up capture…".into()));
         }
-        let (script, builtin) = match load_or_extract(capture.as_deref()) {
+        let (mut script, builtin) = match load_or_extract(capture.as_deref()) {
             Ok(s) => s,
             Err(e) => return self.set_link(Link::Failed(e)),
         };
-        let opts = if builtin {
-            RunOptions::builtin()
-        } else {
-            RunOptions::default()
+        // The experimental fast start-up replaces only the built-in one.
+        let fast = builtin && self.shared.lock().is_ok_and(|s| s.fast_startup);
+        let k = fast_bytes();
+        if fast {
+            script = opendtf_usb::startup::builtin_fast(k);
+        }
+        let opts = match (builtin, fast) {
+            (true, true) => RunOptions::fast(),
+            (true, false) => RunOptions::builtin(),
+            _ => RunOptions::default(),
+        };
+        let mode = match (builtin, fast) {
+            (true, true) => format!("fast, {k} byte{}/transfer", if k == 1 { "" } else { "s" }),
+            (true, false) => "standard".to_string(),
+            _ => "recorded script".to_string(),
         };
         let Some(_guard) = begin_startup() else {
             self.update(|s| {
@@ -546,13 +660,16 @@ impl Service {
             return;
         };
         self.set_link(Link::Starting { percent: 0 });
-        let result = (|| -> Result<std::time::Duration, String> {
+        let mut open_t = Duration::ZERO;
+        let result = (|| -> Result<opendtf_usb::startup::Report, String> {
+            let t = Instant::now();
             let mut p = open().map_err(|c| match c {
                 Check::Absent => "The printer isn't on USB.".to_string(),
                 _ => NO_ACCESS.to_string(),
             })?;
+            open_t = t.elapsed();
             let mut shown = 0;
-            let report = opendtf_usb::startup::run(&mut p, &script, opts, &mut |e| {
+            opendtf_usb::startup::run(&mut p, &script, opts, &mut |e| {
                 if let Event::Step { fraction, .. } = e {
                     let pct = (fraction * 100.0).floor().min(100.0) as u32;
                     if pct != shown {
@@ -561,20 +678,41 @@ impl Service {
                     }
                 }
             })
-            .map_err(|e| e.to_string())?;
-            Ok(report.elapsed)
+            .map_err(|e| e.to_string())
         })();
         match result {
-            Ok(t) => {
+            Ok(report) => {
+                let total = t0.elapsed();
+                let line = breakdown(&mode, total, open_t, &report, trigger);
+                log_startup(&line);
                 self.panel_session = false;
                 self.keys.lost(false);
                 self.check_needed = false;
                 self.update(|s| {
                     s.link = Link::Ready;
-                    s.note = Some(format!("Printer started in {:.0} s.", t.as_secs_f64()));
+                    s.note = Some(format!("Printer started in {:.0} s.", total.as_secs_f64()));
+                    s.last_startup = Some(line);
                 });
             }
-            Err(e) => self.set_link(Link::Failed(e)),
+            Err(e) => {
+                let line = format!(
+                    "Start-up ({mode}) failed after {:.2} s: {e}",
+                    t0.elapsed().as_secs_f64()
+                );
+                log_startup(&line);
+                if fast {
+                    // Never again until the user turns it back on.
+                    self.update(|s| {
+                        s.fast_startup = false;
+                        s.fast_failed = true;
+                        s.last_startup = Some(line);
+                    });
+                    self.set_link(Link::Failed(format!("{FAST_FAILED} ({e})")));
+                } else {
+                    self.update(|s| s.last_startup = Some(line));
+                    self.set_link(Link::Failed(e));
+                }
+            }
         }
     }
 }

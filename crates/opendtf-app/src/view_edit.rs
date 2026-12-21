@@ -1304,7 +1304,12 @@ pub fn media_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             "Gap",
             s.spacing_mm,
             0.0..=20.0,
-            |s: &mut State, v, _| s.spacing_mm = v.round(),
+            |s: &mut State, v, done| {
+                s.spacing_mm = v.round();
+                if done {
+                    s.sheet_changed();
+                }
+            },
         )
         .step(1.0)
         .unit("mm")

@@ -358,8 +358,38 @@ fn op(reg: u16, v: u8, kind: u8) -> [u8; 4] {
     [v, lo, hi, kind]
 }
 
-/// The generated start-up as a [`Script`].
+/// The generated start-up as a [`Script`]: the vendor's transfers, one
+/// waveform byte in three transfers (write; address; read back).
 pub fn script() -> Script {
+    build(None)
+}
+
+/// Largest [`script_fast`] packing: 16 bytes = 96 ops, a 384-byte transfer
+/// (under one 512-byte packet).
+pub const FAST_MAX_BYTES: usize = 16;
+
+/// The experimental fast start-up: the same board set-up, pauses and waits as
+/// [`script`], but each waveform byte's three transfers (write; address;
+/// read back) packed into one, and `bytes_per_transfer` bytes (clamped to
+/// 1..=[`FAST_MAX_BYTES`]) per transfer. Flattened to register ops it is
+/// [`script`] op for op; every byte is still read back and compared (the
+/// expected reply of a transfer is its reads' replies in order).
+pub fn script_fast(bytes_per_transfer: usize) -> Script {
+    build(Some(bytes_per_transfer.clamp(1, FAST_MAX_BYTES)))
+}
+
+/// The six ops of one waveform byte: address + data write, address again,
+/// read back; and the expected read-back reply.
+fn byte_ops(a: u16, v: u8) -> ([[u8; 4]; 6], [u8; 4]) {
+    let [lo, hi] = a.to_le_bytes();
+    let (alo, ahi) = (op(0x41c0, lo, 0x80), op(0x41c1, hi, 0x80));
+    (
+        [alo, ahi, op(0x41c2, v, 0x80), alo, ahi, op(0x41c2, 0, 0x81)],
+        op(0x41c2, v, 0x81),
+    )
+}
+
+fn build(pack: Option<usize>) -> Script {
     let mut steps = Vec::new();
     let out = |data: Vec<u8>, reply: Option<Vec<u8>>| Step::Out { data, reply };
     let mem = memory_writes();
@@ -391,15 +421,26 @@ pub fn script() -> Script {
                     op(0x41c3, 0, 0x81).to_vec(),
                     Some(op(0x41c3, bank, 0x81).to_vec()),
                 ));
-                for &(a, v) in &mem {
-                    let [lo, hi] = a.to_le_bytes();
-                    let addr = [op(0x41c0, lo, 0x80), op(0x41c1, hi, 0x80)].concat();
-                    steps.push(out([&addr[..], &op(0x41c2, v, 0x80)].concat(), None));
-                    steps.push(out(addr, None));
-                    steps.push(out(
-                        op(0x41c2, 0, 0x81).to_vec(),
-                        Some(op(0x41c2, v, 0x81).to_vec()),
-                    ));
+                match pack {
+                    None => {
+                        for &(a, v) in &mem {
+                            let (ops, back) = byte_ops(a, v);
+                            steps.push(out(ops[..3].concat(), None));
+                            steps.push(out(ops[3..5].concat(), None));
+                            steps.push(out(ops[5].to_vec(), Some(back.to_vec())));
+                        }
+                    }
+                    Some(k) => {
+                        for chunk in mem.chunks(k) {
+                            let (mut data, mut reply) = (Vec::new(), Vec::new());
+                            for &(a, v) in chunk {
+                                let (ops, back) = byte_ops(a, v);
+                                data.extend(ops.concat());
+                                reply.extend(back);
+                            }
+                            steps.push(out(data, Some(reply)));
+                        }
+                    }
                 }
             }
         }
@@ -475,6 +516,73 @@ mod tests {
                 assert_eq!(r[0], wr[8]);
             }
         }
+    }
+
+    /// Register ops of a script, flattened in order, with its pauses and
+    /// waits in place; and the expected replies, flattened.
+    fn flat(s: &Script) -> (Vec<Vec<u8>>, Vec<u8>) {
+        let (mut ops, mut replies) = (Vec::new(), Vec::new());
+        for st in &s.steps {
+            match st {
+                Step::Out { data, reply } => {
+                    ops.extend(data.chunks(4).map(<[u8]>::to_vec));
+                    replies.extend(reply.iter().flatten());
+                }
+                other => ops.push(format!("{other:?}").into_bytes()),
+            }
+        }
+        (ops, replies)
+    }
+
+    #[test]
+    fn fast_startup_is_the_standard_one_op_for_op() {
+        let std = script();
+        let (std_ops, std_replies) = flat(&std);
+        for k in [1, 2, 4, 7, 16, 99] {
+            let fast = script_fast(k);
+            validate(&fast).expect("fast start-up passes the safety checks");
+            assert!(!fast.steps.iter().any(|st| matches!(st, Step::Ctrl { .. })));
+            let (ops, replies) = flat(&fast);
+            assert_eq!(
+                ops, std_ops,
+                "k={k}: same ops, same order, same pauses and waits"
+            );
+            assert_eq!(replies, std_replies, "k={k}: every byte still read back");
+            // Only the upload changed: the steps around it are identical.
+            let not_upload = |s: &Script| -> Vec<Step> {
+                s.steps
+                    .iter()
+                    .filter(|st| {
+                        !matches!(st, Step::Out { data, .. }
+                            if data[2] == 0x41 && (data[1] == 0xc0 || data[1] == 0xc2))
+                    })
+                    .cloned()
+                    .collect()
+            };
+            assert_eq!(not_upload(&fast), not_upload(&std), "k={k}");
+            let k = k.clamp(1, FAST_MAX_BYTES);
+            let per_bank = memory_writes().len().div_ceil(k);
+            assert_eq!(
+                std.steps.len() - fast.steps.len(),
+                4 * (3 * 3_252 - per_bank)
+            );
+        }
+        // One byte per transfer: write, address, read back, one read each.
+        let one = script_fast(1);
+        let t = one
+            .steps
+            .iter()
+            .find_map(|st| match st {
+                Step::Out {
+                    data,
+                    reply: Some(r),
+                } if data.len() == 24 => Some((data, r)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(t.0.chunks(4).filter(|op| op[3] == 0x81).count(), 1);
+        assert_eq!(t.1.len(), 4);
+        assert_eq!(t.1[0], t.0[8], "expects the byte it writes");
     }
 
     /// The generated start-up equals a recorded one, step for step (minus

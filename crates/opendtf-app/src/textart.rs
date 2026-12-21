@@ -525,7 +525,13 @@ pub fn font_preview(e: &FontEntry, color: [u8; 3]) -> Option<rune::Pixels> {
     None
 }
 
+/// Font previews wake the window at most this often (a list of fonts
+/// arrives as a few redraws, not one per font).
+const PREVIEW_WAKE: std::time::Duration = std::time::Duration::from_millis(200);
+
 fn preview_worker() {
+    let mut woke: Option<std::time::Instant> = None;
+    let mut unshown = false;
     loop {
         // Newest requests first: the rows on screen now.
         let next = PREVIEW_QUEUE
@@ -533,6 +539,12 @@ fn preview_worker() {
             .unwrap_or_else(|p| p.into_inner())
             .pop();
         let Some((e, color)) = next else {
+            // Done for now: show what's still waiting.
+            if std::mem::take(&mut unshown)
+                && let Some(w) = WAKER.get()
+            {
+                w();
+            }
             PREVIEW_WORKER.store(false, std::sync::atomic::Ordering::Release);
             // A request that raced the exit restarts the worker itself.
             if PREVIEW_QUEUE.lock().map(|q| q.is_empty()).unwrap_or(true)
@@ -546,7 +558,12 @@ fn preview_worker() {
         if let Some(m) = PREVIEWS.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
             m.insert((e.path.clone(), e.face, color), px);
         }
-        if let Some(w) = WAKER.get() {
+        unshown = true;
+        if woke.is_none_or(|t| t.elapsed() >= PREVIEW_WAKE)
+            && let Some(w) = WAKER.get()
+        {
+            woke = Some(std::time::Instant::now());
+            unshown = false;
             w();
         }
     }

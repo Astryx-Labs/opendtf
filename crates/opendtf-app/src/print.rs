@@ -15,12 +15,12 @@
 //! 13" × 159" sheet is 9 360 × 228 960 px → 2 340 bytes per channel row,
 //! 11 700 per row, **≈ 2.68 GB**. Before streaming, the pass buffers of such
 //! a sheet were another ≈ 41 GB (≈ 5 700 passes × 7.2 MB, normal white).
-//! The RIP of a single item that big is larger still (RGBA + CMYK + white +
-//! halftone planes at device resolution, ≈ 25–30 GB): long sheets should be
-//! made of items of ordinary size. Making the compositor banded would need
-//! the weaver to read rows from a band source instead of one `Job` slice
-//! (it needs ≈ 1 450 rows around each pass) and a banded RIP for large
-//! items; see `SHEET_MAX_BYTES`.
+//! The RIP of an item streams its bands and needs ≈ 4 bytes per device pixel
+//! at its peak (the white plane, its own job, a few bands); items are RIPped
+//! a few at a time, as cores and memory allow ([`RIP_JOBS_MAX`],
+//! [`rip_budget`]). Making the compositor banded would need the weaver to
+//! read rows from a band source instead of one `Job` slice (it needs
+//! ≈ 1 450 rows around each pass); see [`sheet_max_bytes`].
 //!
 //! Everything up to the plan is pure and runs without a printer; only
 //! [`start`] touches USB, and it opens the device for the job and closes it
@@ -114,8 +114,40 @@ pub fn cleans_during(passes: usize, since: u32, every: u32) -> (usize, Option<us
     let n = 1 + (passes - 1 - first) / every as usize;
     (n, Some(first))
 }
-/// Refuse to even allocate a sheet job above this.
-const SHEET_MAX_BYTES: u64 = 12_000_000_000;
+/// Physical memory assumed when the OS doesn't report it.
+const ASSUMED_RAM: u64 = 8 << 30;
+
+/// Refuse to even allocate a sheet job above this: a quarter of the
+/// computer's RAM (2 GB on an 8 GB machine: a 13 in sheet ≈ 3 m long), so
+/// the sheet, the RIP and the app fit without swapping. Never below 1 GB.
+pub fn sheet_max_bytes() -> u64 {
+    let ram = opendtf_rip::par::physical_memory().unwrap_or(ASSUMED_RAM);
+    (ram / 4).max(1 << 30)
+}
+
+/// Items RIPped at once at most (each RIP is itself multi-threaded).
+const RIP_JOBS_MAX: usize = 4;
+
+/// Memory the item RIPs running at once may take together: another quarter
+/// of RAM. One item always runs, whatever its size.
+fn rip_budget() -> u64 {
+    opendtf_rip::par::physical_memory().unwrap_or(ASSUMED_RAM) / 4
+}
+
+/// Peak memory of `build_job` for an item (≈ 4 bytes per device pixel plus
+/// its bands), with the job it returns.
+fn rip_bytes(it: &SheetItem) -> u64 {
+    let px = (mm_px(it.w_mm, DPI_X).max(1) * mm_px(it.h_mm, DPI_Y).max(1)) as u64;
+    px * 4 + (64 << 20)
+}
+
+/// RIP one item at its size (resampled to its box first, see [`fit_image`]).
+fn rip_item(it: &SheetItem) -> Vec<u8> {
+    let mut opt = job_options(&it.settings, DPI_X, DPI_Y);
+    opt.width_mm = it.w_mm;
+    let img = fit_image(&it.image, it.w_mm, it.h_mm);
+    build_job(&img, &opt)
+}
 
 /// One artwork placed on the sheet, with the settings it renders with.
 #[derive(Clone)]
@@ -241,23 +273,21 @@ pub fn compose_sheet(items: &[SheetItem], roll_mm: f32, mirror: bool) -> Result<
     let row_bytes = JobHeader::row_bytes_for(width, 2);
     let stride = (row_bytes * CHANNELS) as usize;
     let bytes = stride as u64 * rows as u64;
-    if bytes > SHEET_MAX_BYTES {
+    let max = sheet_max_bytes();
+    if bytes > max {
         return Err(format!(
-            "The sheet job would need {:.1} GB of memory; print it in shorter sheets.",
-            bytes as f64 / 1e9
+            "The sheet is too long for this computer's memory: its print job would \
+             need {:.1} GB, and OpenDTF uses at most {:.1} GB (a quarter of the RAM). \
+             Print it as shorter sheets.",
+            bytes as f64 / 1e9,
+            max as f64 / 1e9
         ));
     }
     let mut data = vec![0u8; bytes as usize];
 
-    for it in items {
-        if it.image.width() == 0 || it.image.height() == 0 {
-            continue;
-        }
-        let mut opt = job_options(&it.settings, DPI_X, DPI_Y);
-        opt.width_mm = it.w_mm;
-        let img = fit_image(&it.image, it.w_mm, it.h_mm);
-        let bytes = build_job(&img, &opt);
-        let job = Job::parse(&bytes).map_err(|e| e.to_string())?;
+    // Place one item's job on the sheet.
+    let mut place = |it: &SheetItem, bytes: &[u8]| -> Result<(), String> {
+        let job = Job::parse(bytes).map_err(|e| e.to_string())?;
         let (x0, y0) = (mm_px(it.x_mm, DPI_X).max(0), mm_px(it.y_mm, DPI_Y).max(0));
         let dy = (y0 - top) as u32;
         for y in 0..job.header.rows {
@@ -294,7 +324,44 @@ pub fn compose_sheet(items: &[SheetItem], roll_mm: f32, mirror: bool) -> Result<
                 }
             }
         }
-    }
+        Ok(())
+    };
+
+    // RIP a few items at once, ahead of the one being placed, as cores and
+    // memory allow; place them in item order (later items overwrite earlier
+    // ones where they overlap, as before).
+    let todo: Vec<&SheetItem> = items
+        .iter()
+        .filter(|it| it.image.width() > 0 && it.image.height() > 0)
+        .collect();
+    let (jobs_max, budget) = (
+        opendtf_rip::par::threads().clamp(1, RIP_JOBS_MAX),
+        rip_budget(),
+    );
+    std::thread::scope(|s| -> Result<(), String> {
+        let mut running = std::collections::VecDeque::new();
+        let (mut next, mut in_use) = (0, 0u64);
+        loop {
+            while next < todo.len() && running.len() < jobs_max {
+                let it = todo[next];
+                let need = rip_bytes(it);
+                if !running.is_empty() && in_use + need > budget {
+                    break;
+                }
+                in_use += need;
+                running.push_back((it, need, s.spawn(move || rip_item(it))));
+                next += 1;
+            }
+            let Some((it, need, rip)) = running.pop_front() else {
+                return Ok(());
+            };
+            // A panic in a RIP carries on in this thread, as if it ran here.
+            let bytes = rip.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
+            place(it, &bytes)?;
+            drop(bytes);
+            in_use -= need;
+        }
+    })?;
 
     // Crop to the inked rows, then pad the top for the white shift.
     let inked = |y: usize| data[y * stride..(y + 1) * stride].iter().any(|&b| b != 0);
@@ -820,6 +887,7 @@ pub fn start_on(
             }
         },
         move |log, ctl| run_on(&mut printer, &prep, log, ctl),
+        None,
     )
 }
 
@@ -834,7 +902,19 @@ fn spawn_job(
     on_line: impl Fn(&mut Progress, &str) + Send + 'static,
     job: impl FnOnce(&mut dyn FnMut(&str), &JobControl) -> Result<(), String> + Send + 'static,
 ) -> Result<Arc<Mutex<Progress>>, String> {
-    spawn_worker(name, total, wake, true, on_line, job)
+    spawn_worker(name, total, wake, true, on_line, job, Some(recover_usb()))
+}
+
+/// After a panic on the worker: bring the head home and cap it (opens the
+/// printer again: the job's connection went with the panic).
+type Recover = Box<dyn FnOnce(&mut dyn FnMut(&str)) -> Result<(), String> + Send>;
+
+/// The real printer's [`Recover`].
+fn recover_usb() -> Recover {
+    Box::new(|log| {
+        let mut printer = open_printer()?;
+        crate::safety::recover_on(&mut printer, log).map(|_| ())
+    })
 }
 
 /// [`spawn_job`], optionally without claiming [`BUSY`] (the simulated
@@ -846,6 +926,7 @@ fn spawn_worker(
     claim_busy: bool,
     on_line: impl Fn(&mut Progress, &str) + Send + 'static,
     job: impl FnOnce(&mut dyn FnMut(&str), &JobControl) -> Result<(), String> + Send + 'static,
+    recover: Option<Recover>,
 ) -> Result<Arc<Mutex<Progress>>, String> {
     // SeqCst pairs with `device::begin_startup`: a start-up never begins
     // once this flag is set, and the worker below waits for one in progress.
@@ -857,6 +938,7 @@ fn spawn_worker(
         return Err("A print job is already running.".into());
     }
     let control = Arc::new(JobControl::new());
+    crate::safety::register(&control);
     let progress = Arc::new(Mutex::new(Progress {
         total,
         last: "Opening the printer…".into(),
@@ -888,15 +970,24 @@ fn spawn_worker(
                 }
             }
             let t = Instant::now();
+            // A panic in the job drops its printer (pump off) on the way
+            // out; the carriage is then brought home and capped, on a new
+            // connection, before the job counts as ended.
             let result =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut log, &control)))
-                    .unwrap_or_else(|_| {
-                        Err("The print worker crashed. Switch the printer off.".into())
-                    });
+                crate::safety::catching(|| job(&mut log, &control)).unwrap_or_else(|msg| {
+                    log(&format!(
+                        "print worker crashed: {msg}; returning home and capping"
+                    ));
+                    let recovered = match recover {
+                        Some(r) => crate::safety::catching(|| r(&mut log))
+                            .unwrap_or_else(|m| Err(format!("the recovery crashed too: {m}"))),
+                        None => Err("no printer to recover".into()),
+                    };
+                    Err(crate::safety::crash_report(&msg, recovered))
+                });
             control.set_phase(Phase::Ended);
-            if let Ok(mut p) = shared.lock() {
-                p.finished = Some(result.map(|()| t.elapsed().as_secs_f64()));
-            }
+            crate::safety::lock(&shared).finished =
+                Some(result.map(|()| t.elapsed().as_secs_f64()));
             wake();
         });
     if let Err(e) = spawned {
@@ -2059,5 +2150,277 @@ mod tests {
         assert!(e.contains("Start printer") && e.contains("`opendtf init`"));
         let e = explain("check failed: carriage at 400: run `opendtf park` first");
         assert!(e.contains("isn't at home"));
+    }
+
+    /// Run a job on the worker that panics with the carriage out and the
+    /// head uncapped; `reopen` gives the recovery its printer.
+    fn panic_on_the_worker(
+        reopen: Option<Recover>,
+    ) -> (opendtf_usb::sim_wire::SimHandle, Result<f64, String>) {
+        use opendtf_usb::sim_wire::sim_printer;
+        let (mut p, sim) = sim_printer(13_000);
+        let progress = spawn_worker(
+            "opendtf-panic-test",
+            1,
+            None,
+            false,
+            |_, _| {},
+            move |log, ctl| {
+                run_manual(&mut p, ManualOp::Jog(60.0), log, ctl)?;
+                panic!("test: a bug in the job");
+            },
+            reopen,
+        )
+        .unwrap();
+        let t = Instant::now();
+        loop {
+            let p = progress.lock().unwrap().clone();
+            if let Some(r) = p.finished {
+                assert_eq!(p.control.phase(), Phase::Ended);
+                return (sim, r);
+            }
+            assert!(t.elapsed() < std::time::Duration::from_secs(60), "hung");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_panic_on_the_worker_returns_home_caps_and_reports() {
+        use opendtf_usb::sim_wire::SimWire;
+        let shared: Arc<Mutex<Option<opendtf_usb::sim_wire::SimHandle>>> = Default::default();
+        let handle = shared.clone();
+        // The recovery opens "the printer" again: the same simulated board.
+        let reopen: Recover = Box::new(move |log| {
+            let sim = handle.lock().unwrap().clone().expect("sim");
+            let limits = opendtf_protocol::motion::print_limits(13_000);
+            let mut p =
+                opendtf_usb::printer::Printer::with_wire(Box::new(SimWire::new(sim)), limits);
+            crate::safety::recover_on(&mut p, log).map(|_| ())
+        });
+        // The worker needs the handle before the panic: hand it over first.
+        use opendtf_usb::sim_wire::sim_printer;
+        let (mut p, sim) = sim_printer(13_000);
+        *shared.lock().unwrap() = Some(sim.clone());
+        let progress = spawn_worker(
+            "opendtf-panic-test",
+            1,
+            None,
+            false,
+            |_, _| {},
+            move |log, ctl| {
+                run_manual(&mut p, ManualOp::Jog(60.0), log, ctl)?;
+                assert!(!ctl.cancel_requested());
+                panic!("test: a bug in the job");
+            },
+            Some(reopen),
+        )
+        .unwrap();
+        let t = Instant::now();
+        let r = loop {
+            if let Some(r) = progress.lock().unwrap().finished.clone() {
+                break r;
+            }
+            assert!(t.elapsed() < std::time::Duration::from_secs(60), "hung");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        let e = r.unwrap_err();
+        assert!(e.contains("returned home and capped"), "{e}");
+        assert!(e.contains("a bug in the job"), "{e}");
+        let sim = sim.lock().unwrap();
+        assert!(sim.safe_at_rest().is_ok(), "{:?}", sim.safe_at_rest());
+        assert!(sim.x.abs() < 20.0, "home: {}", sim.x);
+    }
+
+    #[test]
+    fn a_panic_with_no_way_to_recover_says_switch_off_and_leaves_the_pump_off() {
+        let (sim, r) = panic_on_the_worker(None);
+        let e = r.unwrap_err();
+        assert!(e.contains("Switch the printer off"), "{e}");
+        // The job's connection dropped on the way out: pump off.
+        assert!(!sim.lock().unwrap().pump_on());
+    }
+
+    /// FNV-1a, for locking sheet and pass bytes.
+    fn fnv(h: u64, bytes: &[u8]) -> u64 {
+        bytes
+            .iter()
+            .fold(h, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+    }
+
+    /// A deterministic "photo": smooth gradients, hashed noise, a hard
+    /// black/white block, a transparent hole and a soft alpha edge.
+    fn golden_art(w: u32, h: u32, seed: u32) -> Arc<RgbaImage> {
+        Arc::new(RgbaImage::from_fn(w, h, |x, y| {
+            let n = ((x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503) ^ seed) >> 13) as u8;
+            let (r, g, b) = if x < w / 6 && y < h / 3 {
+                let v = if (x / 4 + y / 4) % 2 == 0 { 0 } else { 255 };
+                (v, v, v)
+            } else {
+                (
+                    (x * 255 / w) as u8 ^ (n & 15),
+                    (y * 255 / h) as u8,
+                    n.wrapping_add(seed as u8),
+                )
+            };
+            let (cx, cy) = (x as i64 - w as i64 / 2, y as i64 - h as i64 / 2);
+            let a = if cx * cx + cy * cy < (w as i64 / 8).pow(2) {
+                0
+            } else if x + 6 >= w {
+                ((w - x) * 40) as u8
+            } else {
+                255
+            };
+            Rgba([r, g, b, a])
+        }))
+    }
+
+    /// The items of [`sheet_output_is_locked`]: several overlapping items
+    /// covering every white mode, small/large drops, halftoned white,
+    /// knockout, inflation and an ICC profile.
+    fn golden_items() -> Vec<SheetItem> {
+        use opendtf_rip::underbase::{SpotPlane, WhiteMode, WhiteScreen, WhiteShape};
+        let mut items = Vec::new();
+        let mut add = |img: Arc<RgbaImage>, x: f32, y: f32, w: f32, f: &dyn Fn(&mut Settings)| {
+            let mut it = item(img, x, y, w);
+            f(&mut it.settings);
+            items.push(it);
+        };
+        // Default app settings (M1630, large drops, knockout).
+        add(golden_art(240, 160, 1), 2.0, 3.0, 24.0, &|_| {});
+        // Dark-shirt mode, strong knockout, spread, halftoned white (dots).
+        add(golden_art(200, 200, 2), 20.0, 10.0, 18.0, &|s| {
+            s.dark_reduce = 0.6;
+            s.black_knockout = 0.3;
+            s.inflate_px = 3;
+            s.white_screen = Some(WhiteScreen::default());
+        });
+        // Fill-all, small drops only, ink volumes, choke.
+        add(golden_art(180, 120, 3), 45.0, 2.0, 15.0, &|s| {
+            s.white_mode = WhiteMode::FillAll;
+            s.large_drops = false;
+            s.dot_max = 0.6;
+            s.ink_volume = [10, -20, 0, 30];
+            s.inflate_px = -2;
+        });
+        // Gradient modes and FM / line white screens.
+        add(golden_art(160, 160, 4), 5.0, 30.0, 14.0, &|s| {
+            s.white_mode = WhiteMode::GradientPositive;
+            s.white_screen = Some(WhiteScreen {
+                shape: WhiteShape::Fm,
+                coverage: 0.5,
+                ..Default::default()
+            });
+        });
+        add(golden_art(160, 100, 5), 22.0, 32.0, 14.0, &|s| {
+            s.white_mode = WhiteMode::GradientNegative;
+            s.white_screen = Some(WhiteScreen {
+                shape: WhiteShape::Lines,
+                solid_edge_px: 0,
+                ..Default::default()
+            });
+        });
+        // Inverse white.
+        add(golden_art(120, 120, 6), 40.0, 25.0, 12.0, &|s| {
+            s.white_mode = WhiteMode::Inverse;
+        });
+        // Spot white channel, inverted.
+        let spot =
+            image::GrayImage::from_fn(100, 80, |x, y| image::Luma([((x * 3 + y * 5) % 256) as u8]));
+        let spot = SpotPlane(Arc::new(spot));
+        add(golden_art(100, 80, 7), 56.0, 30.0, 10.0, &move |s| {
+            s.white_mode = WhiteMode::SpotChannel;
+            s.spot_white = Some(spot.clone());
+            s.spot_invert = true;
+        });
+        // ICC color management (generic synthetic printer profile).
+        add(golden_art(140, 140, 8), 60.0, 4.0, 12.0, &|s| {
+            let printer = Arc::new(opendtf_rip::color::synthetic::generic_printer());
+            s.color = Some(opendtf_rip::color::ColorOptions::new(printer));
+            s.dot_max = 1.0;
+        });
+        items
+    }
+
+    #[test]
+    fn sheets_beyond_a_quarter_of_the_ram_are_refused_before_allocating() {
+        let max = sheet_max_bytes();
+        assert!(max >= 1 << 30);
+        if let Some(ram) = opendtf_rip::par::physical_memory() {
+            assert!(max <= (ram / 4).max(1 << 30));
+        }
+        // Two small items far apart: the sheet between them is too long.
+        let far = max as f32 / 11_700.0 / DPI_Y as f32 * 25.4 * 1.1;
+        let items = [
+            item(solid(10, 10), 0.0, 0.0, 330.0),
+            item(solid(10, 10), 0.0, far, 330.0),
+        ];
+        let e = compose_sheet(&items, 330.2, true).err().expect("refused");
+        assert!(
+            e.contains("too long for this computer's memory") && e.contains("shorter sheets"),
+            "{e}"
+        );
+    }
+
+    /// Timing and memory of a 13 × 40 in sheet of four 13 × 10 in photos
+    /// (300 ppi): `cargo test --release -p opendtf-app --bins
+    /// compose_photo_sheet -- --ignored --nocapture`, under `/usr/bin/time -l`
+    /// for peak memory.
+    #[test]
+    #[ignore]
+    fn compose_photo_sheet() {
+        let w_mm = 13.0 * 25.4;
+        let items: Vec<SheetItem> = (0..4)
+            .map(|i| {
+                let img = golden_art(3900, 3000, i);
+                let mut it = item(img, 0.0, 0.0, w_mm);
+                it.y_mm = i as f32 * it.h_mm;
+                it
+            })
+            .collect();
+        let t = Instant::now();
+        let sheet = compose_sheet(&items, w_mm, true).unwrap();
+        let secs = t.elapsed().as_secs_f64();
+        let h = sheet.header;
+        let hash = fnv(fnv(0xcbf2_9ce4_8422_2325, &h.encode()), &sheet.data);
+        println!(
+            "compose_sheet 13x40 in (4 photos): {secs:.2} s, {} x {} px, fnv {hash:#018x}",
+            h.width_px, h.rows
+        );
+    }
+
+    /// Hashes of [`sheet_output_is_locked`]: the composed sheet (header +
+    /// data) and the woven passes at normal and double white. Locked before
+    /// the RIP was parallelized: print output must stay byte-identical.
+    const SHEET_LOCKED: [u64; 3] = [
+        0xfe98_17cd_b7b2_083a,
+        0xa817_8313_436f_7343,
+        0xdb60_6d80_2c46_0631,
+    ];
+
+    /// The composed sheet and its woven passes stay byte-identical.
+    #[test]
+    fn sheet_output_is_locked() {
+        let items = golden_items();
+        let sheet = compose_sheet(&items, 100.0, true).unwrap();
+        let h = sheet.header;
+        let seed = 0xcbf2_9ce4_8422_2325u64;
+        let sheet_hash = fnv(fnv(seed, &h.encode()), &sheet.data);
+        let job = Job {
+            header: h,
+            data: &sheet.data,
+        };
+        let woven = |v: WhiteVolume| {
+            weave::encode_with(&job, v).iter().fold(seed, |acc, p| {
+                let acc = fnv(acc, &p.n.to_le_bytes());
+                let acc = fnv(acc, format!("{:?}", p.pass).as_bytes());
+                fnv(acc, &p.buf)
+            })
+        };
+        let got = [
+            sheet_hash,
+            woven(WhiteVolume::Normal),
+            woven(WhiteVolume::Double),
+        ];
+        assert_eq!(got, SHEET_LOCKED, "print output changed: {got:#018x?}");
     }
 }

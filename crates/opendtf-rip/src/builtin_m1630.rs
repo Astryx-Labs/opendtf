@@ -23,7 +23,6 @@
 //! paper white prints no ink. The white layer needs no curve (the
 //! package's White curve is the identity).
 
-use crate::Plane;
 use crate::separation::Cmyk;
 use image::RgbaImage;
 
@@ -180,16 +179,28 @@ fn raw(rgb: [u8; 3]) -> [f32; 4] {
     let i0 = rgb.map(|v| cell[v as usize].0 as usize);
     let f = rgb.map(|v| cell[v as usize].1);
     // Axes by decreasing fraction: the tetrahedron's path from the corner.
-    let mut ord = [0usize, 1, 2];
-    ord.sort_by(|a, b| f[*b].total_cmp(&f[*a]));
-    let node = |i: [usize; 3]| &LATTICE[(i[0] * N + i[1]) * N + i[2]];
-    let mut cur = i0;
-    let mut acc = node(cur).map(|v| v * (1.0 - f[ord[0]]));
+    // This is the order a stable `sort_by(|a, b| f[b].total_cmp(&f[a]))`
+    // gives (unique for a total order: an axis goes before an earlier one
+    // only on a strictly larger fraction), found without branches: the
+    // fractions are noise in a photo, and mispredicted sorting branches
+    // were most of the separation's time.
+    let gt = |a: usize, b: usize| f[a].total_cmp(&f[b]).is_gt() as usize;
+    let rank = [
+        gt(1, 0) + gt(2, 0),
+        1 - gt(1, 0) + gt(2, 1),
+        2 - gt(2, 0) - gt(2, 1),
+    ];
+    let mut ord = [0usize; 3];
+    for (axis, &r) in rank.iter().enumerate() {
+        ord[r] = axis;
+    }
+    let stride = [N * N, N, 1];
+    let mut at = (i0[0] * N + i0[1]) * N + i0[2];
+    let mut acc = LATTICE[at].map(|v| v * (1.0 - f[ord[0]]));
     for k in 0..3 {
-        cur[ord[k]] += 1;
+        at += stride[ord[k]];
         let w = f[ord[k]] - if k < 2 { f[ord[k + 1]] } else { 0.0 };
-        let n = node(cur);
-        for (a, v) in acc.iter_mut().zip(n) {
+        for (a, v) in acc.iter_mut().zip(LATTICE[at]) {
             *a += w * v;
         }
     }
@@ -244,25 +255,34 @@ fn pow_fast(x: f32) -> f32 {
 /// Separate an RGBA image (8-bit sRGB) into K C M Y planes. Fully
 /// transparent pixels get no ink.
 pub fn separate(img: &RgbaImage) -> Cmyk {
-    let (w, h) = (img.width() as usize, img.height() as usize);
-    let mut out = Cmyk {
-        c: Plane::new(w, h),
-        m: Plane::new(w, h),
-        y: Plane::new(w, h),
-        k: Plane::new(w, h),
-    };
+    // Per pixel, so row bands in parallel give the same bytes.
+    crate::par::separate(img, separate_rows)
+}
+
+/// [`separate`] for RGBA pixels `src` into the matching K C M Y bytes
+/// (left untouched where the pixel is fully transparent).
+pub(crate) fn separate_rows(src: &[u8], [ok, oc, om, oy]: [&mut [u8]; 4]) {
     let to = |f: f32| (f * 255.0).round().clamp(0.0, 255.0) as u8;
-    for (i, p) in img.as_raw().as_chunks::<4>().0.iter().enumerate() {
+    // The last color's inks: flat areas repeat a color many times.
+    let mut last: Option<([u8; 3], [u8; 4])> = None;
+    for (i, p) in src.as_chunks::<4>().0.iter().enumerate() {
         if p[3] == 0 {
             continue;
         }
-        let [k, c, m, y] = finish(raw([p[0], p[1], p[2]]).map(pow_fast));
-        out.k.data[i] = to(k);
-        out.c.data[i] = to(c);
-        out.m.data[i] = to(m);
-        out.y.data[i] = to(y);
+        let rgb = [p[0], p[1], p[2]];
+        let [k, c, m, y] = match last {
+            Some((l, ink)) if l == rgb => ink,
+            _ => {
+                let ink = finish(raw(rgb).map(pow_fast)).map(to);
+                last = Some((rgb, ink));
+                ink
+            }
+        };
+        ok[i] = k;
+        oc[i] = c;
+        om[i] = m;
+        oy[i] = y;
     }
-    out
 }
 
 #[cfg(test)]

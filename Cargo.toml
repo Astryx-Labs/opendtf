@@ -40,6 +40,13 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "92819f25cdc409538
 # Pure-Rust font reader (outlines for the text tool); same pinned rev as rune.
 rune-font = { git = "https://github.com/anomalyco/rune", rev = "92819f25cdc4095386f09e4dc01f67701f904b90" }
 
+# Release: whole-crate optimization across the workspace (the RIP's hot
+# loops inline across crates). No `panic = "abort"`: the print worker
+# catches panics.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
 # Build profile used by `rune dev` hot patching.
 [profile.rune-hot]
 inherits = "dev"

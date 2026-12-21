@@ -143,10 +143,12 @@ impl State {
         let Some(p) = self.presets.list.get(i).cloned() else {
             return;
         };
-        self.set_print(|pr| *pr = p.print);
-        if let Some(c) = &p.color {
-            self.set_color(|cs| c.apply(cs));
-        }
+        self.sheet_batch("Apply preset", |s| {
+            s.set_print(|pr| *pr = p.print);
+            if let Some(c) = &p.color {
+                s.set_color(|cs| c.apply(cs));
+            }
+        });
         self.presets.menu = false;
         self.message = Some(format!("Preset “{}” applied.", p.name));
     }

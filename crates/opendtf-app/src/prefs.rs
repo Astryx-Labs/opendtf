@@ -15,6 +15,9 @@ use crate::media::Media;
 use crate::theme::Theme;
 
 pub const FILE: &str = "preferences.json";
+/// The preferences file's format (written as `version`; a higher one is
+/// from a newer OpenDTF).
+pub const VERSION: u32 = 1;
 
 /// Autosave choices, seconds (0 = off).
 pub const AUTOSAVE_CHOICES: [(u32, &str); 5] = [
@@ -34,6 +37,7 @@ pub enum Page {
     Updates,
     Media,
     PrintDefaults,
+    HotFolder,
     Connection,
     Calibration,
     Maintenance,
@@ -43,12 +47,13 @@ pub enum Page {
 
 impl Page {
     /// Sidebar order.
-    pub const ALL: [Page; 10] = [
+    pub const ALL: [Page; 11] = [
         Page::General,
         Page::Appearance,
         Page::Updates,
         Page::Media,
         Page::PrintDefaults,
+        Page::HotFolder,
         Page::Connection,
         Page::Calibration,
         Page::Maintenance,
@@ -61,7 +66,7 @@ impl Page {
     pub fn group(self) -> &'static str {
         match self {
             Page::General | Page::Appearance | Page::Updates => "App",
-            Page::Media | Page::PrintDefaults => "New sheets",
+            Page::Media | Page::PrintDefaults | Page::HotFolder => "New sheets",
             Page::Connection | Page::Calibration | Page::Maintenance | Page::Panel => "Printer",
             Page::Costs => "Business",
         }
@@ -74,6 +79,7 @@ impl Page {
             Page::Updates => "Updates",
             Page::Media => "Media & layout",
             Page::PrintDefaults => "Print defaults",
+            Page::HotFolder => "Hot folder",
             Page::Connection => "Connection",
             Page::Calibration => "Calibration",
             Page::Maintenance => "Maintenance",
@@ -90,6 +96,7 @@ impl Page {
             Page::Updates => "Find out when a newer OpenDTF is out.",
             Page::Media => "The film and spacing new sheets start with.",
             Page::PrintDefaults => "How new sheets print, until you change them in Output.",
+            Page::HotFolder => "Artwork saved into a folder joins the queue as a new sheet.",
             Page::Connection => "The printer and how OpenDTF starts it.",
             Page::Calibration => "Line the prints up with your machine.",
             Page::Maintenance => {
@@ -114,6 +121,9 @@ impl Page {
                 "autosave",
                 "crash recovery",
                 "save",
+                "grid",
+                "snap",
+                "subdivisions",
             ],
             Page::Appearance => &["theme", "dark", "light", "system", "colors"],
             Page::Updates => &["check for updates", "version", "github", "new release"],
@@ -129,11 +139,24 @@ impl Page {
                 "film",
             ],
             Page::PrintDefaults => &["print speed", "high", "medium", "low", "quality"],
+            Page::HotFolder => &[
+                "hot folder",
+                "watch folder",
+                "automatic import",
+                "queue",
+                "done",
+                "failed",
+                "nest",
+                "workflow",
+            ],
             Page::Connection => &[
                 "printer",
                 "status",
                 "start-up",
                 "startup script",
+                "fast head start-up",
+                "experimental",
+                "start-up log",
                 "usb",
                 "driver",
                 "winusb",
@@ -235,6 +258,10 @@ pub struct Prefs {
     /// Run a manual cut (no film feed) when the printer's Film Cutting
     /// Switch is pressed. Off by default: the switch is then ignored.
     pub manual_cutter: bool,
+    /// Experimental: pack each head waveform byte's write, address and
+    /// read-back into one transfer during the built-in start-up. Off by
+    /// default; turned off again automatically if a fast start-up fails.
+    pub fast_startup: bool,
     /// The color picker's recent colors, newest first.
     pub recent_colors: Vec<[u8; 3]>,
     /// The color picker's saved swatches.
@@ -258,6 +285,10 @@ pub struct Prefs {
     pub update_latest: Option<crate::update::Release>,
     /// A release the user chose to skip (its tag): no automatic notice for it.
     pub update_skip: String,
+    /// Snapping, smart guides and the grid (View menu).
+    pub snap: crate::snap::SnapPrefs,
+    /// Settings → Hot folder (off by default).
+    pub hot_folder: crate::hotfolder::HotFolder,
 }
 
 impl Prefs {
@@ -281,6 +312,7 @@ impl Default for Prefs {
             open_last: false,
             keep_alive: true,
             manual_cutter: false,
+            fast_startup: false,
             clean_every_passes: crate::print::DEFAULT_CLEAN_EVERY_PASSES,
             passes_since_clean: 0,
             bidi_adjust: [0; 3],
@@ -290,6 +322,8 @@ impl Default for Prefs {
             update_checked_at: 0,
             update_latest: None,
             update_skip: String::new(),
+            snap: crate::snap::SnapPrefs::default(),
+            hot_folder: crate::hotfolder::HotFolder::default(),
         }
     }
 }
@@ -299,12 +333,20 @@ impl Prefs {
         dir.join(FILE)
     }
 
-    /// The saved preferences, or the defaults (missing or unreadable file).
+    /// The saved preferences, or the defaults (missing file). A damaged or
+    /// newer file keeps every setting that reads (see [`crate::store`]) and
+    /// leaves a warning for the app.
     pub fn load(dir: &Path) -> Self {
-        std::fs::read_to_string(Self::path(dir))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        let l = Self::load_checked(dir);
+        if let Some(w) = l.warning {
+            crate::store::warn(w);
+        }
+        l.value
+    }
+
+    /// [`Prefs::load`] and its warning.
+    pub fn load_checked(dir: &Path) -> crate::store::Loaded<Self> {
+        crate::store::load_json(&Self::path(dir), VERSION, "Preferences")
     }
 
     /// From the settings folder, outside a headless run.
@@ -317,7 +359,11 @@ impl Prefs {
     }
 
     pub fn save(&self, dir: &Path) -> Result<(), String> {
-        let t = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        let mut v = serde_json::to_value(self).map_err(|e| e.to_string())?;
+        if let Some(m) = v.as_object_mut() {
+            m.insert("version".into(), VERSION.into());
+        }
+        let t = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
         crate::project::write_atomic(&Self::path(dir), t.as_bytes())
     }
 
@@ -338,7 +384,7 @@ pub struct PrefsUi {
     pub query: rune::TextEdit,
     /// Fields: custom roll width, custom sheet W, custom sheet H, margin, gap
     /// (lengths in display units; the margin in mm, as the Output section).
-    pub fields: [NumberFieldState; 5],
+    pub fields: [NumberFieldState; 7],
     /// An open select ("prefs-media", "prefs-autosave").
     pub select: Option<&'static str>,
 }
@@ -376,19 +422,25 @@ pub const F_SHEET_W: usize = 1;
 pub const F_SHEET_H: usize = 2;
 pub const F_MARGIN: usize = 3;
 pub const F_GAP: usize = 4;
+/// Grid spacing (display units) and its subdivisions.
+pub const F_GRID: usize = 5;
+pub const F_GRID_DIV: usize = 6;
 
 impl State {
     /// Apply the defaults to the current (new) sheet: media, start margin,
     /// gap, units and rulers.
     pub fn apply_prefs_defaults(&mut self) {
         let p = self.prefs.prefs.clone();
-        self.media = p.media;
-        self.set_media(|_| {});
-        self.set_print(|pr| {
-            pr.margin_mm = p.margin_mm;
-            pr.speed = p.print_speed;
+        // One undo step ("Undo Apply defaults") when applied to a sheet.
+        self.sheet_batch("Apply defaults", |s| {
+            s.media = p.media;
+            s.set_media(|_| {});
+            s.set_print(|pr| {
+                pr.margin_mm = p.margin_mm;
+                pr.speed = p.print_speed;
+            });
+            s.spacing_mm = p.gap_mm;
         });
-        self.spacing_mm = p.gap_mm;
         self.rulers = p.rulers;
         self.set_inch(p.inch);
         self.sync_prefs_fields();
@@ -399,6 +451,7 @@ impl State {
     pub fn init_prefs(&mut self, dir: &Path) {
         self.prefs.prefs = Prefs::load(dir);
         self.apply_prefs_defaults();
+        self.settle_sheet();
         self.push_keep_alive();
         if self.prefs.prefs.open_last
             && self.project.recovery.is_none()
@@ -464,7 +517,23 @@ impl State {
         if let Ok(mut d) = self.device.lock() {
             d.keep_alive = self.prefs.prefs.keep_alive;
             d.manual_cutter = self.prefs.prefs.manual_cutter;
+            d.fast_startup = self.prefs.prefs.fast_startup;
         }
+    }
+
+    /// The printer service turned the fast start-up off after it failed:
+    /// save that, so the standard start-up runs next time. `true` if so.
+    pub fn take_fast_startup_failure(&mut self) -> bool {
+        let failed = self
+            .device
+            .lock()
+            .map(|mut d| std::mem::take(&mut d.fast_failed))
+            .unwrap_or(false);
+        if failed {
+            self.set_prefs(|p| p.fast_startup = false);
+            self.message = Some(crate::device::FAST_FAILED.into());
+        }
+        failed
     }
 
     pub fn sync_prefs_fields(&mut self) {
@@ -476,6 +545,8 @@ impl State {
             len(p.media.sheet_custom[1]),
             Some(p.margin_mm as f64),
             len(p.gap_mm),
+            len(p.snap.grid_step_mm(self.inch)),
+            Some(p.snap.grid_div.clamp(1, 20) as f64),
         ];
         for (f, v) in self.prefs.fields.iter_mut().zip(vals) {
             if !f.is_focused() && !f.is_scrubbing() {
@@ -491,7 +562,15 @@ impl State {
             return;
         };
         let mm = self.from_unit(v as f32);
+        let inch = self.inch;
         self.set_prefs(|p| match i {
+            F_GRID => {
+                let mm = mm.clamp(1.0, 1000.0);
+                // The units' default stays "auto" (1 in / 25 mm).
+                p.snap.grid_mm =
+                    (mm != p.snap.grid_step_mm(inch) || p.snap.grid_mm.is_some()).then_some(mm);
+            }
+            F_GRID_DIV => p.snap.grid_div = (v.round() as u32).clamp(1, 20),
             F_ROLL_W => p.media.roll_custom_mm = mm.max(10.0),
             F_SHEET_W => p.media.sheet_custom[0] = mm.max(10.0),
             F_SHEET_H => p.media.sheet_custom[1] = mm.max(10.0),
@@ -541,6 +620,7 @@ mod tests {
             ("open_last", Page::General, "open the last project"),
             ("keep_alive", Page::Panel, "panel"),
             ("manual_cutter", Page::Panel, "manual cutter"),
+            ("fast_startup", Page::Connection, "fast head start-up"),
             (
                 "clean_every_passes",
                 Page::Maintenance,
@@ -553,6 +633,7 @@ mod tests {
             ),
             ("bidi_adjust", Page::Calibration, "two-way alignment"),
             ("check_updates", Page::Updates, "check for updates"),
+            ("snap", Page::General, "grid"),
         ];
         for (field, page, word) in place {
             assert!(
@@ -583,6 +664,7 @@ mod tests {
             open_last: true,
             keep_alive: false,
             manual_cutter: true,
+            fast_startup: true,
             clean_every_passes: 800,
             passes_since_clean: 123,
             bidi_adjust: [0, -7, 4],
@@ -597,6 +679,19 @@ mod tests {
                 exe_url: None,
             }),
             update_skip: "v1.0.0".into(),
+            snap: crate::snap::SnapPrefs {
+                enabled: false,
+                grid: true,
+                show_grid: true,
+                grid_mm: Some(10.0),
+                ..Default::default()
+            },
+            hot_folder: crate::hotfolder::HotFolder {
+                on: true,
+                folder: Some("/tmp/hot".into()),
+                layout: crate::hotfolder::Layout::PerFile,
+                move_done: false,
+            },
         }
     }
 
@@ -623,6 +718,50 @@ mod tests {
             .autosave(),
             None
         );
+    }
+
+    #[test]
+    fn damaged_or_newer_prefs_keep_the_alignment_and_the_pass_counter() {
+        let dir = temp_dir("prefs-damaged");
+        let p = custom();
+        p.save(&dir).unwrap();
+        // A good load leaves the last good copy.
+        assert!(Prefs::load_checked(&dir).warning.is_none());
+        assert!(crate::store::bak_path(&Prefs::path(&dir)).is_file());
+        // One bad field: the rest stays, the bad file is kept.
+        let mut v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(Prefs::path(&dir)).unwrap()).unwrap();
+        v["theme"] = "plaid".into();
+        std::fs::write(Prefs::path(&dir), v.to_string()).unwrap();
+        let l = Prefs::load_checked(&dir);
+        assert_eq!(l.value.bidi_adjust, p.bidi_adjust);
+        assert_eq!(l.value.passes_since_clean, p.passes_since_clean);
+        assert_eq!(l.value.theme, p.theme, "from the last good copy");
+        assert_eq!(l.value.hot_folder, p.hot_folder);
+        assert_eq!(l.value.snap, p.snap);
+        assert!(l.warning.unwrap().contains("Preferences was damaged"));
+        let bad = std::fs::read_dir(&dir).unwrap().flatten().any(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("preferences.json.bad-")
+        });
+        assert!(bad);
+        // Cut short: the last good copy.
+        std::fs::write(Prefs::path(&dir), "{\"bidi_adjust\": [1, ").unwrap();
+        let l = Prefs::load_checked(&dir);
+        assert_eq!(l.value.bidi_adjust, p.bidi_adjust);
+        assert_eq!(l.value.passes_since_clean, p.passes_since_clean);
+        // From a newer OpenDTF: kept aside before anything saves over it.
+        v["version"] = 99.into();
+        v["theme"] = serde_json::to_value(p.theme).unwrap();
+        v["a_future_setting"] = true.into();
+        std::fs::write(Prefs::path(&dir), v.to_string()).unwrap();
+        let l = Prefs::load_checked(&dir);
+        assert_eq!(l.value.bidi_adjust, p.bidi_adjust);
+        assert_eq!(l.value.hot_folder, p.hot_folder);
+        assert!(l.warning.unwrap().contains("newer version"));
+        let kept = std::fs::read_to_string(dir.join("preferences.json.from-v99")).unwrap();
+        assert!(kept.contains("a_future_setting"));
     }
 
     #[test]
@@ -659,6 +798,28 @@ mod tests {
         assert!(!s.device.lock().unwrap().manual_cutter);
         s.set_prefs(|p| p.manual_cutter = true);
         assert!(s.device.lock().unwrap().manual_cutter);
+    }
+
+    #[test]
+    fn a_failed_fast_startup_turns_the_setting_off_for_good() {
+        let mut s = State::default();
+        assert!(!Prefs::default().fast_startup, "off by default");
+        assert!(!s.device.lock().unwrap().fast_startup);
+        s.set_prefs(|p| p.fast_startup = true);
+        assert!(s.device.lock().unwrap().fast_startup);
+        assert!(!s.take_fast_startup_failure());
+        assert!(s.prefs.prefs.fast_startup);
+        // The service reports a failed fast start-up.
+        {
+            let mut d = s.device.lock().unwrap();
+            d.fast_startup = false;
+            d.fast_failed = true;
+        }
+        assert!(s.take_fast_startup_failure());
+        assert!(!s.prefs.prefs.fast_startup);
+        assert!(!s.device.lock().unwrap().fast_startup);
+        assert!(!s.device.lock().unwrap().fast_failed);
+        assert_eq!(s.message.as_deref(), Some(crate::device::FAST_FAILED));
     }
 
     #[test]

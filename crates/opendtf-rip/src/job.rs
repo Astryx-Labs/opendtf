@@ -1,10 +1,10 @@
 //! Build a layer-A job (the format the vendor RIP sends to the driver app on
 //! TCP :9100) from an RGBA image. See docs/protocol/PROTOCOL.md §1b.
 
-use image::{RgbaImage, imageops};
+use image::RgbaImage;
 use opendtf_protocol::job::{JOB_HEADER_LEN, JobHeader};
 
-use crate::{Plane, color, halftone, separation, underbase};
+use crate::{Plane, color, halftone, par, resample, separation, underbase};
 
 /// Which drop sizes the CMYK channels use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -104,98 +104,105 @@ impl Default for JobOptions {
 /// value. The vendor RIP uses 0 / 2 / 3 and never 1 (captures 001 and 003).
 const WIRE: [u8; 3] = [0, 2, 3];
 
-/// The conversion without a printer profile ([`JobOptions::builtin_color`]).
-fn builtin_cmyk(dev: &RgbaImage, opt: &JobOptions) -> separation::Cmyk {
-    match opt.builtin_color {
-        BuiltinColor::Naive => separation::naive_cmyk(dev, opt.gcr, opt.ink_limit),
-        BuiltinColor::M1630 => crate::builtin_m1630::separate(dev),
-    }
+/// Device rows per band in the streamed stages.
+const BAND_ROWS: usize = 256;
+
+/// Separated K C M Y rows `y0..y0 + rows` of the device image.
+struct Band {
+    y0: usize,
+    rows: usize,
+    kcmy: [Vec<u8>; 4],
 }
 
 /// Render `img` into a complete job (header + data), ready to send to :9100.
+///
+/// Streamed and on all cores, byte-identical to doing each stage over the
+/// whole image in turn: the device image is never held whole. Bands of
+/// device rows are resampled (in parallel) once for the white layer, and
+/// again for color: each color band is separated (in parallel) and fed to
+/// the four CMYK error diffusions, which run side by side with the white's
+/// (each channel stays sequential). Peak memory is about 3.5 bytes per
+/// device pixel (the white plane, the job itself and a few bands).
 pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
     // Resample to the device grid. The two axes have different dpi.
     let width_px = ((opt.width_mm / 25.4) * opt.dpi_x as f32).round().max(1.0) as u32;
     let height_in = opt.width_mm / 25.4 * img.height() as f32 / img.width() as f32;
     let rows = (height_in * opt.dpi_y as f32).round().max(1.0) as u32;
-    let mut dev = imageops::resize(img, width_px, rows, imageops::FilterType::Triangle);
-    if opt.mirror {
-        imageops::flip_horizontal_in_place(&mut dev);
-    }
-    // Resampling leaves faint, partly transparent edge pixels. The vendor
-    // inks color and white on exactly the same pixels (capture 003), so drop
-    // anything at or below the underbase alpha threshold for every channel.
-    for p in dev.pixels_mut() {
-        if p.0[3] <= opt.underbase.alpha_threshold {
-            p.0[3] = 0;
+    let (w, h) = (width_px as usize, rows as usize);
+    let art = resample::Resampler::<4>::new(
+        img.as_raw(),
+        img.width(),
+        img.height(),
+        width_px,
+        rows,
+        opt.mirror,
+    );
+    let threshold = opt.underbase.alpha_threshold;
+    // Device rows from `y0` (RGBA). Resampling leaves faint, partly
+    // transparent edge pixels. The vendor inks color and white on exactly
+    // the same pixels (capture 003), so drop anything at or below the
+    // underbase alpha threshold for every channel.
+    let device_rows = |y0: usize, out: &mut [u8]| {
+        art.rows(y0, out);
+        for p in out.as_chunks_mut::<4>().0 {
+            if p[3] <= threshold {
+                p[3] = 0;
+            }
         }
-    }
-
-    let mut cmyk = match &opt.color {
-        // Profiles are validated when loaded, so this only fails on a broken
-        // transform; fall back rather than print nothing.
-        Some(cm) => cm.separate(&dev).unwrap_or_else(|e| {
-            eprintln!("color management failed ({e}); using the built-in conversion");
-            builtin_cmyk(&dev, opt)
-        }),
-        None => builtin_cmyk(&dev, opt),
     };
-    let cap = opt.dot_max.clamp(0.0, 1.0);
-    let [vk, vc, vm, vy] = opt.ink_volume;
-    for (plane, vol) in [
-        (&mut cmyk.k, vk),
-        (&mut cmyk.c, vc),
-        (&mut cmyk.m, vm),
-        (&mut cmyk.y, vy),
-    ] {
-        let f = cap * vol.max(0.0);
-        plane
-            .data
-            .iter_mut()
-            .for_each(|v| *v = (*v as f32 * f).round().clamp(0.0, 255.0) as u8);
-    }
-    // Spot and inverse white come from a mask at the artwork's resolution,
-    // resampled onto the device grid like the artwork itself.
-    let mask = match opt.white_mode {
-        underbase::WhiteMode::SpotChannel => opt.spot_white.as_ref().map(|s| (*s.0).clone()),
+
+    // White. Spot and inverse white come from a mask at the artwork's
+    // resolution, resampled onto the device grid like the artwork itself.
+    let inverse;
+    let mask_src = match opt.white_mode {
+        underbase::WhiteMode::SpotChannel => opt.spot_white.as_ref().map(|s| &*s.0),
         underbase::WhiteMode::Inverse => {
-            Some(underbase::inverse_mask(img, opt.underbase.alpha_threshold))
+            inverse = underbase::inverse_mask(img, threshold);
+            Some(&inverse)
         }
         _ => None,
-    }
-    .map(|m| {
-        let mut m = imageops::resize(&m, width_px, rows, imageops::FilterType::Triangle);
-        if opt.mirror {
-            imageops::flip_horizontal_in_place(&mut m);
-        }
-        Plane {
-            width: width_px as usize,
-            height: rows as usize,
-            data: m.into_raw(),
+    };
+    let mask = mask_src.map(|m| {
+        resample::Resampler::<1>::new(
+            m.as_raw(),
+            m.width(),
+            m.height(),
+            width_px,
+            rows,
+            opt.mirror,
+        )
+    });
+    let mut white = Plane::new(w, h);
+    // Per pixel up to the choke and spread, so made in bands.
+    par::rows_mut(&mut white.data, w, |y0, out| {
+        let mut buf = Vec::new();
+        for (b, out) in out.chunks_mut(BAND_ROWS * w).enumerate() {
+            let (y, n) = (y0 + b * BAND_ROWS, out.len() / w);
+            buf.resize(n * w * 4, 0);
+            device_rows(y, &mut buf);
+            let band = RgbaImage::from_raw(width_px, n as u32, buf).expect("band size");
+            let m = mask.as_ref().map(|m| {
+                let mut data = vec![0; n * w];
+                m.rows(y, &mut data);
+                Plane {
+                    width: w,
+                    height: n,
+                    data,
+                }
+            });
+            let p = underbase::white_pixels(&band, opt.white_mode, m.as_ref(), &opt.underbase);
+            out.copy_from_slice(&p.data);
+            buf = band.into_raw();
         }
     });
-    let mut white = underbase::white_plane(&dev, opt.white_mode, mask.as_ref(), &opt.underbase);
+    drop(mask);
+    let mut white = underbase::white_finish(white, &opt.underbase);
     if let Some(cm) = &opt.color {
         cm.calibrate_white(&mut white);
     }
     if let Some(ws) = &opt.white_screen {
         underbase::screen_white(&mut white, ws, opt.dpi_x, opt.dpi_y);
     }
-    // Wire channel order: K C M Y W. Level indices map through WIRE.
-    // SmallOnly matches the vendor's drop usage (captures 001/003): binary
-    // halftone whose "on" level is the small drop (index 1). SmallLarge
-    // diffuses over none / small / large by ink weight. White stays 3-level.
-    let cmyk_ht = |p: &Plane| match opt.cmyk_drops {
-        CmykDrops::SmallOnly => halftone::floyd_steinberg(p, 2),
-        CmykDrops::SmallLarge => halftone::diffuse(p, &halftone::SMALL_LARGE),
-    };
-    let planes: [Plane; 5] = [
-        cmyk_ht(&cmyk.k),
-        cmyk_ht(&cmyk.c),
-        cmyk_ht(&cmyk.m),
-        cmyk_ht(&cmyk.y),
-        halftone::floyd_steinberg(&white, 3),
-    ];
 
     let row_bytes = JobHeader::row_bytes_for(width_px, 2);
     let header = JobHeader {
@@ -211,27 +218,120 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
         passes: opt.passes,
         vsd: 2,
     };
+    let mut out = vec![0u8; JOB_HEADER_LEN + header.data_len() as usize];
+    out[..JOB_HEADER_LEN].copy_from_slice(&header.encode());
 
-    let mut out = Vec::with_capacity(JOB_HEADER_LEN + header.data_len() as usize);
-    out.extend_from_slice(&header.encode());
-    let mut row = vec![0u8; row_bytes as usize];
-    for y in 0..rows as usize {
-        for plane in &planes {
-            row.fill(0);
-            for x in 0..width_px as usize {
-                let v = WIRE[plane.get(x, y) as usize];
-                row[x / 4] |= v << (6 - 2 * (x % 4));
-            }
-            out.extend_from_slice(&row);
-        }
+    // Color: the profile's separation, or the built-in one without a
+    // profile. Profiles are validated when loaded, so this only fails on a
+    // broken transform; fall back rather than print nothing.
+    let managed = opt.color.as_ref().and_then(|cm| {
+        cm.row_separator(w)
+            .map_err(|e| eprintln!("color management failed ({e}); using the built-in conversion"))
+            .ok()
+    });
+    let separate = |src: &[u8], kcmy: [&mut [u8]; 4]| match (&managed, opt.builtin_color) {
+        (Some(f), _) => f(src, kcmy),
+        (None, BuiltinColor::Naive) => separation::naive_rows(src, opt.gcr, opt.ink_limit, kcmy),
+        (None, BuiltinColor::M1630) => crate::builtin_m1630::separate_rows(src, kcmy),
+    };
+
+    // The ink cap and volume scale each CMYK tone before halftoning
+    // (exactly, as a table over the 256 tones).
+    let cap = opt.dot_max.clamp(0.0, 1.0);
+    let scale = |vol: f32| -> [u8; 256] {
+        let f = cap * vol.max(0.0);
+        std::array::from_fn(|v| (v as f32 * f).round().clamp(0.0, 255.0) as u8)
+    };
+    let [vk, vc, vm, vy] = opt.ink_volume;
+    let maps = [scale(vk), scale(vc), scale(vm), scale(vy)];
+    // Wire channel order: K C M Y W. Level indices map through WIRE.
+    // SmallOnly matches the vendor's drop usage (captures 001/003): binary
+    // halftone whose "on" level is the small drop (index 1). SmallLarge
+    // diffuses over none / small / large by ink weight. White stays 3-level.
+    let cmyk_w: &[f32] = match opt.cmyk_drops {
+        CmykDrops::SmallOnly => &[0.0, 1.0],
+        CmykDrops::SmallLarge => &halftone::SMALL_LARGE,
+    };
+
+    // Each job row is K C M Y W rows of `row_bytes`: hand every channel its
+    // own rows.
+    let mut dst: [Vec<&mut [u8]>; 5] = Default::default();
+    for (i, r) in out[JOB_HEADER_LEN..]
+        .chunks_mut(row_bytes.max(1) as usize)
+        .enumerate()
+    {
+        dst[i % 5].push(r);
     }
+    let [dk, dc, dm, dy, mut dw] = dst;
+    std::thread::scope(|s| {
+        // White: the whole plane is ready.
+        s.spawn(move || {
+            halftone::diffuse_rows(&white, &[0.0, 0.5, 1.0], &halftone::IDENTITY, |y, l| {
+                pack_row(l, dw[y])
+            });
+        });
+        // K C M Y: fed band by band.
+        let mut feeds = Vec::new();
+        for (ch, (map, mut rows_out)) in maps.into_iter().zip([dk, dc, dm, dy]).enumerate() {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<std::sync::Arc<Band>>(2);
+            feeds.push(tx);
+            s.spawn(move || {
+                let mut band: Option<std::sync::Arc<Band>> = None;
+                let load = |y: usize, tones: &mut [f32]| {
+                    while band.as_ref().is_none_or(|b| y >= b.y0 + b.rows) {
+                        band = Some(rx.recv().expect("the color separation stopped"));
+                    }
+                    let b = band.as_ref().unwrap();
+                    let src = &b.kcmy[ch][(y - b.y0) * w..][..w];
+                    for (t, &v) in tones.iter_mut().zip(src) {
+                        *t = map[v as usize] as f32;
+                    }
+                };
+                halftone::diffuse_with(w, h, cmyk_w, load, |y, l| pack_row(l, rows_out[y]));
+            });
+        }
+        // Separate band by band (each in parallel) into the feeds; a full
+        // feed holds this back, so only a few bands exist at a time.
+        let mut dev = Vec::new();
+        for y0 in (0..h).step_by(BAND_ROWS) {
+            let n = BAND_ROWS.min(h - y0);
+            dev.resize(n * w * 4, 0);
+            par::rows_mut(&mut dev, w * 4, |y, out| device_rows(y0 + y, out));
+            let mut kcmy: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0; n * w]);
+            let [k, c, m, yy] = &mut kcmy;
+            par::cmyk_bands(&dev, w, [k, c, m, yy], separate);
+            let band = std::sync::Arc::new(Band { y0, rows: n, kcmy });
+            if feeds.iter().any(|f| f.send(band.clone()).is_err()) {
+                // A channel stopped (it panicked): the scope reports it.
+                break;
+            }
+        }
+    });
     out
+}
+
+/// Pack level indices into a 2-bit wire row (4 pixels per byte, MSB first).
+fn pack_row(levels: &[u8], row: &mut [u8]) {
+    let (quads, rest) = levels.as_chunks::<4>();
+    for (b, q) in row.iter_mut().zip(quads) {
+        *b = WIRE[q[0] as usize] << 6
+            | WIRE[q[1] as usize] << 4
+            | WIRE[q[2] as usize] << 2
+            | WIRE[q[3] as usize];
+    }
+    if !rest.is_empty() {
+        let mut b = 0u8;
+        for (k, &v) in rest.iter().enumerate() {
+            b |= WIRE[v as usize] << (6 - 2 * k);
+        }
+        row[quads.len()] = b;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::Rgba;
+    use image::{Rgba, imageops};
     use opendtf_protocol::job::{Job, pixel};
 
     #[test]
@@ -523,6 +623,52 @@ mod tests {
             LOCKED,
             "the built-in conversion changed"
         );
+    }
+
+    /// Hashes of [`app_pipeline_is_locked`], locked before the RIP was
+    /// parallelized (print output must stay byte-identical).
+    const PIPELINE_LOCKED: [u64; 5] = [
+        0xd99c_062a_ba9a_0923,
+        0xfc75_04ff_72fa_3da5,
+        0xc3de_57f2_c7b6_48f7,
+        0xa78e_2934_9e91_3f5a,
+        0xeb7c_4287_19f8_1d55,
+    ];
+
+    /// The app's pipeline (fitted M1630 conversion, small + large drops,
+    /// halftoned white, knockout, ICC) on a card large enough to span many
+    /// row bands: every job byte is locked.
+    #[test]
+    fn app_pipeline_is_locked() {
+        let img = imageops::resize(&test_card(), 400, 270, imageops::FilterType::Nearest);
+        let base = JobOptions {
+            width_mm: 60.0,
+            dot_max: 0.8,
+            cmyk_drops: CmykDrops::SmallLarge,
+            builtin_color: BuiltinColor::M1630,
+            ..Default::default()
+        };
+        let mut dark = base.clone();
+        dark.underbase.dark_reduce = 0.6;
+        dark.underbase.black_knockout = 40;
+        dark.underbase.spread_px = 2;
+        dark.white_screen = Some(underbase::WhiteScreen::default());
+        let small = JobOptions {
+            cmyk_drops: CmykDrops::SmallOnly,
+            white_mode: underbase::WhiteMode::GradientNegative,
+            mirror: false,
+            ..base.clone()
+        };
+        let icc = JobOptions {
+            color: Some(color::ColorOptions::new(std::sync::Arc::new(
+                color::synthetic::generic_printer(),
+            ))),
+            white_mode: underbase::WhiteMode::Inverse,
+            ..base.clone()
+        };
+        let got =
+            [&base, &dark, &small, &icc, &JobOptions::default()].map(|o| fnv(&build_job(&img, o)));
+        assert_eq!(got, PIPELINE_LOCKED, "print output changed: {got:#018x?}");
     }
 
     /// With a profile loaded, the job uses it: a generic CMYK profile (made in

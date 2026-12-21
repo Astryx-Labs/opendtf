@@ -50,3 +50,26 @@ Reads of the 32-bit counters 0x417C (carriage position) and 0x4A04 carry 3 in th
   folder (recorded with `opendtf init --capture … --save-script`) overrides it.
 * `opendtf init [--i-am-at-the-printer]` runs the built-in start-up; `--capture FILE` runs a
   recorded one instead.
+
+## 5. Where the time goes, and the fast start-up (experimental)
+
+Every start-up logs one line (app: `startup.log` in the settings folder and Settings › Printer ›
+Connection › "Last start-up"; CLI: after `start-up complete`): opening the printer, the runner's
+board set-up transfers, the pauses (3.86 s, the vendor's, unchanged), the two 0x400F waits, each
+head bank's upload, and the final cap. For an automatic start-up it also says how long the app
+waited: it starts only after the printer has read idle for 20 s in a row (`STARTUP_IDLE`, checked
+every 3 s), so a freshly powered printer starts ~21–24 s after it is seen idle.
+
+The standard start-up sends 39 134 transfers (39 132 + the two waits); `tests/startup_golden.rs`
+pins them byte for byte. The upload is 4 × 3 252 bytes × 3 transfers (write; address; read back).
+
+**Fast head start-up** (Settings › Printer › Connection, off by default; CLI `init --fast [K]`)
+packs each byte's six register ops (address, data write, address, read) into one transfer, `K`
+bytes per transfer (default 1; app: `OPENDTF_FAST_STARTUP_BYTES`, 1–16). Flattened to register
+ops it is the standard start-up op for op, with the same pauses and waits; every byte is still read
+back and compared. K = 1 has one read per transfer, as every transfer the board has answered so far.
+K > 1 puts several reads in one transfer, which the board was seen to answer incompletely once
+(2026-12-18, before readers were long-lived): the runner then waits for four bytes per read and
+stops on a missing or different reply. Any failure in fast mode stops the start-up, switches the
+pump off, caps the head and turns the setting off ("Fast start-up failed; using the standard
+start-up next time"). Transfers: K = 1 13 116, K = 4 3 360.

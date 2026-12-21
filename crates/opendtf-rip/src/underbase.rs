@@ -155,6 +155,11 @@ pub fn reduce_under_darks(white: &mut Plane, img: &RgbaImage, opt: &UnderbaseOpt
 }
 
 pub fn white_underbase(img: &RgbaImage, opt: UnderbaseOptions) -> Plane {
+    morph_owned(under_color(img, &opt), opt.choke_px, true)
+}
+
+/// [`white_underbase`] before the choke: per pixel.
+fn under_color(img: &RgbaImage, opt: &UnderbaseOptions) -> Plane {
     let (w, h) = (img.width() as usize, img.height() as usize);
     let mut p = Plane::new(w, h);
     for (x, y, px) in img.enumerate_pixels() {
@@ -167,8 +172,8 @@ pub fn white_underbase(img: &RgbaImage, opt: UnderbaseOptions) -> Plane {
             );
         }
     }
-    reduce_under_darks(&mut p, img, &opt);
-    erode(&p, opt.choke_px)
+    reduce_under_darks(&mut p, img, opt);
+    p
 }
 
 /// Luma 0..=1 of a pixel, for the gradient modes.
@@ -190,9 +195,21 @@ pub fn white_plane(
     source_mask: Option<&Plane>,
     opt: &UnderbaseOptions,
 ) -> Plane {
+    white_finish(white_pixels(img, mode, source_mask, opt), opt)
+}
+
+/// [`white_plane`] before choke and spread: each pixel's white depends only
+/// on that pixel (and the mask's), so it can be made a band of rows at a
+/// time and finished with [`white_finish`].
+pub fn white_pixels(
+    img: &RgbaImage,
+    mode: WhiteMode,
+    source_mask: Option<&Plane>,
+    opt: &UnderbaseOptions,
+) -> Plane {
     let (w, h) = (img.width() as usize, img.height() as usize);
-    let white = match mode {
-        WhiteMode::UnderColor => return spread(&white_underbase(img, *opt), opt.spread_px),
+    match mode {
+        WhiteMode::UnderColor => under_color(img, opt),
         WhiteMode::FillAll => {
             let mut all = Plane::new(w, h);
             all.data.fill(opt.density);
@@ -229,8 +246,13 @@ pub fn white_plane(
             }
             p
         }
-    };
-    spread(&erode(&white, opt.choke_px), opt.spread_px)
+    }
+}
+
+/// Choke, then spread, the white of [`white_pixels`] (the rest of
+/// [`white_plane`]).
+pub fn white_finish(white: Plane, opt: &UnderbaseOptions) -> Plane {
+    morph_owned(morph_owned(white, opt.choke_px, true), opt.spread_px, false)
 }
 
 /// The [`WhiteMode::Inverse`] mask at the artwork's resolution: alpha where
@@ -258,6 +280,11 @@ pub fn spread(p: &Plane, r: usize) -> Plane {
 /// 1-D min filters. Pixels outside the image count as 0 (no white).
 pub fn erode(p: &Plane, r: usize) -> Plane {
     morph(p, r, true)
+}
+
+/// [`morph`] on an owned plane: no copy when there is nothing to do.
+fn morph_owned(p: Plane, r: usize, min: bool) -> Plane {
+    if r == 0 { p } else { morph(&p, r, min) }
 }
 
 /// Separable square min (erode) or max (dilate) filter, (2r+1) wide, with

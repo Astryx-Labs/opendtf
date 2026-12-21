@@ -33,6 +33,10 @@ pub enum Action {
     Preview(usize),
     ActualSize,
     ToggleRulers,
+    /// ⇧⌘; : View › Snap on or off.
+    ToggleSnap,
+    /// ⌘' : View › Show grid.
+    ToggleGrid,
     Tool(Tool),
     SendBackward,
     BringForward,
@@ -41,11 +45,15 @@ pub enum Action {
     Confirm,
     /// Space pressed: the hand until it's released (see [`on_key_up`]).
     HoldHand,
+    /// ⇧⌘J: show or hide the job queue (⇧⌘Q is macOS's Log Out).
+    ShowQueue,
+    /// ⇧⌘H: show or hide the print history.
+    ShowHistory,
 }
 
 /// The shortcut sheet (Help → Keyboard shortcuts): keys as shown on macOS,
 /// what they do. Kept next to [`action`] so the two can't drift (see tests).
-pub const SHORTCUTS: [(&str, &str, &str); 37] = [
+pub const SHORTCUTS: [(&str, &str, &str); 42] = [
     ("File", "⌘N", "New project"),
     ("File", "⇧⌘O", "Open project"),
     ("File", "⌘S", "Save project"),
@@ -69,8 +77,13 @@ pub const SHORTCUTS: [(&str, &str, &str); 37] = [
     ("View", "⌥⌘0", "Fit the selection"),
     ("View", "⌘1", "Zoom 100 %"),
     ("View", "⌘R", "Show / hide rulers"),
+    ("View", "⌘'", "Show / hide the grid"),
+    ("View", "⇧⌘;", "Snap on / off"),
+    ("View", "⌘ + drag", "Move or resize without snapping"),
     ("View", "⌘Y", "Image ↔ print preview"),
     ("View", "1 – 7", "Image, Print, White, K, C, M, Y"),
+    ("View", "⇧⌘J", "Show / hide the job queue"),
+    ("View", "⇧⌘H", "Show / hide the print history"),
     ("View", "Space + drag", "Pan (any tool)"),
     (
         "View",
@@ -106,6 +119,8 @@ pub fn action(ev: &KeyEvent) -> Option<Action> {
             ('s', true) => Action::SaveAs,
             ('p', false) => Action::Print,
             ('p', true) => Action::AddToQueue,
+            ('j', true) => Action::ShowQueue,
+            ('h', true) => Action::ShowHistory,
             ('z', false) => Action::Undo,
             ('z', true) => Action::Redo,
             ('y', false) => Action::TogglePreview,
@@ -117,6 +132,8 @@ pub fn action(ev: &KeyEvent) -> Option<Action> {
             ('0', false) => Action::Fit,
             ('1', false) => Action::ActualSize,
             ('r', false) => Action::ToggleRulers,
+            (';' | ':', true) => Action::ToggleSnap,
+            ('\'', false) => Action::ToggleGrid,
             ('k', false) => Action::Tool(Tool::Halftone),
             ('[', false) => Action::SendBackward,
             (']', false) => Action::BringForward,
@@ -270,6 +287,15 @@ pub fn run(s: &mut State, a: Action, tx: &mut Tx) -> bool {
         Action::Preview(i) => s.set_preview(i),
         Action::ActualSize => s.actual_size(),
         Action::ToggleRulers => s.rulers = !s.rulers,
+        Action::ToggleSnap => {
+            s.set_snap(|p| p.enabled = !p.enabled);
+            s.message = Some(if s.prefs.prefs.snap.enabled {
+                "Snap on.".into()
+            } else {
+                "Snap off.".into()
+            });
+        }
+        Action::ToggleGrid => s.set_snap(|p| p.show_grid = !p.show_grid),
         Action::Tool(t) => s.set_tool(t),
         Action::SendBackward => return s.restack(-1),
         Action::BringForward => return s.restack(1),
@@ -282,6 +308,8 @@ pub fn run(s: &mut State, a: Action, tx: &mut Tx) -> bool {
         }
         // Key repeat sends more presses while it's held: same state.
         Action::HoldHand => s.space_hand = true,
+        Action::ShowQueue => s.toggle_queue_panel(crate::queue::Tab::Queue),
+        Action::ShowHistory => s.toggle_queue_panel(crate::queue::Tab::History),
     }
     true
 }
@@ -369,6 +397,14 @@ mod tests {
             ),
             (cmd('1'), Action::ActualSize),
             (cmd('r'), Action::ToggleRulers),
+            (cmd('\''), Action::ToggleGrid),
+            (
+                ev(Key::Command(';'), |m| {
+                    m.cmd = true;
+                    m.shift = true
+                }),
+                Action::ToggleSnap,
+            ),
             (cmd('y'), Action::TogglePreview),
             (txt("1"), Action::Preview(0)),
             (txt("2"), Action::Preview(1)),
@@ -385,6 +421,20 @@ mod tests {
             (cmd('k'), Action::Tool(Tool::Halftone)),
             (cmd('['), Action::SendBackward),
             (cmd(']'), Action::BringForward),
+            (
+                ev(Key::Command('J'), |m| {
+                    m.cmd = true;
+                    m.shift = true
+                }),
+                Action::ShowQueue,
+            ),
+            (
+                ev(Key::Command('H'), |m| {
+                    m.cmd = true;
+                    m.shift = true
+                }),
+                Action::ShowHistory,
+            ),
             (
                 ev(Key::Text("?".into()), |m| m.shift = true),
                 Action::Shortcuts,

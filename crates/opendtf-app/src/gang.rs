@@ -814,6 +814,9 @@ pub struct Nested {
     pub ms: f32,
 }
 
+/// How often a running nest wakes the window to redraw its progress.
+const NEST_REDRAW: std::time::Duration = std::time::Duration::from_millis(200);
+
 /// A nest running on the worker.
 pub struct Running {
     /// Progress, 0..=1000.
@@ -822,6 +825,8 @@ pub struct Running {
     /// The items it was started for (source and edits): a result for a
     /// different sheet is dropped.
     sig: Vec<(usize, Edits, u32)>,
+    /// The progress the view last drew (redraw only when it moved).
+    shown: u32,
 }
 
 impl Running {
@@ -1196,6 +1201,7 @@ impl State {
             progress,
             cancel,
             sig: sig_of(&self.items),
+            shown: 0,
         });
         self.gang.last = None;
         self.gang.job.request(input, move |input| {
@@ -1204,7 +1210,7 @@ impl State {
                 p.store((f * 1000.0) as u32, Ordering::Relaxed);
                 if let Some(w) = &wake
                     && let Ok(mut t) = last.lock()
-                    && t.elapsed().as_millis() >= 50
+                    && t.elapsed() >= NEST_REDRAW
                 {
                     *t = Instant::now();
                     w();
@@ -1224,7 +1230,7 @@ impl State {
 
     /// Pick up a finished worker nest. True when something changed.
     pub fn poll_nest(&mut self) -> bool {
-        let Some(running) = &self.gang.running else {
+        let Some(running) = self.gang.running.as_mut() else {
             return false;
         };
         match self.gang.job.take() {
@@ -1241,8 +1247,14 @@ impl State {
                 }
                 true
             }
-            // Progress moves: redraw while it runs.
-            None => true,
+            // Redraw while it runs, when the progress moved (other wakes
+            // poll too).
+            None => {
+                let now = running.progress.load(Ordering::Relaxed);
+                let moved = now != running.shown;
+                running.shown = now;
+                moved
+            }
         }
     }
 
@@ -1793,6 +1805,8 @@ mod tests {
     fn state_with(items: Vec<Item>) -> State {
         let mut s = State::default();
         set_roll(&mut s, 300.0);
+        // Setup, not an undo step.
+        s.settle_sheet();
         for it in items {
             s.items.push(it);
         }

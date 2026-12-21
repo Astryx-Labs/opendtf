@@ -894,43 +894,42 @@ impl ColorOptions {
     /// Separate an RGBA image into K C M Y planes. Fully transparent pixels
     /// get no ink (like the built-in conversion).
     pub fn separate(&self, img: &RgbaImage) -> Result<Cmyk, ColorError> {
+        let sep = self.row_separator(img.width() as usize)?;
+        Ok(crate::par::separate(img, sep))
+    }
+
+    /// [`Self::separate`] for whole rows of RGBA pixels (`w` wide) into the
+    /// matching K C M Y bytes, row by row (left untouched where the pixel is
+    /// fully transparent). The transform has no cache, so the separator is
+    /// shared by threads safely and row bands give the same bytes.
+    pub(crate) fn row_separator(
+        &self,
+        w: usize,
+    ) -> Result<impl crate::par::SeparateRows + '_, ColorError> {
         let xf = separation_transform(self)?;
-        let (w, h) = (img.width() as usize, img.height() as usize);
-        let mut out = Cmyk {
-            c: Plane::new(w, h),
-            m: Plane::new(w, h),
-            y: Plane::new(w, h),
-            k: Plane::new(w, h),
-        };
         let cal = self.calibration.then(|| self.calibration()).flatten();
         let limit = self.total_limit();
         let to = |f: f32| (f * 255.0).round().clamp(0.0, 255.0) as u8;
-        let raw = img.as_raw();
-        let mut rgb = Vec::with_capacity(w);
-        let mut dev = vec![[0u16; 4]; w];
-        for y in 0..h {
-            rgb.clear();
-            rgb.extend(
-                raw[y * w * 4..(y + 1) * w * 4]
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|p| [p[0], p[1], p[2]]),
-            );
-            xf.transform_pixels(&rgb, &mut dev);
-            for x in 0..w {
-                if raw[(y * w + x) * 4 + 3] == 0 {
-                    continue;
+        Ok(move |src: &[u8], [ok, oc, om, oy]: [&mut [u8]; 4]| {
+            let mut rgb = Vec::with_capacity(w);
+            let mut dev = vec![[0u16; 4]; w];
+            for (r, row) in src.chunks(w * 4).enumerate() {
+                rgb.clear();
+                rgb.extend(row.as_chunks::<4>().0.iter().map(|p| [p[0], p[1], p[2]]));
+                xf.transform_pixels(&rgb, &mut dev);
+                for x in 0..w {
+                    if row[x * 4 + 3] == 0 {
+                        continue;
+                    }
+                    let [k, c, m, yy] = self.ink(cal, dev[x], limit);
+                    let i = r * w + x;
+                    ok[i] = to(k);
+                    oc[i] = to(c);
+                    om[i] = to(m);
+                    oy[i] = to(yy);
                 }
-                let [k, c, m, yy] = self.ink(cal, dev[x], limit);
-                let i = y * w + x;
-                out.k.data[i] = to(k);
-                out.c.data[i] = to(c);
-                out.m.data[i] = to(m);
-                out.y.data[i] = to(yy);
             }
-        }
-        Ok(out)
+        })
     }
 
     /// Calibrate the white plane in place (the package's White curve), when
@@ -1264,8 +1263,20 @@ fn le32(d: &[u8], at: usize) -> Option<usize> {
     Some(u32::from_le_bytes(d.get(at..at + 4)?.try_into().ok()?) as usize)
 }
 
-/// All members of a zip archive: (name, bytes).
-pub fn unzip(d: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ColorError> {
+/// One member of a zip archive, from its central directory (nothing
+/// inflated yet).
+#[derive(Debug, Clone)]
+pub struct ZipMember {
+    pub name: String,
+    /// Uncompressed size the archive declares (checked again on inflate).
+    pub size: usize,
+    method: usize,
+    csize: usize,
+    local: usize,
+}
+
+/// The members of a zip archive, without reading any of them.
+pub fn zip_members(d: &[u8]) -> Result<Vec<ZipMember>, ColorError> {
     let bad = |m: &str| ColorError::Package(m.to_string());
     let lo = d.len().saturating_sub(22 + 65535);
     let eocd = (lo..=d.len().saturating_sub(22))
@@ -1274,7 +1285,7 @@ pub fn unzip(d: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ColorError> {
         .ok_or_else(|| bad("not a zip archive (no end of central directory)"))?;
     let n = le16(d, eocd + 10).ok_or_else(|| bad("truncated"))?;
     let mut at = le32(d, eocd + 16).ok_or_else(|| bad("truncated"))?;
-    let mut out = Vec::with_capacity(n);
+    let mut out = Vec::with_capacity(n.min(4096));
     for _ in 0..n {
         let h = |off| le32(d, at + off).ok_or_else(|| bad("truncated central directory"));
         let h16 = |off| le16(d, at + off).ok_or_else(|| bad("truncated central directory"));
@@ -1283,7 +1294,7 @@ pub fn unzip(d: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ColorError> {
         }
         let method = h16(10)?;
         let csize = h(20)?;
-        let usize_ = h(24)?;
+        let size = h(24)?;
         let (nl, el, cl) = (h16(28)?, h16(30)?, h16(32)?);
         let local = h(42)?;
         let name = d
@@ -1291,28 +1302,50 @@ pub fn unzip(d: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ColorError> {
             .map(|b| String::from_utf8_lossy(b).into_owned())
             .ok_or_else(|| bad("truncated name"))?;
         at += 46 + nl + el + cl;
-        if usize_ > ZIP_MEMBER_MAX {
-            return Err(bad("member too large"));
-        }
-        if !d[local.min(d.len())..].starts_with(b"PK\x03\x04") {
-            return Err(bad("bad local header"));
-        }
-        let start = local
-            + 30
-            + le16(d, local + 26).ok_or_else(|| bad("truncated"))?
-            + le16(d, local + 28).ok_or_else(|| bad("truncated"))?;
-        let body = d
-            .get(start..start + csize)
-            .ok_or_else(|| bad("truncated member"))?;
-        let data = match method {
-            0 => body.to_vec(),
-            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(body, ZIP_MEMBER_MAX)
-                .map_err(|e| bad(&format!("{name}: inflate failed: {e:?}")))?,
-            m => return Err(bad(&format!("{name}: unsupported compression {m}"))),
-        };
-        out.push((name, data));
+        out.push(ZipMember {
+            name,
+            size,
+            method,
+            csize,
+            local,
+        });
     }
     Ok(out)
+}
+
+/// Inflate one member, refusing more than `max` bytes (whatever the
+/// archive declares).
+pub fn zip_read(d: &[u8], m: &ZipMember, max: usize) -> Result<Vec<u8>, ColorError> {
+    let bad = |s: &str| ColorError::Package(s.to_string());
+    if m.size > max {
+        return Err(bad(&format!("{}: member too large", m.name)));
+    }
+    let local = m.local;
+    if !d[local.min(d.len())..].starts_with(b"PK\x03\x04") {
+        return Err(bad("bad local header"));
+    }
+    let start = local
+        + 30
+        + le16(d, local + 26).ok_or_else(|| bad("truncated"))?
+        + le16(d, local + 28).ok_or_else(|| bad("truncated"))?;
+    let body = d
+        .get(start..start.saturating_add(m.csize))
+        .ok_or_else(|| bad("truncated member"))?;
+    match m.method {
+        0 if body.len() > max => Err(bad(&format!("{}: member too large", m.name))),
+        0 => Ok(body.to_vec()),
+        8 => miniz_oxide::inflate::decompress_to_vec_with_limit(body, max)
+            .map_err(|e| bad(&format!("{}: inflate failed: {e:?}", m.name))),
+        x => Err(bad(&format!("{}: unsupported compression {x}", m.name))),
+    }
+}
+
+/// All members of a zip archive: (name, bytes).
+pub fn unzip(d: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ColorError> {
+    zip_members(d)?
+        .into_iter()
+        .map(|m| Ok((m.name.clone(), zip_read(d, &m, ZIP_MEMBER_MAX)?)))
+        .collect()
 }
 
 /// Synthetic CMYK profiles made in code, for tests here and in the app

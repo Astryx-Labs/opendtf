@@ -65,6 +65,9 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Ghost pixel check and one-click fix | ? | ? | ✓ |
 | Job queue (reorder, pause before each job, stops safely on errors) | ? | ? | ✓ |
 | Print history with reprint | ? | ? | ✓ |
+| Hot folder (files saved into a folder join the queue) | ? | ? | ✓ |
+| Snapping, smart guides and grid | ? | ? | ✓ |
+| Help › Export support bundle (logs, no personal data) | ? | ? | ✓ |
 | Live halftones (dots, lines, cross, grid) | — | ✓ | ✓ (WIP) |
 | Black, white and color knockouts to the garment | — | ✓ (black) | ✓ (WIP) |
 | Halftoned white underbase (lighter, softer large prints) | — | ? | ✓ (WIP) |

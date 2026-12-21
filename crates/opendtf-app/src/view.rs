@@ -1423,7 +1423,7 @@ fn control_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         "print",
         help.to_string(),
         if can_print { c(0xf2f3f5) } else { c(0x3a3f4a) },
-        if can_print { c(0xffffff) } else { c(0x3a3f4a) },
+        if can_print { c(0xfafbfc) } else { c(0x3a3f4a) },
     )
     .px(14.0)
     .child(text("Print sheet").font(type_::LABEL).color(if can_print {
@@ -1447,7 +1447,7 @@ fn control_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let more = bar_seg(
         "print-more",
         "Add to queue, Print now, copies".to_string(),
-        if can_print { c(0xd9dce1) } else { c(0x343944) },
+        if can_print { c(0xdadde2) } else { c(0x343944) },
         if can_print { c(0xeceef1) } else { c(0x343944) },
     )
     .px(8.0)
@@ -1665,14 +1665,18 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
                 if let (Some(Gesture::Move { x, y, .. }), Some(b)) =
                     (s.gesture, s.selection_bounds())
                 {
-                    // The whole selection moves with the pointer, as a group.
-                    s.move_selection(x + d.dx / z - b[0], y + d.dy / z - b[1]);
+                    // The whole selection moves with the pointer, as a
+                    // group, snapping unless ⌘ / Ctrl is held.
+                    let off = crate::snap::bypass(tx.mods());
+                    let to = s.snap_move_to([x + d.dx / z, y + d.dy / z], off);
+                    s.move_selection(to[0] - b[0], to[1] - b[1]);
                 }
             }
             (_, Phase::Up) => {
                 let moved = d.dx != 0.0 || d.dy != 0.0;
+                s.snap_guides.clear();
                 if let Some(Gesture::Move { collapse, .. }) = s.gesture.take() {
-                    s.end_gesture(moved);
+                    s.end_gesture_as(moved, "Move");
                     if let (false, Some(j)) = (moved, collapse) {
                         s.select(Some(j));
                     }
@@ -1711,6 +1715,16 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
                         // unlocked and frees them when locked.
                         let free = s.items[i].aspect_locked() == tx.mods().shift;
                         let (nw, nh) = (w + d.dx / z, h + d.dy / z);
+                        // Snap the far corner (unless ⌘ / Ctrl is held).
+                        let ratio = if free {
+                            None
+                        } else if s.items[i].aspect_locked() {
+                            Some(s.items[i].h_mm() / s.items[i].w_mm.max(0.01))
+                        } else {
+                            Some(h / w.max(0.01))
+                        };
+                        let want = [nw, ratio.map_or(nh, |k| nw * k)];
+                        let [nw, nh] = s.snap_size(i, want, ratio, crate::snap::bypass(tx.mods()));
                         if free {
                             if s.items[i].aspect_locked() {
                                 s.items[i].h_free = Some(h);
@@ -1725,9 +1739,10 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
                 }
                 Phase::Up => {
                     s.gesture = None;
+                    s.snap_guides.clear();
                     let w = s.items[i].w_mm;
                     s.set_width(w, true);
-                    s.end_gesture(d.dx != 0.0);
+                    s.end_gesture_as(d.dx != 0.0 || d.dy != 0.0, "Resize");
                 }
             }
         });
@@ -1904,6 +1919,8 @@ fn canvas(s: &State, k: &Kit) -> El {
     } else if s.tool == Tool::Text {
         sheet = sheet.cursor(Cursor::Text);
     }
+    // The grid under the artwork (View › Show Grid).
+    sheet = sheet.children(crate::snap::grid(s));
     // Artwork first, then every outline and handle above all of it.
     let parts: Vec<[El; 3]> = s
         .items
@@ -1924,7 +1941,8 @@ fn canvas(s: &State, k: &Kit) -> El {
     sheet = sheet
         .children(group_box(s))
         .children(marquee_box(s))
-        .children(text_overlay(s));
+        .children(text_overlay(s))
+        .children(crate::snap::overlay(s));
 
     let body = if s.items.is_empty() {
         col()
@@ -3314,7 +3332,12 @@ fn zoom_controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = s.prefs.prefs.theme.is_dark(cx.system_dark());
     crate::theme::set_dark(dark);
-    let k = Kit::neutral(dark);
+    let mut k = Kit::neutral(dark);
+    if !dark {
+        // The kit's off-switch track is nearly white in light mode and
+        // vanishes on light cards; give it a visible gray (only switches use it).
+        k.c.layer_04 = Color::srgb(0xc3c8d0);
+    }
     let mut layer = Vec::new();
     let menubar = view_edit::menu_bar(s, cx, &k, &mut layer);
     // With an in-window menu bar (Windows, Linux) that bar is the titlebar:
@@ -3339,7 +3362,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(toolbar(s, &k, inset, &mut layer))
         .child(crate::view_options::options_bar(s, &k, &mut layer))
         .children(startup_banner(s, &k))
-        .children(crate::view_queue::safety_banner(s))
+        .children(crate::view_queue::safety_banner(s, &k))
         .children(banner(s, &k))
         .child(
             row()

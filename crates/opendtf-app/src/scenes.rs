@@ -1191,7 +1191,66 @@ fn scene_auto_dots_dark(s: &mut State) {
     render_all_now(s);
 }
 
+/// Snapping: a small design dragged under the lowest one on the order
+/// sheet, caught by its center line and the sheet gap (smart guides with
+/// distances). The art folder's absent: the test sheet.
+fn scene_snap_guides(s: &mut State) {
+    if !order_sheet(s, true) {
+        scene_sheet(s);
+    }
+    s.view_size = [880.0, 640.0];
+    let n = s.items.len();
+    let bottom = |it: &Item| it.y_mm + it.h_mm();
+    let Some(l) = (0..n).max_by(|&a, &b| bottom(&s.items[a]).total_cmp(&bottom(&s.items[b])))
+    else {
+        return;
+    };
+    let area = |it: &Item| it.w_mm * it.h_mm();
+    let Some(m) = (0..n)
+        .filter(|&i| i != l)
+        .min_by(|&a, &b| area(&s.items[a]).total_cmp(&area(&s.items[b])))
+    else {
+        return;
+    };
+    let (lx, ly, lw, lh) = {
+        let it = &s.items[l];
+        (it.x_mm, it.y_mm, it.w_mm, it.h_mm())
+    };
+    let (mw, mh) = (s.items[m].w_mm, s.items[m].h_mm());
+    // Frame the drop zone, then drag (snapping depends on the zoom).
+    let top = (ly - 20.0).max(0.0);
+    let left = (lx - 70.0).max(0.0);
+    s.zoom_to_area([left, top, lw + 140.0, (ly + lh + mh + 40.0) - top]);
+    s.select(Some(m));
+    s.begin_gesture();
+    let b = s.selection_bounds().unwrap_or([0.0; 4]);
+    s.gesture = Some(crate::Gesture::Move {
+        x: b[0],
+        y: b[1],
+        collapse: None,
+    });
+    let want = [lx + lw / 2.0 - mw / 2.0 + 1.3, ly + lh + s.spacing_mm + 1.1];
+    let to = s.snap_move_to(want, false);
+    s.move_selection(to[0] - b[0], to[1] - b[1]);
+}
+
+/// The same drag with the grid shown (View › Show grid).
+fn scene_snap_grid(s: &mut State) {
+    s.prefs.prefs.snap.show_grid = true;
+    scene_snap_guides(s);
+}
+
+/// View menu: Show grid, Snap and Snap to.
+fn scene_menu_snap(s: &mut State) {
+    scene_sheet(s);
+    s.prefs.prefs.snap.show_grid = true;
+    s.menubar.set_open_menu(Some("menubar-menu-View"));
+}
+
 pub const SCENES: &[Scene] = &[
+    ("snap-guides", scene_snap_guides),
+    ("snap-grid", scene_snap_grid),
+    ("menu-snap", scene_menu_snap),
     ("color", scene_color),
     ("color-builtin", scene_color_builtin),
     ("color-reference", scene_color_reference),
@@ -1256,6 +1315,10 @@ pub const SCENES: &[Scene] = &[
     ("panned", scene_panned),
     ("menu-view", scene_menu_view),
     ("menu-printer", scene_menu_printer),
+    ("menu-help", |s| {
+        scene_sheet(s);
+        s.menubar.set_open_menu(Some("menubar-menu-Help"));
+    }),
     ("shortcuts", scene_shortcuts),
     ("about", scene_about),
     ("getting-started", scene_getting_started),
@@ -1309,6 +1372,14 @@ pub const SCENES: &[Scene] = &[
         prefs_page(s, crate::prefs::Page::Maintenance)
     }),
     ("prefs-panel", |s| prefs_page(s, crate::prefs::Page::Panel)),
+    ("prefs-hot-folder", |s| {
+        s.prefs.prefs.hot_folder = crate::hotfolder::HotFolder {
+            on: true,
+            folder: Some("/Users/me/Hot folder".into()),
+            ..Default::default()
+        };
+        prefs_page(s, crate::prefs::Page::HotFolder)
+    }),
     ("prefs-search", scene_prefs_search),
     ("project-unsaved", scene_project_unsaved),
     ("project-relink", scene_project_relink),
@@ -1331,6 +1402,18 @@ pub const SCENES: &[Scene] = &[
     ("queue-add-menu", scene_queue_add_menu),
     ("queue-history", scene_queue_history),
     ("queue-paused", scene_queue_paused),
+    ("light-queue", |s| {
+        scene_queue_printing(s);
+        light(s);
+    }),
+    ("light-queue-paused", |s| {
+        scene_queue_paused(s);
+        light(s);
+    }),
+    ("light-queue-history", |s| {
+        scene_queue_history(s);
+        light(s);
+    }),
 ];
 
 // ── the job queue ─────────────────────────────────────────────────────

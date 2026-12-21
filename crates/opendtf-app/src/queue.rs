@@ -20,12 +20,17 @@
 //!
 //! Every finished, stopped or failed job goes into the history (newest
 //! last, at most [`HISTORY_MAX`]). Queue and history live in the settings
-//! folder's `queue/` folder: `queue.json`, `history.json`, a project file
-//! per job (`jobs/<id>.odtf`, the snapshot) and a small thumbnail
-//! (`thumbs/<id>.png`).
+//! folder's `queue/` folder: `queue.json`, `history.jsonl` (one entry per
+//! line, appended as jobs end, rewritten only when entries are removed or
+//! the file has grown well past the cap; an old `history.json` is read and
+//! replaced), a project file per sheet (`jobs/<id>.odtf`, the snapshot:
+//! copies and reprints share their original's) and a small thumbnail
+//! (`thumbs/<id>.png`). The files are written by a background thread, in
+//! order (see [`Writer`]); a write that fails is reported through
+//! [`Queue::take_save_error`].
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use image::RgbaImage;
@@ -45,7 +50,11 @@ pub const GAP_MM: f64 = 20.0;
 /// The folder (in the settings folder) holding the queue and history.
 pub const DIR: &str = "queue";
 const QUEUE_FILE: &str = "queue.json";
-const HISTORY_FILE: &str = "history.json";
+const HISTORY_FILE: &str = "history.jsonl";
+/// The history before it was one entry per line (read once, then replaced).
+const LEGACY_HISTORY_FILE: &str = "history.json";
+/// The history file is rewritten (compacted) once it holds this many lines.
+const HISTORY_COMPACT_AT: usize = 2 * HISTORY_MAX;
 const FORMAT_VERSION: u32 = 1;
 /// Thumbnail width, px (the sheet's width across the roll).
 pub const THUMB_W: u32 = 72;
@@ -79,6 +88,13 @@ impl JobInput {
     /// Finish pending edits, compose and weave (runs on a worker), then
     /// set the cut or the gap after the job.
     pub fn prepare(self, cut: bool, gap_mm: f64) -> Result<print::Prepared, String> {
+        // A crash in the RIP (re-raised from its threads) fails this job
+        // with a message instead of leaving it preparing forever.
+        crate::safety::catching(|| self.prepare_unguarded(cut, gap_mm))
+            .unwrap_or_else(|m| Err(format!("The RIP crashed preparing this sheet: {m}")))
+    }
+
+    fn prepare_unguarded(self, cut: bool, gap_mm: f64) -> Result<print::Prepared, String> {
         let items: Vec<print::SheetItem> = self
             .sheet
             .into_iter()
@@ -130,6 +146,10 @@ pub struct JobInfo {
     /// The sheet's print settings when it was added.
     pub print: Print,
     pub est: Est,
+    /// The job whose snapshot and thumbnail files this one uses (copies and
+    /// reprints of a sheet share one); `None` = its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<JobId>,
 }
 
 impl Default for JobInfo {
@@ -143,11 +163,17 @@ impl Default for JobInfo {
             designs: Vec::new(),
             print: Print::default(),
             est: Est::default(),
+            files: None,
         }
     }
 }
 
 impl JobInfo {
+    /// The id its snapshot and thumbnail files are named after.
+    pub fn files_id(&self) -> JobId {
+        self.files.unwrap_or(self.id)
+    }
+
     pub fn film_m(&self) -> f64 {
         self.est.film_mm / 1000.0
     }
@@ -428,6 +454,28 @@ pub struct Queue {
     /// `<settings>/queue` (`None`: nothing is saved, as in tests).
     pub dir: Option<PathBuf>,
     pub ui: Ui,
+    /// The active job's prepared print, waiting for the printer to be
+    /// ready again (it went busy or away while the job was prepared).
+    pub ready_prep: Option<print::Prepared>,
+    /// Jobs whose sheet the writer couldn't save (taken off the queue).
+    unsaved: Arc<Mutex<Vec<JobId>>>,
+    /// What the history file holds compared with `history`.
+    saved: HistorySaved,
+    /// Writes the files (started with the first save).
+    writer: Option<Writer>,
+    /// Thumbnails being read after a launch: (files id, picture).
+    thumbs: Option<mpsc::Receiver<(JobId, Pixels)>>,
+}
+
+/// The history file against [`Queue::history`].
+#[derive(Default)]
+struct HistorySaved {
+    /// Entries at the end of the history not in the file yet.
+    unsaved: usize,
+    /// Lines in the file.
+    lines: usize,
+    /// Entries were removed (or the file is the old format): rewrite it.
+    rewrite: bool,
 }
 
 impl Default for Queue {
@@ -446,6 +494,11 @@ impl Default for Queue {
             run_done: 0,
             dir: None,
             ui: Ui::default(),
+            ready_prep: None,
+            unsaved: Default::default(),
+            saved: HistorySaved::default(),
+            writer: None,
+            thumbs: None,
         }
     }
 }
@@ -810,22 +863,36 @@ impl Queue {
 
     // ── history ──────────────────────────────────────────────────────
 
-    /// Add an entry; returns the ids pruned (oldest) to stay within
-    /// [`HISTORY_MAX`].
+    /// Add an entry; returns the files ids of the entries pruned (oldest)
+    /// to stay within [`HISTORY_MAX`].
     pub fn record(&mut self, e: HistoryEntry) -> Vec<JobId> {
         self.history.push(e);
+        self.saved.unsaved = (self.saved.unsaved + 1).min(self.history.len());
         let over = self.history.len().saturating_sub(HISTORY_MAX);
-        self.history.drain(..over).map(|e| e.info.id).collect()
+        self.history
+            .drain(..over)
+            .map(|e| e.info.files_id())
+            .collect()
     }
 
     pub fn history_entry(&self, id: JobId) -> Option<&HistoryEntry> {
         self.history.iter().find(|e| e.info.id == id)
     }
 
-    pub fn remove_history(&mut self, id: JobId) -> bool {
-        let n = self.history.len();
-        self.history.retain(|e| e.info.id != id);
-        n != self.history.len()
+    /// Remove an entry; returns its files id.
+    pub fn remove_history(&mut self, id: JobId) -> Option<JobId> {
+        let i = self.history.iter().position(|e| e.info.id == id)?;
+        let e = self.history.remove(i);
+        self.saved.rewrite = true;
+        self.saved.unsaved = self.saved.unsaved.min(self.history.len());
+        Some(e.info.files_id())
+    }
+
+    /// Empty the history; returns the entries' files ids.
+    pub fn clear_history(&mut self) -> Vec<JobId> {
+        self.saved.rewrite = true;
+        self.saved.unsaved = 0;
+        self.history.drain(..).map(|e| e.info.files_id()).collect()
     }
 
     /// History entries matching `query` (name or a design's name), newest
@@ -862,30 +929,109 @@ impl Queue {
         dir.join("thumbs").join(format!("{id}.png"))
     }
 
-    /// A job's files are still needed (queued or in the history).
-    fn referenced(&self, id: JobId) -> bool {
-        self.jobs.iter().any(|j| j.info.id == id) || self.history.iter().any(|e| e.info.id == id)
+    /// A sheet's files (by files id) are still needed: a queued job or a
+    /// history entry uses them.
+    fn referenced(&self, files: JobId) -> bool {
+        self.jobs.iter().any(|j| j.info.files_id() == files)
+            || self.history.iter().any(|e| e.info.files_id() == files)
     }
 
-    /// Delete the files of jobs nothing refers to any more.
-    pub fn forget_files(&self, ids: &[JobId]) {
-        let Some(dir) = &self.dir else { return };
-        for &id in ids {
+    /// Delete the files (by files id) nothing refers to any more.
+    pub fn forget_files(&mut self, files: &[JobId]) {
+        let Some(dir) = self.dir.clone() else { return };
+        for &id in files {
             if !self.referenced(id) {
-                let _ = std::fs::remove_file(Self::snapshot_path(dir, id));
-                let _ = std::fs::remove_file(Self::thumb_path(dir, id));
+                self.write(Write::Remove(Self::snapshot_path(&dir, id)));
+                self.write(Write::Remove(Self::thumb_path(&dir, id)));
             }
         }
     }
 
-    /// Save the queue and the history (small JSON files).
-    pub fn save(&self) {
-        let Some(dir) = &self.dir else { return };
-        let _ = self.save_to(dir);
+    /// Hand a write to the writer thread (started on first use; in tests
+    /// the write runs here unless they ask for the thread).
+    fn write(&mut self, w: Write) {
+        if cfg!(test) && !QUEUE_WRITER_IN_TESTS.with(|c| c.get()) {
+            if let Err(e) = w.run_noting(&self.unsaved) {
+                self.ui_error(e);
+            }
+            return;
+        }
+        let unsaved = self.unsaved.clone();
+        self.writer
+            .get_or_insert_with(|| Writer::spawn(unsaved))
+            .send(w);
     }
 
-    pub fn save_to(&self, dir: &Path) -> Result<(), String> {
-        let q = QueueFile {
+    /// Jobs whose sheet couldn't be saved since the last call.
+    pub fn take_unsaved(&mut self) -> Vec<JobId> {
+        std::mem::take(&mut *self.unsaved.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    fn ui_error(&mut self, e: String) {
+        if let Some(w) = self.writer.as_mut() {
+            w.failed.push(e);
+        } else {
+            let mut w = Writer::idle(self.unsaved.clone());
+            w.failed.push(e);
+            self.writer = Some(w);
+        }
+    }
+
+    /// A write that failed since the last call (the newest), for the user.
+    pub fn take_save_error(&mut self) -> Option<String> {
+        let w = self.writer.as_mut()?;
+        while let Ok(e) = w.errors.try_recv() {
+            w.failed.push(e);
+        }
+        let last = w.failed.pop();
+        w.failed.clear();
+        last
+    }
+
+    /// Wait until every write handed over so far is on disk.
+    pub fn flush(&self) {
+        if let Some(w) = &self.writer {
+            w.flush();
+        }
+    }
+
+    /// Save the queue and the history: the queue's small JSON file, the
+    /// history's new lines (on the writer thread).
+    pub fn save(&mut self) {
+        let Some(dir) = self.dir.clone() else { return };
+        if let Ok(q) = serde_json::to_string_pretty(&self.queue_file()) {
+            self.write(Write::File(dir.join(QUEUE_FILE), q.into_bytes()));
+        }
+        let path = dir.join(HISTORY_FILE);
+        let s = &self.saved;
+        if s.rewrite || s.lines + s.unsaved >= HISTORY_COMPACT_AT {
+            let text = history_text(&self.history);
+            self.saved = HistorySaved {
+                lines: self.history.len() + 1,
+                ..Default::default()
+            };
+            self.write(Write::File(path, text.into_bytes()));
+            self.write(Write::Remove(dir.join(LEGACY_HISTORY_FILE)));
+        } else if s.unsaved > 0 {
+            let new = &self.history[self.history.len() - s.unsaved..];
+            let mut text = String::new();
+            if s.lines == 0 {
+                text += &history_header();
+            }
+            for e in new {
+                if let Ok(l) = serde_json::to_string(e) {
+                    text += &l;
+                    text.push('\n');
+                }
+            }
+            self.saved.lines += new.len() + usize::from(s.lines == 0);
+            self.saved.unsaved = 0;
+            self.write(Write::Append(path, text.into_bytes()));
+        }
+    }
+
+    fn queue_file(&self) -> QueueFile {
+        QueueFile {
             version: FORMAT_VERSION,
             jobs: self.jobs.iter().map(|j| j.info.clone()).collect(),
             pause_each: self.pause_each,
@@ -893,28 +1039,46 @@ impl Queue {
             film_left_m: self.film_left_m,
             film_roll_m: self.film_roll_m,
             next_id: self.next_id,
-        };
-        let h = HistoryFile {
-            version: FORMAT_VERSION,
-            entries: self.history.clone(),
-        };
-        let qj = serde_json::to_string_pretty(&q).map_err(|e| e.to_string())?;
-        let hj = serde_json::to_string(&h).map_err(|e| e.to_string())?;
-        project::write_atomic(&dir.join(QUEUE_FILE), qj.as_bytes())?;
-        project::write_atomic(&dir.join(HISTORY_FILE), hj.as_bytes())
+        }
     }
 
-    /// Load the saved queue and history from `dir` (missing or unreadable
-    /// files: empty). Never armed: the user starts a loaded queue.
+    /// Write both files now, on this thread (the whole history).
+    pub fn save_to(&self, dir: &Path) -> Result<(), String> {
+        let qj = serde_json::to_string_pretty(&self.queue_file()).map_err(|e| e.to_string())?;
+        project::write_atomic(&dir.join(QUEUE_FILE), qj.as_bytes())?;
+        project::write_atomic(
+            &dir.join(HISTORY_FILE),
+            history_text(&self.history).as_bytes(),
+        )
+    }
+
+    /// Load the saved queue and history from `dir` (missing files: empty;
+    /// damaged or newer ones are recovered as far as they read, see
+    /// [`crate::store`], with a warning for the app). Never armed: the user
+    /// starts a loaded queue.
     pub fn load(dir: &Path) -> Queue {
+        let (q, warnings) = Self::load_checked(dir);
+        for w in warnings {
+            crate::store::warn(w);
+        }
+        q
+    }
+
+    /// [`Queue::load`] and its warnings.
+    pub fn load_checked(dir: &Path) -> (Queue, Vec<String>) {
         let mut q = Queue {
             dir: Some(dir.to_path_buf()),
             ..Default::default()
         };
-        if let Ok(t) = std::fs::read_to_string(dir.join(QUEUE_FILE))
-            && let Ok(f) = serde_json::from_str::<QueueFile>(&t)
-            && f.version <= FORMAT_VERSION
+        let mut warnings = Vec::new();
+        let qf = crate::store::load_json::<QueueFile>(
+            &dir.join(QUEUE_FILE),
+            FORMAT_VERSION,
+            "The print queue",
+        );
+        warnings.extend(qf.warning);
         {
+            let f = qf.value;
             q.pause_each = f.pause_each;
             q.between = f.between;
             q.film_left_m = f.film_left_m;
@@ -924,24 +1088,20 @@ impl Queue {
                 .jobs
                 .into_iter()
                 .map(|info| QueueJob {
-                    thumb: load_thumb(&Self::thumb_path(dir, info.id)),
+                    thumb: None,
                     info,
                     input: None,
                     released: false,
                 })
                 .collect();
         }
-        if let Ok(t) = std::fs::read_to_string(dir.join(HISTORY_FILE))
-            && let Ok(f) = serde_json::from_str::<HistoryFile>(&t)
-            && f.version <= FORMAT_VERSION
-        {
-            q.history = f.entries;
-            let over = q.history.len().saturating_sub(HISTORY_MAX);
-            q.history.drain(..over);
-            for e in &mut q.history {
-                e.thumb = load_thumb(&Self::thumb_path(dir, e.info.id));
-            }
-        }
+        let h = load_history(dir);
+        warnings.extend(h.warning);
+        q.history = h.entries;
+        q.saved.lines = h.lines;
+        q.saved.rewrite = h.rewrite;
+        let over = q.history.len().saturating_sub(HISTORY_MAX);
+        q.history.drain(..over);
         let top = q
             .jobs
             .iter()
@@ -950,8 +1110,390 @@ impl Queue {
             .max()
             .unwrap_or(0);
         q.next_id = q.next_id.max(top + 1);
-        q
+        q.read_thumbs();
+        (q, warnings)
     }
+
+    /// Read the thumbnails on a worker, queued jobs and newest history first.
+    fn read_thumbs(&mut self) {
+        let Some(dir) = self.dir.clone() else { return };
+        let mut ids: Vec<JobId> = self
+            .jobs
+            .iter()
+            .map(|j| j.info.files_id())
+            .chain(self.history.iter().rev().map(|e| e.info.files_id()))
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        ids.retain(|id| seen.insert(*id));
+        if ids.is_empty() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("opendtf-queue-thumbs".into())
+            .spawn(move || {
+                for id in ids {
+                    if let Some(px) = load_thumb(&Self::thumb_path(&dir, id))
+                        && tx.send((id, px)).is_err()
+                    {
+                        return;
+                    }
+                }
+            });
+        if spawned.is_ok() {
+            self.thumbs = Some(rx);
+        }
+    }
+
+    /// Put the thumbnails read so far on their jobs. True when some landed.
+    pub fn poll_thumbs(&mut self) -> bool {
+        let Some(rx) = &self.thumbs else { return false };
+        let mut got = Vec::new();
+        let done = loop {
+            match rx.try_recv() {
+                Ok(t) => got.push(t),
+                Err(mpsc::TryRecvError::Empty) => break false,
+                Err(mpsc::TryRecvError::Disconnected) => break true,
+            }
+        };
+        if done {
+            self.thumbs = None;
+        }
+        for (id, px) in &got {
+            for j in self.jobs.iter_mut().filter(|j| j.info.files_id() == *id) {
+                j.thumb.get_or_insert_with(|| px.clone());
+            }
+            for e in self.history.iter_mut().filter(|e| e.info.files_id() == *id) {
+                e.thumb.get_or_insert_with(|| px.clone());
+            }
+        }
+        !got.is_empty()
+    }
+}
+
+thread_local! {
+    /// Tests: write through the writer thread, as the app does.
+    pub static QUEUE_WRITER_IN_TESTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// One write to the queue's folder.
+pub enum Write {
+    /// Replace a file (atomically).
+    File(PathBuf, Vec<u8>),
+    /// Add to the end of a file.
+    Append(PathBuf, Vec<u8>),
+    /// A queued sheet's files: its thumbnail and its snapshot (the PNG and
+    /// JSON are encoded on the writer thread).
+    Job {
+        /// The job (its files id): a failure takes it off the queue.
+        id: JobId,
+        thumb: (PathBuf, RgbaImage),
+        sheet: (PathBuf, Box<project::Unfinished>),
+    },
+    Remove(PathBuf),
+    /// Answer once everything before it is written.
+    Flush(mpsc::Sender<()>),
+}
+
+impl Write {
+    /// The queued job whose sheet this writes.
+    fn job(&self) -> Option<JobId> {
+        match self {
+            Write::Job { id, .. } => Some(*id),
+            _ => None,
+        }
+    }
+
+    /// [`Write::run`]; a job whose sheet couldn't be written goes on
+    /// `unsaved`.
+    fn run_noting(self, unsaved: &Mutex<Vec<JobId>>) -> Result<(), String> {
+        let job = self.job();
+        let r = self.run();
+        if r.is_err()
+            && let Some(id) = job
+        {
+            unsaved.lock().unwrap_or_else(|e| e.into_inner()).push(id);
+        }
+        r
+    }
+
+    fn run(self) -> Result<(), String> {
+        match self {
+            Write::File(p, b) => project::write_atomic(&p, &b),
+            Write::Append(p, b) => {
+                use std::io::Write as _;
+                if let Some(d) = p.parent() {
+                    std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+                }
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&p)
+                    // On the disk before the next write counts on it.
+                    .and_then(|mut f| f.write_all(&b).and_then(|()| f.sync_all()))
+                    .map_err(|e| format!("Couldn't write {}: {e}", p.display()))
+            }
+            Write::Job {
+                thumb: (tp, thumb),
+                sheet: (sp, sheet),
+                ..
+            } => {
+                if let Some(d) = tp.parent() {
+                    std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+                }
+                thumb
+                    .save(&tp)
+                    .map_err(|e| format!("Couldn't write {}: {e}", tp.display()))?;
+                let f = sheet.finish()?;
+                let t = serde_json::to_string(&f).map_err(|e| e.to_string())?;
+                project::write_atomic(&sp, t.as_bytes())
+            }
+            Write::Remove(p) => match std::fs::remove_file(&p) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    Err(format!("Couldn't remove {}: {e}", p.display()))
+                }
+                _ => Ok(()),
+            },
+            Write::Flush(done) => {
+                let _ = done.send(());
+                Ok(())
+            }
+        }
+    }
+}
+
+/// The queue's background writer: writes run in order, off the UI thread;
+/// failures come back through `errors`.
+pub struct Writer {
+    tx: Option<mpsc::Sender<Write>>,
+    errors: mpsc::Receiver<String>,
+    /// Failures picked up but not yet reported.
+    failed: Vec<String>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    /// Jobs whose sheet couldn't be written (shared with the queue).
+    unsaved: Arc<Mutex<Vec<JobId>>>,
+}
+
+impl Writer {
+    fn spawn(unsaved: Arc<Mutex<Vec<JobId>>>) -> Writer {
+        let (tx, rx) = mpsc::channel::<Write>();
+        let (etx, errors) = mpsc::channel();
+        let noted = unsaved.clone();
+        let thread = std::thread::Builder::new()
+            .name("opendtf-queue-writer".into())
+            .spawn(move || {
+                for w in rx {
+                    if let Err(e) = w.run_noting(&noted) {
+                        let _ = etx.send(e);
+                    }
+                }
+            })
+            .ok();
+        Writer {
+            tx: Some(tx),
+            errors,
+            failed: Vec::new(),
+            thread,
+            unsaved,
+        }
+    }
+
+    /// A writer with no thread (tests write on their own thread).
+    fn idle(unsaved: Arc<Mutex<Vec<JobId>>>) -> Writer {
+        let (_, errors) = mpsc::channel();
+        Writer {
+            tx: None,
+            errors,
+            failed: Vec::new(),
+            thread: None,
+            unsaved,
+        }
+    }
+
+    fn send(&mut self, w: Write) {
+        let sent = match (&self.tx, &self.thread) {
+            (Some(tx), Some(_)) => tx.send(w).map_err(|e| e.0),
+            _ => Err(w),
+        };
+        // No thread (the system had none to give): write it here.
+        if let Err(w) = sent
+            && let Err(e) = w.run_noting(&self.unsaved)
+        {
+            self.failed.push(e);
+        }
+    }
+
+    fn flush(&self) {
+        let (done, wait) = mpsc::channel();
+        if let (Some(tx), Some(_)) = (&self.tx, &self.thread)
+            && tx.send(Write::Flush(done)).is_ok()
+        {
+            let _ = wait.recv();
+        }
+    }
+}
+
+impl Drop for Writer {
+    /// Everything handed over is written before the app goes.
+    fn drop(&mut self) {
+        self.tx = None;
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// The history file's first line.
+fn history_header() -> String {
+    format!("{{\"format\":\"opendtf-history\",\"version\":{FORMAT_VERSION}}}\n")
+}
+
+/// The whole history as the file holds it: a header, one entry per line.
+fn history_text(h: &[HistoryEntry]) -> String {
+    let mut t = history_header();
+    for e in h {
+        if let Ok(l) = serde_json::to_string(e) {
+            t += &l;
+            t.push('\n');
+        }
+    }
+    t
+}
+
+/// The history as loaded, with what to tell the user.
+struct LoadedHistory {
+    entries: Vec<HistoryEntry>,
+    lines: usize,
+    /// Write the whole file at the next save (old format, damaged, newer).
+    rewrite: bool,
+    warning: Option<String>,
+}
+
+/// Read `history.jsonl` (or the old `history.json`). A good file is kept
+/// as `history.jsonl.bak`. Lines that don't read are left out, the file is
+/// kept as `.bad-<time>` and rewritten (a last line cut short by a crash
+/// mid-append is only dropped). A file from a newer OpenDTF is kept as
+/// `.from-v<N>` and its entries read as far as they go. Unreadable: the
+/// last good copy.
+fn load_history(dir: &Path) -> LoadedHistory {
+    let path = dir.join(HISTORY_FILE);
+    let what = "The print history";
+    let t = match std::fs::read(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let legacy = crate::store::load_json::<HistoryFile>(
+                &dir.join(LEGACY_HISTORY_FILE),
+                FORMAT_VERSION,
+                what,
+            );
+            return LoadedHistory {
+                rewrite: !legacy.value.entries.is_empty(),
+                entries: legacy.value.entries,
+                lines: 0,
+                warning: legacy.warning,
+            };
+        }
+        Err(e) => {
+            return LoadedHistory {
+                entries: Vec::new(),
+                lines: 0,
+                rewrite: false,
+                warning: Some(format!("{what} couldn't be read ({e}).")),
+            }
+            .or_bak(&path);
+        }
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+    };
+    let (entries, lines, bad, version) = parse_history_checked(&t);
+    let mut h = LoadedHistory {
+        entries,
+        lines,
+        rewrite: false,
+        warning: None,
+    };
+    if version > FORMAT_VERSION as u64 {
+        let kept = crate::store::keep_newer_copy(&path, version);
+        h.rewrite = true;
+        h.warning = Some(format!(
+            "{what} was saved by a newer version of OpenDTF. This version loaded the entries \
+             it understands.{}",
+            crate::store::kept_note(kept.as_deref())
+        ));
+        return h;
+    }
+    if bad == 0 {
+        let _ = std::fs::copy(&path, crate::store::bak_path(&path));
+        return h;
+    }
+    let kept = crate::store::keep_bad_copy(&path);
+    h.rewrite = true;
+    if h.entries.is_empty() {
+        return h.or_bak(&path);
+    }
+    h.warning = Some(format!(
+        "{what} was damaged: {bad} entr{} couldn't be read and {} left out.{}",
+        if bad == 1 { "y" } else { "ies" },
+        if bad == 1 { "was" } else { "were" },
+        crate::store::kept_note(kept.as_deref())
+    ));
+    h
+}
+
+impl LoadedHistory {
+    /// Nothing readable: the last good copy, if there is one.
+    fn or_bak(mut self, path: &Path) -> Self {
+        let bak = std::fs::read_to_string(crate::store::bak_path(path)).ok();
+        let (entries, ..) = bak
+            .as_deref()
+            .map(parse_history_checked)
+            .unwrap_or_default();
+        let from = if entries.is_empty() {
+            "It starts empty."
+        } else {
+            "It was restored from the last good copy."
+        };
+        self.entries = entries;
+        self.rewrite = true;
+        let first = self
+            .warning
+            .take()
+            .unwrap_or_else(|| "The print history was damaged.".into());
+        self.warning = Some(format!("{first} {from}"));
+        self
+    }
+}
+
+/// The entries of a history file, its line count, the lines that don't
+/// read (not counting a last line cut short by a crash mid-append) and the
+/// header's format version.
+fn parse_history_checked(t: &str) -> (Vec<HistoryEntry>, usize, usize, u64) {
+    #[derive(Deserialize)]
+    struct Header {
+        format: String,
+        version: u64,
+    }
+    let mut out = Vec::new();
+    let (mut lines, mut bad, mut version) = (0, 0, 0);
+    let all: Vec<&str> = t.lines().collect();
+    let cut_short = !t.is_empty() && !t.ends_with('\n');
+    for (i, l) in all.iter().enumerate() {
+        lines += 1;
+        if i == 0
+            && let Ok(h) = serde_json::from_str::<Header>(l)
+            && h.format == "opendtf-history"
+        {
+            version = h.version;
+            continue;
+        }
+        if l.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<HistoryEntry>(l) {
+            Ok(e) => out.push(e),
+            Err(_) if cut_short && i + 1 == all.len() => {}
+            Err(_) => bad += 1,
+        }
+    }
+    (out, lines, bad, version)
 }
 
 /// What [`Queue::end`] did.
@@ -963,7 +1505,7 @@ pub struct Ended {
     pub removed: Option<JobId>,
     /// That was the last job.
     pub finished: bool,
-    /// History entries pruned.
+    /// The files ids of the history entries pruned.
     pub pruned: Vec<JobId>,
 }
 
@@ -991,8 +1533,8 @@ fn load_thumb(p: &Path) -> Option<Pixels> {
     Some(Pixels::from_rgba(img.width(), img.height(), img.into_raw()))
 }
 
-fn pixels(img: &RgbaImage) -> Pixels {
-    Pixels::from_rgba(img.width(), img.height(), img.as_raw().clone())
+fn pixels(img: RgbaImage) -> Pixels {
+    Pixels::from_rgba(img.width(), img.height(), img.into_raw())
 }
 
 /// "9 min" / "45 s" / "1 h 05 min".
@@ -1078,7 +1620,17 @@ pub fn sheet_thumb(s: &State) -> RgbaImage {
     for it in &s.items {
         let w = ((it.w_mm * scale).round() as u32).max(1);
         let ih = ((it.h_mm() * scale_y).round() as u32).max(1);
-        let small = image::imageops::thumbnail(&*it.image, w, ih);
+        // From the display-size artwork (edits applied), not the full
+        // resolution image: a few hundred thousand pixels, not millions.
+        let small = it
+            .art
+            .with_rgba(|aw, ah, px| {
+                image::ImageBuffer::<image::Rgba<u8>, &[u8]>::from_raw(aw, ah, px)
+                    .filter(|_| aw > 0 && ah > 0 && !it.live_stale())
+                    .map(|v| image::imageops::thumbnail(&v, w, ih))
+            })
+            .flatten()
+            .unwrap_or_else(|| image::imageops::thumbnail(&*it.image, w, ih));
         image::imageops::overlay(
             &mut img,
             &small,
@@ -1129,24 +1681,23 @@ impl State {
             designs: self.items.iter().map(|i| i.name.clone()).collect(),
             print: self.print,
             est,
+            files: None,
         };
         let thumb = sheet_thumb(self);
         if let Some(dir) = self.jobs.dir.clone() {
-            let tp = Queue::thumb_path(&dir, id);
-            if let Some(p) = tp.parent() {
-                let _ = std::fs::create_dir_all(p);
-            }
-            let _ = thumb.save(&tp);
-            if let Ok(f) = self.project_file(None, project::Embed::Needed)
-                && let Ok(t) = serde_json::to_string(&f)
-            {
-                let _ = project::write_atomic(&Queue::snapshot_path(&dir, id), t.as_bytes());
-            }
+            // PNG-encoding the thumbnail and any embedded image, the JSON
+            // and the disk: all on the writer thread.
+            let sheet = self.project_file_later(None, project::Embed::Needed);
+            self.jobs.write(Write::Job {
+                id,
+                thumb: (Queue::thumb_path(&dir, id), thumb.clone()),
+                sheet: (Queue::snapshot_path(&dir, id), Box::new(sheet)),
+            });
         }
         QueueJob {
             info,
             input: Some(Arc::new(input)),
-            thumb: Some(pixels(&thumb)),
+            thumb: Some(pixels(thumb)),
             released: false,
         }
     }
@@ -1187,13 +1738,22 @@ impl State {
     }
 
     /// The printer can take the queue's next job: nothing runs or is asked,
-    /// no start-up, the printer is ready.
+    /// no start-up, no dialog (maintenance, jog, settings, print), no
+    /// driver switch, the printer is ready.
     pub fn printer_free_for_queue(&self) -> bool {
         self.idle()
             && self.jobs.active.is_none()
             && self.print_now.is_none()
-            && !device::starting()
+            && self.printer_ready_for_queue()
+    }
+
+    /// The printer may take a queued job now (also checked again right
+    /// before a prepared job starts).
+    pub fn printer_ready_for_queue(&self) -> bool {
+        !device::starting()
             && self.link == device::Link::Ready
+            && !self.modal_open()
+            && !self.device.lock().map_or(true, |d| d.hands_off)
     }
 
     /// Print sheet ▾ → Add to queue (⇧⌘P).
@@ -1241,16 +1801,8 @@ impl State {
         for _ in 1..n {
             let mut j = jobs[0].clone();
             j.info.id = self.jobs.new_id();
-            if let Some(dir) = self.jobs.dir.clone() {
-                let _ = std::fs::copy(
-                    Queue::snapshot_path(&dir, jobs[0].info.id),
-                    Queue::snapshot_path(&dir, j.info.id),
-                );
-                let _ = std::fs::copy(
-                    Queue::thumb_path(&dir, jobs[0].info.id),
-                    Queue::thumb_path(&dir, j.info.id),
-                );
-            }
+            // One snapshot and thumbnail for all the copies.
+            j.info.files = Some(jobs[0].info.files_id());
             jobs.push(j);
         }
         if n > 1 {
@@ -1274,18 +1826,86 @@ impl State {
         self.jobs.ui.toast = Some((t, Instant::now()));
     }
 
+    /// Jobs whose sheet couldn't be saved leave the queue (one that is
+    /// already printing finishes): a restart would lose them. Says which.
+    fn drop_unsaved_jobs(&mut self) -> bool {
+        let ids = self.jobs.take_unsaved();
+        if ids.is_empty() {
+            return false;
+        }
+        let mut gone = Vec::new();
+        for id in ids {
+            // Copies share one snapshot: all of them go.
+            let hit: Vec<JobId> = self
+                .jobs
+                .jobs
+                .iter()
+                .filter(|j| j.info.files_id() == id && !self.jobs.is_active(j.info.id))
+                .map(|j| j.info.id)
+                .collect();
+            for j in hit {
+                if let Some(j) = self.jobs.remove(j) {
+                    gone.push(j.info.name);
+                }
+            }
+        }
+        if gone.is_empty() {
+            return false;
+        }
+        self.message = Some(format!(
+            "Not queued: the sheet of “{}” couldn't be saved. Free some disk space or check the \
+             settings folder's permissions, then add it again.",
+            gone.join("”, “")
+        ));
+        self.jobs.save();
+        true
+    }
+
     /// The queue's next step, called from the poll: start the next job when
     /// it may. True when the UI should redraw; `retry` asks to be polled
     /// again soon (the print worker is still letting go of the printer).
     pub fn pump_queue(&mut self) -> (bool, bool) {
-        let mut changed = false;
+        let mut changed = self.jobs.poll_thumbs();
+        if let Some(e) = self.jobs.take_save_error() {
+            self.message = Some(format!("Couldn't save the queue: {e}"));
+            changed = true;
+        }
+        changed |= self.drop_unsaved_jobs();
+        // A prepared job waits while the printer isn't ready; if the queue
+        // was paused meanwhile, it goes back to waiting in the list.
+        if let Some(a) = self.jobs.active
+            && !a.printing
+            && self.jobs.ready_prep.is_some()
+            && !self.jobs.armed
+            && !a.print_now
+        {
+            self.jobs.ready_prep = None;
+            self.jobs.active = None;
+            changed = true;
+        }
+        // Checked again right before a job goes to the printer: it may have
+        // gone busy or away while the job was prepared (a dialog, a driver
+        // switch, unplugged).
+        let ready = self.printer_ready_for_queue() && !print::busy();
+        let pending = match self.jobs.ready_prep.take() {
+            Some(p) if ready => Some(Ok(p)),
+            Some(p) => {
+                self.jobs.ready_prep = Some(p);
+                None
+            }
+            None => self.queue_prep.take(),
+        };
         // A job being prepared: pick up its plan.
-        if let Some(r) = self.queue_prep.take()
+        if let Some(r) = pending
             && let Some(a) = self.jobs.active
             && !a.printing
         {
             changed = true;
             match r {
+                Ok(prep) if prep.plan.printable() && !ready => {
+                    self.jobs.ready_prep = Some(prep);
+                    return (changed, false);
+                }
                 Ok(prep) if prep.plan.printable() => {
                     if let Some(i) = self.jobs.index(a.id) {
                         let e = crate::cost::Estimate::from_plan(&prep.plan, self.roll_mm);
@@ -1376,7 +1996,14 @@ impl State {
             .dir
             .clone()
             .ok_or_else(|| "This job's sheet wasn't saved.".to_string())?;
-        let f = project::read(&Queue::snapshot_path(&dir, id))?;
+        let files = self
+            .jobs
+            .job(id)
+            .map(|j| j.info.files_id())
+            .or_else(|| self.jobs.history_entry(id).map(|e| e.info.files_id()))
+            .unwrap_or(id);
+        self.jobs.flush();
+        let f = project::read(&Queue::snapshot_path(&dir, files))?;
         let t = project::scratch_state(f)?;
         Ok(JobInput {
             sheet: t.sheet_jobs(),
@@ -1496,8 +2123,8 @@ impl State {
     }
 
     pub fn queue_remove(&mut self, id: JobId) {
-        if self.jobs.remove(id).is_some() {
-            self.jobs.forget_files(&[id]);
+        if let Some(j) = self.jobs.remove(id) {
+            self.jobs.forget_files(&[j.info.files_id()]);
             self.jobs.save();
         }
     }
@@ -1508,7 +2135,7 @@ impl State {
             .jobs
             .clear_waiting()
             .iter()
-            .map(|j| j.info.id)
+            .map(|j| j.info.files_id())
             .collect();
         self.jobs.forget_files(&gone);
         self.jobs.save();
@@ -1531,14 +2158,9 @@ impl State {
             return;
         };
         let new = self.jobs.new_id();
-        if let Some(dir) = self.jobs.dir.clone() {
-            let _ = std::fs::copy(
-                Queue::snapshot_path(&dir, id),
-                Queue::snapshot_path(&dir, new),
-            );
-            let _ = std::fs::copy(Queue::thumb_path(&dir, id), Queue::thumb_path(&dir, new));
-        }
         let mut info = e.info.clone();
+        // The history's sheet files serve the reprint too.
+        info.files = Some(e.info.files_id());
         info.id = new;
         info.added = now_ms();
         let name = info.name.clone();
@@ -1567,12 +2189,13 @@ impl State {
             self.message = Some("This job's sheet wasn't saved.".into());
             return;
         };
-        let name = self
+        let (name, files) = self
             .jobs
             .history_entry(id)
-            .map(|e| e.info.name.clone())
-            .unwrap_or_default();
-        match project::read(&Queue::snapshot_path(&dir, id)) {
+            .map(|e| (e.info.name.clone(), e.info.files_id()))
+            .unwrap_or((String::new(), id));
+        self.jobs.flush();
+        match project::read(&Queue::snapshot_path(&dir, files)) {
             Ok(f) => {
                 self.load_project(f, None);
                 self.project.path = None;
@@ -1589,15 +2212,15 @@ impl State {
     }
 
     pub fn remove_history(&mut self, id: JobId) {
-        if self.jobs.remove_history(id) {
-            self.jobs.forget_files(&[id]);
+        if let Some(files) = self.jobs.remove_history(id) {
+            self.jobs.forget_files(&[files]);
             self.jobs.save();
         }
     }
 
     pub fn clear_history(&mut self) {
         self.jobs.ui.confirm = None;
-        let ids: Vec<JobId> = self.jobs.history.drain(..).map(|e| e.info.id).collect();
+        let ids = self.jobs.clear_history();
         self.jobs.forget_files(&ids);
         self.jobs.save();
     }
@@ -1894,7 +2517,12 @@ mod tests {
         assert_eq!(s.jobs.jobs.len(), 1);
         let new = s.jobs.jobs[0].info.id;
         assert_ne!(new, id);
-        assert!(Queue::snapshot_path(&dir, new).is_file());
+        assert_eq!(
+            s.jobs.jobs[0].info.files_id(),
+            id,
+            "shares the history's files"
+        );
+        assert!(!Queue::snapshot_path(&dir, new).exists(), "no copy");
         assert_eq!(s.jobs.jobs[0].info.name, s.jobs.history[0].info.name);
         // Open: the history's sheet replaces the current one.
         s.items.clear();
@@ -1904,8 +2532,13 @@ mod tests {
         assert!(s.project.path.is_none(), "never the history's own file");
         // Remove and clear delete the files nothing uses any more.
         s.remove_history(id);
+        assert!(
+            Queue::snapshot_path(&dir, id).is_file(),
+            "the reprint uses it"
+        );
+        s.queue_remove(new);
         assert!(!Queue::snapshot_path(&dir, id).is_file());
-        assert!(Queue::snapshot_path(&dir, new).is_file(), "still queued");
+        assert!(!Queue::thumb_path(&dir, id).is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2038,5 +2671,305 @@ mod tests {
         ));
         assert!(s.jobs.history.len() == 1, "the second job never started");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_queue_waits_for_dialogs_a_driver_switch_and_a_ready_printer() {
+        let (mut s, dir) = test_state("gating");
+        s.link = device::Link::Ready;
+        s.add_to_queue();
+        s.queue_toggle();
+        assert!(s.printer_free_for_queue());
+        type Set = fn(&mut State, bool);
+        let blockers: [(&str, Set); 5] = [
+            ("maintenance", |s, on| s.maint_open = on),
+            ("jog", |s, on| s.jog_open = on),
+            ("settings", |s, on| s.prefs.open = on),
+            ("cancel dialog", |s, on| s.cancel_confirm = on),
+            ("driver switch", |s, on| {
+                s.device.lock().unwrap().hands_off = on
+            }),
+        ];
+        for (what, set) in blockers {
+            set(&mut s, true);
+            assert!(!s.printer_free_for_queue(), "{what}");
+            s.pump_queue();
+            assert!(s.jobs.active.is_none(), "nothing starts during {what}");
+            set(&mut s, false);
+            assert!(s.printer_free_for_queue(), "{what}");
+        }
+        for link in [device::Link::Checking, device::Link::Absent] {
+            s.link = link;
+            assert!(!s.printer_free_for_queue());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_driver_switch_is_refused_while_the_queue_runs() {
+        let (mut s, dir) = test_state("driver");
+        s.add_to_queue();
+        s.queue_toggle();
+        s.switch_driver(crate::driver::Target::Lancelot);
+        assert!(
+            s.message
+                .as_deref()
+                .unwrap_or("")
+                .contains("queue is running"),
+            "{:?}",
+            s.message
+        );
+        assert!(!s.device.lock().unwrap().hands_off);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_prepared_job_waits_when_the_printer_went_busy_then_prints() {
+        use opendtf_usb::sim_wire::{SimHandle, sim_printer};
+        let (mut s, dir) = test_state("not-ready");
+        s.link = device::Link::Ready;
+        let sims: Arc<std::sync::Mutex<Vec<SimHandle>>> = Default::default();
+        {
+            let sims = sims.clone();
+            s.sim_printer = Some(Box::new(move || {
+                let (p, sim) = sim_printer(13_000);
+                sims.lock().unwrap().push(sim);
+                p
+            }));
+        }
+        s.add_to_queue();
+        s.queue_toggle();
+        s.pump_queue();
+        assert!(s.jobs.active.is_some(), "being prepared");
+        // The maintenance panel opens while the job is prepared.
+        s.maint_open = true;
+        let t = Instant::now();
+        while s.jobs.ready_prep.is_none() {
+            s.pump_queue();
+            assert!(t.elapsed() < Duration::from_secs(60), "never prepared");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        for _ in 0..10 {
+            s.pump_queue();
+        }
+        assert!(
+            sims.lock().unwrap().is_empty(),
+            "nothing went to the printer"
+        );
+        assert!(
+            s.jobs.stop.is_none() && s.jobs.history.is_empty(),
+            "not failed"
+        );
+        assert!(s.jobs.active.is_some_and(|a| !a.printing));
+        // Not ready: the link drops too. Still waiting.
+        s.maint_open = false;
+        s.link = device::Link::Checking;
+        s.pump_queue();
+        assert!(sims.lock().unwrap().is_empty());
+        // Ready again: it prints.
+        s.link = device::Link::Ready;
+        let lock = std::sync::Mutex::new(Vec::new());
+        run_until_idle(&mut s, &lock);
+        assert_eq!(sims.lock().unwrap().len(), 1);
+        assert_eq!(s.jobs.history.len(), 1);
+        assert!(s.jobs.history[0].outcome.ok(), "{:?}", s.jobs.history);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_waiting_prepared_job_goes_back_to_the_list_when_the_queue_is_paused() {
+        let (mut s, dir) = test_state("not-ready-pause");
+        s.link = device::Link::Ready;
+        s.add_to_queue();
+        s.queue_toggle();
+        s.pump_queue();
+        s.jog_open = true;
+        let t = Instant::now();
+        while s.jobs.ready_prep.is_none() {
+            s.pump_queue();
+            assert!(t.elapsed() < Duration::from_secs(60), "never prepared");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        s.queue_toggle(); // Pause queue
+        s.pump_queue();
+        assert!(s.jobs.active.is_none() && s.jobs.ready_prep.is_none());
+        assert_eq!(s.jobs.jobs.len(), 1, "still queued");
+        assert!(s.jobs.stop.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_ui_crashing_mid_print_aborts_the_job_home_and_capped() {
+        use opendtf_usb::sim_wire::{SimHandle, sim_printer};
+        let (mut s, dir) = test_state("ui-panic");
+        s.link = device::Link::Ready;
+        let sims: Arc<std::sync::Mutex<Vec<SimHandle>>> = Default::default();
+        {
+            let sims = sims.clone();
+            s.sim_printer = Some(Box::new(move || {
+                let (p, sim) = sim_printer(13_000);
+                sims.lock().unwrap().push(sim);
+                p
+            }));
+        }
+        s.sim_pause_at_start = true;
+        s.add_to_queue();
+        s.queue_toggle();
+        let t = Instant::now();
+        let ctl = loop {
+            s.poll_print();
+            s.pump_queue();
+            if let Some(p) = s.print_flow.printing() {
+                break p.control.clone();
+            }
+            assert!(t.elapsed() < Duration::from_secs(60), "never started");
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        // What the panic hook does: stop the job, wait (bounded) for it.
+        assert!(crate::safety::abort_jobs(
+            std::slice::from_ref(&ctl),
+            crate::safety::ABORT_WAIT
+        ));
+        s.poll_print();
+        assert!(
+            matches!(s.jobs.history[0].outcome, Outcome::Canceled { .. }),
+            "{:?}",
+            s.jobs.history[0].outcome
+        );
+        let sims = sims.lock().unwrap();
+        let sim = sims[0].lock().unwrap();
+        assert!(sim.safe_at_rest().is_ok(), "{:?}", sim.safe_at_rest());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn damaged_or_newer_queue_files_are_recovered_and_kept() {
+        let dir = temp_dir("recover");
+        let mut q = queue(3);
+        q.dir = Some(dir.clone());
+        q.begin(1, false);
+        q.end(Outcome::Printed, 60.0, 100.0, "");
+        q.begin(2, false);
+        q.end(Outcome::Printed, 60.0, 100.0, "");
+        q.save_to(&dir).unwrap();
+        let (_, w) = Queue::load_checked(&dir);
+        assert!(w.is_empty(), "{w:?}");
+        assert!(crate::store::bak_path(&dir.join(QUEUE_FILE)).is_file());
+        assert!(crate::store::bak_path(&dir.join(HISTORY_FILE)).is_file());
+        let kept = |prefix: &str| {
+            std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with(prefix))
+        };
+        // A damaged job in queue.json: the others stay.
+        let mut v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(QUEUE_FILE)).unwrap()).unwrap();
+        v["jobs"] = serde_json::json!([v["jobs"][0].clone(), v["jobs"][0].clone()]);
+        v["jobs"][0]["name"] = 42.into();
+        std::fs::write(dir.join(QUEUE_FILE), v.to_string()).unwrap();
+        // A damaged line in history.jsonl: the other entry stays, the file
+        // is kept and rewritten.
+        let h = std::fs::read_to_string(dir.join(HISTORY_FILE)).unwrap();
+        let mut lines: Vec<&str> = h.lines().collect();
+        lines[1] = "{\"info\": 7}";
+        std::fs::write(dir.join(HISTORY_FILE), lines.join("\n") + "\n").unwrap();
+        let (back, w) = Queue::load_checked(&dir);
+        assert_eq!(ids(&back), [3], "{w:?}");
+        assert_eq!(back.history.len(), 1);
+        assert!(back.saved.rewrite);
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert!(kept("queue.json.bad-") && kept("history.jsonl.bad-"));
+        // A last line cut short by a crash mid-append: dropped quietly.
+        let h = history_text(&q.history);
+        std::fs::write(dir.join(HISTORY_FILE), format!("{h}{{\"info\":{{")).unwrap();
+        let (back, w) = Queue::load_checked(&dir);
+        assert_eq!(back.history.len(), 2);
+        assert!(w.is_empty(), "{w:?}");
+        // Nothing readable: the last good copy.
+        std::fs::write(dir.join(HISTORY_FILE), "garbage\nmore garbage\n").unwrap();
+        let (back, w) = Queue::load_checked(&dir);
+        assert_eq!(back.history.len(), 2, "{w:?}");
+        assert!(w[0].contains("last good copy"), "{w:?}");
+        // From a newer OpenDTF: kept aside, with a warning, and rewritten
+        // (never appended to) at the next save.
+        v["version"] = 5.into();
+        v["jobs"][0]["name"] = "fine".into();
+        std::fs::write(dir.join(QUEUE_FILE), v.to_string()).unwrap();
+        let newer = h.replacen("\"version\":1", "\"version\":9", 1);
+        std::fs::write(dir.join(HISTORY_FILE), &newer).unwrap();
+        let (back, w) = Queue::load_checked(&dir);
+        assert_eq!(back.jobs.len(), 2);
+        assert_eq!(back.history.len(), 2);
+        assert!(back.saved.rewrite);
+        assert_eq!(
+            w.iter().filter(|w| w.contains("newer version")).count(),
+            2,
+            "{w:?}"
+        );
+        assert!(dir.join("queue.json.from-v5").is_file());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("history.jsonl.from-v9")).unwrap(),
+            newer
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_failures_are_shown_and_unsaved_jobs_are_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let (mut s, dir) = test_state("readonly");
+        let ro = dir.join("ro");
+        std::fs::create_dir_all(&ro).unwrap();
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+        if std::fs::write(ro.join("probe"), b"x").is_ok() {
+            // Running as root: permissions don't apply.
+            let _ = std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755));
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        // An atomic write fails cleanly (no temp file left, error returned).
+        assert!(project::write_atomic(&ro.join("x.json"), b"{}").is_err());
+        s.jobs.dir = Some(ro.clone());
+        s.add_to_queue();
+        s.pump_queue();
+        assert!(s.jobs.is_empty(), "taken off the queue");
+        let m = s.message.clone().unwrap_or_default();
+        assert!(
+            m.contains("Not queued") && m.contains("couldn't be saved"),
+            "{m}"
+        );
+        // The queue file itself: the failure is shown.
+        s.message = None;
+        s.jobs.push(job(7, 100.0, 60.0));
+        s.jobs.save();
+        s.pump_queue();
+        let m = s.message.clone().unwrap_or_default();
+        assert!(m.contains("Couldn't save the queue"), "{m}");
+        // Through the writer thread, as in the app.
+        QUEUE_WRITER_IN_TESTS.with(|c| c.set(true));
+        let _ = s.jobs.take_save_error();
+        s.jobs.writer = None;
+        s.message = None;
+        s.add_to_queue();
+        s.jobs.flush();
+        s.pump_queue();
+        QUEUE_WRITER_IN_TESTS.with(|c| c.set(false));
+        assert_eq!(ids(&s.jobs), [7], "the new job was refused");
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_crash_in_the_rip_threads_is_caught_where_the_job_is_prepared() {
+        let r = crate::safety::catching(|| {
+            std::thread::scope(|s| {
+                s.spawn(|| -> u32 { panic!("rip bug") })
+                    .join()
+                    .unwrap_or_else(|p| std::panic::resume_unwind(p))
+            })
+        });
+        assert_eq!(r, Err("rip bug".to_string()));
     }
 }

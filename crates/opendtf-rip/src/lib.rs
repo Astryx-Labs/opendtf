@@ -13,6 +13,8 @@ pub mod halftone;
 pub mod histogram;
 pub mod job;
 pub mod knockout;
+pub mod par;
+pub mod resample;
 pub mod separation;
 pub mod spot;
 pub mod tone;

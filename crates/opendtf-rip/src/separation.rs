@@ -18,16 +18,16 @@ pub struct Cmyk {
 /// `ink_limit` caps total C+M+Y+K coverage in percent (e.g. 280).
 /// Fully transparent pixels get no ink.
 pub fn naive_cmyk(img: &RgbaImage, gcr: f32, ink_limit: u32) -> Cmyk {
-    let (w, h) = (img.width() as usize, img.height() as usize);
-    let mut out = Cmyk {
-        c: Plane::new(w, h),
-        m: Plane::new(w, h),
-        y: Plane::new(w, h),
-        k: Plane::new(w, h),
-    };
+    // Per pixel, so row bands in parallel give the same bytes.
+    crate::par::separate(img, |src, out| naive_rows(src, gcr, ink_limit, out))
+}
+
+/// [`naive_cmyk`] for RGBA pixels `src` into the matching K C M Y bytes
+/// (left untouched where the pixel is fully transparent).
+pub(crate) fn naive_rows(src: &[u8], gcr: f32, ink_limit: u32, [ok, oc, om, oy]: [&mut [u8]; 4]) {
     let limit = ink_limit as f32 / 100.0;
-    for (x, y, px) in img.enumerate_pixels() {
-        let [r, g, b, a] = px.0;
+    for (i, px) in src.as_chunks::<4>().0.iter().enumerate() {
+        let [r, g, b, a] = *px;
         if a == 0 {
             continue;
         }
@@ -44,13 +44,11 @@ pub fn naive_cmyk(img: &RgbaImage, gcr: f32, ink_limit: u32) -> Cmyk {
             v.iter_mut().for_each(|c| *c *= s);
         }
         let to = |f: f32| (f * 255.0).round().clamp(0.0, 255.0) as u8;
-        let (x, y) = (x as usize, y as usize);
-        out.c.set(x, y, to(v[0]));
-        out.m.set(x, y, to(v[1]));
-        out.y.set(x, y, to(v[2]));
-        out.k.set(x, y, to(v[3]));
+        oc[i] = to(v[0]);
+        om[i] = to(v[1]);
+        oy[i] = to(v[2]);
+        ok[i] = to(v[3]);
     }
-    out
 }
 
 #[cfg(test)]

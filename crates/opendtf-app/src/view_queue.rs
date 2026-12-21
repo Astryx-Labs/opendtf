@@ -6,7 +6,10 @@ use rune::tok::type_;
 use rune::{
     Color, Cursor, Drag, El, Phase, ScrollSpec, SurfaceFit, TextStyle, Tx, col, el, row, text,
 };
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, NumberField, Placement, Popover, TextInput};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, NumberField,
+    Placement, Popover, TextInput,
+};
 
 use crate::icons;
 use crate::queue::{Confirm, HistoryEntry, Hold, JobId, Outcome, QueueJob, Tab, fmt_min};
@@ -43,38 +46,39 @@ fn small(t: impl Into<String>) -> El {
     text(t.into()).font(SMALL).color(muted()).max_lines(1)
 }
 
-/// A pill-shaped button: `primary` is the light one.
-fn pill(key: &str, label: &str, primary: bool, f: impl Fn(&mut State) + 'static) -> El {
-    let (fill, hover, ink, edge) = if primary {
-        (Some(c(0xe8eaee)), c(0xffffff), c(0x0e1013), None)
-    } else {
-        (None, c(0x23272f), c(0xc9cdd4), Some(c(0x3a404c)))
+/// A compact kit button: `Contrast` for the main action, `Outline` for
+/// the others (the same controls the rest of the app uses).
+fn small_button(
+    k: &Kit,
+    key: impl Into<String>,
+    label: &str,
+    variant: ButtonVariant,
+    f: impl Fn(&mut State) + 'static,
+) -> El {
+    Button::new(label.to_string())
+        .variant(variant)
+        .control_size(ControlSize::Small)
+        .on_press(move |s: &mut State| f(s))
+        .build(k)
+        .key(key.into())
+}
+
+/// A status chip's hover: a step toward the text color of the theme.
+fn chip_hover(fill: u32) -> Color {
+    let m = crate::theme::map(fill);
+    let step = |v: u32| -> u32 {
+        if crate::theme::dark() {
+            (v + 10).min(255)
+        } else {
+            v.saturating_sub(10)
+        }
     };
-    let mut b = row()
-        .key(key.to_string())
-        .role("button")
-        .label(label.to_string())
-        .focusable(true)
-        .px(12.0)
-        .h(28.0)
-        .radius(7.0)
-        .center()
-        .hover(hover)
-        .cursor(Cursor::Pointer)
-        .child(
-            text(label.to_string())
-                .font(TextStyle::new(12.0, 600.0))
-                .color(ink)
-                .max_lines(1),
-        )
-        .on_press(move |s: &mut State| f(s));
-    if let Some(f) = fill {
-        b = b.fill(f);
-    }
-    if let Some(e) = edge {
-        b = b.border(1.0, e);
-    }
-    b
+    let (r, g, b) = (
+        step((m >> 16) & 0xff),
+        step((m >> 8) & 0xff),
+        step(m & 0xff),
+    );
+    Color::srgb((r << 16) | (g << 8) | b)
 }
 
 /// "13 × 40.1 in" / "330 × 1018 mm".
@@ -180,7 +184,7 @@ pub fn chip(s: &State) -> Option<El> {
             .radius(6.0)
             .center_y()
             .fill(c(fill))
-            .hover(c(fill + 0x0a0a0a))
+            .hover(chip_hover(fill))
             .cursor(Cursor::Pointer)
             .help(
                 if open {
@@ -215,7 +219,7 @@ pub fn chip(s: &State) -> Option<El> {
 // ── the safety banner ─────────────────────────────────────────────────
 
 /// "Queue paused: “…” stopped at pass X of Y", why, Restart / Skip.
-pub fn safety_banner(s: &State) -> Option<El> {
+pub fn safety_banner(s: &State, k: &Kit) -> Option<El> {
     let st = s.jobs.stop.as_ref()?;
     let title = if st.total > 0 {
         format!(
@@ -226,51 +230,22 @@ pub fn safety_banner(s: &State) -> Option<El> {
         format!("Queue paused: “{}” couldn't start", st.name)
     };
     let others = s.jobs.jobs.len() > 1;
-    let skip = row()
-        .key("queue-skip")
-        .role("button")
-        .label(if others { "Skip to next" } else { "Remove job" })
-        .focusable(true)
-        .px(14.0)
-        .h(32.0)
-        .radius(8.0)
-        .center()
-        .border(1.0, c(0x7a4a44))
-        .hover(c(0x4a2e2e))
-        .cursor(Cursor::Pointer)
-        .help(
-            if others {
-                "Leave this job (it stays in the history) and start the next"
-            } else {
-                "Leave this job (it stays in the history)"
-            }
-            .to_string(),
-        )
-        .child(
-            text(if others { "Skip to next" } else { "Remove job" })
-                .font(TextStyle::new(13.0, 400.0))
-                .color(c(0xffd2cb)),
-        )
-        .on_press(|s: &mut State| s.queue_skip());
-    let restart = row()
-        .key("queue-restart")
-        .role("button")
-        .label("Restart this job")
-        .focusable(true)
-        .px(14.0)
-        .h(32.0)
-        .radius(8.0)
-        .center()
-        .fill(c(0xe8eaee))
-        .hover(c(0xffffff))
-        .cursor(Cursor::Pointer)
-        .help("Print this job again from the start (a stopped sheet can't be resumed)".to_string())
-        .child(
-            text("Restart this job")
-                .font(TextStyle::new(13.0, 600.0))
-                .color(c(0x0e1013)),
-        )
-        .on_press(|s: &mut State| s.queue_restart());
+    let skip = Button::new(if others { "Skip to next" } else { "Remove job" })
+        .variant(ButtonVariant::Outline)
+        .help(if others {
+            "Leave this job (it stays in the history) and start the next"
+        } else {
+            "Leave this job (it stays in the history)"
+        })
+        .on_press(|s: &mut State| s.queue_skip())
+        .build(k)
+        .key("queue-skip");
+    let restart = Button::new("Restart this job")
+        .variant(ButtonVariant::Contrast)
+        .help("Print this job again from the start (a stopped sheet can't be resumed)")
+        .on_press(|s: &mut State| s.queue_restart())
+        .build(k)
+        .key("queue-restart");
     Some(
         row()
             .key("queue-safety")
@@ -525,8 +500,8 @@ pub fn panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             .children((!on).then(|| el().w_full().h(2.0)))
             .on_press(move |s: &mut State| s.jobs.ui.tab = t)
     };
-    let close = rune_kit::IconButton::new(&icons::CLOSE)
-        .variant(rune_kit::IconButtonVariant::Ghost)
+    let close = IconButton::new(&icons::CLOSE)
+        .variant(IconButtonVariant::Ghost)
         .help("Close the queue panel".to_string())
         .size_px(24.0, 24.0)
         .on_press(|s: &mut State| s.jobs.ui.open = false)
@@ -584,7 +559,7 @@ fn queue_tab(s: &State, k: &Kit) -> El {
         if let Some(Hold::BeforeJob(id)) = &hold
             && *id == j.info.id
         {
-            list = list.child(before_job_card(j));
+            list = list.child(before_job_card(k, j));
         }
     }
     if let Some(card) = film_card(s, hold.as_ref()) {
@@ -624,61 +599,27 @@ fn queue_tab(s: &State, k: &Kit) -> El {
         )
     };
     let can_main = q.stop.is_none() && (q.active.is_some() || q.waiting_count() > 0);
-    let mut main = row()
-        .key("queue-main")
-        .role("button")
-        .label(main_label)
-        .grow(1.0)
-        .h(34.0)
-        .radius(8.0)
-        .center()
-        .help(main_help.to_string())
-        .fill(if !q.armed && can_main {
-            c(0xe8eaee)
+    // Start / Resume is the panel's main action; Pause is a plain one.
+    let main = Button::new(main_label)
+        .variant(if !q.armed && can_main {
+            ButtonVariant::Contrast
         } else {
-            c(0x262b35)
+            ButtonVariant::Neutral
         })
-        .child(
-            text(main_label)
-                .font(TextStyle::new(13.0, 600.0))
-                .color(if !can_main {
-                    muted()
-                } else if !q.armed {
-                    c(0x0e1013)
-                } else {
-                    txt()
-                }),
-        );
-    if can_main {
-        main = main
-            .focusable(true)
-            .cursor(Cursor::Pointer)
-            .hover(if q.armed { c(0x2f3540) } else { c(0xffffff) })
-            .on_press(|s: &mut State| s.queue_toggle());
-    }
+        .help(main_help)
+        .disabled(!can_main)
+        .on_press(|s: &mut State| s.queue_toggle())
+        .build(k)
+        .grow(1.0)
+        .key("queue-main");
     let waiting = q.waiting_count();
-    let mut clear = row()
-        .key("queue-clear")
-        .role("button")
-        .label("Clear the queue")
-        .h(34.0)
-        .px(14.0)
-        .radius(8.0)
-        .center()
-        .border(1.0, c(0x3a404c))
-        .help("Remove the jobs waiting in the queue".to_string())
-        .child(
-            text("Clear")
-                .font(TextStyle::new(13.0, 400.0))
-                .color(if waiting > 0 { c(0xc9cdd4) } else { muted() }),
-        );
-    if waiting > 0 {
-        clear = clear
-            .focusable(true)
-            .cursor(Cursor::Pointer)
-            .hover(c(0x23272f))
-            .on_press(|s: &mut State| s.jobs.ui.confirm = Some(Confirm::ClearQueue));
-    }
+    let clear = Button::new("Clear")
+        .variant(ButtonVariant::Outline)
+        .help("Remove the jobs waiting in the queue")
+        .disabled(waiting == 0)
+        .on_press(|s: &mut State| s.jobs.ui.confirm = Some(Confirm::ClearQueue))
+        .build(k)
+        .key("queue-clear");
     col()
         .w_full()
         .grow(1.0)
@@ -806,20 +747,13 @@ fn job_card(s: &State, k: &Kit, index: usize, j: &QueueJob, next: bool) -> El {
         }
     };
     let remove = movable.then(|| {
-        row()
-            .key(format!("queue-remove-{id}"))
-            .role("button")
-            .label("Remove from queue")
-            .focusable(true)
-            .size(26.0, 26.0)
-            .radius(6.0)
-            .center()
-            .fill(c(0x262b35))
-            .hover(c(0x343b48))
-            .cursor(Cursor::Pointer)
+        IconButton::new(&icons::CLOSE)
+            .variant(IconButtonVariant::Ghost)
             .help("Remove from queue".to_string())
-            .child(rune::icon(&icons::CLOSE, 12.0).color(muted()))
+            .size_px(26.0, 26.0)
             .on_press(move |s: &mut State| s.queue_remove(id))
+            .build(k)
+            .key(format!("queue-remove-{id}"))
     });
     let detail = if let Some(st) = stopped {
         let at = crate::queue::clock(st.at);
@@ -907,7 +841,7 @@ fn job_card(s: &State, k: &Kit, index: usize, j: &QueueJob, next: bool) -> El {
 }
 
 /// Pause before each job: the queue waits here for "Start job".
-fn before_job_card(j: &QueueJob) -> El {
+fn before_job_card(k: &Kit, j: &QueueJob) -> El {
     row()
         .key("queue-before-job")
         .w_full()
@@ -940,9 +874,13 @@ fn before_job_card(j: &QueueJob) -> El {
                     .wrap(),
                 ),
         )
-        .child(pill("queue-start-job", "Start job", true, |s| {
-            s.queue_release_next()
-        }))
+        .child(small_button(
+            k,
+            "queue-start-job",
+            "Start job",
+            ButtonVariant::Contrast,
+            |s| s.queue_release_next(),
+        ))
 }
 
 /// Not enough film: the warning before it happens, or the hold.
@@ -1135,7 +1073,7 @@ fn history_tab(s: &State, k: &Kit) -> El {
             );
             day = d;
         }
-        list = list.child(history_card(s, e));
+        list = list.child(history_card(s, k, e));
     }
     let week = q.history_totals(crate::queue::week_start(now));
     let footer = row()
@@ -1161,10 +1099,13 @@ fn history_tab(s: &State, k: &Kit) -> El {
         )
         .child({
             let on = !q.history.is_empty();
-            let b = pill("history-clear", "Clear history…", false, |s| {
-                s.jobs.ui.confirm = Some(Confirm::ClearHistory)
-            });
-            if on { b } else { b.disabled(true) }
+            Button::new("Clear history…")
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .disabled(!on)
+                .on_press(|s: &mut State| s.jobs.ui.confirm = Some(Confirm::ClearHistory))
+                .build(k)
+                .key("history-clear")
         });
     col()
         .w_full()
@@ -1186,7 +1127,7 @@ fn history_tab(s: &State, k: &Kit) -> El {
         .child(footer)
 }
 
-fn history_card(s: &State, e: &HistoryEntry) -> El {
+fn history_card(s: &State, k: &Kit, e: &HistoryEntry) -> El {
     let id = e.info.id;
     let meta = format!(
         "{} · {} · {}",
@@ -1230,51 +1171,35 @@ fn history_card(s: &State, e: &HistoryEntry) -> El {
                 .gap(6.0)
                 .w(76.0)
                 .child(
-                    pill(
-                        &format!("history-reprint-{id}"),
+                    small_button(
+                        k,
+                        format!("history-reprint-{id}"),
                         "Reprint",
-                        true,
+                        ButtonVariant::Contrast,
                         move |s| s.reprint(id),
                     )
                     .w_full(),
                 )
                 .child(
-                    row()
-                        .key(format!("history-open-{id}"))
-                        .role("button")
-                        .label("Open as the current sheet")
-                        .focusable(true)
+                    Button::new("Open")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Small)
+                        .help("Open this job's sheet to edit it")
+                        .on_press(move |s: &mut State, tx: &mut Tx| s.open_history(id, tx))
+                        .build(k)
                         .w_full()
-                        .h(28.0)
-                        .radius(7.0)
-                        .center()
-                        .border(1.0, c(0x3a404c))
-                        .hover(c(0x23272f))
-                        .cursor(Cursor::Pointer)
-                        .help("Open this job's sheet to edit it".to_string())
-                        .child(
-                            text("Open")
-                                .font(TextStyle::new(12.0, 400.0))
-                                .color(c(0xc9cdd4)),
-                        )
-                        .on_press(move |s: &mut State, tx: &mut Tx| s.open_history(id, tx)),
+                        .key(format!("history-open-{id}")),
                 ),
         )
         .child(
             col().h(56.0).child(
-                row()
-                    .key(format!("history-remove-{id}"))
-                    .role("button")
-                    .label("Remove from history")
-                    .focusable(true)
-                    .size(24.0, 24.0)
-                    .radius(6.0)
-                    .center()
-                    .hover(c(0x262b35))
-                    .cursor(Cursor::Pointer)
+                IconButton::new(&icons::TRASH)
+                    .variant(IconButtonVariant::Ghost)
                     .help("Remove from history".to_string())
-                    .child(rune::icon(&icons::TRASH, 14.0).color(muted()))
-                    .on_press(move |s: &mut State| s.remove_history(id)),
+                    .size_px(24.0, 24.0)
+                    .on_press(move |s: &mut State| s.remove_history(id))
+                    .build(k)
+                    .key(format!("history-remove-{id}")),
             ),
         )
 }
@@ -1408,6 +1333,18 @@ pub fn dialogs(s: &State, k: &Kit, layer: &mut Vec<El>) {
 }
 
 impl State {
+    /// View → Queue / History: show the panel on `tab`, or hide it when it
+    /// already shows that tab.
+    pub fn toggle_queue_panel(&mut self, tab: Tab) {
+        let ui = &mut self.jobs.ui;
+        if ui.open && ui.tab == tab {
+            ui.open = false;
+        } else {
+            ui.open = true;
+            ui.tab = tab;
+        }
+    }
+
     pub fn start_rename(&mut self, id: JobId) {
         if let Some(j) = self.jobs.job(id) {
             self.jobs.ui.renaming = Some((id, rune::TextEdit::new(&j.info.name)));

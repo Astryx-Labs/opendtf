@@ -120,7 +120,7 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
     v.push(settings_item());
     if !native {
         v.push(keyed(
-            MenuItem::new("Undo", |s: &mut State, tx: &mut Tx| {
+            MenuItem::new(s.undo_title(), |s: &mut State, tx: &mut Tx| {
                 act(s, tx, Action::Undo)
             })
             .id("edit-undo")
@@ -129,7 +129,7 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
             "mod+z",
         ));
         v.push(keyed(
-            MenuItem::new("Redo", |s: &mut State, tx: &mut Tx| {
+            MenuItem::new(s.redo_title(), |s: &mut State, tx: &mut Tx| {
                 act(s, tx, Action::Redo)
             })
             .id("edit-redo")
@@ -298,6 +298,25 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
     v.extend([
         MenuItem::separator().menu("View"),
         keyed(
+            MenuItem::new("Queue", |s: &mut State, tx: &mut Tx| {
+                act(s, tx, Action::ShowQueue)
+            })
+            .id("view-queue")
+            .menu("View")
+            .checked(queue_shown(s, crate::queue::Tab::Queue)),
+            "mod+shift+j",
+        ),
+        keyed(
+            MenuItem::new("History", |s: &mut State, tx: &mut Tx| {
+                act(s, tx, Action::ShowHistory)
+            })
+            .id("view-history")
+            .menu("View")
+            .checked(queue_shown(s, crate::queue::Tab::History)),
+            "mod+shift+h",
+        ),
+        MenuItem::separator().menu("View"),
+        keyed(
             MenuItem::new("Show rulers", |s: &mut State, tx: &mut Tx| {
                 act(s, tx, Action::ToggleRulers)
             })
@@ -306,6 +325,27 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
             .checked(s.rulers),
             "mod+r",
         ),
+        keyed(
+            MenuItem::new("Show grid", |s: &mut State, tx: &mut Tx| {
+                act(s, tx, Action::ToggleGrid)
+            })
+            .id("view-grid")
+            .menu("View")
+            .checked(s.prefs.prefs.snap.show_grid),
+            "mod+quote",
+        ),
+        MenuItem::separator().menu("View"),
+        keyed(
+            MenuItem::new("Snap", |s: &mut State, tx: &mut Tx| {
+                act(s, tx, Action::ToggleSnap)
+            })
+            .id("view-snap")
+            .menu("View")
+            .checked(s.prefs.prefs.snap.enabled),
+            "mod+shift+semicolon",
+        ),
+        snap_menu(s),
+        MenuItem::separator().menu("View"),
         MenuItem::new("Units: inches", |s: &mut State, _: &mut Tx| {
             s.set_inch(true)
         })
@@ -401,6 +441,17 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
         .id("help-updates")
         .menu("Help"),
         MenuItem::separator().menu("Help"),
+        MenuItem::new("Report a problem…", |s: &mut State, tx: &mut Tx| {
+            s.report_problem(tx)
+        })
+        .id("help-report")
+        .menu("Help"),
+        MenuItem::new("Export support bundle…", |s: &mut State, tx: &mut Tx| {
+            s.export_support_bundle(tx)
+        })
+        .id("help-support-bundle")
+        .menu("Help"),
+        MenuItem::separator().menu("Help"),
         MenuItem::new("About OpenDTF", |s: &mut State, _: &mut Tx| {
             s.help = Some(Help::About)
         })
@@ -471,12 +522,67 @@ fn recent_menu(s: &State) -> MenuItem<State> {
         .menu("File")
 }
 
-/// What the native menu shows that can change (checkmarks, recent projects).
-pub fn signature(s: &State) -> Signature {
-    (s.rulers, s.inch, s.project.embed, s.project.recent.clone())
+/// View → Snap to: what a drag snaps to (each on or off, like Photoshop's
+/// View › Snap To). Greyed while Snap is off.
+fn snap_menu(s: &State) -> MenuItem<State> {
+    let p = s.prefs.prefs.snap;
+    type Flag = fn(&mut crate::snap::SnapPrefs) -> &mut bool;
+    let rows: [(&str, &str, bool, Flag); 5] = [
+        ("Smart guides", "guides", p.guides, |p| &mut p.guides),
+        ("Item edges and centers", "items", p.items, |p| &mut p.items),
+        ("Sheet edges and center", "sheet", p.sheet, |p| &mut p.sheet),
+        ("Equal spacing", "spacing", p.spacing, |p| &mut p.spacing),
+        ("Grid", "grid", p.grid, |p| &mut p.grid),
+    ];
+    let items: Vec<MenuItem<State>> = rows
+        .into_iter()
+        .map(|(title, id, on, flag)| {
+            MenuItem::with_action(title, move |s: &mut State, tx: &mut Tx| {
+                if !typing(tx) {
+                    s.set_snap(|p| {
+                        let b = flag(p);
+                        *b = !*b;
+                    });
+                }
+            })
+            .id(format!("view-snap-{id}"))
+            .checked(on)
+            .enabled(p.enabled)
+        })
+        .collect();
+    MenuItem::submenu("Snap to", items)
+        .id("view-snap-to")
+        .menu("View")
 }
 
-pub type Signature = (bool, bool, bool, Vec<std::path::PathBuf>);
+/// The queue panel is open on `tab` (View → Queue / History checkmarks).
+fn queue_shown(s: &State, tab: crate::queue::Tab) -> bool {
+    s.jobs.ui.open && s.jobs.ui.tab == tab
+}
+
+/// What the native menu shows that can change (checkmarks, recent projects).
+pub fn signature(s: &State) -> Signature {
+    (
+        s.rulers,
+        s.inch,
+        s.project.embed,
+        s.project.recent.clone(),
+        s.prefs.prefs.snap,
+        [
+            queue_shown(s, crate::queue::Tab::Queue),
+            queue_shown(s, crate::queue::Tab::History),
+        ],
+    )
+}
+
+pub type Signature = (
+    bool,
+    bool,
+    bool,
+    Vec<std::path::PathBuf>,
+    crate::snap::SnapPrefs,
+    [bool; 2],
+);
 
 /// The app handle and the menu state last pushed to it.
 type Installed = (AppHandle<State>, Signature);
@@ -529,6 +635,9 @@ mod tests {
             "Zoom out",
             "Fit sheet",
             "Show rulers",
+            "Show grid",
+            "Snap",
+            "Snap to",
             "Units: inches",
             "Start printer",
             "Nozzle check…",
@@ -538,6 +647,10 @@ mod tests {
             "About OpenDTF",
             "Getting started",
             "Settings…",
+            "Queue",
+            "History",
+            "Export support bundle…",
+            "Report a problem…",
         ] {
             assert!(titles.contains(&t), "missing {t}");
         }
@@ -550,5 +663,22 @@ mod tests {
         // Native bars leave the AppKit-standard Edit items to the OS.
         let native = items(&s, true);
         assert!(!native.iter().any(|i| i.title() == "Undo"));
+    }
+
+    #[test]
+    fn view_queue_and_history_toggle_the_panel() {
+        use crate::queue::Tab;
+        let mut s = State::default();
+        s.toggle_queue_panel(Tab::Queue);
+        assert!(queue_shown(&s, Tab::Queue));
+        // History switches tabs; History again hides the panel.
+        s.toggle_queue_panel(Tab::History);
+        assert!(queue_shown(&s, Tab::History) && !queue_shown(&s, Tab::Queue));
+        s.toggle_queue_panel(Tab::History);
+        assert!(!s.jobs.ui.open);
+        // The checkmarks are part of what refreshes the native menu.
+        let closed = signature(&s);
+        s.toggle_queue_panel(Tab::Queue);
+        assert_ne!(signature(&s), closed);
     }
 }

@@ -14,7 +14,10 @@ use rune_kit::{
 use crate::State;
 use crate::device::{self, Link};
 use crate::media::{self, MediaKind, ROLL_WIDTHS, SHEETS};
-use crate::prefs::{self, AUTOSAVE_CHOICES, F_GAP, F_MARGIN, F_ROLL_W, F_SHEET_H, F_SHEET_W, Page};
+use crate::prefs::{
+    self, AUTOSAVE_CHOICES, F_GAP, F_GRID, F_GRID_DIV, F_MARGIN, F_ROLL_W, F_SHEET_H, F_SHEET_W,
+    Page,
+};
 use crate::theme::Theme;
 use crate::view::{c, muted, txt};
 use crate::view_kit::{BODY, CAPTION, GROUP};
@@ -258,6 +261,7 @@ fn page_key(p: Page) -> &'static str {
         Page::Updates => "updates",
         Page::Media => "media",
         Page::PrintDefaults => "print-defaults",
+        Page::HotFolder => "hot-folder",
         Page::Connection => "connection",
         Page::Calibration => "calibration",
         Page::Maintenance => "maintenance",
@@ -297,6 +301,7 @@ fn page_body(s: &State, k: &Kit, layer: &mut Vec<El>, p: Page) -> Vec<El> {
         Page::Updates => updates(s, k),
         Page::Media => media_page(s, k, layer),
         Page::PrintDefaults => print_defaults(s, k),
+        Page::HotFolder => hot_folder(s, k),
         Page::Connection => connection(s, k),
         Page::Calibration => calibration(s, k),
         Page::Maintenance => maintenance(s, k),
@@ -502,6 +507,22 @@ fn general(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
                     ),
                 ),
                 setting("Units", "Rulers, sizes and positions.", units),
+            ],
+        ),
+        card(
+            Some(card_title("Grid")),
+            vec![
+                setting(
+                    "Grid spacing",
+                    "A grid line every this far (View › Show grid, ⌘'). Items snap to it \
+                     with View › Snap to › Grid.",
+                    field(s, k, F_GRID, "Grid spacing", s.unit(), true),
+                ),
+                setting(
+                    "Subdivisions",
+                    "Finer lines between grid lines, shown when zoomed in.",
+                    field(s, k, F_GRID_DIV, "Subdivisions", "", false),
+                ),
             ],
         ),
         card(
@@ -711,7 +732,6 @@ fn apply_card(k: &Kit) -> El {
             "Apply to this sheet",
             "New sheets start with these; File → New applies them too.",
             ghost(k, "Apply to this sheet", "prefs-apply", |s: &mut State| {
-                s.checkpoint();
                 s.apply_prefs_defaults();
                 s.message = Some("Defaults applied to this sheet.".into());
             }),
@@ -743,6 +763,104 @@ fn print_defaults(s: &State, k: &Kit) -> Vec<El> {
     ]
 }
 
+fn hot_folder(s: &State, k: &Kit) -> Vec<El> {
+    use crate::hotfolder::{DONE, FAILED, Layout};
+    let h = &s.prefs.prefs.hot_folder;
+    let folder_name = h.folder.as_deref().map(short_home);
+    let choose = Button::new(if h.folder.is_some() {
+        "Change…"
+    } else {
+        "Choose…"
+    })
+    .variant(ButtonVariant::Neutral)
+    .on_press(|s: &mut State, tx: &mut Tx| s.choose_hot_folder(tx))
+    .build(k)
+    .key("prefs-hot-choose");
+    let layout = SegmentedControl::new(
+        &["Nest onto one sheet", "One sheet per file"],
+        Some((h.layout == Layout::PerFile) as usize),
+    )
+    .on_pick(|s: &mut State, i, _| {
+        s.set_prefs(|p| {
+            p.hot_folder.layout = if i == 0 {
+                Layout::Nest
+            } else {
+                Layout::PerFile
+            }
+        })
+    })
+    .fit()
+    .build(k);
+    let status = match (h.on, &folder_name) {
+        (true, Some(_)) => {
+            "Watching. New files are added to the queue about 2 seconds after they finish saving."
+        }
+        (true, None) => "Choose a folder to start watching.",
+        (false, _) => "Off. Nothing is watched.",
+    };
+    vec![
+        card(
+            None,
+            vec![
+                setting(
+                    "Watch a hot folder",
+                    "PNG, JPEG, TIFF, PDF, SVG and ZIP files, and OpenDTF projects, saved into the \
+                     folder become new sheets in the queue.",
+                    switch(
+                        k,
+                        "prefs-hot-on",
+                        "Watch a hot folder",
+                        h.on,
+                        |s: &mut State| s.set_prefs(|p| p.hot_folder.on = !p.hot_folder.on),
+                    ),
+                ),
+                setting(
+                    "Folder",
+                    folder_name.as_deref().unwrap_or("No folder chosen"),
+                    choose,
+                ),
+                card_note(status),
+            ],
+        ),
+        card(
+            Some(card_title("New files")),
+            vec![
+                setting(
+                    "Layout",
+                    "Files saved together are auto-nested with your Auto-nest settings, or each \
+                     gets its own sheet. Projects keep their own layout.",
+                    layout,
+                ),
+                setting(
+                    "Move processed files",
+                    &format!(
+                        "Into “{DONE}” when queued; files that can't be read go to “{FAILED}” \
+                         with a note saying why. Off: files stay, and files already in the \
+                         folder are left alone."
+                    ),
+                    switch(
+                        k,
+                        "prefs-hot-move",
+                        "Move processed files",
+                        h.move_done,
+                        |s: &mut State| {
+                            s.set_prefs(|p| p.hot_folder.move_done = !p.hot_folder.move_done)
+                        },
+                    ),
+                ),
+            ],
+        ),
+        card(
+            None,
+            vec![card_note(
+                "Hot-folder sheets only join the queue. They print when you start the queue (or \
+                 while it is already running), after its safety checks, with the media and print \
+                 defaults of new sheets.",
+            )],
+        ),
+    ]
+}
+
 // ── Printer ───────────────────────────────────────────────────────────
 
 fn link_status(s: &State) -> String {
@@ -760,6 +878,8 @@ fn link_status(s: &State) -> String {
 }
 
 fn connection(s: &State, k: &Kit) -> Vec<El> {
+    let p = &s.prefs.prefs;
+    let last = s.device.lock().ok().and_then(|d| d.last_startup.clone());
     let script = device::script_saved();
     let (dot, _) = crate::view::link_chip(s);
     let name = s.usb.clone().unwrap_or_else(|| "M1630 Pro".into());
@@ -809,6 +929,21 @@ fn connection(s: &State, k: &Kit) -> Vec<El> {
                     value_text(if script { "Recorded" } else { "Built in" }),
                 ),
                 setting(
+                    "Fast head start-up (experimental)",
+                    "Sends each head waveform byte's write and read-back in one transfer instead \
+                     of three, for a quicker start-up. Every byte is still read back and checked; \
+                     if anything differs, the start-up stops, the head is capped and OpenDTF \
+                     turns this off and uses the standard start-up next time. Built-in start-up \
+                     only.",
+                    switch(
+                        k,
+                        "prefs-fast-startup",
+                        "Fast head start-up (experimental)",
+                        p.fast_startup,
+                        |s: &mut State| s.set_prefs(|p| p.fast_startup = !p.fast_startup),
+                    ),
+                ),
+                setting(
                     "Settings folder",
                     "",
                     value_text(
@@ -817,7 +952,14 @@ fn connection(s: &State, k: &Kit) -> Vec<El> {
                             .unwrap_or_else(|| "—".into()),
                     ),
                 ),
-            ],
+            ]
+            .into_iter()
+            .chain(last.map(|l| {
+                card_note(format!(
+                    "Last start-up: {l} (also in startup.log in the settings folder)"
+                ))
+            }))
+            .collect(),
         ),
     ];
     if crate::driver::shown() {

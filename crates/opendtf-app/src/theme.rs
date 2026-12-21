@@ -115,6 +115,72 @@ pub const LIGHT: &[(u32, u32)] = &[
     (0x3a1d22, 0xfde9ea),
     (0x7a2e37, 0xefb5b9),
     (0xffb4b4, 0x8e1c22),
+    // Queue | History panel and the print / control bar.
+    (0x161920, 0xeceef2), // queue panel
+    (0x1b1f27, 0xf9fafb), // queue cards
+    (0x2c313b, 0xd9dce2), // card borders
+    (0x262b35, 0xe6e9ee), // bar groups, neutral tags, row hover
+    (0x2f3540, 0xdce0e6), // bar group hover
+    (0x343b48, 0xd3d8df), // remove-button hover
+    (0x3a404c, 0xc3c8d0), // outlines, bar separators
+    (0x33373f, 0xc6cad1), // disabled grip
+    (0x0e1013, 0xe1e4e9), // progress track
+    (0x3a4252, 0xc9d0db), // jog arrow pressed
+    (0x303644, 0xd5dae2), // jog arrow hover
+    (0x15171c, 0xeceef2), // code wells
+    (0xc9cdd4, 0x3a404b), // secondary labels
+    (0x8a919d, 0x5c636f), // group labels, shortcuts
+    (0x5aa9ff, 0x1f5bcc), // links, progress
+    (0x3ecf8e, 0x0f7344), // done check
+    // Print sheet: light on dark chrome, dark on light chrome.
+    (0xf2f3f5, 0x1d2129), // Print sheet fill
+    (0xfafbfc, 0x2c313a), // Print sheet hover
+    (0xdadde2, 0x2b2f37), // ▾ fill
+    (0xeceef1, 0x373c46), // ▾ hover
+    (0xb9bdc4, 0x4a505b), // the line between them
+    (0x111317, 0xffffff), // their ink
+    (0x343944, 0xd3d7de), // ▾ disabled
+    // Status fills, borders and ink: blue (printing, waiting).
+    (0x1f3350, 0xdde9fb),
+    (0xcfe4ff, 0x1b4f9c),
+    (0x1b2433, 0xeef4fe),
+    (0x2f4a70, 0xa9c5ee),
+    (0x1d2a3a, 0xe8f0fc),
+    (0x2e4a7a, 0xa9c5ee),
+    (0xb4d0ff, 0x1b4f9c),
+    // Amber (paused, waiting for you, film, preflight issues).
+    (0x3a3220, 0xfaf0d7),
+    (0x463c26, 0xf3e3b8),
+    (0xf3d68a, 0x7a5200),
+    (0x2a2618, 0xfdf6e3),
+    (0x5a4e2a, 0xe3cf94),
+    (0xd8c48e, 0x6b5310),
+    (0x2a2416, 0xfdf6e3),
+    (0x5c4a1f, 0xe3cf94),
+    // Red (stopped, errors).
+    (0x3a2626, 0xfde8e6),
+    (0x5a3434, 0xf0bdb6),
+    (0x2a1f22, 0xfdf1f0),
+    (0x4a2a2a, 0xfbdcd8),
+    (0x4a2e2e, 0xf8d7d2),
+    (0x7a4a44, 0xd99a92),
+    (0xffd2cb, 0x9b2c22),
+    (0xffb3a8, 0x9b2c22),
+    (0xe9b8b0, 0x7d3a33),
+    (0xc9b0ad, 0x8a3d36),
+    // Green (preflight ready).
+    (0x1f3328, 0xe1f3e8),
+    (0x26402f, 0xd0ecdb),
+];
+
+/// Colors views may use that are not chrome and look the same in both
+/// themes: process inks, the film, black shadows and scrims.
+#[cfg(test)]
+pub const PASS_THROUGH: &[u32] = &[
+    0x1a1a1e, // black ink
+    0x2a2a30, // black ink (ink-use rows)
+    0x2a2d34, // the film
+    0x000000, // shadows, scrims (with alpha)
 ];
 
 /// The color to draw for a palette token (or any other color) right now.
@@ -211,6 +277,117 @@ mod tests {
             assert!(r.abs_diff(b) <= 8 && gg.abs_diff(b) <= 8, "{g:06x}");
             // Gray, not white: well away from the panels.
             assert!(luminance(g) < 0.5, "{g:06x}");
+        }
+        set_dark(true);
+    }
+
+    /// Every `0xRRGGBB` literal in a view's source, with its line.
+    fn literals(src: &str) -> Vec<(u32, usize)> {
+        let b = src.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i + 8 <= b.len() {
+            let hex = &b[i + 2..i + 8];
+            let word_end = b.get(i + 8).is_none_or(|c| !c.is_ascii_alphanumeric());
+            let word_start = i == 0 || !b[i - 1].is_ascii_alphanumeric();
+            if b[i] == b'0'
+                && b[i + 1] == b'x'
+                && word_start
+                && word_end
+                && hex.iter().all(u8::is_ascii_hexdigit)
+            {
+                let v = u32::from_str_radix(std::str::from_utf8(hex).unwrap(), 16).unwrap();
+                out.push((v, src[..i].matches('\n').count() + 1));
+                i += 8;
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+
+    const VIEWS: [(&str, &str); 11] = [
+        ("view.rs", include_str!("view.rs")),
+        ("view_queue.rs", include_str!("view_queue.rs")),
+        ("view_edit.rs", include_str!("view_edit.rs")),
+        ("view_gang.rs", include_str!("view_gang.rs")),
+        ("view_kit.rs", include_str!("view_kit.rs")),
+        ("view_options.rs", include_str!("view_options.rs")),
+        ("view_prefs.rs", include_str!("view_prefs.rs")),
+        ("view_preview.rs", include_str!("view_preview.rs")),
+        ("view_project.rs", include_str!("view_project.rs")),
+        ("view_tools.rs", include_str!("view_tools.rs")),
+        ("view_update.rs", include_str!("view_update.rs")),
+    ];
+
+    fn mapped(v: u32) -> bool {
+        LIGHT.iter().any(|(d, _)| *d == v) || PASS_THROUGH.contains(&v)
+    }
+
+    /// A dark color written into a view must have a light-theme value (or
+    /// be a deliberate pass-through: inks, the film, shadows). Otherwise
+    /// it shows up as a dark patch on the light theme.
+    #[test]
+    fn views_use_no_dark_color_missing_from_the_light_map() {
+        let mut bad = Vec::new();
+        for (file, src) in VIEWS {
+            for (v, line) in literals(src) {
+                if luminance(v) < 0.08 && !mapped(v) {
+                    bad.push(format!("{file}:{line}: {v:06x}"));
+                }
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "dark colors with no light value:\n{}",
+            bad.join("\n")
+        );
+    }
+
+    /// The queue panel maps every color it names (light ones too: its
+    /// status text would be unreadable on the light panels).
+    #[test]
+    fn queue_panel_maps_every_color() {
+        let bad: Vec<String> = literals(include_str!("view_queue.rs"))
+            .into_iter()
+            .filter(|(v, _)| !mapped(*v))
+            .map(|(v, line)| format!("view_queue.rs:{line}: {v:06x}"))
+            .collect();
+        assert!(bad.is_empty(), "unmapped:\n{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn the_literal_scanner_finds_colors_only() {
+        let src = "c(0x1b1f27)\nlet x = 0x10; c(0xABCDEF) 0x1234567";
+        assert_eq!(literals(src), vec![(0x1b1f27, 1), (0xabcdef, 2)]);
+    }
+
+    /// Status chips, tags, banners and the Print button stay readable in
+    /// both themes.
+    #[test]
+    fn queue_and_bar_ink_meets_aa_in_both_themes() {
+        for dark_theme in [true, false] {
+            set_dark(dark_theme);
+            for (fill, ink) in [
+                (0x3a2626, 0xffd2cb),
+                (0x1f3350, 0xcfe4ff),
+                (0x3a3220, 0xf3d68a),
+                (0x4a2a2a, 0xffb3a8),
+                (0x262b35, 0xc9cdd4),
+                (0x262b35, 0x9aa1ad),
+                (0x1b2433, 0xcfe4ff),
+                (0x2a2618, 0xf3d68a),
+                (0x2a2618, 0xd8c48e),
+                (0xf2f3f5, 0x111317),
+                (0xdadde2, 0x111317),
+                (0x1d2a3a, 0xb4d0ff),
+            ] {
+                let r = contrast(map(ink), map(fill));
+                assert!(
+                    r >= 4.5,
+                    "{ink:06x} on {fill:06x} (dark {dark_theme}): {r:.2}"
+                );
+            }
         }
         set_dark(true);
     }

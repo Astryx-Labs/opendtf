@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::color::ColorSettings;
 use crate::edit::Edits;
+use crate::importer::Progress;
 use crate::media::Media;
 use crate::textart::TextSpec;
 use crate::{Artwork, Item, ItemSpot, Print, State};
@@ -350,6 +351,42 @@ pub enum Embed {
     All,
 }
 
+/// An image a project file still has to embed.
+struct EmbedLater {
+    /// Its item's place in the file.
+    at: usize,
+    source: Arc<RgbaImage>,
+    icc: Option<Vec<u8>>,
+    spot: Option<(String, Arc<GrayImage>)>,
+}
+
+/// A project file whose embedded images aren't encoded yet
+/// ([`State::project_file_later`]). `Send`: finish it on a worker.
+pub struct Unfinished {
+    pub file: ProjectFile,
+    embeds: Vec<EmbedLater>,
+}
+
+impl Unfinished {
+    /// Encode the embedded images (PNG + base64): the slow part.
+    pub fn finish(mut self) -> Result<ProjectFile, String> {
+        for e in self.embeds {
+            self.file.items[e.at].embedded = Some(Embedded {
+                png: png_b64(&e.source)?,
+                icc: e.icc.map(|b| B64.encode(b)),
+                spot: match e.spot {
+                    Some((name, plane)) => Some(EmbeddedSpot {
+                        name,
+                        png: gray_png_b64(&plane)?,
+                    }),
+                    None => None,
+                },
+            });
+        }
+        Ok(self.file)
+    }
+}
+
 /// Parse a project file's text.
 pub fn parse(text: &str) -> Result<ProjectFile, String> {
     let f: ProjectFile =
@@ -379,11 +416,36 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let tmp = path.with_file_name(format!(".{}.tmp", file_name(path)));
-    std::fs::write(&tmp, bytes).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+    let fail = |e: std::io::Error| format!("Couldn't write {}: {e}", path.display());
+    // The data reaches the disk before the rename makes it the file, so a
+    // power cut leaves the old file or the new one, never an empty one.
+    let written = (|| {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(fail(e));
+    }
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
-        format!("Couldn't write {}: {e}", path.display())
-    })
+        fail(e)
+    })?;
+    // And the rename itself (the folder's entry) on Unix.
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        let dir = if dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            dir
+        };
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
+    Ok(())
 }
 
 fn file_name(p: &Path) -> String {
@@ -568,6 +630,42 @@ pub struct Missing {
     pub item: ItemFile,
 }
 
+/// A project file with its images loaded (on a worker): ready to install.
+pub struct Opened {
+    sheet: SheetFile,
+    embed: bool,
+    /// In file order: the item and its file's ICC profile, or what's missing.
+    items: Vec<Loaded>,
+}
+
+/// An item of a project as loaded: it and its file's ICC profile, or
+/// what's missing.
+type Loaded = Result<(Item, Option<Vec<u8>>), Box<Missing>>;
+
+/// Load `f`'s images (a few at once). `dir` is the project's folder.
+pub fn prepare_project(f: ProjectFile, dir: Option<&Path>, progress: &Progress) -> Opened {
+    progress
+        .total
+        .store(f.items.len(), std::sync::atomic::Ordering::Relaxed);
+    let items = crate::importer::par_map(&f.items, |itf| itf.source(dir), progress)
+        .into_iter()
+        .zip(f.items)
+        .enumerate()
+        .map(|(index, (found, itf))| match found {
+            Some((art, path)) => {
+                let icc = art.icc.clone();
+                Ok((itf.to_item(art, path), icc))
+            }
+            None => Err(Box::new(Missing { index, item: itf })),
+        })
+        .collect();
+    Opened {
+        sheet: f.sheet,
+        embed: f.embed_images,
+        items,
+    }
+}
+
 /// Unsaved work found at launch.
 #[derive(Debug, Clone)]
 pub struct Recovery {
@@ -603,6 +701,10 @@ pub struct Session {
     discarding: bool,
     /// The window title last set.
     title: String,
+    /// Bumped by every poll ([`tick`]).
+    poll_gen: u64,
+    /// `is_dirty` as computed by the poll of generation `.0`.
+    dirty_at: std::cell::Cell<Option<(u64, bool)>>,
 }
 
 impl Default for Session {
@@ -621,11 +723,18 @@ impl Default for Session {
             recovery_written: false,
             discarding: false,
             title: String::new(),
+            poll_gen: 0,
+            dirty_at: std::cell::Cell::new(None),
         }
     }
 }
 
 impl Session {
+    /// Bumped by every poll; 0 until the first (tests, headless set-up).
+    pub fn poll_gen(&self) -> u64 {
+        self.poll_gen
+    }
+
     pub fn mark_saved(&mut self, fingerprint: u64) {
         self.saved = Some(fingerprint);
     }
@@ -709,80 +818,118 @@ impl State {
     /// The sheet as a project file. `dir` is the project's folder (for
     /// relative paths).
     pub fn project_file(&self, dir: Option<&Path>, embed: Embed) -> Result<ProjectFile, String> {
+        self.project_file_later(dir, embed).finish()
+    }
+
+    /// [`State::project_file`] without the slow part: the images it embeds
+    /// are PNG-encoded by [`Unfinished::finish`], which can run on a worker.
+    pub fn project_file_later(&self, dir: Option<&Path>, embed: Embed) -> Unfinished {
         let mut items = Vec::with_capacity(self.items.len());
+        let mut embeds = Vec::new();
         for it in &self.items {
-            let on_disk = it.path.as_ref().is_some_and(|p| p.is_file());
             let wanted = match embed {
                 Embed::Never => false,
-                Embed::Needed => it.text.is_none() && !on_disk,
+                // Only this mode asks the disk (a stat per item).
+                // Files extracted from a ZIP are temporary (cleaned after a
+                // week): such items are embedded like ones with no file.
+                Embed::Needed => {
+                    it.text.is_none()
+                        && !it
+                            .path
+                            .as_ref()
+                            .is_some_and(|p| p.is_file() && !crate::import::is_temp_import(p))
+                }
                 Embed::All => true,
             };
-            let embedded = if wanted {
-                Some(Embedded {
-                    png: png_b64(&it.source)?,
+            if wanted {
+                embeds.push(EmbedLater {
+                    at: items.len(),
+                    source: it.source.clone(),
                     icc: self
                         .color
                         .embedded_for(&it.source)
-                        .map(|p| B64.encode(p.bytes())),
-                    spot: match &it.spot {
-                        Some(sp) => Some(EmbeddedSpot {
-                            name: sp.name.clone(),
-                            png: gray_png_b64(&sp.source)?,
-                        }),
-                        None => None,
-                    },
-                })
-            } else {
-                None
-            };
-            items.push(ItemFile {
-                name: it.name.clone(),
-                path: it.path.clone(),
-                relative_path: dir
-                    .zip(it.path.as_ref())
-                    .and_then(|(d, p)| relative_path(d, p)),
-                size_px: [it.source.width(), it.source.height()],
-                x_mm: it.x_mm,
-                y_mm: it.y_mm,
-                w_mm: it.w_mm,
-                h_mm: it.h_free,
-                page: it.vector.as_ref().map(|v| v.page).filter(|p| *p > 0),
-                edits: it.edits,
-                halftone: it.halftone,
-                dots_pinned: it.dots_pinned,
-                text: it.text.clone(),
-                embedded,
-            });
+                        .map(|p| p.bytes().to_vec()),
+                    spot: it
+                        .spot
+                        .as_ref()
+                        .map(|sp| (sp.name.clone(), sp.source.clone())),
+                });
+            }
+            items.push(self.item_file(it, dir));
         }
-        Ok(ProjectFile {
-            format: FORMAT.into(),
-            version: VERSION,
-            app_version: opendtf_protocol::version::display(),
-            embed_images: self.project.embed,
-            sheet: SheetFile {
-                media: self.media,
-                spacing_mm: self.spacing_mm,
-                print: self.print,
-                color: ColorFile::of(&self.color),
+        Unfinished {
+            file: ProjectFile {
+                format: FORMAT.into(),
+                version: VERSION,
+                app_version: opendtf_protocol::version::display(),
+                embed_images: self.project.embed,
+                sheet: SheetFile {
+                    media: self.media,
+                    spacing_mm: self.spacing_mm,
+                    print: self.print,
+                    color: ColorFile::of(&self.color),
+                },
+                items,
+                recovered_from: None,
             },
-            items,
-            recovered_from: None,
-        })
+            embeds,
+        }
+    }
+
+    fn item_file(&self, it: &Item, dir: Option<&Path>) -> ItemFile {
+        ItemFile {
+            name: it.name.clone(),
+            path: it.path.clone(),
+            relative_path: dir
+                .zip(it.path.as_ref())
+                .and_then(|(d, p)| relative_path(d, p)),
+            size_px: [it.source.width(), it.source.height()],
+            x_mm: it.x_mm,
+            y_mm: it.y_mm,
+            w_mm: it.w_mm,
+            h_mm: it.h_free,
+            page: it.vector.as_ref().map(|v| v.page).filter(|p| *p > 0),
+            edits: it.edits,
+            halftone: it.halftone,
+            dots_pinned: it.dots_pinned,
+            text: it.text.clone(),
+            embedded: None,
+        }
     }
 
     /// What dirty tracking compares: the project without image data, plus
-    /// the identity of sources that have no file.
+    /// the identity of sources that have no file. Streams the JSON into the
+    /// hasher (no string, no disk access).
     pub fn fingerprint(&self) -> u64 {
-        let mut h = DefaultHasher::new();
-        if let Ok(f) = self.project_file(None, Embed::Never) {
-            serde_json::to_string(&f).unwrap_or_default().hash(&mut h);
+        struct HashWrite<'a>(&'a mut DefaultHasher);
+        impl std::io::Write for HashWrite<'_> {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.write(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
         }
+        let mut h = DefaultHasher::new();
+        let f = self.project_file_later(None, Embed::Never).file;
+        let _ = serde_json::to_writer(HashWrite(&mut h), &f);
         for it in &self.items {
             if it.path.is_none() && it.text.is_none() {
                 (Arc::as_ptr(&it.source) as usize).hash(&mut h);
             }
         }
         h.finish()
+    }
+
+    /// [`State::is_dirty`] as of this frame's poll (the view and the title
+    /// share one computation per frame; see [`tick`]). Exact when no poll
+    /// ran yet.
+    pub fn dirty_shown(&self) -> bool {
+        match self.project.dirty_at.get() {
+            Some((g, d)) if g == self.project.poll_gen => d,
+            _ => self.is_dirty(),
+        }
     }
 
     /// Unsaved changes. An untitled, empty sheet never counts.
@@ -804,7 +951,7 @@ impl State {
     }
 
     pub fn window_title(&self) -> String {
-        if self.is_dirty() {
+        if self.dirty_shown() {
             format!("{} • edited — OpenDTF", self.project_name())
         } else {
             format!("{} — OpenDTF", self.project_name())
@@ -836,6 +983,7 @@ impl State {
         self.project.embed = false;
         self.project.discarding = false;
         self.sync_fields();
+        self.settle_sheet();
         self.project.mark_saved(self.fingerprint());
         self.project.clear_recovery();
         self.message = Some("New project.".into());
@@ -844,23 +992,34 @@ impl State {
     /// Replace the sheet with `f`. `dir` is the project's folder (relative
     /// paths). Items whose image can't be found wait in the relink list.
     pub fn load_project(&mut self, f: ProjectFile, dir: Option<&Path>) {
+        self.install_project(prepare_project(f, dir, &Progress::default()));
+    }
+
+    /// Replace the sheet with a project whose images are loaded.
+    pub fn install_project(&mut self, o: Opened) {
         self.clear_sheet();
-        self.media = f.sheet.media;
+        self.media = o.sheet.media;
         self.roll_mm = self.media.width_mm().max(10.0);
-        self.spacing_mm = f.sheet.spacing_mm;
-        self.set_print(|p| *p = f.sheet.print);
+        self.spacing_mm = o.sheet.spacing_mm;
+        self.set_print(|p| *p = o.sheet.print);
         // The project's color choices (not saved as the app default).
-        f.sheet.color.apply(&mut self.color);
-        self.project.embed = f.embed_images;
-        for (index, itf) in f.items.into_iter().enumerate() {
-            match itf.source(dir) {
-                Some((art, path)) => self.place_loaded(&itf, art, path, None),
-                None => self.project.relink.push(Missing { index, item: itf }),
+        o.sheet.color.apply(&mut self.color);
+        self.project.embed = o.embed;
+        for r in o.items {
+            match r {
+                Ok((it, icc)) => {
+                    let source = it.source.clone();
+                    self.items.push(it);
+                    self.color.register_embedded(&source, icc);
+                }
+                Err(m) => self.project.relink.push(*m),
             }
         }
         self.refresh_all();
         self.sync_fields();
         self.sync_media_fields();
+        // A fresh history: loading isn't an undo step.
+        self.settle_sheet();
     }
 
     /// Put a loaded item on the sheet (at `at`, else at the end).
@@ -890,11 +1049,11 @@ impl State {
         self.pump_proc();
     }
 
-    /// File → Open (a path): load it, make it the project, remember it.
-    pub fn open_project(&mut self, path: &Path) {
-        match read(path) {
-            Ok(f) => {
-                self.load_project(f, path.parent());
+    /// A project read and loaded for File → Open: make it the project.
+    pub fn finish_open(&mut self, path: &Path, r: Result<Opened, String>) {
+        match r {
+            Ok(o) => {
+                self.install_project(o);
                 self.project.path = Some(path.to_path_buf());
                 self.project.discarding = false;
                 self.project.remember(path);
@@ -947,19 +1106,21 @@ impl State {
     pub fn write_recovery(&mut self, dir: &Path, background: bool) {
         self.project.last_autosave = Instant::now();
         let folder = self.project.path.as_ref().and_then(|p| p.parent());
-        let Ok(mut f) = self.project_file(folder, Embed::Needed) else {
-            return;
-        };
-        f.recovered_from = self.project.path.clone();
-        let Ok(text) = serde_json::to_string(&f) else {
-            return;
-        };
+        let mut later = self.project_file_later(folder, Embed::Needed);
+        later.file.recovered_from = self.project.path.clone();
         let path = dir.join(RECOVERY_FILE);
         self.project.recovery_written = true;
+        // PNG-encoding embedded images and the JSON can take a while: off
+        // the UI thread when asked.
+        let write = move || -> Result<(), String> {
+            let f = later.finish()?;
+            let text = serde_json::to_string(&f).map_err(|e| e.to_string())?;
+            write_atomic(&path, text.as_bytes())
+        };
         if background {
-            std::thread::spawn(move || write_atomic(&path, text.as_bytes()));
+            std::thread::spawn(write);
         } else {
-            let _ = write_atomic(&path, text.as_bytes());
+            let _ = write();
         }
     }
 
@@ -1079,6 +1240,12 @@ pub fn find_files(root: &Path, names: &[String]) -> Vec<(String, PathBuf)> {
 /// queue makes a saved job's print input from it): items placed as saved,
 /// nothing processed or previewed. Fails when an image can't be found.
 pub fn scratch_state(f: ProjectFile) -> Result<State, String> {
+    scratch_state_in(f, None)
+}
+
+/// [`scratch_state`] for a project file in `dir` (its relative image paths
+/// resolve against it).
+pub fn scratch_state_in(f: ProjectFile, dir: Option<&Path>) -> Result<State, String> {
     let mut t = State::default();
     t.media = f.sheet.media;
     t.roll_mm = t.media.width_mm().max(10.0);
@@ -1086,7 +1253,7 @@ pub fn scratch_state(f: ProjectFile) -> Result<State, String> {
     t.print = f.sheet.print;
     f.sheet.color.apply(&mut t.color);
     for itf in &f.items {
-        let Some((art, path)) = itf.source(None) else {
+        let Some((art, path)) = itf.source(dir) else {
             return Err(format!(
                 "“{}” can't be found any more: open the job from the history to relink it.",
                 itf.file_name()
@@ -1203,13 +1370,17 @@ pub fn relink_dialog(tx: &mut Tx) {
 /// Every poll: keep the window title current, autosave the recovery file
 /// while there are unsaved changes, and remove it once there are none.
 pub fn tick(s: &mut State, tx: &mut Tx) -> bool {
+    // One dirty check per poll, shared with the title and the view (a
+    // handler always runs another poll before the view is built).
+    s.project.poll_gen += 1;
+    let dirty = s.is_dirty();
+    s.project.dirty_at.set(Some((s.project.poll_gen, dirty)));
     let title = s.window_title();
     if title != s.project.title {
         tx.set_title(title.clone());
         s.project.title = title;
     }
     if let Some(dir) = s.project.dir.clone() {
-        let dirty = s.is_dirty();
         let every = s.prefs.prefs.autosave();
         if dirty && every.is_some_and(|e| s.project.last_autosave.elapsed() >= e) {
             s.write_recovery(&dir, true);
@@ -1258,6 +1429,8 @@ pub fn on_quit(s: &mut State, _: &mut Tx) {
         s.set_prefs(|p| p.passes_since_clean = live);
     }
     s.project.clear_recovery();
+    // The queue's last writes reach the disk before the app goes.
+    s.jobs.flush();
 }
 
 #[cfg(test)]
