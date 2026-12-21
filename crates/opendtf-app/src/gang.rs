@@ -1390,17 +1390,9 @@ pub fn scene_nest_before(s: &mut State) {
         [170, 120, 255],
     ];
     const NAMES: [&str; 5] = ["bracket", "star", "pennant", "moon", "tee"];
-    let art = crate::scenes::scene_art("gang-sheet");
-    if !art.is_empty() {
-        // Real cut-outs, each once at a varied width, like a customer order.
-        let n = s.items.len();
-        s.add(&art);
-        let widths = [70.0, 55.0, 80.0, 60.0, 65.0, 75.0, 50.0, 85.0];
-        for (i, it) in s.items[n..].iter_mut().enumerate() {
-            it.w_mm = widths[i % widths.len()];
-        }
-    }
-    for i in 0..if art.is_empty() { 16 } else { 0 } {
+    // The real order (shelf-packed, before Auto-nest) when the art is there.
+    let art = crate::scenes::order_sheet(s, false);
+    for i in 0..if art { 0 } else { 16 } {
         let k = i % 5;
         let w = [70.0, 55.0, 80.0, 60.0, 65.0][k] + (i / 5) as f32 * 6.0;
         s.items.push(Item::new(
@@ -1426,7 +1418,12 @@ pub fn scene_nest_before(s: &mut State) {
 pub fn scene_nest_shapes(s: &mut State) {
     scene_nest_before(s);
     s.gang.mode = Mode::Shapes;
-    s.gang.turns = Turns::Any;
+    // The real order stays upright (fronts and text); the test art turns.
+    s.gang.turns = if crate::scenes::scene_art("gang-sheet").is_empty() {
+        Turns::Any
+    } else {
+        Turns::None
+    };
     s.nest_now();
     crate::scenes::render_all_now(s);
     s.zoom_fit();

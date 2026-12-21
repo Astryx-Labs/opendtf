@@ -3941,6 +3941,12 @@ impl State {
         self.fit_rect(r);
     }
 
+    /// Fit `[x, y, w, h]` (mm) in the view: screenshot scenes frame a design
+    /// with its neighbors.
+    pub fn zoom_to_area(&mut self, r: [f32; 4]) {
+        self.fit_rect(r);
+    }
+
     /// ⌥⌘0: fit the selection's bounds (the sheet with nothing selected).
     pub fn zoom_fit_selection(&mut self) {
         match self.selection_bounds() {

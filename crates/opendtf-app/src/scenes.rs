@@ -225,6 +225,102 @@ pub fn scene_art(shot: &str) -> Vec<std::path::PathBuf> {
     v
 }
 
+/// A small shop's batch of orders on one roll, from the real art in
+/// `OPENDTF_SCENE_ART`: two full-front photos, a tiger cut-out, two text
+/// designs and the pocket / sleeve cut-outs with copies. `nested`: shape-aware
+/// auto-nest (else the plain shelf arrangement, "before Auto-nest"). False (and
+/// nothing added) when the art isn't there.
+pub fn order_sheet(s: &mut State, nested: bool) -> bool {
+    let first = |shot: &str| scene_art(shot).into_iter().next();
+    let (Some(front_a), Some(front_b), Some(tiger)) =
+        (first("workspace"), first("editing"), first("white"))
+    else {
+        return false;
+    };
+    let cutouts = scene_art("gang-sheet");
+    if cutouts.is_empty() {
+        return false;
+    }
+    let inch = 25.4_f32;
+    let add = |s: &mut State, p: &Path, w_in: f32, copies: u32| {
+        let before = s.items.len();
+        s.add(&[p.to_path_buf()]);
+        if s.items.len() == before {
+            return;
+        }
+        let i = s.items.len() - 1;
+        s.items[i].w_mm = w_in * inch;
+        if copies > 1 {
+            s.select(Some(i));
+            s.add_copies(copies - 1);
+        }
+    };
+    add(s, &front_a, 10.5, 1);
+    add(s, &front_b, 11.0, 1);
+    add(s, &tiger, 6.0, 1);
+    // Pocket (≈ 3–3.5 in) and sleeve (≈ 2.5–3 in) sizes, with copies.
+    for p in &cutouts {
+        let stem = p.file_stem().and_then(|x| x.to_str()).unwrap_or("");
+        let (w, n) = match stem {
+            "sunflower" => (3.5, 3),
+            "monstera" => (3.0, 2),
+            "butterfly" => (2.5, 2),
+            "maple-leaf" => (2.5, 2),
+            "chili" => (4.0, 1),
+            _ => (3.0, 1),
+        };
+        add(s, p, w, n);
+    }
+    // Two invented text designs.
+    for (text, font, color, w_in) in [
+        ("SUNDAY MARKET", 2usize, [242u8, 183, 5], 9.0f32),
+        ("CREW 2026", 3, [245, 245, 245], 6.0),
+    ] {
+        s.set_tool(Tool::Text);
+        s.text.font = font;
+        s.text.font_file = None;
+        s.text.color = color;
+        s.text.size_pt = 96.0;
+        s.text_edit = rune::TextEdit::new(text);
+        let before = s.items.len();
+        s.add_text();
+        if s.items.len() > before {
+            let i = s.items.len() - 1;
+            s.items[i].w_mm = w_in * inch;
+        }
+    }
+    s.set_tool(Tool::Select);
+    s.text_edit = rune::TextEdit::new("");
+    render_all_now(s);
+    // Lifted cut-outs have soft edges: Preflight's own fix, as a user would.
+    s.make_edges_solid();
+    render_all_now(s);
+    s.auto_arrange();
+    if nested {
+        // Upright, as a shop keeps fronts and text (turning only saves a
+        // little film on this order).
+        s.gang.mode = crate::gang::Mode::Shapes;
+        s.gang.turns = crate::gang::Turns::None;
+        s.nest_now();
+    }
+    render_all_now(s);
+    s.select(None);
+    if std::env::var_os("OPENDTF_SCENE_DEBUG").is_some() {
+        for (ok, m, _) in s.preflight_checks() {
+            eprintln!("preflight {} {m}", if ok { "ok " } else { "BAD" });
+        }
+        eprintln!("items {} length {:.0} mm", s.items.len(), s.length_mm());
+    }
+    true
+}
+
+/// Select the order-sheet item whose name contains `part` (the first copy).
+fn select_named(s: &mut State, part: &str) {
+    if let Some(i) = s.items.iter().position(|it| it.name.contains(part)) {
+        s.select(Some(i));
+    }
+}
+
 /// The first real photo for `shot`, placed at `w_mm` wide; true if one was added.
 fn add_scene_art(s: &mut State, shot: &str, w_mm: f32) -> bool {
     let Some(p) = scene_art(shot).into_iter().next() else {
@@ -264,6 +360,12 @@ pub fn add_photo(s: &mut State) {
 /// Headless: dark photo with the default (photo) settings. Ink volume and
 /// White are expanded so their photo controls show.
 fn scene_photo(s: &mut State) {
+    if order_sheet(s, true) {
+        s.view_size = [880.0, 640.0];
+        s.zoom_fit();
+        s.set_preview(1);
+        return;
+    }
     s.collapsed[1] = false;
     s.collapsed[2] = false;
     add_photo_for(s, "workspace");
@@ -385,19 +487,41 @@ fn scene_white_double(s: &mut State) {
 }
 
 /// Headless: the White section's mode list, with Gradient (negative) and a
+/// Frame the selected design with its neighbors: the full roll width and a
+/// band of the sheet around it (screenshot scenes).
+fn frame_selection(s: &mut State) {
+    let Some(i) = s.primary() else { return };
+    let it = &s.items[i];
+    let band = (it.h_mm() + 180.0).max(260.0);
+    let mid = it.y_mm + it.h_mm() / 2.0;
+    let len = s.length_mm();
+    let y0 = (mid - band / 2.0).clamp(0.0, (len - band).max(0.0));
+    let r = [0.0, y0, s.roll_mm, band.min(len)];
+    s.zoom_to_area(r);
+}
+
 /// 4 px spread, so the conditional controls show.
 fn scene_white_modes(s: &mut State) {
     s.print.white_mode = 3;
     s.print.inflate_px = 4;
-    if add_scene_art(s, "white", 150.0) {
+    if order_sheet(s, true) {
+        s.view_size = [880.0, 640.0];
+        s.zoom_fit();
+        let stem = scene_art("white")[0]
+            .file_stem()
+            .and_then(|x| x.to_str())
+            .unwrap_or("")
+            .to_string();
+        select_named(s, &stem);
+        frame_selection(s);
+        // The White panel open (on film: the garment preview paints each
+        // item's box, which reads as blocks on a busy sheet).
+        s.collapsed = [true, true, false, true, true, true];
+        s.preview_folded = false;
         render_all_now(s);
-        // A lifted cut-out has soft edges: apply Preflight's own fix (solid
-        // edges), as a user would, so the shot shows no ghost-pixel warning.
-        s.make_edges_solid();
-        render_all_now(s);
-    } else {
-        scene_small_sheet(s);
+        return;
     }
+    scene_small_sheet(s);
     s.select(Some(0));
     s.collapsed = [true, true, false, true, true, true];
     s.preview_folded = true;
@@ -1127,8 +1251,9 @@ fn scene_light_cost(s: &mut State) {
 fn scene_prefs(s: &mut State) {
     // A real photo behind the dialog when one is supplied (no test art, no
     // low-resolution warning in the backdrop).
-    if add_scene_art(s, "workspace", 240.0) {
-        render_all_now(s);
+    if order_sheet(s, true) {
+        s.view_size = [880.0, 640.0];
+        s.zoom_fit();
     } else {
         scene_sheet(s);
     }
@@ -1240,7 +1365,19 @@ fn scene_white_off(s: &mut State) {
 fn scene_curves(s: &mut State) {
     use opendtf_rip::edit::Curve;
     let real = !scene_art("editing").is_empty();
-    add_photo_for(s, "editing");
+    if order_sheet(s, true) {
+        s.view_size = [880.0, 640.0];
+        s.zoom_fit();
+        let stem = scene_art("editing")[0]
+            .file_stem()
+            .and_then(|x| x.to_str())
+            .unwrap_or("")
+            .to_string();
+        select_named(s, &stem);
+        frame_selection(s);
+    } else {
+        add_photo_for(s, "editing");
+    }
     s.set_tool(Tool::Adjust);
     s.edit_selected(|e| {
         // The night test photo needs lifting; a real daylight photo only the
