@@ -171,6 +171,8 @@ pub const LIGHT: &[(u32, u32)] = &[
     // Green (preflight ready).
     (0x1f3328, 0xe1f3e8),
     (0x26402f, 0xd0ecdb),
+    // The compare's Before badge ink (on the amber badge, dark amber in light).
+    (0x1a1406, 0xffffff),
 ];
 
 /// Colors views may use that are not chrome and look the same in both
@@ -382,6 +384,8 @@ mod tests {
                 (0xf2f3f5, 0x111317),
                 (0xdadde2, 0x111317),
                 (0x1d2a3a, 0xb4d0ff),
+                (0x463c26, 0xf3d68a),
+                (0xe5b94e, 0x1a1406),
             ] {
                 let r = contrast(map(ink), map(fill));
                 assert!(

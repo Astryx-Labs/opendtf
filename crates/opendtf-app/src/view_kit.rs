@@ -321,6 +321,10 @@ pub struct Seg {
     pub name: String,
     pub help: Option<String>,
     pub disabled: bool,
+    /// An icon before the name.
+    pub icon: Option<&'static rune::Icon>,
+    /// Amber while picked (a warning-like state, such as Before).
+    pub accent: bool,
 }
 
 impl From<&str> for Seg {
@@ -329,6 +333,8 @@ impl From<&str> for Seg {
             name: name.to_string(),
             help: None,
             disabled: false,
+            icon: None,
+            accent: false,
         }
     }
 }
@@ -341,6 +347,8 @@ pub struct Segmented {
     segs: Vec<Seg>,
     current: Option<usize>,
     pick: OnPick,
+    /// Segments as wide as their names (a tool bar), not equal and filling.
+    hug: bool,
 }
 
 impl Segmented {
@@ -355,7 +363,30 @@ impl Segmented {
             segs: names.iter().map(|n| Seg::from(*n)).collect(),
             current,
             pick: Rc::new(pick),
+            hug: false,
         }
+    }
+
+    /// An icon before segment `i`'s name.
+    pub fn icon(mut self, i: usize, ic: &'static rune::Icon) -> Self {
+        if let Some(s) = self.segs.get_mut(i) {
+            s.icon = Some(ic);
+        }
+        self
+    }
+
+    /// Segment `i` shows amber while picked.
+    pub fn accent(mut self, i: usize) -> Self {
+        if let Some(s) = self.segs.get_mut(i) {
+            s.accent = true;
+        }
+        self
+    }
+
+    /// Segments sized to their names (for a tool bar).
+    pub fn hug(mut self) -> Self {
+        self.hug = true;
+        self
     }
 
     /// A tooltip for segment `i`.
@@ -384,11 +415,16 @@ impl Segmented {
             .radius(6.0)
             .fill(well())
             .border(1.0, well_line());
-        g = g.w_full();
+        if !self.hug {
+            g = g.w_full();
+        }
         for (i, seg) in self.segs.into_iter().enumerate() {
             let on = self.current == Some(i);
+            let amber = on && seg.accent;
             let ink = if seg.disabled {
                 c(0x5d636e)
+            } else if amber {
+                c(0xf3d68a)
             } else if on {
                 txt()
             } else {
@@ -398,14 +434,31 @@ impl Segmented {
                 .key(format!("{}-{i}", self.key))
                 .role("radio")
                 .label(seg.name.clone())
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
                 .h_full()
                 .radius(4.0)
+                .gap(5.0)
                 .center()
-                .fill(if on { c(0x2e333d) } else { well() })
-                .child(text(seg.name).font(BODY).color(ink).max_lines(1));
+                .fill(if amber {
+                    c(0x463c26)
+                } else if on {
+                    c(0x2e333d)
+                } else {
+                    well()
+                });
+            b = if self.hug {
+                b.px(10.0)
+            } else {
+                b.grow(1.0).shrink().min_w(0.0)
+            };
+            if let Some(ic) = seg.icon {
+                b = b.child(icon(ic, 12.0).color(ink));
+            }
+            let font = if on && self.hug {
+                TextStyle::new(12.0, 600.0)
+            } else {
+                BODY
+            };
+            b = b.child(text(seg.name).font(font).color(ink).max_lines(1));
             if let Some(h) = seg.help {
                 b = b.help(h);
             }
@@ -414,7 +467,13 @@ impl Segmented {
                 b = b
                     .focusable(true)
                     .cursor(Cursor::Pointer)
-                    .hover(if on { c(0x343a45) } else { c(0x20242c) })
+                    .hover(if amber {
+                        c(0x5a4e2a)
+                    } else if on {
+                        c(0x343a45)
+                    } else {
+                        c(0x20242c)
+                    })
                     .on_press(move |s: &mut State| pick(s, i));
             }
             g = g.child(b);
@@ -426,6 +485,24 @@ impl Segmented {
 /// Label column plus a compact segmented control.
 pub fn segmented_row(name: &str, seg: Segmented) -> El {
     control_row(name, seg.build())
+}
+
+// ── pill ──────────────────────────────────────────────────────────────
+
+/// A small neutral pill ("2 changes").
+pub fn pill(t: impl Into<String>) -> El {
+    row()
+        .px(8.0)
+        .h(18.0)
+        .radius(9.0)
+        .center()
+        .fill(c(0x262b35))
+        .child(
+            text(t.into())
+                .font(TextStyle::new(11.0, 600.0))
+                .color(c(0xc9cdd4))
+                .max_lines(1),
+        )
 }
 
 // ── select ────────────────────────────────────────────────────────────
@@ -834,7 +911,12 @@ impl SliderRow {
             .value_text(shown.clone())
             .content(track_visual(frac, origin, self.bipolar))
             .on_change(move |s: &mut State, v, done| on(s, v, done));
-        let track_el = slider.build().grow(1.0).shrink().min_w(0.0);
+        let mut track_el = slider.build().grow(1.0).shrink().min_w(0.0);
+        // Double-click the slider, like its label, to reset (Photoshop).
+        if let Some(d) = self.default {
+            let on = self.on.clone();
+            track_el = track_el.on_double_press(move |s: &mut State| on(s, d, true));
+        }
 
         // The value: text that turns into a field on click.
         let edit_key = format!("{}-edit", self.key);
@@ -1006,6 +1088,19 @@ mod tests {
     fn double_clicking_the_label_resets() {
         let mut rt = app([0, 15, 0, 0]);
         let at = mid(&rt, "ink-1-label");
+        rt.pointer_move(at.0, at.1);
+        rt.pointer_down(at.0, at.1);
+        rt.pointer_up(at.0, at.1);
+        rt.pointer_down(at.0, at.1);
+        rt.pointer_up(at.0, at.1);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.print.ink_volume, [0; 4]);
+    }
+
+    #[test]
+    fn double_clicking_the_slider_resets() {
+        let mut rt = app([0, 15, 0, 0]);
+        let at = mid(&rt, "ink-1");
         rt.pointer_move(at.0, at.1);
         rt.pointer_down(at.0, at.1);
         rt.pointer_up(at.0, at.1);

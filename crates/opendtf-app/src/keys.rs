@@ -49,11 +49,13 @@ pub enum Action {
     ShowQueue,
     /// ⇧⌘H: show or hide the print history.
     ShowHistory,
+    /// `\`: Before ↔ After in the editing tools' compare.
+    FlipCompare,
 }
 
 /// The shortcut sheet (Help → Keyboard shortcuts): keys as shown on macOS,
 /// what they do. Kept next to [`action`] so the two can't drift (see tests).
-pub const SHORTCUTS: [(&str, &str, &str); 42] = [
+pub const SHORTCUTS: [(&str, &str, &str); 43] = [
     ("File", "⌘N", "New project"),
     ("File", "⇧⌘O", "Open project"),
     ("File", "⌘S", "Save project"),
@@ -82,6 +84,7 @@ pub const SHORTCUTS: [(&str, &str, &str); 42] = [
     ("View", "⌘ + drag", "Move or resize without snapping"),
     ("View", "⌘Y", "Image ↔ print preview"),
     ("View", "1 – 7", "Image, Print, White, K, C, M, Y"),
+    ("View", "\\", "Before ↔ after (editing tools)"),
     ("View", "⇧⌘J", "Show / hide the job queue"),
     ("View", "⇧⌘H", "Show / hide the print history"),
     ("View", "Space + drag", "Pan (any tool)"),
@@ -157,6 +160,7 @@ pub fn action(ev: &KeyEvent) -> Option<Action> {
             "t" | "T" => Action::Tool(Tool::Text),
             "i" | "I" => Action::Tool(Tool::Eyedropper),
             "?" => Action::Shortcuts,
+            "\\" => Action::FlipCompare,
             d @ ("1" | "2" | "3" | "4" | "5" | "6" | "7") => {
                 Action::Preview(d.parse::<usize>().unwrap_or(1) - 1)
             }
@@ -310,6 +314,7 @@ pub fn run(s: &mut State, a: Action, tx: &mut Tx) -> bool {
         Action::HoldHand => s.space_hand = true,
         Action::ShowQueue => s.toggle_queue_panel(crate::queue::Tab::Queue),
         Action::ShowHistory => s.toggle_queue_panel(crate::queue::Tab::History),
+        Action::FlipCompare => return s.flip_compare(),
     }
     true
 }
@@ -410,6 +415,7 @@ mod tests {
             (txt("2"), Action::Preview(1)),
             (txt("7"), Action::Preview(6)),
             (txt(" "), Action::HoldHand),
+            (txt("\\"), Action::FlipCompare),
             (txt("v"), Action::Tool(Tool::Select)),
             (txt("h"), Action::Tool(Tool::Pan)),
             (txt("c"), Action::Tool(Tool::Crop)),

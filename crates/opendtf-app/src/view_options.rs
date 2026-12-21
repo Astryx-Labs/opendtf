@@ -1,15 +1,19 @@
 //! The options bar: a slim row under the toolbar with the active tool's most
 //! used controls, as in Photoshop. Select / Move: position, size, align,
-//! rotate and flip. Text: font, size, alignment, color. Crop:
-//! ratio, swap, Clear and Apply. Every control is live and works on the
-//! same state as the right panel's (one source of truth, the same undo
-//! steps); the bar has its own field widgets so the two never share focus.
+//! rotate and flip. The editing tools get the editing tool bar: the tool and
+//! the design, its change count, the tool's own controls (Text: font, size,
+//! alignment, color; Crop: ratio, swap and Apply), the work status,
+//! Before / Split / After, the tool's Reset and Done. Every control is live
+//! and works on the same state as the right panel's (one source of truth,
+//! the same undo steps); the bar has its own field widgets so the two never
+//! share focus.
 
-use rune::{Cursor, El, Icon, Tx, col, el, row, text};
+use rune::{Cursor, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, Kit, NumberField, Placement, Popover,
 };
 
+use crate::compare::{self, Compare};
 use crate::textart::TextAlign;
 use crate::view::{QUICK_TIP, c, muted, txt};
 use crate::view_edit::{self, CROP_ASPECTS};
@@ -23,10 +27,12 @@ pub const OPTIONS_H: f32 = 36.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BarKind {
     Select,
+    /// The editing tool bar with the text controls.
     Text,
+    /// The editing tool bar with the crop controls.
     Crop,
-    /// The tool's name only (its controls live in the right panel).
-    Name,
+    /// The editing tool bar (the tool's settings live in the right panel).
+    Edit,
 }
 
 /// The controls for `tool`.
@@ -36,7 +42,29 @@ pub fn bar_kind(tool: Tool) -> BarKind {
         Tool::Select | Tool::Pan => BarKind::Select,
         Tool::Text => BarKind::Text,
         Tool::Crop => BarKind::Crop,
-        _ => BarKind::Name,
+        _ => BarKind::Edit,
+    }
+}
+
+/// What the editing tool bar's Reset says for a tool (None = no Reset).
+pub fn reset_label(t: Tool) -> Option<&'static str> {
+    match t {
+        Tool::Crop => Some("Clear crop"),
+        Tool::Adjust => Some("Reset adjustments"),
+        Tool::Halftone => Some("Reset halftone"),
+        Tool::RemoveBg => Some("Restore background"),
+        Tool::Wand => Some("Restore"),
+        _ => None,
+    }
+}
+
+/// The short how-to some tools show after the change count.
+pub fn tool_hint(t: Tool) -> Option<&'static str> {
+    match t {
+        Tool::Crop => Some("Drag the edges on the sheet"),
+        Tool::Wand => Some("Click an area on the sheet"),
+        Tool::Text => Some("Type on the sheet"),
+        _ => None,
     }
 }
 
@@ -116,9 +144,7 @@ pub fn options_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let tool = s.shown_tool();
     let content = match bar_kind(tool) {
         BarKind::Select => select_bar(s, k),
-        BarKind::Text => text_bar(s, k, layer),
-        BarKind::Crop => crop_bar(s, k, layer),
-        BarKind::Name => row().child(tool_name(tool)),
+        kind => edit_bar(s, k, layer, tool, kind),
     };
     row()
         .key("options-bar")
@@ -132,11 +158,170 @@ pub fn options_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(content)
 }
 
-fn tool_name(tool: Tool) -> El {
-    text(tool.name())
-        .font(view_kit::BODY)
-        .color(muted())
-        .max_lines(1)
+// ── the editing tool bar ──────────────────────────────────────────────
+
+/// The tool and the design, the change count, the tool's own controls, the
+/// work status, Before / Split / After, Reset and Done.
+fn edit_bar(s: &State, k: &Kit, layer: &mut Vec<El>, tool: Tool, kind: BarKind) -> El {
+    let design = match (tool, s.item()) {
+        // The Text tool edits text (or makes new text), never the image.
+        (Tool::Text, _) => s.text_panel_title(),
+        (_, Some(it)) => it.name.clone(),
+        (_, None) => "No design selected".into(),
+    };
+    let mut bar = row()
+        .key("edit-bar")
+        .role("toolbar")
+        .label(tool.name())
+        .w_full()
+        .h_full()
+        .pl(2.0)
+        .gap(10.0)
+        .center_y()
+        .child(icon(icons::tool_icon(tool), 16.0).color(c(0xcfe4ff)))
+        .child(
+            text(tool.name())
+                .font(TextStyle::new(13.0, 600.0))
+                .color(txt())
+                .max_lines(1),
+        )
+        .child(
+            text(design)
+                .font(view_kit::BODY)
+                .color(muted())
+                .max_lines(1)
+                .shrink()
+                .min_w(0.0)
+                .max_w(240.0),
+        )
+        .children(
+            s.tool_changes()
+                .map(|t| view_kit::pill(t).key("edit-changes")),
+        )
+        .children(
+            tool_hint(tool).map(|h| text(h).font(view_kit::BODY).color(muted()).max_lines(1)),
+        );
+    bar = match kind {
+        BarKind::Crop => bar.child(sep()).child(crop_bar(s, k, layer)),
+        BarKind::Text => bar.child(sep()).child(text_bar(s, k, layer)),
+        _ => bar,
+    };
+    bar = bar.child(el().grow(1.0)).children(edit_status(s));
+    if compare::compares(tool) {
+        bar = bar.child(sep()).child(compare_control(s));
+    }
+    if let Some(label) = reset_label(tool) {
+        let help = match tool {
+            Tool::Crop => "Clear the box; with no box, undo the crop on this design".to_string(),
+            t => format!(
+                "Undo every {} change on this design (other tools' changes stay)",
+                t.name()
+            ),
+        };
+        bar = bar.child(
+            Button::new(label)
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .leading_with(|col| icon(&icons::RESET, 13.0).color(col))
+                .disabled(!s.can_reset_tool())
+                .help(help)
+                .on_press(|s: &mut State| s.reset_tool())
+                .build(k)
+                .help_delay(QUICK_TIP)
+                .key("edit-reset"),
+        );
+    }
+    bar.child(
+        Button::new("Done")
+            .variant(ButtonVariant::Contrast)
+            .control_size(ControlSize::Small)
+            .help("Back to the print settings (Esc)".to_string())
+            .on_press(|s: &mut State| s.set_tool(Tool::Select))
+            .build(k)
+            .help_delay(QUICK_TIP)
+            .key("edit-done"),
+    )
+}
+
+/// What the work status line says: applying the edits, rendering the
+/// print preview, or up to date (None: nothing selected).
+pub fn status_text(s: &State) -> Option<&'static str> {
+    if s.item().is_none() {
+        None
+    } else if s.applying() {
+        Some("Applying…")
+    } else if s.rendering() {
+        Some("Rendering the print preview…")
+    } else {
+        Some("Up to date")
+    }
+}
+
+/// The bar's status: the work status with its dot, or how to use the
+/// compare while it's on.
+fn edit_status(s: &State) -> Option<El> {
+    if s.tool == Tool::Text {
+        return None;
+    }
+    let small = |t: &str, col: rune::Color| {
+        text(t.to_string())
+            .font(view_kit::BODY)
+            .color(col)
+            .max_lines(1)
+    };
+    if s.can_compare() {
+        match s.compare.mode {
+            Compare::Before => {
+                return Some(
+                    small("Showing Before · press \\ to flip", c(0xe5b94e)).key("edit-status"),
+                );
+            }
+            Compare::Split => {
+                return Some(small("Drag the divider to compare", muted()).key("edit-status"));
+            }
+            Compare::After => {}
+        }
+    }
+    let t = status_text(s)?;
+    let dot = if t == "Up to date" {
+        c(0x3ecf8e)
+    } else {
+        c(0x5aa9ff)
+    };
+    let mut r = row()
+        .key("edit-status")
+        .gap(6.0)
+        .center_y()
+        .child(el().size(6.0, 6.0).radius(3.0).fill(dot))
+        .child(small(t, muted()));
+    if let Some(ms) = s.live_ms.filter(|_| t == "Applying…") {
+        r = r.help(format!("Live preview {ms:.0} ms · full resolution next"));
+    }
+    Some(r)
+}
+
+/// Before | Split | After.
+fn compare_control(s: &State) -> El {
+    let on = s.can_compare();
+    let cur = Compare::ALL.iter().position(|m| *m == s.compare.mode);
+    view_kit::Segmented::new(
+        "compare",
+        &["Before", "Split", "After"],
+        cur,
+        |s: &mut State, i| s.set_compare(Compare::ALL[i]),
+    )
+    .icon(1, &icons::SPLIT)
+    .accent(0)
+    .hug()
+    .help(0, "The design without this tool's changes (\\ flips)")
+    .help(
+        1,
+        "Before on the left, After on the right: drag the divider",
+    )
+    .help(2, "The design with this tool's changes")
+    .disabled(0, !on)
+    .disabled(1, !on)
+    .build()
 }
 
 // ── Select / Move ─────────────────────────────────────────────────────
@@ -511,21 +696,6 @@ fn crop_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         ))
         .child(ratio_field(1, "H", s, k))
         .child(sep())
-        .child(
-            Button::new("Clear")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .disabled(!boxed)
-                .help("Back to the whole artwork".to_string())
-                .on_press(|s: &mut State| {
-                    s.crop = FULL;
-                    s.crop_custom = None;
-                    s.crop_aspect = 0;
-                    s.sync_crop_fields();
-                })
-                .build(k)
-                .key("bar-crop-clear"),
-        )
         .child(
             Button::new("Apply")
                 .variant(ButtonVariant::Contrast)

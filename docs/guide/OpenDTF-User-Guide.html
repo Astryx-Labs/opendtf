@@ -120,7 +120,17 @@
   <li><b>Print sheet</b> opens the Print dialog (chapter 8). Its <b>▾</b> menu has <span class="ui">Add to queue</span>, <span class="ui">Print now</span> and <span class="ui">Add copies of this sheet to the queue…</span>.</li>
 </ul>
 <figure class="half"><img src="img/jog-menu.jpg" alt="The printer menu"><figcaption>The printer menu: printer state, film and carriage moves with step sizes, and the maintenance steps.</figcaption></figure>
-<p>Under the toolbar, the <b>options bar</b> changes with the tool. With Select it shows X, Y, W and H (with a link to keep proportions), align and distribute, <span class="ui">Selection / Media</span> (align to each other or to the media), and bring forward / send backward. With Text it shows the font, size, alignment and color.</p>
+<p>Under the toolbar, the <b>options bar</b> changes with the tool. With Select it shows X, Y, W and H (with a link to keep proportions), align and distribute, <span class="ui">Selection / Media</span> (align to each other or to the media), and bring forward / send backward.</p>
+<p>With an editing tool (Crop, Remove background, Magic wand, Adjust colors, Halftone, Text, Eyedropper) it becomes the <b>editing tool bar</b>, from left to right:</p>
+<ul>
+  <li>The <b>tool</b> and the <b>design</b> you're editing, and how many changes this tool made to it (for example <span class="ui">2 changes</span> or <span class="ui">Knockout on</span>).</li>
+  <li>The tool's own controls: the crop ratio and <span class="ui">Apply</span> for Crop; the font, size, alignment and color for Text.</li>
+  <li>The <b>status</b>: <span class="ui">Up to date</span>, <span class="ui">Applying…</span> while your edits are applied, or <span class="ui">Rendering the print preview…</span>.</li>
+  <li><b>Before | Split | After</b> (Adjust colors, Halftone, Remove background, Magic wand): compare the design with and without this tool's changes. <span class="ui">Before</span> shows it without them, outlined in amber; <span class="ui">Split</span> shows Before on the left and After on the right of a divider you drag. Press <kbd>\</kbd> to flip between Before and After. The other tools' changes always show, and the compare never prints or saves: it goes back to After when you change tools or designs.</li>
+  <li>The tool's <b>Reset</b>: <span class="ui">Clear crop</span>, <span class="ui">Reset adjustments</span>, <span class="ui">Reset halftone</span>, <span class="ui">Restore background</span> or <span class="ui">Restore</span> (Magic wand). It undoes only this tool's changes on the design (the other tools' stay), as one step you can undo. With Crop, <span class="ui">Clear crop</span> first clears a box you haven't applied yet; with no box, it takes off the applied crop.</li>
+  <li><span class="ui">Done</span> (or <kbd>Esc</kbd>) goes back to the Select tool and the print settings.</li>
+</ul>
+<p>The tool's settings are in the panel on the right.</p>
 
 <h2 id="tools">Tools</h2>
 <table>
@@ -215,11 +225,11 @@
 <p class="lede">Every edit is non-destructive: you can change it, reset it or undo it later. The original file is never changed.</p>
 
 <h2 id="adjust">Adjust colors</h2>
-<p>Select an item and press <kbd>A</kbd>. The panel shows a live histogram and a before/after preview. Adjustments include <b>curves</b>, <b>levels</b>, color (exposure, contrast, saturation and similar), <b>replace color</b>, <b>detail</b> (denoise and sharpen) and <b>upscaling</b>. Press <span class="ui">Done</span> to finish, or <span class="ui">Reset</span> to start over.</p>
+<p>Select an item and press <kbd>A</kbd>. The panel shows a live histogram. Adjustments include <b>curves</b>, <b>levels</b>, color (exposure, contrast, saturation and similar), <b>replace color</b>, <b>detail</b> (denoise and sharpen) and <b>upscaling</b>. In the tool bar, <span class="ui">Before</span> or <span class="ui">Split</span> (<kbd>\</kbd> flips) compares the design without the adjustments, <span class="ui">Reset adjustments</span> starts over (the design's other changes stay), and <span class="ui">Done</span> finishes.</p>
 <figure><img src="../screenshots/editing.png" alt="Curves"><figcaption>Curves over the histogram, live on the photo.</figcaption></figure>
 
 <h2 id="bg">Remove background and magic wand</h2>
-<p><b>Remove background</b> (<kbd>B</kbd>) clears a color: the <span class="ui">Connected</span> area or that color everywhere (<span class="ui">Global</span>), with a tolerance and one-click <span class="ui">Remove white</span> or <span class="ui">Remove black</span>. Its <b>Edges</b> section chokes and feathers the cut edge, and can remove ghost pixels. The <b>Magic wand</b> (<kbd>W</kbd>) removes areas you click. <span class="ui">Restore</span> brings the background back.</p>
+<p><b>Remove background</b> (<kbd>B</kbd>) clears a color: the <span class="ui">Connected</span> area or that color everywhere (<span class="ui">Global</span>), with a tolerance and one-click <span class="ui">Remove white</span> or <span class="ui">Remove black</span>. Its <b>Edges</b> section chokes and feathers the cut edge, and can remove ghost pixels. The <b>Magic wand</b> (<kbd>W</kbd>) removes areas you click. <span class="ui">Restore background</span> (<span class="ui">Restore</span> with the wand) in the tool bar brings the background back.</p>
 <figure class="half"><img src="img/remove-bg.jpg" alt="Remove background"><figcaption>Remove background: the color to clear, area, tolerance and edges.</figcaption></figure>
 
 <h2 id="halftone">Halftones and knockouts</h2>
@@ -237,7 +247,9 @@
   <li><b>Shirt:</b> choose <span class="ui">Black</span>, <span class="ui">White</span> or <span class="ui">Color…</span>. With Color…, the eyedropper is on: click the shirt color in the design (<kbd>Esc</kbd> stops picking), or type its hex value. Then <span class="ui">Next: Tune</span>.</li>
   <li><b>Tune:</b> <span class="ui">Subtle</span>, <span class="ui">Balanced</span> or <span class="ui">Strong</span> sets how much drops out. On the color ramp, drag the left handle (<b>Shirt shows</b>: colors this close to the shirt are left off) and the right one (<b>Solid from</b>: colors this different print solid; in between they fade into dots). <span class="ui">Highlight on the sheet</span> marks the dropped areas in pink while you adjust; the pink never prints. <b>Fade pattern:</b> Dots, Lines, Grid or FM, with a frequency (lpi) and an angle.</li>
 </ol>
-<p><span class="ui">Preview on shirt</span> shows the sheet on the shirt color, <span class="ui">Reset</span> goes back to Balanced, and <span class="ui">Remove</span> takes the knockout off (<kbd>⌘Z</kbd> brings it back). A design that already has a knockout opens straight on Tune.</p>
+<p><span class="ui">Preview on shirt</span> shows the sheet on the shirt color, and <span class="ui">Remove</span> takes the knockout off (<kbd>⌘Z</kbd> brings it back). A design that already has a knockout opens straight on Tune.</p>
+<p>In the tool bar, <span class="ui">Reset halftone</span> takes off the halftone and the knockout together (one undo step), and <span class="ui">Before</span> or <span class="ui">Split</span> shows the design without them.</p>
+<p><b>Reset one setting:</b> double-click its name, its slider or a ramp handle to put just that setting back to its default, as in Photoshop. This works for every slider in OpenDTF. Click a value to type a new one.</p>
 <p>Every change shows live. To see the result on a shirt, choose a color under <span class="ui">On garment</span> in the Preview panel. In the <span class="ui">Image</span> view, the shirt shows through the artwork; in the <span class="ui">Print</span> view, you see a proof of the print on that shirt.</p>
 <div class="callout tip"><b>Tip</b>Every film and press behaves a little differently. Before a big run, print one design with your halftone or knockout settings and press it.</div>
 <figure><img src="img/knockout.jpg" alt="The Knockout panel on the Tune step"><figcaption>Knockout on the Tune step: a black shirt, Balanced, with the color ramp and the fade pattern.</figcaption></figure>
@@ -245,11 +257,11 @@
 <h2 id="text">Text</h2>
 <ol class="steps">
   <li>Press <kbd>T</kbd>. Click on the sheet and type, or drag to draw a box of the size you want.</li>
-  <li>In the options bar, choose the <b>font</b> (a searchable list of every font installed on your computer; ↑ and ↓ preview them live), the <b>size</b>, the <b>alignment</b> and the <b>color</b>.</li>
+  <li>In the tool bar, choose the <b>font</b> (a searchable list of every font installed on your computer; ↑ and ↓ preview them live), the <b>size</b>, the <b>alignment</b> and the <b>color</b>.</li>
   <li>In the Text panel, set an exact <b>W × H</b>, plus <b>letter</b> and <b>line spacing</b> and an <b>outline</b>.</li>
 </ol>
 <p>Text is drawn from the font at print resolution, so it stays sharp at any size, even when stretched, turned or cropped. Centered and right-aligned text grows from its center or right edge as you type.</p>
-<figure><img src="img/text.jpg" alt="Text tool"><figcaption>The Text tool: font, size, alignment and color in the options bar; size, spacing and outline in the panel.</figcaption></figure>
+<figure><img src="img/text.jpg" alt="Text tool"><figcaption>The Text tool: font, size, alignment and color in the tool bar; size, spacing and outline in the panel.</figcaption></figure>
 
 <h2 id="picker">The color picker</h2>
 <p>Every color swatch (text, outline, shirt and garment preview, replace color) opens the same picker:</p>
@@ -492,6 +504,7 @@
   <tr><td>⌘ + drag</td><td>Move or resize without snapping</td></tr>
   <tr><td>⌘Y</td><td>Image ↔ print preview</td></tr>
   <tr><td>1 – 7</td><td>Image, Print, White, K, C, M, Y</td></tr>
+  <tr><td>\</td><td>Before ↔ after (editing tools)</td></tr>
   <tr><td>⇧⌘J</td><td>Show / hide the job queue</td></tr>
   <tr><td>⇧⌘H</td><td>Show / hide the print history</td></tr>
   <tr><td>Space + drag</td><td>Pan (any tool)</td></tr>

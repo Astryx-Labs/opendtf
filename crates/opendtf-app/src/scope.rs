@@ -94,16 +94,14 @@ impl State {
     }
 
     /// The histogram of what the canvas shows for the scope: the edited
-    /// artwork (the untouched one while Before is held), or every item
+    /// artwork (Before's while the tool bar compares), or every item
     /// combined by printed area.
     pub fn scope_histogram(&self) -> Histogram {
         if let Some(i) = self.scope_item() {
             let it = &self.items[i];
-            let before = self.before_view && self.tool.edits();
-            return if before {
-                (*it.src_hist).clone()
-            } else {
-                (*it.hist).clone()
+            return match self.before_hist(i) {
+                Some(h) => (*h).clone(),
+                None => (*it.hist).clone(),
             };
         }
         Histogram::combine(
@@ -259,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    fn before_shows_the_untouched_histogram_while_editing() {
+    fn before_shows_its_own_histogram_while_editing() {
         let mut s = State::default();
         scenes::add_photo(&mut s);
         s.set_tool(Tool::Adjust);
@@ -267,7 +265,7 @@ mod tests {
         scenes::render_all_now(&mut s);
         let after = s.scope_histogram();
         assert!(after.mean_luma() > s.items[0].src_hist.mean_luma() + 10.0);
-        s.before_view = true;
+        s.set_compare(crate::compare::Compare::Before);
         assert_eq!(s.scope_histogram(), *s.items[0].src_hist);
     }
 

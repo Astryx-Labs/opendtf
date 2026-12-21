@@ -151,6 +151,8 @@ pub struct KoUi {
     pub no_highlight: bool,
     /// The ramp handle being dragged: 0 = start, 1 = end.
     pub grab: Option<u8>,
+    /// The handle last pressed (a double-click on the ramp resets it).
+    pub last_grab: Option<u8>,
     /// Small artwork, ramp and highlight for the selected item.
     pub cache: std::cell::RefCell<Cache>,
 }
@@ -491,17 +493,6 @@ impl State {
         });
     }
 
-    /// Reset: back to Balanced and the default fade pattern, same shirt.
-    pub fn ko_reset(&mut self) {
-        self.edit_knockout(true, |k| {
-            *k = Knockout {
-                garment: k.garment,
-                px_per_inch: k.px_per_inch,
-                ..Knockout::default()
-            };
-        });
-    }
-
     /// Remove: the knockout goes (undoable).
     pub fn ko_remove(&mut self) {
         self.set_knockout(None);
@@ -565,6 +556,27 @@ impl State {
         });
         if done {
             self.ko.grab = None;
+            self.ko.last_grab = Some(grab);
+        }
+    }
+
+    /// Double-click a threshold (its label or its handle): back to its
+    /// default, the other one left alone.
+    pub fn ko_default_threshold(&mut self, which: u8) {
+        let d = Knockout::default();
+        self.edit_knockout(true, |k| {
+            if which == 0 {
+                k.start = d.start.min(k.end);
+            } else {
+                k.end = d.end.max(k.start);
+            }
+        });
+    }
+
+    /// A double-click on the ramp resets the handle just pressed.
+    pub fn ko_default_last_handle(&mut self) {
+        if let Some(g) = self.ko.last_grab {
+            self.ko_default_threshold(g);
         }
     }
 
@@ -824,19 +836,29 @@ mod tests {
     }
 
     #[test]
-    fn reset_and_remove() {
+    fn double_click_resets_one_threshold_and_remove() {
         let mut s = state();
         s.select(Some(0));
         s.ko_choose(Choice::White);
         s.ko_next();
         s.ko_preset(Preset::Strong);
         s.edit_knockout(true, |k| k.screen = Screen::Diffusion);
-        s.ko_reset();
+        // Double-click "Shirt shows": only the start goes back.
+        s.ko_default_threshold(0);
         let k = s.items[0].edits.knockout.unwrap();
-        assert_eq!(Preset::of(&k), Some(Preset::Balanced));
-        assert_eq!(k.screen, Screen::default());
+        assert_eq!(k.start, Knockout::default().start);
+        assert_eq!(k.end, 0.60, "the other threshold stays");
+        assert_eq!(k.screen, Screen::Diffusion, "the pattern stays");
         assert_eq!(k.garment, knockout::WHITE, "same shirt");
-        assert!((k.px_per_inch - 100.0).abs() < 0.01);
+        // A handle drag, then a double-click on the ramp resets that handle.
+        s.ko_ramp_drag(rune::Phase::Down, 0.58);
+        s.ko_ramp_drag(rune::Phase::Up, 0.70);
+        assert_eq!(s.items[0].edits.knockout.unwrap().end, 0.70);
+        s.ko_default_last_handle();
+        let k = s.items[0].edits.knockout.unwrap();
+        assert_eq!(k.end, Knockout::default().end);
+        assert!(s.undo(), "undoable");
+        assert_eq!(s.items[0].edits.knockout.unwrap().end, 0.70);
         s.ko_remove();
         assert!(s.items[0].edits.knockout.is_none());
         assert_eq!(s.ko_step(), Step::Shirt);

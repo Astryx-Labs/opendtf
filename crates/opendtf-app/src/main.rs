@@ -23,6 +23,7 @@
 
 mod color;
 mod colorpick;
+mod compare;
 mod cost;
 mod device;
 mod driver;
@@ -932,6 +933,10 @@ pub enum Gesture {
         x: f32,
         y: f32,
     },
+    /// Dragging the Split compare divider: where it was at the press.
+    Split {
+        start: f32,
+    },
 }
 
 /// A rubber-band selection on the canvas, in sheet mm.
@@ -1383,8 +1388,8 @@ pub struct State {
     seq: u64,
     /// Time the last proxy update took, ms.
     pub live_ms: Option<f32>,
-    /// Editing: the canvas shows the artwork before the edits.
-    pub before_view: bool,
+    /// Editing: Before / Split / After (view only, never printed or saved).
+    pub compare: compare::CompareState,
     /// Edit-panel groups the user folded (by name).
     pub folded: Vec<&'static str>,
     /// Crop aspect preset (index into `CROP_ASPECTS`).
@@ -1572,7 +1577,7 @@ impl Default for State {
             proof_job: Latest::default().debounce(PROOF_DEBOUNCE),
             seq: 0,
             live_ms: None,
-            before_view: false,
+            compare: compare::CompareState::default(),
             folded: Vec::new(),
             crop_aspect: 0,
             print_flow: PrintFlow::Idle,
@@ -2572,6 +2577,7 @@ impl State {
         self.selection = out;
         if primary_changed {
             self.crop = FULL;
+            self.reset_compare();
             self.text_gesture = None;
             // A text item's settings fill the Text tool, so its controls
             // edit it live.
@@ -2739,7 +2745,7 @@ impl State {
         self.tool = t;
         self.tools.pick = tools::Pick::None;
         self.maint_open = false;
-        self.before_view = false;
+        self.reset_compare();
         self.crop = FULL;
         self.crop_aspect = 0;
         self.sync_crop_fields();
@@ -2754,60 +2760,44 @@ impl State {
         }
     }
 
-    /// The editing panel's Reset applies to something now.
+    /// The tool bar's Reset applies to something now.
     pub fn can_reset_tool(&self) -> bool {
         let Some(it) = self.item() else { return false };
-        let e = &it.edits;
         match self.tool {
-            Tool::Adjust => {
-                !e.adjust.is_identity()
-                    || e.adjust.radius != edit::Adjust::default().radius
-                    || e.denoise.is_some()
-                    || e.color_replace.is_some()
+            Tool::Crop => it.edits.crop.is_some() || self.crop != FULL,
+            Tool::Adjust | Tool::RemoveBg | Tool::Wand | Tool::Halftone => {
+                compare::without_tool(self.tool, it.edits, it.halftone) != (it.edits, it.halftone)
             }
-            Tool::RemoveBg | Tool::Wand => {
-                e.remove_bg.is_some()
-                    || e.choke_px > 0
-                    || e.feather_px > 0.0
-                    || e.solid_edges.is_some()
-            }
-            Tool::Crop => e.crop.is_some() || self.crop != FULL,
-            Tool::Halftone => it.halftone.is_some() || e.knockout.is_some(),
             _ => false,
         }
     }
 
-    /// The editing panel's Reset: undo this tool's edits on the selection
-    /// (one undo step).
+    /// The tool bar's Reset: undo this tool's edits on the selection (one
+    /// undo step); the other tools' edits stay.
     pub fn reset_tool(&mut self) {
         if !self.can_reset_tool() {
             return;
         }
         match self.tool {
-            Tool::Adjust => self.edit(|e| {
-                e.adjust = edit::Adjust::default();
-                e.denoise = None;
-                e.color_replace = None;
-            }),
-            Tool::RemoveBg | Tool::Wand => self.edit(|e| {
-                e.remove_bg = None;
-                e.choke_px = 0;
-                e.feather_px = 0.0;
-                e.solid_edges = None;
-            }),
-            Tool::Crop => {
+            // An unapplied box goes first (no edit, so no undo step); then
+            // the applied crop (one undo step).
+            Tool::Crop if self.crop != FULL => {
                 self.crop = FULL;
+                self.crop_custom = None;
+                self.crop_aspect = 0;
+                self.sync_crop_fields();
+            }
+            Tool::Crop => {
                 self.clear_crop();
                 self.sync_crop_fields();
             }
-            Tool::Halftone => {
-                // Halftone and knockout off together: one undo step.
+            t => {
                 let Some(i) = self.primary() else { return };
                 self.checkpoint();
-                self.items[i].halftone = None;
-                self.edit_selected(|e| e.knockout = None);
+                let it = &mut self.items[i];
+                (it.edits, it.halftone) = compare::without_tool(t, it.edits, it.halftone);
+                self.pump_proc();
             }
-            _ => {}
         }
     }
 
@@ -5022,6 +5012,7 @@ impl State {
             self.live_done(r);
             changed = true;
         }
+        changed |= self.poll_compare();
         if let Some(r) = self.text_job.take() {
             self.text_done(r);
             changed = true;
@@ -5886,6 +5877,7 @@ fn main() {
             s.latest.set_waker(waker.clone());
             s.proc_job.set_waker(waker.clone());
             s.live_job.set_waker(waker.clone());
+            s.compare.set_waker(waker.clone());
             s.text_job.set_waker(waker.clone());
             textart::set_waker(waker.clone());
             driver::set_waker(waker.clone());
@@ -6877,13 +6869,18 @@ mod tests {
                     .any(|e| !e.exiting && e.key.as_deref() == Some(k))
             };
             assert!(!has(&rt, "preview-panel") && !has(&rt, "histogram"));
-            assert!(has(&rt, "edit-header"));
+            // The tool, Done and the rest are in the tool bar (no Compare
+            // or Reset for text); the panel starts with its groups.
+            assert!(has(&rt, "edit-bar") && has(&rt, "edit-done"));
+            assert!(!has(&rt, "compare") && !has(&rt, "edit-reset"));
+            assert!(!has(&rt, "edit-header"));
             assert_eq!(rt.state.text_panel_title(), "New text");
             assert_eq!(rt.state.text_edit.text, "", "no placeholder string");
             // Other tools still show the image preview.
             rt.update(|s, _| s.set_tool(Tool::Adjust));
             settle(&mut rt);
             assert!(has(&rt, "preview-panel"));
+            assert!(has(&rt, "compare") && has(&rt, "edit-reset"));
             if textart::font_file(1).is_none() {
                 return;
             }
@@ -7743,7 +7740,7 @@ mod tests {
         assert_eq!(bar_kind(Tool::Text), BarKind::Text);
         assert_eq!(bar_kind(Tool::Crop), BarKind::Crop);
         for t in [Tool::Adjust, Tool::Halftone, Tool::Wand] {
-            assert_eq!(bar_kind(t), BarKind::Name);
+            assert_eq!(bar_kind(t), BarKind::Edit);
         }
     }
 

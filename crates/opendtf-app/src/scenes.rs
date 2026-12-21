@@ -969,10 +969,90 @@ fn scene_adjust_ev0(s: &mut State) {
     adjust_with(s, 0.0);
 }
 
-/// Adjust with Before held: the untouched photo.
+/// Adjust with Before on: the photo without the adjustments.
 fn scene_adjust_before(s: &mut State) {
     adjust_with(s, 1.45);
-    s.before_view = true;
+    s.set_compare(crate::compare::Compare::Before);
+}
+
+// ── the editing tool bar ──────────────────────────────────────────────
+
+/// Adjust colors with two changes (the balloons photo when it's supplied):
+/// the tool bar with the tool, the design, "2 changes", the status,
+/// Before / Split / After, Reset adjustments and Done (After).
+fn scene_toolbar_adjust(s: &mut State) {
+    let real = !scene_art("editing").is_empty();
+    add_photo_for(s, "editing");
+    s.set_tool(Tool::Adjust);
+    s.edit_selected(|e| {
+        // The night test photo needs lifting to show anything.
+        if real {
+            e.adjust.saturation = 45.0;
+        } else {
+            e.adjust.exposure = 1.2;
+        }
+        e.adjust.contrast = 22.0;
+    });
+    render_all_now(s);
+    s.view_size = [880.0, 640.0];
+    s.zoom_fit();
+}
+
+/// The same with Before on: the photo without the adjustments, outlined
+/// in amber.
+fn scene_toolbar_before(s: &mut State) {
+    scene_toolbar_adjust(s);
+    s.set_compare(crate::compare::Compare::Before);
+}
+
+/// Split: Before left of the divider, After right.
+fn scene_toolbar_split(s: &mut State) {
+    scene_toolbar_adjust(s);
+    s.set_compare(crate::compare::Compare::Split);
+}
+
+/// Halftone with a knockout on a black shirt: "Knockout on".
+fn scene_toolbar_halftone(s: &mut State) {
+    if !add_scene_art(s, "white", 200.0) {
+        scene_sheet(s);
+    }
+    s.set_garment(Some(crate::tools::GARMENTS[0].1));
+    s.set_tool(Tool::Halftone);
+    s.set_knockout(Some(opendtf_rip::knockout::BLACK));
+    for it in &mut s.items {
+        it.process_now();
+    }
+    render_all_now(s);
+    s.view_size = [880.0, 640.0];
+    s.zoom_fit();
+}
+
+/// Split in the light theme.
+fn scene_toolbar_light(s: &mut State) {
+    scene_toolbar_split(s);
+    light(s);
+}
+
+/// Crop: the crop controls stay in the tool bar.
+fn scene_toolbar_crop(s: &mut State) {
+    add_photo_for(s, "workspace");
+    s.set_tool(Tool::Crop);
+    s.crop = [0.1, 0.05, 0.8, 0.9];
+    s.sync_crop_fields();
+    render_all_now(s);
+    s.view_size = [880.0, 640.0];
+    s.zoom_fit();
+}
+
+/// Magic wand: its hint, Restore disabled (nothing removed yet).
+fn scene_toolbar_wand(s: &mut State) {
+    if !add_scene_art(s, "gang-sheet", 160.0) {
+        add_photo(s);
+    }
+    s.set_tool(Tool::Wand);
+    render_all_now(s);
+    s.view_size = [880.0, 640.0];
+    s.zoom_fit();
 }
 
 fn adjust_with(s: &mut State, ev: f32) {
@@ -1379,6 +1459,13 @@ pub const SCENES: &[Scene] = &[
     ("adjust-ev0", scene_adjust_ev0),
     ("adjust-before", scene_adjust_before),
     ("adjust-transform", scene_adjust_transform),
+    ("toolbar-adjust", scene_toolbar_adjust),
+    ("toolbar-before", scene_toolbar_before),
+    ("toolbar-split", scene_toolbar_split),
+    ("toolbar-halftone", scene_toolbar_halftone),
+    ("toolbar-light", scene_toolbar_light),
+    ("toolbar-crop", scene_toolbar_crop),
+    ("toolbar-wand", scene_toolbar_wand),
     ("crop", scene_crop),
     ("crop-aspect", scene_crop_aspect),
     ("overview", scene_overview),

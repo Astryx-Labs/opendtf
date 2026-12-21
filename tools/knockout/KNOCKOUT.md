@@ -56,8 +56,8 @@ knockout opens on Tune. Tune has:
 * **Highlight on the sheet** (on by default): the selected design's dropped areas in pink on the canvas,
   stronger where more drops. A view-only overlay element: it never touches the item, its image or the job.
 * **Fade pattern** (Dots, Lines, Grid, FM), frequency and angle; **Preview on shirt** (the garment preview
-  in this shirt color, or back to film), **Reset** (Balanced and the default pattern, same shirt) and
-  **Remove** (undoable).
+  in this shirt color, or back to film) and **Remove** (undoable). A double-click on a setting's name,
+  slider or ramp handle puts just that setting back to its default.
 
 | Default | Value | Why |
 |---|---|---|
@@ -74,7 +74,10 @@ The artistic halftone (the whole design as a dot screen) is now a live, non-dest
 other edits: a switch turns it on or off (undoable), and pattern, frequency, angle and "knock out" change the
 selected item while you drag (on the display proxy, with the same dots per inch as the full-resolution
 result via `edit::proxy_factor`; full resolution on release or after a pause; one undo step per drag).
-The tool's Reset removes the halftone and the knockout together.
+The editing tool bar's **Reset halftone** removes the halftone and the knockout together (one undo step; the
+design's other edits stay), and its change count reads "Halftone on", "Knockout on" or "Halftone and
+knockout". **Before / Split / After** in the tool bar show the design without the halftone and knockout (the
+display proxy with the other edits, made off the UI thread and cached): a view only, never printed or saved.
 
 **Dots from dark or light areas.** By default a cell's dot grows with the art's darkness (right for white
 and light shirts: the shirt is the light). For a dark shirt with Knock out, choose **Dots from: Light

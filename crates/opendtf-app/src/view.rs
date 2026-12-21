@@ -975,17 +975,7 @@ fn tool_rail(s: &State, k: &Kit) -> El {
         if i == 3 {
             rail = rail.child(el().size(26.0, 1.0).fill(c(0x2e333d)).my(4.0));
         }
-        let ic: &'static Icon = match t {
-            Tool::Select => &icons::SELECT,
-            Tool::Pan => &icons::PAN,
-            Tool::Crop => &icons::CROP,
-            Tool::RemoveBg => &icons::ERASE_BG,
-            Tool::Wand => &icons::WAND,
-            Tool::Adjust => &icons::ADJUST,
-            Tool::Halftone => &icons::HALFTONE,
-            Tool::Text => &icons::TEXT,
-            Tool::Eyedropper => &icons::DROPPER,
-        };
+        let ic: &'static Icon = icons::tool_icon(*t);
         let t = *t;
         let active = s.shown_tool() == t;
         rail = rail.child(
@@ -1535,10 +1525,6 @@ fn view_layer<'a>(s: &State, p: &'a crate::Preview) -> &'a rune::Pixels {
     }
 }
 
-/// What item `i` shows in the current preview mode (the canvas and the
-/// navigator): the untouched art while Before is held, the edited art in
-/// Image mode or while editing, else its print preview layer (`None` until
-/// that's rendered).
 /// The garment color behind the artwork when the sheet is previewed on a
 /// garment: in the Image view (halftones and knockouts show the shirt) and
 /// in the Print view's composite (the soft proof on the shirt).
@@ -1549,9 +1535,15 @@ pub fn garment_backdrop(s: &State) -> Option<Color> {
         .map(crate::view_edit::rgb_color)
 }
 
-pub fn item_pixels<'a>(s: &State, i: usize, it: &'a Item) -> Option<&'a rune::Pixels> {
-    if s.before_view && s.tool.edits() && s.primary() == Some(i) {
-        Some(&it.before)
+/// What item `i` shows in the current preview mode (the canvas and the
+/// navigator): Before while the tool bar compares, the edited art in Image
+/// mode or while editing, else its print preview layer (`None` until
+/// that's rendered).
+pub fn item_pixels<'a>(s: &'a State, i: usize, it: &'a Item) -> Option<&'a rune::Pixels> {
+    if s.compare.mode == crate::compare::Compare::Before
+        && let Some(p) = s.before_pixels(i)
+    {
+        Some(p)
     } else if s.shows_image() {
         Some(&it.art)
     } else {
@@ -1938,6 +1930,8 @@ fn canvas(s: &State, k: &Kit) -> El {
     if let (Tool::Crop, Some(i)) = (s.tool, s.primary()) {
         sheet = sheet.children(view_edit::crop_overlay(s, i));
     }
+    // Before / Split (the tool bar's compare): view only.
+    sheet = sheet.children(view_edit::compare_overlay(s));
     // The knockout's pink highlight (Halftone tool, Tune): view only.
     sheet = sheet.children(crate::view_knockout::highlight_overlay(s));
     sheet = sheet

@@ -138,7 +138,7 @@ Go to **Settings → Apps → Installed apps → OpenDTF → Uninstall**, or use
 
 ## Small laptops (Intel N95, N100 and similar)
 
-OpenDTF runs on the small laptops that often come with DTF printers, but it is noticeably slower there than on a modern Mac or PC. Their processors, such as the Intel N95 and N100, have four slow cores and a basic graphics chip.
+OpenDTF runs smoothly on the small laptops that often come with DTF printers, including the Intel N95 laptop that ships with the Lancelot M1630 Pro. Since rc.21, OpenDTF prepares prints on all four cores and adds artwork in the background. These processors are still slower than a modern Mac or PC, so very large sheets take longer to prepare. The tips below help if it ever feels slow.
 
 **What to expect**
 

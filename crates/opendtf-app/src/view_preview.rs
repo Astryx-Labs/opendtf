@@ -1,6 +1,6 @@
 //! The Preview panel at the top of the right side (both the editing and
 //! the print layouts): what the canvas shows (Image / Print / White / K C M
-//! Y, or After / Before while editing), a navigator of the whole sheet with
+//! Y; editing tools compare in the tool bar), a navigator of the whole sheet with
 //! the visible area, and a histogram of the artwork (Image) or the ink use
 //! against the total ink limit (Print and the channels).
 
@@ -42,7 +42,7 @@ pub fn preview_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         (!s.items.is_empty()).then(|| s.scope_caption()),
         |s: &mut State| s.preview_folded = !s.preview_folded,
     );
-    let mut body = view_kit::rows().gap(8.0).child(mode_control(s));
+    let mut body = view_kit::rows().gap(8.0).children(mode_control(s));
     if s.shows_image() || s.layer == 0 {
         body = body.child(garment_control(s, k, layer));
     }
@@ -109,33 +109,11 @@ fn garment_control(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(chips)
 }
 
-/// Image / Print / White / K C M Y, or After / Before while editing.
-fn mode_control(s: &State) -> El {
+/// Image / Print / White / K C M Y (none while editing: the canvas shows
+/// the image, and the tool bar has Before / Split / After).
+fn mode_control(s: &State) -> Option<El> {
     if s.tool.edits() {
-        return row()
-            .w_full()
-            .gap(10.0)
-            .center_y()
-            .child(
-                chip_group("before-after")
-                    .child(chip(
-                        "after",
-                        "After",
-                        58.0,
-                        !s.before_view,
-                        "The artwork with the edits".into(),
-                        |s| s.before_view = false,
-                    ))
-                    .child(chip(
-                        "before",
-                        "Before",
-                        58.0,
-                        s.before_view,
-                        "The artwork as loaded".into(),
-                        |s| s.before_view = true,
-                    )),
-            )
-            .help("The print preview (Print) shows after Done".to_string());
+        return None;
     }
     // Seven kit segments don't read at panel width: the two views you
     // switch between most, then the five separations as compact chips.
@@ -166,13 +144,15 @@ fn mode_control(s: &State) -> El {
     for (n, name) in ["W", "K", "C", "M", "Y"].into_iter().enumerate() {
         inks = inks.child(pick(n + 2, name, 28.0));
     }
-    row()
-        .w_full()
-        .gap(8.0)
-        .center_y()
-        .child(views)
-        .child(el().grow(1.0))
-        .child(inks)
+    Some(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(views)
+            .child(el().grow(1.0))
+            .child(inks),
+    )
 }
 
 /// A compact segmented group (the kit's segments pad too much for seven

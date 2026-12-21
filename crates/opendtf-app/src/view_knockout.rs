@@ -979,15 +979,6 @@ fn tune_step(s: &State, k: &Kit) -> (El, Option<Vec<El>>) {
         .shrink()
         .min_w(0.0),
         button(
-            "ko-reset",
-            "Reset",
-            Some(&icons::RESET),
-            Look::Outline,
-            "Back to Balanced and the default fade pattern",
-            true,
-            State::ko_reset,
-        ),
-        button(
             "ko-remove",
             "Remove",
             Some(&icons::TRASH),
@@ -1141,7 +1132,7 @@ fn ramp(s: &State, k: &Kit, ko: knockout::Knockout) -> El {
         b * 100.0
     ))
     .help(
-        "Drag a handle: left, where the shirt shows; right, where the print turns solid"
+        "Drag a handle: left, where the shirt shows; right, where the print turns solid. Double-click a handle to reset it"
             .to_string(),
     )
     .absolute(0.0, 0.0)
@@ -1150,7 +1141,8 @@ fn ramp(s: &State, k: &Kit, ko: knockout::Knockout) -> El {
     .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| {
         s.ko_ramp_drag(d.phase, d.x / d.w.max(1.0));
         tx.instant();
-    });
+    })
+    .on_double_press(State::ko_default_last_handle);
     let track = el()
         .key("ko-ramp-box")
         .w(W)
@@ -1265,10 +1257,13 @@ fn threshold(
         .gap(4.0)
         .center_y()
         .child(
-            text(name)
-                .font(view_kit::BODY)
-                .color(txt())
-                .help(help.to_string()),
+            row()
+                .key(format!("{key}-label"))
+                .child(text(name).font(view_kit::BODY).color(txt()))
+                .help(format!("{help} · double-click to reset"))
+                .on_double_press(move |s: &mut State| {
+                    s.ko_default_threshold(u8::from(key == "ko-end"))
+                }),
         )
         .child(text("·").font(view_kit::BODY).color(muted()))
         .child(value)

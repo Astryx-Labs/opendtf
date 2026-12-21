@@ -844,90 +844,8 @@ fn halftone_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     ]
 }
 
-/// What the header's reset button says for a tool (None = no reset).
-fn reset_label(t: Tool) -> Option<&'static str> {
-    match t {
-        Tool::Adjust => Some("Reset"),
-        Tool::RemoveBg | Tool::Wand => Some("Restore"),
-        Tool::Crop => Some("Clear crop"),
-        Tool::Halftone => Some("Reset"),
-        _ => None,
-    }
-}
-
-/// The panel header: tool, artwork, Reset, Done, and the work status.
-fn panel_header(s: &State, k: &Kit) -> El {
-    let it = s.item();
-    let resettable = s.can_reset_tool();
-    let status = if s.item().is_none() {
-        String::new()
-    } else if s.applying() {
-        match s.live_ms {
-            Some(ms) => format!("Live preview {ms:.0} ms · full resolution next"),
-            None => "Applying…".into(),
-        }
-    } else if s.rendering() {
-        "Rendering the print preview…".into()
-    } else {
-        "Up to date".into()
-    };
-    col()
-        .key("edit-header")
-        .w_full()
-        .gap(2.0)
-        .px(view_kit::PAD)
-        .pt(10.0)
-        .pb(10.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], view_kit::line())
-        .child(
-            row()
-                .w_full()
-                .gap(6.0)
-                .center_y()
-                .child(
-                    text(s.tool.name())
-                        .font(type_::TITLE)
-                        .color(txt())
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .max_lines(1),
-                )
-                .children(reset_label(s.tool).map(|t| {
-                    Button::new(t)
-                        .variant(ButtonVariant::Ghost)
-                        .control_size(ControlSize::Small)
-                        .disabled(!resettable)
-                        .on_press(|s: &mut State| s.reset_tool())
-                        .build(k)
-                        .key("edit-reset")
-                }))
-                .child(
-                    Button::new("Done")
-                        .variant(ButtonVariant::Contrast)
-                        .control_size(ControlSize::Small)
-                        .help("Back to the select tool and the print settings (Esc)".to_string())
-                        .on_press(|s: &mut State| s.set_tool(Tool::Select))
-                        .build(k)
-                        .key("edit-done"),
-                ),
-        )
-        .child(match (s.tool, it) {
-            // The Text tool edits text (or makes new text), never the image.
-            (Tool::Text, _) => view_kit::value(s.text_panel_title()).max_lines(1),
-            (_, Some(it)) => view_kit::value(it.name.clone()).max_lines(1),
-            (_, None) => view_kit::label("Select an artwork on the sheet first."),
-        })
-        .children((!status.is_empty() && s.tool != Tool::Text).then(|| {
-            text(status)
-                .font(view_kit::CAPTION)
-                .color(muted())
-                .max_lines(1)
-        }))
-}
-
 /// The right panel while an editing tool is active: the tool's controls in
-/// collapsible groups under a header with Reset and Done.
+/// collapsible groups (the tool, Reset and Done are in the tool bar).
 pub fn edit_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let groups = match s.tool {
         Tool::Adjust => adjust_panel(s, k, layer),
@@ -962,7 +880,6 @@ pub fn edit_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .h_full()
         .fill(bar_fill())
         .border_sides([0.0, 0.0, 0.0, 1.0], bar_line())
-        .child(panel_header(s, k))
         .child(
             col()
                 .w_full()
@@ -974,6 +891,144 @@ pub fn edit_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 })
                 .child(body),
         )
+}
+
+// ── compare overlay ───────────────────────────────────────────────────
+
+/// A label on the design while comparing ("Before", "After").
+fn compare_badge(t: &str, fill: Color, ink: Color) -> El {
+    row()
+        .px(9.0)
+        .h(22.0)
+        .radius(6.0)
+        .center()
+        .fill(fill)
+        .child(
+            text(t.to_string())
+                .font(rune::TextStyle::new(12.0, 700.0))
+                .color(ink)
+                .max_lines(1),
+        )
+        .inert()
+}
+
+fn before_badge() -> El {
+    compare_badge("Before", c(0xe5b94e), c(0x1a1406))
+}
+
+/// The canvas while the tool bar compares: Before outlined in amber, or
+/// Split's Before half, divider and handle. View only: the design and its
+/// edits are untouched.
+pub fn compare_overlay(s: &State) -> Vec<El> {
+    use crate::compare::Compare;
+    let Some(i) = s.primary().filter(|_| s.can_compare()) else {
+        return Vec::new();
+    };
+    let it = &s.items[i];
+    let z = s.zoom;
+    let (x, y, w, h) = (it.x_mm * z, it.y_mm * z, it.w_mm * z, it.h_mm() * z);
+    let badges = |left: El, right: Option<El>| {
+        row()
+            .absolute(x + 10.0, y + 10.0)
+            .w((w - 20.0).max(0.0))
+            .child(left)
+            .child(el().grow(1.0))
+            .children(right)
+            .inert()
+    };
+    match s.compare.mode {
+        Compare::After => Vec::new(),
+        Compare::Before => vec![
+            el().key("compare-outline")
+                .absolute(x, y)
+                .size(w, h)
+                .border(2.0, c(0xe5b94e))
+                .inert(),
+            badges(before_badge(), None).key("compare-badges"),
+        ],
+        Compare::Split => {
+            let at = (s.compare.split.clamp(0.0, 1.0) * w).round();
+            let mut out = Vec::new();
+            // Before, clipped to the left of the divider (After is the
+            // design itself, underneath).
+            if let Some(px) = s.before_pixels(i) {
+                out.push(
+                    el().key("compare-before")
+                        .absolute(x, y)
+                        .size(at, h)
+                        .clip_rounded(0.0)
+                        .inert()
+                        .child(
+                            el().absolute(0.0, 0.0)
+                                .size(w, h)
+                                .pixels_fit(px, rune::SurfaceFit::Fill),
+                        ),
+                );
+            }
+            out.push(
+                badges(
+                    before_badge(),
+                    Some(compare_badge("After", c(0xf2f3f5), c(0x111317))),
+                )
+                .key("compare-badges"),
+            );
+            let drag = move |s: &mut State, d: &mut Drag, _: &mut Tx| {
+                let Some(w) = s.items.get(i).map(|it| it.w_mm * s.zoom) else {
+                    return;
+                };
+                match d.phase {
+                    Phase::Down => {
+                        s.gesture = Some(Gesture::Split {
+                            start: s.compare.split,
+                        })
+                    }
+                    Phase::Move => {
+                        if let Some(Gesture::Split { start }) = s.gesture {
+                            s.compare.split = (start + d.dx / w.max(1.0)).clamp(0.0, 1.0);
+                        }
+                    }
+                    Phase::Up => s.gesture = None,
+                }
+            };
+            // The divider: a white line in a wider grab strip, and its handle.
+            out.push(
+                el().key("compare-divider")
+                    .role("slider")
+                    .label("Compare divider")
+                    .absolute(x + at - 8.0, y)
+                    .size(16.0, h)
+                    .cursor(Cursor::ResizeColumn)
+                    .on_drag(drag)
+                    .child(
+                        el().absolute(6.0, 0.0)
+                            .size(4.0, h)
+                            .fill(c(0x000000).alpha(0.35))
+                            .inert(),
+                    )
+                    .child(
+                        el().absolute(7.0, 0.0)
+                            .size(2.0, h)
+                            .fill(c(0xffffff))
+                            .inert(),
+                    ),
+            );
+            out.push(
+                el().key("compare-handle")
+                    .role("slider")
+                    .label("Compare divider")
+                    .absolute(x + at - 14.0, y + h / 2.0 - 14.0)
+                    .size(28.0, 28.0)
+                    .radius(14.0)
+                    .fill(c(0xffffff))
+                    .border(1.0, c(0x000000).alpha(0.35))
+                    .center()
+                    .cursor(Cursor::ResizeColumn)
+                    .on_drag(drag)
+                    .child(rune::icon(&icons::SPLIT_HANDLE, 14.0).color(c(0x1a1a1e))),
+            );
+            out
+        }
+    }
 }
 
 // ── crop overlay ──────────────────────────────────────────────────────
