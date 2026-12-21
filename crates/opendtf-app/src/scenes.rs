@@ -446,6 +446,76 @@ fn scene_review_knockout_black(s: &mut State) {
     render_all_now(s);
 }
 
+/// The Knockout panel: the tiger of the order sheet with the Halftone tool
+/// (the procedural sheet without the scene art), the Preview panel and the
+/// Halftone group folded so the whole flow shows.
+fn knockout_on(s: &mut State, garment: Option<[u8; 3]>) {
+    if !review_on(s, "white", garment) {
+        scene_sheet(s);
+        s.set_garment(garment);
+    }
+    s.set_tool(Tool::Halftone);
+    s.preview_folded = true;
+    s.folded.push("Halftone");
+    s.prefs.prefs.recent_shirts = vec![
+        [0x1d, 0x2b, 0x4a],
+        [0x7a, 0x1f, 0x2b],
+        [0x8a, 0x8f, 0x96],
+        [0x2f, 0x5d, 0x3a],
+    ];
+}
+
+/// Knockout, step 1: nothing selected.
+fn scene_knockout_empty(s: &mut State) {
+    knockout_on(s, None);
+    s.select(None);
+    render_all_now(s);
+}
+
+/// Knockout, step 2: the tiger selected, Black chosen.
+fn scene_knockout_shirt(s: &mut State) {
+    knockout_on(s, None);
+    s.ko_choose(crate::knockout_ui::Choice::Black);
+    render_all_now(s);
+}
+
+/// Knockout, Color…: the eyedropper armed, a navy picked before.
+fn scene_knockout_color_picking(s: &mut State) {
+    knockout_on(s, None);
+    s.ko_choose(crate::knockout_ui::Choice::Color);
+    s.ko_set_color([0x2e, 0x4a, 0x6b]);
+    s.tools.pick = crate::tools::Pick::Garment;
+    render_all_now(s);
+}
+
+/// Knockout, step 3: the tiger on a navy shirt, tuned, the pink highlight
+/// on the sheet, previewed on the shirt.
+fn scene_knockout_tune(s: &mut State) {
+    const NAVY: [u8; 3] = [0x1f, 0x2a, 0x44];
+    knockout_on(s, Some(NAVY));
+    s.ko_choose(crate::knockout_ui::Choice::Color);
+    s.ko_set_color(NAVY);
+    s.ko_next();
+    render_all_now(s);
+}
+
+/// Knockout, step 3 on a black shirt with the highlight off: the finished
+/// look (a cleaner hero shot than the navy one).
+fn scene_knockout_tune_black(s: &mut State) {
+    const BLACK: [u8; 3] = [0, 0, 0];
+    knockout_on(s, Some(BLACK));
+    s.ko_choose(crate::knockout_ui::Choice::Black);
+    s.ko_next();
+    s.ko.no_highlight = true;
+    render_all_now(s);
+}
+
+/// The same in the light theme.
+fn scene_knockout_tune_light(s: &mut State) {
+    scene_knockout_tune(s);
+    light(s);
+}
+
 /// Halftoned white underbase: the Print view's white channel of the order,
 /// the macaw framed.
 fn scene_review_white_screen(s: &mut State) {
@@ -1268,6 +1338,12 @@ pub const SCENES: &[Scene] = &[
     ("auto-dots-dark", scene_auto_dots_dark),
     ("review-halftone-lines", scene_review_halftone_lines),
     ("review-knockout-black", scene_review_knockout_black),
+    ("knockout-empty", scene_knockout_empty),
+    ("knockout-shirt", scene_knockout_shirt),
+    ("knockout-color-picking", scene_knockout_color_picking),
+    ("knockout-tune", scene_knockout_tune),
+    ("knockout-tune-light", scene_knockout_tune_light),
+    ("knockout-tune-black", scene_knockout_tune_black),
     ("review-white-screen", scene_review_white_screen),
     ("photo-old", scene_photo_old),
     ("photo-original", scene_photo_original),

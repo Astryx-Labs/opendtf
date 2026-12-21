@@ -306,12 +306,13 @@ mod tests {
         out
     }
 
-    const VIEWS: [(&str, &str); 11] = [
+    const VIEWS: [(&str, &str); 12] = [
         ("view.rs", include_str!("view.rs")),
         ("view_queue.rs", include_str!("view_queue.rs")),
         ("view_edit.rs", include_str!("view_edit.rs")),
         ("view_gang.rs", include_str!("view_gang.rs")),
         ("view_kit.rs", include_str!("view_kit.rs")),
+        ("view_knockout.rs", include_str!("view_knockout.rs")),
         ("view_options.rs", include_str!("view_options.rs")),
         ("view_prefs.rs", include_str!("view_prefs.rs")),
         ("view_preview.rs", include_str!("view_preview.rs")),

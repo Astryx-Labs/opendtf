@@ -237,7 +237,10 @@ impl State {
         let Some(c) = edit::sample(&img, u, v) else {
             return;
         };
-        self.select(Some(i));
+        // The Knockout panel's Color step: the pick is a draft.
+        if self.ko_pick_draft(i, c) {
+            return;
+        }
         self.tools.pick = Pick::None;
         self.set_knockout(Some(c));
         self.message = Some(format!(

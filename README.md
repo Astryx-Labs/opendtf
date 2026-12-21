@@ -33,52 +33,52 @@ OpenDTF is a free, open-source driver and RIP for the **Lancelot M1630 Pro** DTF
 
 Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NXRIP is a newer DTF RIP for Windows and Apple-silicon Macs. For the M1630 Pro, it prepares the print file, and the printer's own Windows control software prints it.
 
-| | Colorbox Pro v1.2 | NXRIP 0.1.8 (public test) | OpenDTF |
+| | Colorbox Pro v1.2 | NXRIP 2.0 (Windows), 0.1.8 (Mac), public test | OpenDTF |
 |---|:---:|:---:|:---:|
 | **macOS** | — | Apple silicon | ✓ Apple silicon and Intel |
 | **Linux** | — | — | ✓ |
 | **Windows** | ✓ | ✓ | ✓ |
 | **Prints to the M1630 Pro directly from Mac or Linux** | — | — (file output; prints through the printer's Windows software) | ✓ (own USB driver) |
-| RIP and printer control in one app | — (RIP plus a separate driver program) | — on the M1630 Pro | ✓ |
-| Open source, free for good | — | — (free during public testing) | ✓ (Apache 2.0) |
+| RIP and printer control in one app | — (RIP plus a separate driver program) | — (not for the M1630 Pro) | ✓ |
+| Open source, free for good | — (comes with the Lancelot printer) | — (free during public testing) | ✓ (Apache 2.0) |
 | 720 × 1440 dpi weave, CMYK + white | ✓ | ✓ | ✓ |
 | White modes: under color, fill, gradient ±, spot channel, inverse | ✓ | ? | ✓ |
 | White ink volume: normal or double | ✓ | ? | ✓ |
-| Choke and spread (white inflation) | ✓ | ? | ✓ |
-| Feathering | ✓ | ✓ | ✓ (Standard and Fine) |
-| Bidirectional or unidirectional printing | ✓ | ✓ | ✓ |
-| Automatic and manual film cutter | ✓ | ? | ✓ |
+| Choke and spread (white inflation) | ✓ | ? (Epson only) | ✓ |
+| Feathering | ✓ | — (Hoson only, not the M1630 Pro) | ✓ (Standard and Fine) |
+| Bidirectional or unidirectional printing | ✓ | — (Hoson only, not the M1630 Pro) | ✓ |
+| Automatic and manual film cutter | ✓ | — (not for the M1630 Pro) | ✓ |
 | Printer color profiles (`.pmm`) with the ISO Coated v2 reference | ✓ | — (its own color settings) | ✓ |
 | Accurate color with no profile files (built-in M1630 profile) | — | ? | ✓ |
 | Per-channel ink volume, mirror | ✓ | ? | ✓ |
-| Nozzle check, head cleaning, power ink flush, load ink, film feed, carriage jog | ✓ | — on the M1630 Pro | ✓ |
-| Head cleaning during long prints, between passes, in register | ✓ (every 800 passes) | ? | ✓ (every N passes like Colorbox, at safe points, or on request) |
-| The printer's front-panel buttons | ✓ | — on the M1630 Pro | ✓ |
+| Nozzle check, head cleaning, power ink flush, load ink, film feed, carriage jog | ✓ | — (not for the M1630 Pro) | ✓ |
+| Head cleaning during long prints, between passes, in register | ✓ (every 800 passes) | — (not for the M1630 Pro) | ✓ (every N passes like Colorbox, at safe points, or on request) |
+| The printer's front-panel buttons | ✓ | — (not for the M1630 Pro) | ✓ |
 | Contour (true-shape) nesting | ? | ✓ | ✓ |
 | Upscaling for low-resolution art | ? | ✓ (AI) | ✓ |
-| Background removal | ? | ✓ (AI pack, Windows only) | ✓ (color, magic wand, edges) |
+| Background removal | ? | ✓ (AI, on the computer or in NXRIP Cloud; eyedropper color) | ✓ (color, magic wand, edges) |
 | Built-in image editing (curves, levels, color, detail) | ? | ? | ✓ |
 | Text tool | ? | ? | ✓ |
 | Freeform size: any exact width × height, text stays sharp | — | ? | ✓ |
-| Unlimited print length (streamed, no job files) | ? | ? | ✓ |
+| Unlimited print length (streamed, no job files) | — (159 in max) | ? | ✓ |
 | Ink, film, time and cost per print | ? | ? | ✓ |
 | Ghost pixel check and one-click fix | ? | ? | ✓ |
-| Job queue (reorder, pause before each job, stops safely on errors) | ? | ? | ✓ |
+| Job queue (reorder, pause before each job, stops safely on errors) | ? | — (Hoson only, not the M1630 Pro) | ✓ |
 | Print history with reprint | ? | ? | ✓ |
-| Hot folder (files saved into a folder join the queue) | ? | ? | ✓ |
+| Hot folder (files saved into a folder join the queue) | ? | ✓ | ✓ |
 | Snapping, smart guides and grid | ? | ? | ✓ |
+| Undo for print settings (white, ink, speed, media…) | ? | ? | ✓ |
 | Help › Export support bundle (logs, no personal data) | ? | ? | ✓ |
 | Live halftones (dots, lines, cross, grid) | — | ✓ | ✓ (WIP) |
 | Black, white and color knockouts to the garment | — | ✓ (black) | ✓ (WIP) |
 | Halftoned white underbase (lighter, softer large prints) | — | ? | ✓ (WIP) |
-| Live preview on the garment color | — | ? | ✓ (WIP) |
-| Print preview on the garment color (thin white shows the shirt) | ? | ? | ✓ |
+| Live preview on the garment color (thin white shows the shirt through) | — | ? (light or dark background preview) | ✓ (WIP) |
 | Open folders, ZIP files and multipage PDFs in one go | ? | ✓ | ✓ |
-| Print speed (Low / Medium / High) | ✓ | ✓ (Hoson printers) | ✓ (both directions) |
-| Two-way alignment per speed | ✓ (factory-mode calibration) | ? | ✓ (in Settings, Medium aligned out of the box) |
+| Print speed (Low / Medium / High) | ✓ | — (Hoson only, not the M1630 Pro) | ✓ (both directions) |
+| Two-way alignment per speed | ✓ (factory-mode calibration) | — (not for the M1630 Pro) | ✓ (in Settings, Medium aligned out of the box) |
 | Tells you when an update is out | ? | ? | ✓ (once a day, nothing else sent) |
 
-✓ offered · — not offered · ? not listed by the vendor. NXRIP details are from [nxrip.com](https://nxrip.com/) (version 0.1.8, public testing, December 2026); Colorbox details are from its manual and settings. Corrections are welcome.
+✓ offered · — not offered · ? not listed by the vendor. NXRIP details are from [nxrip.com](https://nxrip.com/) (2.0 for Windows and 0.1.8 for Mac, public testing, checked December 21, 2026) and compare what it does for the M1630 Pro, which it supports through file output only; its direct printer controls are for Hoson printers; Colorbox details are from its manual and settings. Corrections are welcome.
 
 ## Everything else in OpenDTF
 

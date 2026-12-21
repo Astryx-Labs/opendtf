@@ -230,12 +230,13 @@
   <li><b>Dots from:</b> <span class="ui">Dark areas</span> puts the big dots where the art is dark, for white and light shirts. <span class="ui">Light areas</span> puts them where the art is light, for dark shirts with <span class="ui">Knock out</span>, so the shirt fills the shadows. Until you pick one by hand, it follows the shirt color: Light areas on dark shirts, Dark areas on light ones.</li>
   <li><b>Knock out:</b> the shirt shows between the dots.</li>
 </ul>
-<p><b>Knockout</b> removes the shirt color from the artwork, fading through dots, so the shirt shows through:</p>
-<ul>
-  <li><b>Shirt:</b> Black, White or a custom color you pick on the artwork.</li>
-  <li><b>Knock out</b> and <b>Keep solid</b> set how much of the shirt color is removed, and what stays solid.</li>
-  <li><b>Screen:</b> Dots, Lines, Grid or FM, with a frequency (lpi) and an angle.</li>
-</ul>
+<p><b>Knockout</b> removes the shirt color from the artwork, fading through dots, so the shirt shows through. It walks you through three steps:</p>
+<ol class="steps">
+  <li><b>Design:</b> click a design on the sheet.</li>
+  <li><b>Shirt:</b> choose <span class="ui">Black</span>, <span class="ui">White</span> or <span class="ui">Color…</span>. With Color…, the eyedropper is on: click the shirt color in the design (<kbd>Esc</kbd> stops picking), or type its hex value. Then <span class="ui">Next: Tune</span>.</li>
+  <li><b>Tune:</b> <span class="ui">Subtle</span>, <span class="ui">Balanced</span> or <span class="ui">Strong</span> sets how much drops out. On the color ramp, drag the left handle (<b>Shirt shows</b>: colors this close to the shirt are left off) and the right one (<b>Solid from</b>: colors this different print solid; in between they fade into dots). <span class="ui">Highlight on the sheet</span> marks the dropped areas in pink while you adjust; the pink never prints. <b>Fade pattern:</b> Dots, Lines, Grid or FM, with a frequency (lpi) and an angle.</li>
+</ol>
+<p><span class="ui">Preview on shirt</span> shows the sheet on the shirt color, <span class="ui">Reset</span> goes back to Balanced, and <span class="ui">Remove</span> takes the knockout off (<kbd>⌘Z</kbd> brings it back). A design that already has a knockout opens straight on Tune.</p>
 <p>Every change shows live. To see the result on a shirt, choose a color under <span class="ui">On garment</span> in the Preview panel. In the <span class="ui">Image</span> view, the shirt shows through the artwork; in the <span class="ui">Print</span> view, you see a proof of the print on that shirt.</p>
 <div class="callout warn"><b>In testing</b>Halftones, knockouts and the halftoned white underbase are new. Test them on scrap film and a press before production runs.</div>
 <figure><img src="img/knockout.jpg" alt="Halftone and knockout"><figcaption>The Halftone tool with a black-shirt knockout.</figcaption></figure>

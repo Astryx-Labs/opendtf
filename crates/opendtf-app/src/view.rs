@@ -1938,6 +1938,8 @@ fn canvas(s: &State, k: &Kit) -> El {
     if let (Tool::Crop, Some(i)) = (s.tool, s.primary()) {
         sheet = sheet.children(view_edit::crop_overlay(s, i));
     }
+    // The knockout's pink highlight (Halftone tool, Tune): view only.
+    sheet = sheet.children(crate::view_knockout::highlight_overlay(s));
     sheet = sheet
         .children(group_box(s))
         .children(marquee_box(s))

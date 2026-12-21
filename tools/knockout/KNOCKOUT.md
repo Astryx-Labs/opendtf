@@ -40,6 +40,25 @@ For each pixel of the edited artwork (after every other edit):
 Black, white and any other shirt color are the same calculation (black and white are presets; any color can
 be picked on the artwork with the eyedropper).
 
+**The panel** (Halftone tool → Knockout, `crates/opendtf-app/src/knockout_ui.rs` and `view_knockout.rs`) is a
+short flow: **Design** (click a design on the sheet) → **Shirt** (Black, White or Color…; Color arms the
+eyedropper on the sheet, Esc stops it, with a hex field, the color picker and recent shirt colors) → **Tune**.
+The shirt is a draft until "Next: Tune" turns the knockout on (one undo step); a design that already has a
+knockout opens on Tune. Tune has:
+
+* **Presets** for the two thresholds: Subtle 5 % / 25 %, Balanced 10 % / 40 % (the default), Strong
+  20 % / 60 %. Changing a threshold by hand deselects the preset.
+* **The ramp**: the design's own colors on the 0–100 % difference scale, from the shirt color (left) to its
+  farthest color (right), each step the average of the design's colors at that difference (colorful pixels
+  weigh more), from a ≤ 480 px copy of the edited artwork, cached per item, edits and shirt. The left handle
+  is the start ("Shirt shows", hatched), the right one the end ("Solid from"); between them the fade is
+  dotted. The values can also be typed.
+* **Highlight on the sheet** (on by default): the selected design's dropped areas in pink on the canvas,
+  stronger where more drops. A view-only overlay element: it never touches the item, its image or the job.
+* **Fade pattern** (Dots, Lines, Grid, FM), frequency and angle; **Preview on shirt** (the garment preview
+  in this shirt color, or back to film), **Reset** (Balanced and the default pattern, same shirt) and
+  **Remove** (undoable).
+
 | Default | Value | Why |
 |---|---|---|
 | Shirt | black | the most common case for DTF knockouts |
@@ -71,10 +90,10 @@ switched off and on again. The tooltip ends in "· auto" while the choice is sti
 ## 4. Garment preview
 
 Preview → **On garment** (black, white, heather gray, navy, red; or the knockout's picked color via
-"Preview on this shirt") shows the whole sheet as the shirt, on the canvas and in the Preview panel's Image
+"Preview on shirt" in the Knockout panel) shows the whole sheet as the shirt, on the canvas and in the Preview panel's Image
 view: the sheet itself takes the shirt color and every design composites over it, so knocked-out areas and
 the gaps between halftone dots show the shirt. It is saved with the sheet settings and changes nothing that
-prints. "Use preview garment" in the Knockout group knocks out the previewed shirt color.
+prints. The Knockout panel's Color… step starts from the previewed shirt color when it isn't black or white.
 
 The Print view's composite is a soft proof on the same shirt: thin white shows the shirt through, and ink
 without white mixes with it. A render keeps each item's ink coverage per preview cell (after dot gain) and,

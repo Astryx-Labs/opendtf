@@ -839,7 +839,7 @@ fn halftone_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
             |s: &mut State| s.halftone_live(true, |h| h.knockout = !h.knockout),
         ));
     vec![
-        crate::view_tools::knockout_group(s, k, layer),
+        crate::view_knockout::knockout_group(s, k, layer),
         group(s, "Halftone", on.then(|| "on".to_string()), body),
     ]
 }

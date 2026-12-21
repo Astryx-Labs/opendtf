@@ -266,6 +266,8 @@ pub struct Prefs {
     pub recent_colors: Vec<[u8; 3]>,
     /// The color picker's saved swatches.
     pub swatches: Vec<[u8; 3]>,
+    /// The Knockout panel's recent shirt colors, newest first.
+    pub recent_shirts: Vec<[u8; 3]>,
     /// Clean the head during long prints after this many printed passes,
     /// counted across jobs, at a safe point between passes (0 = off). One of
     /// [`crate::print::CLEAN_EVERY_CHOICES`]; Colorbox's driver uses 800.
@@ -318,6 +320,7 @@ impl Default for Prefs {
             bidi_adjust: [0; 3],
             recent_colors: Vec::new(),
             swatches: Vec::new(),
+            recent_shirts: Vec::new(),
             check_updates: true,
             update_checked_at: 0,
             update_latest: None,
@@ -670,6 +673,7 @@ mod tests {
             bidi_adjust: [0, -7, 4],
             recent_colors: vec![[1, 2, 3], [250, 0, 9]],
             swatches: vec![[16, 32, 64]],
+            recent_shirts: vec![[0x2e, 0x4a, 0x6b]],
             check_updates: false,
             update_checked_at: 1_800_000_000,
             update_latest: Some(crate::update::Release {

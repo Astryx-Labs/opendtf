@@ -307,3 +307,56 @@ icon!(
     "odtf-chevron-up",
     r#"<path d="M6 15l6-6 6 6" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
 );
+
+// ── Knockout panel ──────────────────────────────────────────────────
+
+icon!(
+    PICTURE,
+    "odtf-picture",
+    r#"<rect x="3" y="4" width="18" height="16" rx="2.5" stroke="currentColor" stroke-width="1.6" fill="none"/><circle cx="9" cy="10" r="1.8" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M4 18l5-5 4 4 3-3 4 4" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/>"#
+);
+icon!(
+    INFO,
+    "odtf-info",
+    r#"<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M12 11v6M12 7.5v.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#
+);
+icon!(
+    PALETTE,
+    "odtf-palette",
+    r#"<circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.8" fill="none"/><circle cx="9" cy="10" r="1.4" fill="currentColor"/><circle cx="14" cy="8.5" r="1.4" fill="currentColor"/><circle cx="15.5" cy="13" r="1.4" fill="currentColor"/>"#
+);
+icon!(
+    EYE,
+    "odtf-eye",
+    r#"<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" stroke="currentColor" stroke-width="1.8" fill="none"/><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.8" fill="none"/>"#
+);
+icon!(
+    RESET,
+    "odtf-reset",
+    r#"<path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+icon!(
+    HIGHLIGHT,
+    "odtf-highlight",
+    r#"<path d="M3 3h3M9 3h3M15 3h3M21 3v3M21 9v3M21 15v3M21 21h-3M15 21h-3M9 21h-3M3 21v-3M3 15v-3M3 9v-3" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/>"#
+);
+icon!(
+    PAT_DOTS,
+    "odtf-pat-dots",
+    r#"<circle cx="4.3" cy="4.3" r="2.2" fill="currentColor"/><circle cx="12" cy="4.3" r="1.7" fill="currentColor"/><circle cx="19.7" cy="4.3" r="1.2" fill="currentColor"/><circle cx="4.3" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="19.7" cy="12" r=".8" fill="currentColor"/><circle cx="4.3" cy="19.7" r="1.2" fill="currentColor"/><circle cx="12" cy="19.7" r=".8" fill="currentColor"/><circle cx="19.7" cy="19.7" r=".5" fill="currentColor"/>"#
+);
+icon!(
+    PAT_LINES,
+    "odtf-pat-lines",
+    r#"<path d="M3 5h18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M3 12h18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M3 19h18" stroke="currentColor" stroke-width=".9" stroke-linecap="round"/>"#
+);
+icon!(
+    PAT_GRID,
+    "odtf-pat-grid",
+    r#"<path d="M3 6h18M3 12h18M3 18h18M6 3v18M12 3v18M18 3v18" stroke="currentColor" stroke-width="1.4" fill="none"/>"#
+);
+icon!(
+    PAT_FM,
+    "odtf-pat-fm",
+    r#"<circle cx="3.5" cy="5" r="1" fill="currentColor"/><circle cx="9.5" cy="2.6" r="1" fill="currentColor"/><circle cx="16.3" cy="6" r="1" fill="currentColor"/><circle cx="20.6" cy="3.4" r="1" fill="currentColor"/><circle cx="6" cy="11" r="1" fill="currentColor"/><circle cx="12.9" cy="10.3" r="1" fill="currentColor"/><circle cx="18.9" cy="12.9" r="1" fill="currentColor"/><circle cx="2.6" cy="17" r="1" fill="currentColor"/><circle cx="10.3" cy="16.3" r="1" fill="currentColor"/><circle cx="15.4" cy="19.7" r="1" fill="currentColor"/><circle cx="21.4" cy="18.9" r="1" fill="currentColor"/><circle cx="6.9" cy="21.4" r="1" fill="currentColor"/>"#
+);

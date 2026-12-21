@@ -496,7 +496,8 @@ mod tests {
         IMPORT_ASYNC_IN_TESTS.with(|c| c.set(true));
         let mut t = State::default();
         t.open_project(&path);
-        assert!(t.items.is_empty());
+        // A tiny project can finish on its worker before open_project's own
+        // poll, so it may already be installed here; either way it settles.
         settle(&mut t);
         IMPORT_ASYNC_IN_TESTS.with(|c| c.set(false));
         assert_eq!(t.items.len(), 2);

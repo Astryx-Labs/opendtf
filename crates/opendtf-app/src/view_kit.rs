@@ -152,6 +152,18 @@ pub fn header(
     summary: Option<String>,
     toggle: impl Fn(&mut State) + 'static,
 ) -> El {
+    header_tinted(key, title, open, summary, muted(), toggle)
+}
+
+/// [`header`] with the summary in `tint` (a status: "On" in green).
+pub fn header_tinted(
+    key: impl Into<String>,
+    title: &str,
+    open: bool,
+    summary: Option<String>,
+    tint: Color,
+    toggle: impl Fn(&mut State) + 'static,
+) -> El {
     row()
         .key(key.into())
         .role("button")
@@ -185,7 +197,7 @@ pub fn header(
         .children(summary.filter(|t| !t.is_empty()).map(|t| {
             text(t)
                 .font(BODY)
-                .color(muted())
+                .color(tint)
                 .max_lines(1)
                 .shrink()
                 .min_w(0.0)

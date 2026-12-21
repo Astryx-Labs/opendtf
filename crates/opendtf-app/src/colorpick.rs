@@ -151,6 +151,10 @@ impl State {
         match target {
             ColorTarget::TextFill => self.text.color,
             ColorTarget::TextStroke => self.text.stroke_color,
+            // While the Knockout panel's shirt is a draft: the draft color.
+            ColorTarget::Knockout if self.ko_drafting() => {
+                self.ko.color.unwrap_or(opendtf_rip::knockout::BLACK)
+            }
             ColorTarget::Knockout => self
                 .item()
                 .and_then(|it| it.edits.knockout)
@@ -280,6 +284,7 @@ impl State {
                 self.text.stroke_color = rgb;
                 self.text_live("stroke-color", done);
             }
+            ColorTarget::Knockout if self.ko_drafting() => self.ko_set_color(rgb),
             ColorTarget::Knockout => {
                 if self.item().and_then(|it| it.edits.knockout).is_some() {
                     self.edit_knockout(done, |k| k.garment = rgb);

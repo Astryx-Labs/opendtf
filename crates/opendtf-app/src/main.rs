@@ -34,6 +34,7 @@ mod icons;
 mod import;
 mod importer;
 mod keys;
+mod knockout_ui;
 mod media;
 mod menus;
 mod overlap;
@@ -64,6 +65,7 @@ mod view;
 mod view_edit;
 mod view_gang;
 mod view_kit;
+mod view_knockout;
 mod view_options;
 mod view_prefs;
 mod view_preview;
@@ -1413,6 +1415,8 @@ pub struct State {
     pub feed_step: usize,
     /// Curves, levels and color-replace panel state.
     pub tools: tools::ToolState,
+    /// The Knockout panel's steps, draft shirt color and highlight.
+    pub ko: knockout_ui::KoUi,
     prepare_job: Latest<Result<print::Prepared, String>>,
     /// Start-up's search for printer profile packages.
     printer_scan: Latest<Vec<PathBuf>>,
@@ -1583,6 +1587,7 @@ impl Default for State {
             jog_step: 1,
             feed_step: 1,
             tools: tools::ToolState::default(),
+            ko: knockout_ui::KoUi::default(),
             prepare_job: Latest::default(),
             printer_scan: Latest::default(),
             imports: Default::default(),
@@ -2708,9 +2713,12 @@ impl State {
         }
     }
 
-    /// Esc: cancel the crop, then leave the tool, then deselect.
+    /// Esc: stop picking, close the color picker, cancel the crop, then
+    /// leave the tool, then deselect.
     pub fn escape(&mut self) {
-        if matches!(self.tools.pick, tools::Pick::Color(_)) {
+        // Any armed eyedropper (the color picker's, the knockout's shirt
+        // color, color replace) stops picking first.
+        if self.tools.pick != tools::Pick::None {
             self.tools.pick = tools::Pick::None;
         } else if self.picker.is_some() {
             self.close_picker();
