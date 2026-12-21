@@ -42,6 +42,18 @@ pub enum Step {
     Sleep {
         ms: u64,
     },
+    /// Read-modify-write: send `data` (register writes only), but first set
+    /// the value of every write to `reg` to `(latest & keep) | value`, where
+    /// `latest` is what the board answered to the most recent read of `reg`
+    /// earlier in the script (the runner remembers every read reply). The
+    /// vendor's `0x410B` head pulse works this way (CAPTURE006 phase C:
+    /// `R`, `R|0x4E`, `R|0x0E`). [`validate`] refuses one without an earlier
+    /// read of `reg`; the runner stops if that read got no answer.
+    ReadModify {
+        reg: u16,
+        keep: u8,
+        data: Vec<u8>,
+    },
     /// Raster data on a bulk OUT endpoint (EP 0x01): one pass buffer chunk.
     /// `complete` is false when the capture's snap length cut the payload.
     /// Never replayed live (see [`validate`]).
@@ -56,7 +68,9 @@ impl Step {
     /// Number of 4-byte register operations in an `Out`/`Poll` step.
     pub fn ops(&self) -> usize {
         match self {
-            Step::Out { data, .. } | Step::Poll { data, .. } => data.len() / 4,
+            Step::Out { data, .. } | Step::Poll { data, .. } | Step::ReadModify { data, .. } => {
+                data.len() / 4
+            }
             _ => 0,
         }
     }
@@ -65,6 +79,26 @@ impl Step {
 /// Does a register transfer contain at least one read (op byte `0x81`)?
 pub fn has_reads(data: &[u8]) -> bool {
     data.chunks(4).any(|op| op.len() == 4 && op[3] == 0x81)
+}
+
+/// Does a register transfer read `reg`?
+pub fn reads_reg(data: &[u8], reg: u16) -> bool {
+    data.as_chunks::<4>()
+        .0
+        .iter()
+        .any(|op| op[3] == 0x81 && u16::from_le_bytes([op[1], op[2]]) == reg)
+}
+
+/// The transfer a [`Step::ReadModify`] sends: `data` with every write to
+/// `reg` set to `(latest & keep) | value`.
+pub fn read_modify(data: &[u8], reg: u16, keep: u8, latest: u8) -> Vec<u8> {
+    let mut out = data.to_vec();
+    for op in out.as_chunks_mut::<4>().0 {
+        if op[3] == 0x80 && u16::from_le_bytes([op[1], op[2]]) == reg {
+            op[0] |= latest & keep;
+        }
+    }
+    out
 }
 
 /// Does a poll reply satisfy the wait? Compares only masked bits.
@@ -127,6 +161,11 @@ pub enum Refusal {
     WindowTooLong(u32),
     #[error("the start-up script is empty")]
     Empty,
+    #[error(
+        "refusing to replay step {0}: a read-modify-write must write its register, contain no \
+         reads, and follow a read of that register"
+    )]
+    BadReadModify(usize),
 }
 
 /// SAFETY guard for live replay: never replay a captured print job. Recorded
@@ -148,6 +187,22 @@ pub fn validate(script: &Script) -> Result<(), Refusal> {
     if script.to_ms > MAX_WINDOW_MS {
         return Err(Refusal::WindowTooLong(script.to_ms));
     }
+    for (i, s) in script.steps.iter().enumerate() {
+        let Step::ReadModify { reg, data, .. } = s else {
+            continue;
+        };
+        let writes_reg = data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|op| op[3] == 0x80 && u16::from_le_bytes([op[1], op[2]]) == *reg);
+        let read_before = script.steps[..i]
+            .iter()
+            .any(|p| matches!(p, Step::Out { data, .. } if reads_reg(data, *reg)));
+        if !writes_reg || has_reads(data) || !data.len().is_multiple_of(4) || !read_before {
+            return Err(Refusal::BadReadModify(i));
+        }
+    }
     if script.steps.is_empty() {
         return Err(Refusal::Empty);
     }
@@ -157,7 +212,7 @@ pub fn validate(script: &Script) -> Result<(), Refusal> {
 /// Does this step write the flash command block (0x40D0..=0x40DF) or the
 /// flash window (0x5000..=0x5FFF)?
 pub fn writes_flash(step: &Step) -> bool {
-    let Step::Out { data, .. } = step else {
+    let (Step::Out { data, .. } | Step::ReadModify { data, .. }) = step else {
         return false;
     };
     data.as_chunks::<4>().0.iter().any(|op| {
@@ -186,6 +241,7 @@ pub fn weight(step: &Step) -> u64 {
 //     2 Ctrl  [u8; 8] setup, bytes data
 //     3 Sleep u64 ms
 //     4 Bulk  u8 endpoint, u8 complete, bytes data
+//     5 ReadModify  u16 reg, u8 keep, bytes data
 //   bytes = u32 length + payload
 
 const MAGIC: &[u8; 8] = b"ODTFSTRT";
@@ -292,6 +348,12 @@ impl Script {
                     o.push(*complete as u8);
                     put_bytes(&mut o, data);
                 }
+                Step::ReadModify { reg, keep, data } => {
+                    o.push(5);
+                    o.extend_from_slice(&reg.to_le_bytes());
+                    o.push(*keep);
+                    put_bytes(&mut o, data);
+                }
             }
         }
         o
@@ -342,6 +404,11 @@ impl Script {
                         data: r.bytes()?,
                     }
                 }
+                5 => Step::ReadModify {
+                    reg: r.u16()?,
+                    keep: r.u8()?,
+                    data: r.bytes()?,
+                },
                 t => return Err(ScriptFormatError::BadTag(t)),
             };
             steps.push(s);
@@ -402,13 +469,236 @@ pub enum Decision {
     Unknown { r400f: u8, r40c0: u8 },
 }
 
+/// `0x400F` values [`needs_startup`] calls [`Decision::Started`].
+pub const STARTED_STATUS: [u8; 3] = [0x13, 0x17, 0x19];
+
 /// Only values seen on the printer decide anything: started = 0x13 / 0x19;
 /// not started = 0x10 with 0x40C0 = 0x3A (power-on, before homing).
+///
+/// `0x400F` alone does not tell that the printer has finished its own
+/// power-on routine: it reads 0x19 for up to ~16 s in a row while the
+/// printer is still clearing (CAPTURE015 §1). The app therefore waits for
+/// [`ReadyGate`] first and only then starts the printer.
 pub fn needs_startup(r400f: u8, r40c0: u8) -> Decision {
     match (r400f, r40c0) {
         (0x13 | 0x17 | 0x19, _) => Decision::Started,
         (0x10, 0x3A) => Decision::NotStarted,
         _ => Decision::Unknown { r400f, r40c0 },
+    }
+}
+
+// ── has the printer finished its own power-on routine? ───────────────
+
+/// The registers [`ReadyGate`] reads, in this order: board state
+/// (`0x4008`), init state (`0x4004`), motion status (`0x400F`) and head
+/// board status (`0x410F`). The vendor driver reads exactly these (plus
+/// `0x40A0`/`0x40B3`) while the printer clears, and writes nothing
+/// (CAPTURE015 §3). `0x40C0` is deliberately not among them.
+pub const INIT_REGS: [u16; 4] = [0x4008, 0x4004, 0x400F, 0x410F];
+
+/// `0x4004` while the printer runs its own power-on routine ("Machine is
+/// clearing action" in the vendor's log).
+pub const INIT_CLEARING: u8 = 0x0A;
+
+/// One reading of [`INIT_REGS`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct InitRegs {
+    pub r4008: u8,
+    pub r4004: u8,
+    pub r400f: u8,
+    pub r410f: u8,
+}
+
+impl InitRegs {
+    /// From the values of [`INIT_REGS`], in that order.
+    pub fn from_values(v: [u8; 4]) -> Self {
+        Self {
+            r4008: v[0],
+            r4004: v[1],
+            r400f: v[2],
+            r410f: v[3],
+        }
+    }
+
+    /// What, if anything, says the printer is still busy with its own
+    /// routine. `None` = finished (by this one reading).
+    pub fn pending(&self) -> Option<Pending> {
+        if self.r4008 & 0x10 == 0 {
+            Some(Pending::BoardBooting)
+        } else if self.r4004 == INIT_CLEARING {
+            Some(Pending::Clearing)
+        } else if !matches!(self.r4004, 0x00 | 0x01) {
+            Some(Pending::InitState)
+        } else if !STARTED_STATUS.contains(&self.r400f) {
+            Some(Pending::Status)
+        } else if self.r410f & 0x01 == 0 {
+            Some(Pending::HeadBoard)
+        } else {
+            None
+        }
+    }
+}
+
+impl std::fmt::Display for InitRegs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "4008={:02X} 4004={:02X} 400F={:02X} 410F={:02X}",
+            self.r4008, self.r4004, self.r400f, self.r410f
+        )
+    }
+}
+
+/// Why the printer is not finished yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pending {
+    /// `0x4008` bit 4 clear: the board is still booting (~10 s after power).
+    BoardBooting,
+    /// `0x4004` = 0x0A: the printer's own power-on routine ("clearing").
+    Clearing,
+    /// `0x4004` neither 0x00, 0x01 nor 0x0A: not seen on the printer, wait.
+    InitState,
+    /// `0x400F` not idle (0x13 / 0x17 / 0x19): moving, or another state.
+    Status,
+    /// `0x410F` bit 0 clear: the pump / head-block state of a clean.
+    HeadBoard,
+    /// Finished by every reading so far, but not yet for long enough.
+    Settling,
+}
+
+impl Pending {
+    pub fn label(self) -> &'static str {
+        match self {
+            Pending::BoardBooting => "board booting (4008 bit 4 clear)",
+            Pending::Clearing => "clearing (4004=0A)",
+            Pending::InitState => "unknown init state (4004)",
+            Pending::Status => "not idle (400F)",
+            Pending::HeadBoard => "pump / head block (410F bit 0 clear)",
+            Pending::Settling => "settling (idle guard)",
+        }
+    }
+}
+
+/// What [`ReadyGate::check`] concluded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ready {
+    /// Keep waiting (and read again in about [`ReadyGate::EVERY`]).
+    Waiting(Pending),
+    /// The printer has finished its own routine: start it.
+    Done(ReadyReport),
+    /// Still not finished after [`ReadyGate::FALLBACK`]: stop waiting,
+    /// show the values and leave it to the user (Start printer).
+    TimedOut(ReadyReport),
+}
+
+/// How the wait went, for the start-up log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadyReport {
+    /// From the first reading to this one.
+    pub waited: std::time::Duration,
+    /// Readings taken.
+    pub checks: u32,
+    /// The last reading.
+    pub regs: InitRegs,
+    /// Time spent in each reason, in the order first seen.
+    pub blocked: Vec<(Pending, std::time::Duration)>,
+}
+
+impl std::fmt::Display for ReadyReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "waited {:.1} s, {} checks, last {}",
+            self.waited.as_secs_f64(),
+            self.checks,
+            self.regs
+        )?;
+        for (p, d) in &self.blocked {
+            write!(f, "; {} {:.1} s", p.label(), d.as_secs_f64())?;
+        }
+        Ok(())
+    }
+}
+
+/// Decides when a printer that just appeared has finished its own power-on
+/// routine, from read-only readings of [`INIT_REGS`] (CAPTURE015 §3):
+///
+/// * every reading must show it finished ([`InitRegs::pending`] = `None`):
+///   `0x4008` bit 4 set, `0x4004` 0x00 or 0x01, `0x400F` idle (0x13 / 0x17 /
+///   0x19) and `0x410F` bit 0 set;
+/// * on at least two consecutive readings at least [`Self::CONFIRM`] apart;
+/// * with all four values unchanged for [`Self::IDLE_GUARD`] (covers cases
+///   no capture has shown yet, e.g. a clean started from the panel).
+///
+/// Any other reading starts the count again. After [`Self::FALLBACK`]
+/// without that, it gives up ([`Ready::TimedOut`]). Pure: the caller reads
+/// the registers and passes the time since it started waiting.
+#[derive(Debug, Clone, Default)]
+pub struct ReadyGate {
+    /// Time of the first reading.
+    start: Option<std::time::Duration>,
+    /// The previous reading and its time.
+    last: Option<(std::time::Duration, Pending)>,
+    /// First reading of the current run of identical finished readings.
+    run: Option<(std::time::Duration, InitRegs)>,
+    checks: u32,
+    blocked: Vec<(Pending, std::time::Duration)>,
+}
+
+impl ReadyGate {
+    /// Read about this often while waiting.
+    pub const EVERY: std::time::Duration = std::time::Duration::from_millis(600);
+    /// Two finished readings at least this far apart.
+    pub const CONFIRM: std::time::Duration = std::time::Duration::from_secs(1);
+    /// No change in the four registers for this long.
+    pub const IDLE_GUARD: std::time::Duration = std::time::Duration::from_secs(3);
+    /// Give up after this long (clearing took 45 s in CAPTURE015).
+    pub const FALLBACK: std::time::Duration = std::time::Duration::from_secs(120);
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// One reading `regs` taken `at` (any monotonic clock; only differences
+    /// count).
+    pub fn check(&mut self, at: std::time::Duration, regs: InitRegs) -> Ready {
+        let start = *self.start.get_or_insert(at);
+        self.checks += 1;
+        // Credit the time since the previous reading to its reason.
+        if let Some((t, p)) = self.last {
+            let d = at.saturating_sub(t);
+            match self.blocked.iter_mut().find(|(q, _)| *q == p) {
+                Some((_, sum)) => *sum += d,
+                None => self.blocked.push((p, d)),
+            }
+        }
+        let pending = match regs.pending() {
+            Some(p) => {
+                self.run = None;
+                Some(p)
+            }
+            None => {
+                let (since, _) = match self.run {
+                    Some((t, r)) if r == regs => (t, r),
+                    _ => *self.run.insert((at, regs)),
+                };
+                let held = at.saturating_sub(since);
+                // A run of >= 2 readings spans > 0; both thresholds on it.
+                (held < Self::CONFIRM || held < Self::IDLE_GUARD).then_some(Pending::Settling)
+            }
+        };
+        self.last = Some((at, pending.unwrap_or(Pending::Settling)));
+        let report = || ReadyReport {
+            waited: at.saturating_sub(start),
+            checks: self.checks,
+            regs,
+            blocked: self.blocked.clone(),
+        };
+        match pending {
+            None => Ready::Done(report()),
+            Some(_) if at.saturating_sub(start) >= Self::FALLBACK => Ready::TimedOut(report()),
+            Some(p) => Ready::Waiting(p),
+        }
     }
 }
 
@@ -533,6 +823,241 @@ mod tests {
             needs_startup(0x00, 0x00),
             Decision::Unknown { .. }
         ));
+    }
+
+    fn ms(t: u64) -> std::time::Duration {
+        std::time::Duration::from_millis(t)
+    }
+
+    fn regs(r4008: u8, r4004: u8, r400f: u8, r410f: u8) -> InitRegs {
+        InitRegs {
+            r4008,
+            r4004,
+            r400f,
+            r410f,
+        }
+    }
+
+    /// Feed `f(t)` every 600 ms from `from` to `to` (ms); the first result
+    /// that is not `Waiting`, with its time.
+    fn feed(
+        g: &mut ReadyGate,
+        from: u64,
+        to: u64,
+        f: impl Fn(u64) -> InitRegs,
+    ) -> Option<(u64, Ready)> {
+        let mut t = from;
+        while t <= to {
+            match g.check(ms(t), f(t)) {
+                Ready::Waiting(_) => {}
+                other => return Some((t, other)),
+            }
+            t += 600;
+        }
+        None
+    }
+
+    #[test]
+    fn clearing_keeps_waiting_until_the_fallback() {
+        let mut g = ReadyGate::new();
+        // 4004 = 0A with an idle-looking 400F = 0x19 the whole time.
+        let clearing = |_| regs(0x11, 0x0A, 0x19, 0x3B);
+        assert_eq!(
+            g.check(ms(0), clearing(0)),
+            Ready::Waiting(Pending::Clearing)
+        );
+        assert!(feed(&mut g, 600, 119_999, clearing).is_none());
+        let Some((t, Ready::TimedOut(r))) = feed(&mut g, 120_000, 121_000, clearing) else {
+            panic!("no fallback");
+        };
+        assert_eq!(t, 120_000);
+        assert_eq!(r.regs, clearing(0));
+        assert_eq!(r.blocked[0].0, Pending::Clearing);
+        assert!(r.to_string().contains("clearing (4004=0A)"), "{r}");
+    }
+
+    #[test]
+    fn the_capture_015_power_on_releases_only_after_clearing() {
+        // The registers as CAPTURE015 §1 read them (times in ms).
+        let trace = |t: u64| -> InitRegs {
+            let r4008 = if t < 10_694 { 0x01 } else { 0x11 };
+            let r4004 = if (11_204..56_169).contains(&t) {
+                0x0A
+            } else {
+                0x00
+            };
+            let r400f = match t {
+                ..13_890 => 0x10,
+                13_890..17_960 => 0x19, // idle-looking, but clearing
+                17_960..23_010 => 0x18,
+                23_010..28_070 => 0x19,
+                28_070..39_230 => 0x12,
+                39_230..53_500 => 0x19, // 14 s idle-looking while clearing
+                53_500..56_556 => 0x10,
+                _ => 0x19,
+            };
+            let r410f = if (40_240..48_400).contains(&t) {
+                0x1A
+            } else {
+                0x3B
+            };
+            regs(r4008, r4004, r400f, r410f)
+        };
+        // The 0.5 s window with 4004 = 00 and 4008 bit 4 set at 10.7 s.
+        assert_eq!(trace(10_800).pending(), Some(Pending::Status));
+        let mut g = ReadyGate::new();
+        let (t, r) = feed(&mut g, 600, 120_000, trace).expect("released");
+        let Ready::Done(r) = r else { panic!("{r:?}") };
+        assert!((59_556..60_156).contains(&t), "released at {t}");
+        assert!(
+            r.blocked
+                .iter()
+                .any(|(p, d)| *p == Pending::Clearing && *d > ms(40_000))
+        );
+    }
+
+    #[test]
+    fn release_needs_two_consistent_readings() {
+        let ok = regs(0x11, 0x00, 0x19, 0x3B);
+        let mut g = ReadyGate::new();
+        // One finished reading is not enough.
+        assert_eq!(g.check(ms(0), ok), Ready::Waiting(Pending::Settling));
+        // A second one before the idle guard: still settling.
+        assert_eq!(g.check(ms(1_000), ok), Ready::Waiting(Pending::Settling));
+        // A different (but also finished) value restarts the guard.
+        let moved = regs(0x11, 0x01, 0x19, 0x3B);
+        assert_eq!(g.check(ms(2_000), moved), Ready::Waiting(Pending::Settling));
+        assert_eq!(g.check(ms(4_000), moved), Ready::Waiting(Pending::Settling));
+        // A busy reading in between restarts it too.
+        assert_eq!(
+            g.check(ms(4_600), regs(0x11, 0x01, 0x18, 0x3B)),
+            Ready::Waiting(Pending::Status)
+        );
+        assert_eq!(g.check(ms(5_200), moved), Ready::Waiting(Pending::Settling));
+        assert_eq!(g.check(ms(7_600), moved), Ready::Waiting(Pending::Settling));
+        let Ready::Done(r) = g.check(ms(8_200), moved) else {
+            panic!("not released")
+        };
+        assert_eq!(r.waited, ms(8_200));
+        assert_eq!(r.checks, 8);
+        // Two readings far apart are enough on their own.
+        let mut g = ReadyGate::new();
+        assert!(matches!(g.check(ms(0), ok), Ready::Waiting(_)));
+        assert!(matches!(g.check(ms(3_000), ok), Ready::Done(_)));
+    }
+
+    #[test]
+    fn each_condition_holds_the_wait() {
+        let ok = regs(0x11, 0x00, 0x19, 0x3B);
+        assert_eq!(ok.pending(), None);
+        assert_eq!(regs(0x11, 0x01, 0x13, 0x01).pending(), None);
+        assert_eq!(regs(0x11, 0x00, 0x17, 0x0B).pending(), None);
+        assert_eq!(
+            regs(0x01, 0x00, 0x19, 0x3B).pending(),
+            Some(Pending::BoardBooting)
+        );
+        assert_eq!(
+            regs(0x11, 0x0A, 0x19, 0x3B).pending(),
+            Some(Pending::Clearing)
+        );
+        for v in [0x02, 0x05, 0x0B, 0xFF] {
+            assert_eq!(
+                regs(0x11, v, 0x19, 0x3B).pending(),
+                Some(Pending::InitState)
+            );
+        }
+        for v in [0x10, 0x12, 0x18, 0x37, 0x00] {
+            assert_eq!(regs(0x11, 0x00, v, 0x3B).pending(), Some(Pending::Status));
+        }
+        assert_eq!(
+            regs(0x11, 0x00, 0x19, 0x1A).pending(),
+            Some(Pending::HeadBoard)
+        );
+        // An unknown init state never releases, and falls back at 120 s.
+        let mut g = ReadyGate::new();
+        let odd = |_| regs(0x11, 0x05, 0x19, 0x3B);
+        assert!(matches!(
+            feed(&mut g, 0, 200_000, odd),
+            Some((120_000, Ready::TimedOut(_)))
+        ));
+    }
+
+    #[test]
+    fn read_modify_steps_round_trip_and_need_a_read_first() {
+        let rmw = Step::ReadModify {
+            reg: 0x410B,
+            keep: 0x1E,
+            data: vec![0x4E, 0x0B, 0x41, 0x80, 0x0C, 0x08, 0x41, 0x80],
+        };
+        let read = Step::Out {
+            data: vec![0x00, 0x0B, 0x41, 0x81],
+            reply: None,
+        };
+        let ok = Script {
+            device: 0,
+            from_ms: 0,
+            to_ms: 1,
+            steps: vec![read.clone(), rmw.clone()],
+        };
+        assert_eq!(validate(&ok), Ok(()));
+        assert_eq!(Script::from_bytes(&ok.to_bytes()).unwrap(), ok);
+        // No read before it, or a read of another register.
+        let mut bad = ok.clone();
+        bad.steps = vec![rmw.clone(), read.clone()];
+        assert_eq!(validate(&bad), Err(Refusal::BadReadModify(0)));
+        bad.steps = vec![
+            Step::Out {
+                data: vec![0x00, 0x08, 0x41, 0x81],
+                reply: None,
+            },
+            rmw,
+        ];
+        assert_eq!(validate(&bad), Err(Refusal::BadReadModify(1)));
+        // A read inside it, or no write to its register.
+        for data in [
+            vec![0x4E, 0x0B, 0x41, 0x80, 0x00, 0x0B, 0x41, 0x81],
+            vec![0x0C, 0x08, 0x41, 0x80],
+        ] {
+            bad.steps = vec![
+                read.clone(),
+                Step::ReadModify {
+                    reg: 0x410B,
+                    keep: 0xFF,
+                    data,
+                },
+            ];
+            assert_eq!(validate(&bad), Err(Refusal::BadReadModify(1)));
+        }
+        // A flash write is refused in a read-modify-write too.
+        bad.steps = vec![
+            Step::Out {
+                data: vec![0x00, 0xDC, 0x40, 0x81],
+                reply: None,
+            },
+            Step::ReadModify {
+                reg: 0x40DC,
+                keep: 0xFF,
+                data: vec![0x00, 0xDC, 0x40, 0x80],
+            },
+        ];
+        assert_eq!(validate(&bad), Err(Refusal::FlashWrite(1)));
+    }
+
+    #[test]
+    fn read_modify_sets_only_its_register() {
+        let data = [0x4E, 0x0B, 0x41, 0x80, 0x0C, 0x08, 0x41, 0x80];
+        // The vendor's pulse: R, R|0x4E, R|0x0E (CAPTURE006, CAPTURE015).
+        for (r, want) in [(0x00, 0x4E), (0x1E, 0x5E), (0x10, 0x5E)] {
+            let out = read_modify(&data, 0x410B, 0x1E, r);
+            assert_eq!(out[0], want, "R={r:#04x}");
+            assert_eq!(out[4..], data[4..], "other registers untouched");
+        }
+        // Bits outside `keep` are not carried over.
+        assert_eq!(read_modify(&data, 0x410B, 0x1E, 0xDE)[0], 0x5E);
+        assert_eq!(
+            read_modify(&[0, 0x09, 0x40, 0x80], 0x4009, 0xFF, 0x94)[0],
+            0x94
+        );
     }
 
     #[test]

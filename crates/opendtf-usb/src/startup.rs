@@ -8,6 +8,8 @@
 //! * `Poll`: repeat the read every 5 ms until the masked reply matches, or
 //!   fail after the step's timeout.
 //! * `Sleep`: wait.
+//! * `ReadModify`: send its writes with the value of its register taken
+//!   from the latest read reply of that register (stops if there is none).
 //! * `Ctrl`: sent only with [`RunOptions::with_auth`].
 //! * `Bulk`: never; [`validate`] refuses the whole script first.
 
@@ -16,7 +18,7 @@ use std::time::{Duration, Instant};
 pub use opendtf_protocol::startup::{
     Decision, Refusal, Script, Step, default_script_path, needs_startup, poll_satisfied, validate,
 };
-use opendtf_protocol::startup::{has_reads, weight};
+use opendtf_protocol::startup::{has_reads, read_modify, weight};
 
 use crate::printer::{EP_CMD_IN, EP_CMD_OUT, Printer};
 use crate::{UsbError, Wire};
@@ -46,6 +48,10 @@ pub enum StartupError {
         expected: Vec<u8>,
         got: Vec<u8>,
     },
+    #[error(
+        "step {step}: no answer to the read of {reg:#06x} this read-modify-write needs. Stopped."
+    )]
+    NoRead { step: usize, reg: u16 },
     #[error("start-up done, but capping the head failed: {0}")]
     Cap(String),
 }
@@ -168,6 +174,9 @@ pub struct Timing {
     pub banks: Vec<(u8, Duration)>,
     /// [`run`]: the final pump-off and capping the head.
     pub cap: Duration,
+    /// The cap's tray-up was confirmed before the fixed wait ran out
+    /// ([`Printer::cap_confirmed`]).
+    pub cap_confirmed: bool,
 }
 
 impl Timing {
@@ -182,7 +191,7 @@ impl Timing {
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "prepare {} · board set-up {} · pauses {} · waits {} · head banks {} · cap {}",
+            "prepare {} · board set-up {} · pauses {} · waits {} · head banks {} · cap {}{}",
             s(self.prepare),
             s(self.setup),
             s(self.pauses),
@@ -192,7 +201,14 @@ impl Timing {
             } else {
                 banks
             },
-            s(self.cap)
+            s(self.cap),
+            if self.cap == Duration::ZERO {
+                ""
+            } else if self.cap_confirmed {
+                " (confirmed)"
+            } else {
+                " (fixed wait)"
+            }
         )
     }
 
@@ -290,14 +306,16 @@ pub fn run(
     off.map_err(|e| StartupError::Cap(e.to_string()))?;
     // The replayed window leaves the cap station down (head uncapped, seen
     // 2026-12-18), so finish with the vendor's job-end capping step: the
-    // printer then idles capped at Ready, and a print job uncaps it.
+    // printer then idles capped at Ready, and a print job uncaps it. It
+    // ends as soon as the tray-up is confirmed (never later than before).
     let t_cap = Instant::now();
     printer.drain();
-    printer
-        .cap()
+    let end = printer
+        .cap_confirmed()
         .map_err(|e| StartupError::Cap(e.to_string()))?;
     report.timing.prepare = prepare;
     report.timing.cap = t_cap.elapsed();
+    report.timing.cap_confirmed = matches!(end, crate::one_pass::CapEnd::Confirmed(_));
     Ok(report)
 }
 
@@ -322,6 +340,8 @@ pub fn run_on(
     let mut timing = Timing::default();
     let (mut shown, mut shown_at) = (0f32, started);
     let usb = |step: usize| move |source| StartupError::Usb { step, source };
+    // The latest value the board answered for each register read.
+    let mut latest: std::collections::HashMap<u16, u8> = std::collections::HashMap::new();
     for (n, s) in script.steps.iter().enumerate() {
         let t = Instant::now();
         match s {
@@ -350,6 +370,11 @@ pub fn run_on(
                         }
                         got.extend_from_slice(&more);
                     }
+                    for r in got.as_chunks::<4>().0 {
+                        if r[3] == 0x81 {
+                            latest.insert(u16::from_le_bytes([r[1], r[2]]), r[0]);
+                        }
+                    }
                     if let Some(expected) = reply.as_ref().filter(|e| **e != got) {
                         if opts.strict_replies {
                             return Err(StartupError::ReadBack {
@@ -377,6 +402,15 @@ pub fn run_on(
                     }
                     _ => timing.setup += dt,
                 }
+            }
+            Step::ReadModify { reg, keep, data } => {
+                let Some(&v) = latest.get(reg) else {
+                    return Err(StartupError::NoRead { step: n, reg: *reg });
+                };
+                link.send(&read_modify(data, *reg, *keep, v))
+                    .map_err(usb(n))?;
+                sent += 1;
+                timing.setup += t.elapsed();
             }
             Step::Poll {
                 data,
@@ -774,6 +808,41 @@ mod tests {
         assert_eq!(f.ctrl, 0, "auth exchanges are skipped by default");
         assert!(f.replies.is_empty(), "every reply consumed exactly once");
         assert_eq!(f.sent.len(), 4); // write, read, poll ×2
+    }
+
+    #[test]
+    fn read_modify_needs_an_answered_read() {
+        let s = script(vec![
+            Step::Out {
+                data: vec![0x00, 0x0b, 0x41, 0x81],
+                reply: None,
+            },
+            Step::ReadModify {
+                reg: 0x410b,
+                keep: 0x1e,
+                data: vec![0x4e, 0x0b, 0x41, 0x80, 0x0c, 0x08, 0x41, 0x80],
+            },
+        ]);
+        // Answered: R|0x4E with the other register untouched.
+        let mut f = Fake::default();
+        f.replies.push_back(vec![0x1e, 0x0b, 0x41, 0x81]);
+        run_on(&mut f, &s, RunOptions::builtin(), &mut |_| {}).unwrap();
+        assert_eq!(f.sent[1], [0x5e, 0x0b, 0x41, 0x80, 0x0c, 0x08, 0x41, 0x80]);
+        // The answer was for another register: stop, send nothing more.
+        let mut f = Fake::default();
+        f.replies.push_back(vec![0x1e, 0x08, 0x41, 0x81]);
+        let e = run_on(&mut f, &s, RunOptions::builtin(), &mut |_| {}).unwrap_err();
+        assert!(
+            matches!(
+                e,
+                StartupError::NoRead {
+                    step: 1,
+                    reg: 0x410b
+                }
+            ),
+            "{e}"
+        );
+        assert_eq!(f.sent.len(), 1);
     }
 
     #[test]

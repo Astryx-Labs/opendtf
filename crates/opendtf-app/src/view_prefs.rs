@@ -873,7 +873,10 @@ fn link_status(s: &State) -> String {
         Link::Checking => "Checking…".to_string(),
         Link::InUse => crate::device::NO_ACCESS.to_string(),
         Link::Busy => "Busy with its own routine".to_string(),
-        Link::Unverified { r400f, r40c0 } => format!("Status {r400f:02X}/{r40c0:02X} (unverified)"),
+        Link::Unverified(r) => format!("Status {:02X} (unverified; {r})", r.r400f),
+        Link::NotReady(r) => format!(
+            "Not started: the printer didn't report that it finished its own start-up within 2 minutes ({r}). Use Start printer."
+        ),
     }
 }
 

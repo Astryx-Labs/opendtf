@@ -144,9 +144,8 @@ pub(crate) fn link_chip(s: &State) -> (u32, String) {
         Link::Ready => (0x4cc38a, format!("{name} ready")),
         Link::Starting { percent } => (0x4c8dff, format!("Starting printer… {percent}%")),
         Link::NeedScript => (0xe0a030, format!("{name} · not started")),
-        Link::Unverified { r400f, r40c0 } => {
-            (0xe0a030, format!("{name} · status {r400f:02X}/{r40c0:02X}"))
-        }
+        Link::Unverified(r) => (0xe0a030, format!("{name} · status {:02X}", r.r400f)),
+        Link::NotReady(_) => (0xe0a030, format!("{name} · not started")),
         Link::InUse if cfg!(windows) => (0xe0a030, format!("{name} · uses another driver?")),
         Link::InUse => (0x9aa1ad, format!("{name} · in use elsewhere")),
         Link::Busy => (
@@ -920,6 +919,15 @@ fn startup_banner(s: &State, k: &Kit) -> Option<El> {
             0x3a1d22,
             0x7a2e37,
             0xffb4b4,
+        ),
+        Link::NotReady(r) => (
+            "Not started",
+            format!(
+                "The printer didn't report that it finished its own start-up within 2 minutes ({r}). When it is idle, press Start printer."
+            ),
+            0x2a2618,
+            0x5a4e2a,
+            0xd8c48e,
         ),
         _ => return None,
     };

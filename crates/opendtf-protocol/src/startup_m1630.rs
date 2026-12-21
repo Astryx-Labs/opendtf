@@ -18,6 +18,10 @@
 //!   the drive waveforms ([`WAVEFORMS`]): 16-bit levels, each waveform a
 //!   start level and straight ramps ("reach level L after N samples").
 //!
+//! * **Register block** (`END_BLOCK`): the vendor's writes after the upload
+//!   (white ink loop on, [`WHITE_LOOP_ON`]; init state `0x4004` = 0x01; …),
+//!   without its flash-range writes (`tools/startup/STARTUP.md` §6).
+//!
 //! The sleeps are the pauses the vendor driver made (its timing, kept so the
 //! board sees the same pacing). Status reads carry no expected reply; the
 //! waveform read-backs do, and [`script`]'s runner options make a different
@@ -37,6 +41,13 @@ enum Op {
     /// value byte 3 asks for four bytes.
     Read32(u16),
     Write(&'static [(u16, u8)]),
+    /// Writes in one transfer; every write to `reg` becomes
+    /// `(latest read of reg & keep) | value` ([`Step::ReadModify`]).
+    ReadModify {
+        reg: u16,
+        keep: u8,
+        regs: &'static [(u16, u8)],
+    },
     Sleep(u64),
     /// Read `reg` until the masked reply equals `until` (whole 4-byte reply).
     Poll {
@@ -59,6 +70,9 @@ const fn read32(reg: u16) -> Op {
 const fn write(regs: &'static [(u16, u8)]) -> Op {
     Op::Write(regs)
 }
+const fn rmw(reg: u16, keep: u8, regs: &'static [(u16, u8)]) -> Op {
+    Op::ReadModify { reg, keep, regs }
+}
 const fn sleep(ms: u64) -> Op {
     Op::Sleep(ms)
 }
@@ -79,9 +93,11 @@ const fn upload(bank: u8) -> Op {
 #[rustfmt::skip]
 const PROGRAM: &[Op] = &[
         read(0x4008),
-        sleep(424),
+        // Capture 005 paused 424 ms + 79 ms here (the vendor's poll phase,
+        // not a board need); capture 015 read 0x4004 twice 29 ms apart
+        // right after the printer finished its own routine.
         read(0x4004),
-        sleep(79),
+        sleep(FIRST_PAUSE_MS),
         read(0x4004),
         read(0x4008),
         write(&[(0x4008, 0x15)]),
@@ -174,10 +190,12 @@ const PROGRAM: &[Op] = &[
         write(&[(0x4108, 0x08)]),
         read32(0x417c),
         read(0x4108),
+        // Head-board pulse, read-modify-write as the vendor does it
+        // (CAPTURE006 phase C, CAPTURE015 §2): R, R|0x4E, R|0x0E.
         read(0x410b),
-        write(&[(0x4134, 0x01), (0x4135, 0x00), (0x4136, 0x00), (0x4137, 0x00), (0x410b, 0x00)]),
-        write(&[(0x410b, 0x4e), (0x4108, 0x0c)]),
-        write(&[(0x410b, 0x0e), (0x4108, 0x08)]),
+        rmw(0x410b, PULSE_KEEP, &[(0x4134, 0x01), (0x4135, 0x00), (0x4136, 0x00), (0x4137, 0x00), (0x410b, 0x00)]),
+        rmw(0x410b, PULSE_KEEP, &[(0x410b, 0x4e), (0x4108, 0x0c)]),
+        rmw(0x410b, PULSE_KEEP, &[(0x410b, 0x0e), (0x4108, 0x08)]),
         read(0x4008),
         write(&[(0x4008, 0x51)]),
         write(&[(0x4008, 0x11)]),
@@ -212,6 +230,71 @@ const PROGRAM: &[Op] = &[
         read(0x410f),
         read(0x4004),
         read(0x400f),
+];
+
+/// The pause between the two first `0x4004` reads (CAPTURE015 §4: 29 ms
+/// observed; was 424 + 79 ms from capture 005's poll phase).
+pub const FIRST_PAUSE_MS: u64 = 29;
+
+/// The bits of `0x410B` the head-board pulse carries over from the value
+/// read before it: the bits seen set in that read (0x00 after a power cycle
+/// in capture 005, 0x1E in 006 and 015). Anything else (e.g. bit 7 of the
+/// 0xDE head-block state) is not carried into the pulse, so it only ever
+/// writes values the vendor was seen to write (00/4E/0E, 1E/5E/1E, 10/5E/1E).
+pub const PULSE_KEEP: u8 = 0x1E;
+
+/// The white ink circulation on (the vendor log's "open white ink loop";
+/// CAPTURE006 calls it the idle motor): `0x4A0F` = 0x20 and the
+/// `0x4078..0x407B` block, in the vendor's order. Identical in captures
+/// 005, 006 and 015, at the end of every start-up, clean and load ink.
+/// `0x4A0F` reads 0x00 after a power cycle (CAPTURE015), so without this
+/// the loop stays off until something turns it on.
+pub const WHITE_LOOP_ON: [(u16, u8); 5] = [
+    (0x4A0F, 0x20),
+    (0x4078, 0x9E),
+    (0x407B, 0x05),
+    (0x4079, 0x3C),
+    (0x407A, 0x00),
+];
+
+/// The vendor's register block after the head waveform upload (CAPTURE006
+/// §1.1 phase E, the same in captures 005, 006 and 015; CAPTURE015 §2), in
+/// its order. Reads followed by a read-modify-write with `keep` 0xFF write back what
+/// the board answered (the vendor's "R/W": `4A0F` (first), `4009` = 0x94,
+/// `40C1` = 0x28, `40E0` = 0x00), so they never write a value the board did
+/// not already hold. `400A` is the exception: the vendor writes 0x52 whatever
+/// it read (015 read 0x72, 006 read 0x52), the value `disarm()` also writes.
+/// Checked against the 006 and 015 captures value by value.
+///
+/// Left out: the vendor's final `40DC..40DF` = 64 00 64 00. They lie in the
+/// flash command block (0x40D0–0x40DF), which OpenDTF never writes
+/// ([`crate::startup::writes_flash`]); the start-up's 4 `40DC..DF` writes
+/// would be refused by [`crate::startup::validate`] anyway.
+#[rustfmt::skip]
+const END_BLOCK: &[Op] = &[
+        write(&[(0x4160, 0xff), (0x4161, 0xff)]),
+        write(&[(0x412c, 0xce), (0x412d, 0xff), (0x412e, 0x7d), (0x412f, 0x00)]),
+        // The vendor writes back what it read here (0x00 after a power
+        // cycle in 015, 0x20 in 006); the loop goes on with WHITE_LOOP_ON.
+        read(0x4a0f),
+        rmw(0x4a0f, 0xff, &[(0x4a0f, 0x00)]),
+        write(&[(0x40c3, 0x1e), (0x40c6, 0x00), (0x40c4, 0x3c), (0x40c5, 0x00)]),
+        // white_loop_on
+        read(0x4a0f),
+        write(&WHITE_LOOP_ON),
+        read(0x4009),
+        rmw(0x4009, 0xff, &[(0x4009, 0x00)]),
+        read(0x40c1),
+        rmw(0x40c1, 0xff, &[(0x40c1, 0x00)]),
+        // Init state: "started by a host" (CAPTURE015 §1).
+        write(&[(0x4004, 0x01)]),
+        // 0x52 in both captures, whatever was read (015 read 0x72).
+        read(0x400a),
+        write(&[(0x400a, 0x52)]),
+        read(0x40e0),
+        rmw(0x40e0, 0xff, &[(0x40e0, 0x00)]),
+        read(0x40e0),
+        rmw(0x40e0, 0xff, &[(0x40e0, 0x00)]),
 ];
 
 /// Head-board waveform memory: 15 regions `[start, end)` in 16-bit words.
@@ -393,7 +476,7 @@ fn build(pack: Option<usize>) -> Script {
     let mut steps = Vec::new();
     let out = |data: Vec<u8>, reply: Option<Vec<u8>>| Step::Out { data, reply };
     let mem = memory_writes();
-    for o in PROGRAM {
+    for o in PROGRAM.iter().chain(END_BLOCK) {
         match *o {
             Op::Read(r) => steps.push(out(op(r, 0, 0x81).to_vec(), None)),
             Op::Read32(r) => steps.push(out(op(r, 3, 0x81).to_vec(), None)),
@@ -401,6 +484,11 @@ fn build(pack: Option<usize>) -> Script {
                 regs.iter().flat_map(|&(r, v)| op(r, v, 0x80)).collect(),
                 None,
             )),
+            Op::ReadModify { reg, keep, regs } => steps.push(Step::ReadModify {
+                reg,
+                keep,
+                data: regs.iter().flat_map(|&(r, v)| op(r, v, 0x80)).collect(),
+            }),
             Op::Sleep(ms) => steps.push(Step::Sleep { ms }),
             Op::Poll {
                 reg,
@@ -453,6 +541,39 @@ fn build(pack: Option<usize>) -> Script {
     }
 }
 
+/// Undo the CAPTURE015 edits on a generated start-up (standard or fast):
+/// the first pause back to 424 + 79 ms, the `0x410B` pulse back to the
+/// fixed values it had (`R` = 0x00, capture 005's power-on value) and the
+/// register block after the upload removed. Tests use it to prove the
+/// start-up differs from the previous one by exactly these edits (the
+/// result must hash to the previous golden values).
+#[doc(hidden)]
+pub fn without_capture015_edits(s: &Script) -> Script {
+    let mut steps = Vec::with_capacity(s.steps.len());
+    let mut paused = false;
+    for (i, st) in s.steps[..s.steps.len() - END_BLOCK.len()]
+        .iter()
+        .enumerate()
+    {
+        match st {
+            Step::Out { .. } if i == 1 => {
+                steps.push(Step::Sleep { ms: 424 });
+                steps.push(st.clone());
+            }
+            Step::Sleep { ms: FIRST_PAUSE_MS } if !paused => {
+                paused = true;
+                steps.push(Step::Sleep { ms: 79 });
+            }
+            Step::ReadModify { reg, keep, data } => steps.push(Step::Out {
+                data: crate::startup::read_modify(data, *reg, *keep, 0x00),
+                reply: None,
+            }),
+            other => steps.push(other.clone()),
+        }
+    }
+    Script { steps, ..s.clone() }
+}
+
 /// The vendor's start-up window this sequence covers (capture 005, up to the
 /// end of the head-board upload; see [`crate::startup::DEFAULT_TO_S`]).
 pub const GENERATED_WINDOW_MS: u32 = 10_420;
@@ -497,6 +618,7 @@ mod tests {
         assert_eq!(memory_writes().len(), 3252);
         let other = PROGRAM
             .iter()
+            .chain(END_BLOCK)
             .filter(|o| !matches!(o, Op::Upload(_)))
             .count();
         assert_eq!(s.steps.len(), uploads + other);
@@ -516,6 +638,127 @@ mod tests {
                 assert_eq!(r[0], wr[8]);
             }
         }
+    }
+
+    /// `(register, value)` of every write in a transfer.
+    fn writes(data: &[u8]) -> Vec<(u16, u8)> {
+        data.chunks(4)
+            .filter(|op| op[3] == 0x80)
+            .map(|op| (u16::from_le_bytes([op[1], op[2]]), op[0]))
+            .collect()
+    }
+
+    #[test]
+    fn ends_with_the_vendor_register_block_without_flash_writes() {
+        let s = script();
+        let n = s.steps.len();
+        let tail = &s.steps[n - END_BLOCK.len()..];
+        // Everything the block writes, in order (values of the read-modify-
+        // writes as templates: 0 = "write back what was read").
+        let mut w = Vec::new();
+        for st in tail {
+            match st {
+                Step::Out { data, .. } | Step::ReadModify { data, .. } => w.extend(writes(data)),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        assert_eq!(
+            w,
+            [
+                (0x4160, 0xff),
+                (0x4161, 0xff),
+                (0x412c, 0xce),
+                (0x412d, 0xff),
+                (0x412e, 0x7d),
+                (0x412f, 0x00),
+                (0x4a0f, 0x00),
+                (0x40c3, 0x1e),
+                (0x40c6, 0x00),
+                (0x40c4, 0x3c),
+                (0x40c5, 0x00),
+                (0x4a0f, 0x20),
+                (0x4078, 0x9e),
+                (0x407b, 0x05),
+                (0x4079, 0x3c),
+                (0x407a, 0x00),
+                (0x4009, 0x00),
+                (0x40c1, 0x00),
+                (0x4004, 0x01),
+                (0x400a, 0x52),
+                (0x40e0, 0x00),
+                (0x40e0, 0x00),
+            ]
+        );
+        // The write-backs keep every bit of what they read, and each follows
+        // its own read.
+        for (i, st) in tail.iter().enumerate() {
+            if let Step::ReadModify { reg, keep, .. } = st {
+                assert_eq!(*keep, 0xff);
+                let Step::Out { data, .. } = &tail[i - 1] else {
+                    panic!()
+                };
+                assert!(crate::startup::reads_reg(data, *reg));
+            }
+        }
+        // The white ink loop is one transfer: WHITE_LOOP_ON.
+        assert!(tail.iter().any(|st| matches!(st, Step::Out { data, .. }
+            if writes(data) == WHITE_LOOP_ON.to_vec())));
+        // No flash command block or flash window write anywhere, and the
+        // vendor's 40DC..40DF in particular are left out.
+        assert!(!s.steps.iter().any(crate::startup::writes_flash));
+        assert!(!w.iter().any(|(r, _)| (0x40d0..=0x40df).contains(r)));
+        // validate() would refuse them anyway.
+        let mut with_dc = s.clone();
+        with_dc.steps.push(Step::Out {
+            data: op(0x40dc, 0x64, 0x80).to_vec(),
+            reply: None,
+        });
+        assert_eq!(
+            validate(&with_dc),
+            Err(crate::startup::Refusal::FlashWrite(n))
+        );
+    }
+
+    #[test]
+    fn head_pulse_is_read_modify_write() {
+        let s = script();
+        let pulses: Vec<_> = s
+            .steps
+            .iter()
+            .filter_map(|st| match st {
+                Step::ReadModify {
+                    reg: 0x410b,
+                    keep,
+                    data,
+                } => Some((*keep, writes(data))),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pulses.len(), 3);
+        assert!(pulses.iter().all(|(k, _)| *k == PULSE_KEEP));
+        let v410b: Vec<u8> = pulses
+            .iter()
+            .flat_map(|(_, w)| w.iter().filter(|(r, _)| *r == 0x410b).map(|(_, v)| *v))
+            .collect();
+        assert_eq!(
+            v410b,
+            [0x00, 0x4e, 0x0e],
+            "templates OR-ed onto the read value"
+        );
+        // No fixed 0x410B write is left in the start-up.
+        assert!(!s.steps.iter().any(|st| matches!(st, Step::Out { data, .. }
+            if writes(data).iter().any(|(r, _)| *r == 0x410b))));
+        // The first pause.
+        let first: Vec<u64> = s
+            .steps
+            .iter()
+            .take(4)
+            .filter_map(|st| match st {
+                Step::Sleep { ms } => Some(*ms),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(first, [FIRST_PAUSE_MS]);
     }
 
     /// Register ops of a script, flattened in order, with its pauses and
@@ -600,7 +843,9 @@ mod tests {
             .iter()
             .filter(|s| !matches!(s, Step::Ctrl { .. }))
             .collect();
-        let built = script();
+        // Capture 005 predates the CAPTURE015 edits (pause, 0x410B pulse
+        // read-modify-write, register block after the upload).
+        let built = without_capture015_edits(&script());
         assert_eq!(built.steps.len(), rec.len(), "step count");
         for (i, (g, r)) in built.steps.iter().zip(rec).enumerate() {
             match (g, r) {

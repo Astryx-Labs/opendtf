@@ -87,7 +87,8 @@
 <ol class="steps">
   <li>Plug the printer into USB and switch it on.</li>
   <li>Open OpenDTF. It finds the printer and starts it with its <b>built-in start-up</b>; there are no capture files or setup scripts to provide. The printer button at the top right shows the progress, then <span class="ui">M1630 Pro ready</span>.</li>
-  <li>An automatic start-up begins only after the printer has been idle for <b>20 seconds</b>. A printer that looks idle may be in the middle of its own cleaning (its pump can sit still for several seconds), so OpenDTF waits rather than interrupt it. To start right away, choose <b>Printer → Start printer</b>.</li>
+  <li>OpenDTF waits until the printer reports that it has <b>finished its own start-up</b>. After you switch it on, the printer runs its own routine first (about a minute: the board starts, then the printer "clears", moving and running its pump); OpenDTF only watches and never interrupts it. A printer that was already on is started within a few seconds. While it waits, the printer button shows <span class="ui">busy (its own routine), waiting…</span>. If the printer hasn't reported that it's done after <b>2 minutes</b>, OpenDTF stops waiting and shows <span class="ui">Not started</span> with a <b>Start printer</b> button; press it once the printer is idle. To start right away at any time, choose <b>Printer → Start printer</b>.</li>
+  <li>At the end of its start-up OpenDTF turns on the printer's <b>white ink circulation</b>, as the vendor software does, and caps the head.</li>
   <li><b>Help → Getting started</b> sums up the whole flow, from a blank sheet to a print, in six steps.</li>
 </ol>
 <figure class="half"><img src="img/getting-started.jpg" alt="Getting started"><figcaption>Help → Getting started: the six steps from a blank sheet to a print.</figcaption></figure>

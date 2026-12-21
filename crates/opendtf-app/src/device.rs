@@ -2,10 +2,14 @@
 //! needs it, and keeps the front panel alive while the app is idle.
 //!
 //! * **Probe** (every 3 s): read-only USB descriptors, no interface claimed.
-//! * **Check** (on launch and whenever the printer (re)appears): open the
-//!   device, read `0x400F` and `0x40C0` (read-only), close it, and decide
-//!   with [`needs_startup`]. Only verified values act: power-on state runs the
-//!   saved start-up script; anything unrecognized only offers "Start printer".
+//! * **Ready wait** (on launch and whenever the printer (re)appears): hold
+//!   the device open and read `0x4008`, `0x4004`, `0x400F` and `0x410F`
+//!   (read-only, the registers the vendor driver polls while the printer
+//!   clears; CAPTURE015) about every 0.6 s until [`ReadyGate`] says the
+//!   printer has finished its own power-on routine, then start it. Never
+//!   while it clears (`0x4004` = 0x0A) or reads anything unrecognized; after
+//!   120 s it stops waiting, shows the values and leaves "Start printer" to
+//!   the user. Safety / end-stop states are shown and never acted on.
 //! * **Start-up**: replays the user's saved script (`opendtf_usb::startup`,
 //!   which refuses print data and windows past 12.5 s). Never while a print
 //!   job runs, and print jobs wait while it runs ([`starting`]). Each one
@@ -32,19 +36,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use opendtf_protocol::startup::{DEFAULT_DEVICE, DEFAULT_FROM_S, DEFAULT_TO_S};
+use opendtf_protocol::startup::{
+    DEFAULT_DEVICE, DEFAULT_FROM_S, DEFAULT_TO_S, INIT_REGS, InitRegs, Ready, ReadyGate,
+    ReadyReport,
+};
 use opendtf_usb::UsbError;
 use opendtf_usb::printer::{Printer, PrinterError};
-use opendtf_usb::startup::{
-    Decision, Event, RunOptions, Script, default_script_path, needs_startup, read_status, validate,
-};
+use opendtf_usb::startup::{Event, RunOptions, Script, default_script_path, validate};
 
 use crate::panel::{self, PanelAction, PanelKeys};
 use crate::print;
-
-/// The printer must be idle this long before the app starts it up (a
-/// cleaning sits still for up to ~8 s while its pump runs).
-const STARTUP_IDLE: Duration = Duration::from_secs(20);
 
 /// How often the probe looks for the printer.
 pub const PROBE_EVERY: Duration = Duration::from_secs(3);
@@ -65,11 +66,11 @@ pub enum Link {
     Ready,
     /// Needs start-up, but no start-up script is saved yet.
     NeedScript,
-    /// Status values we haven't verified: don't start on our own.
-    Unverified {
-        r400f: u8,
-        r40c0: u8,
-    },
+    /// A safety or end-stop status: shown, never acted on.
+    Unverified(InitRegs),
+    /// The printer did not report that it finished its own start-up within
+    /// [`ReadyGate::FALLBACK`]: the app stopped waiting ("Start printer").
+    NotReady(InitRegs),
     /// Another program (e.g. the `opendtf` CLI) has the device open.
     InUse,
     /// The printer is busy with its own routine (power-on homing or
@@ -208,12 +209,11 @@ pub const NO_ACCESS: &str = if cfg!(windows) {
     "The printer is in use by another program (the opendtf CLI?)."
 };
 
-/// What a check found.
+/// Why the printer could not be opened.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Check {
     Absent,
     InUse,
-    Status(Decision),
 }
 
 fn open() -> Result<Printer, Check> {
@@ -224,16 +224,10 @@ fn open() -> Result<Printer, Check> {
     }
 }
 
-/// Open, read the two status registers, close.
-fn check() -> Check {
-    let mut p = match open() {
-        Ok(p) => p,
-        Err(c) => return c,
-    };
-    match read_status(&mut p) {
-        Ok((a, b)) => Check::Status(needs_startup(a, b)),
-        Err(_) => Check::InUse,
-    }
+/// Read [`INIT_REGS`] (read-only).
+fn read_init(p: &mut Printer) -> Result<InitRegs, PrinterError> {
+    let v = p.read(&INIT_REGS)?;
+    Ok(InitRegs::from_values([v[0], v[1], v[2], v[3]]))
 }
 
 /// The start-up to run, and whether it is the built-in one: extracted from
@@ -319,13 +313,13 @@ fn log_startup(line: &str) {
 }
 
 /// How a start-up came about, for its log line.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Trigger {
     /// The user asked (Start printer).
     User,
-    /// The service started it: the printer was seen `seen` ago and had been
-    /// idle for `idle` ([`STARTUP_IDLE`]).
-    Auto { seen: Duration, idle: Duration },
+    /// The service started it: the printer was seen `seen` ago and then
+    /// reported that it had finished its own start-up ([`ReadyGate`]).
+    Auto { seen: Duration, ready: ReadyReport },
 }
 
 /// The one-line breakdown of a start-up.
@@ -334,17 +328,16 @@ fn breakdown(
     total: Duration,
     open: Duration,
     report: &opendtf_usb::startup::Report,
-    trigger: Trigger,
+    trigger: &Trigger,
 ) -> String {
     let s = |d: Duration| format!("{:.2} s", d.as_secs_f64());
     let before = match trigger {
         Trigger::User => "started by the user".to_string(),
-        Trigger::Auto { seen, idle } => format!(
-            "automatic: printer seen {} before, waited {} idle (the app waits {} s idle, checks every {} s)",
-            s(seen),
-            s(idle),
-            STARTUP_IDLE.as_secs(),
-            PROBE_EVERY.as_secs()
+        Trigger::Auto { seen, ready } => format!(
+            "automatic: printer seen {} before; released by the ready signal (4008 bit 4, 4004 00/01, \
+             400F idle, 410F bit 0, unchanged {} s): {ready}",
+            s(*seen),
+            ReadyGate::IDLE_GUARD.as_secs(),
         ),
     };
     format!(
@@ -370,8 +363,10 @@ struct Service {
     last_probe: Option<Instant>,
     /// When the probe last saw the printer appear.
     seen_at: Option<Instant>,
-    /// When the printer was first seen idle in a row (start-up waits for 10 s).
-    idle_since: Option<Instant>,
+    /// The ready wait: when it began, and the gate.
+    gate: Option<(Instant, ReadyGate)>,
+    /// The device, held open during the ready wait.
+    gate_dev: Option<Printer>,
     last_check: Option<Instant>,
     check_needed: bool,
     panel_session: bool,
@@ -392,7 +387,8 @@ impl Service {
             wake,
             last_probe: None,
             seen_at: None,
-            idle_since: None,
+            gate: None,
+            gate_dev: None,
             last_check: None,
             check_needed: true,
             panel_session: false,
@@ -425,11 +421,17 @@ impl Service {
             .unwrap_or(Link::Checking)
     }
 
-    /// Let go of the device (busy, start-up, a check, keep-alive off).
-    fn release(&mut self) {
+    /// Let go of the panel's device (start-up, a check, keep-alive off).
+    fn release_panel(&mut self) {
         if self.held.take().is_some() {
             self.keys.lost(self.ours);
         }
+    }
+
+    /// Let go of the device entirely (busy, hands off, a request).
+    fn release(&mut self) {
+        self.release_panel();
+        self.gate_dev = None;
     }
 
     fn run(mut self) {
@@ -456,6 +458,7 @@ impl Service {
             let request = self.shared.lock().ok().and_then(|mut s| s.request.take());
             if let Some(r) = request {
                 self.release();
+                self.gate = None;
                 match r {
                     Request::Start => self.start_up(None, Trigger::User),
                     Request::StartFrom(p) => self.start_up(Some(p), Trigger::User),
@@ -472,16 +475,21 @@ impl Service {
                 self.last_probe = Some(Instant::now());
                 self.probe();
             }
-            let retry = self.last_check.is_none_or(|t| t.elapsed() >= PROBE_EVERY);
+            let every = if self.gate.is_some() {
+                ReadyGate::EVERY
+            } else {
+                PROBE_EVERY
+            };
+            let retry = self.last_check.is_none_or(|t| t.elapsed() >= every);
             if self.check_needed && retry && self.link() != Link::Absent {
-                self.release();
+                self.release_panel();
                 self.last_check = Some(Instant::now());
                 self.check();
             }
             if self.link() == Link::Ready && self.panel_tick() {
                 std::thread::sleep(panel::TICK);
             } else {
-                self.release();
+                self.release_panel();
                 std::thread::sleep(TICK);
             }
         }
@@ -557,6 +565,8 @@ impl Service {
         if now.is_some() {
             // (Re)appeared: read its state.
             self.seen_at = Some(Instant::now());
+            self.gate = None;
+            self.gate_dev = None;
             self.check_needed = true;
             self.last_check = None;
             self.update(|s| {
@@ -573,55 +583,68 @@ impl Service {
         }
     }
 
+    /// One reading of the ready wait (the device stays open in between).
     fn check(&mut self) {
-        match check() {
-            Check::Absent => {
+        let dev = match self.gate_dev.take() {
+            Some(p) => Ok(p),
+            None => open(),
+        };
+        let mut p = match dev {
+            Ok(p) => p,
+            Err(Check::Absent) => {
                 self.check_needed = false;
-                self.set_link(Link::Absent);
+                self.gate = None;
+                return self.set_link(Link::Absent);
             }
-            // Retry on the next probe tick.
-            Check::InUse => self.set_link(Link::InUse),
-            Check::Status(d) => {
+            // Retry on the next tick.
+            Err(Check::InUse) => return self.set_link(Link::InUse),
+        };
+        let regs = match read_init(&mut p) {
+            Ok(r) => r,
+            // Closed; retry on the next tick.
+            Err(_) => return self.set_link(Link::InUse),
+        };
+        // Blocking states (safety / end stop): show, never act.
+        if opendtf_usb::printer::status_blocking(regs.r400f) {
+            self.check_needed = false;
+            self.gate = None;
+            return self.set_link(Link::Unverified(regs));
+        }
+        let (since, gate) = self
+            .gate
+            .get_or_insert_with(|| (Instant::now(), ReadyGate::new()));
+        match gate.check(since.elapsed(), regs) {
+            // The printer runs its own power-on routine (board boot,
+            // "clearing", a clean with its pump): wait, never interrupt it
+            // (the app once did, 2026-12-18). Read again soon.
+            Ready::Waiting(_) => {
+                self.gate_dev = Some(p);
+                self.check_needed = true;
+                self.set_link(Link::Busy);
+            }
+            Ready::TimedOut(report) => {
+                drop(p);
+                self.gate = None;
                 self.check_needed = false;
-                match d {
-                    // Blocking states (safety / end stop): show, never act.
-                    Decision::Unknown { r400f, r40c0 }
-                        if opendtf_usb::printer::status_blocking(r400f) =>
-                    {
-                        self.idle_since = None;
-                        self.set_link(Link::Unverified { r400f, r40c0 })
-                    }
-                    // Busy (power-on homing 0x10, moving 0x18, …): the printer
-                    // runs its own power-on routine, including a cleaning after
-                    // an ink refill; the app once interrupted it (2026-12-18).
-                    // Wait and look again.
-                    Decision::NotStarted | Decision::Unknown { .. } => {
-                        self.idle_since = None;
-                        self.check_needed = true;
-                        self.set_link(Link::Busy);
-                    }
-                    // Like Colorbox: run the start-up every time the app opens
-                    // and whenever the printer reappears (re-plugged or power
-                    // cycled). A freshly powered printer settles to 0x19 by
-                    // itself, so the status can't tell "started by us" apart
-                    // (seen 2026-12-18); re-running it on a started printer is
-                    // harmless. Blocking states (safety/end stop) stay Unknown.
-                    // Idle (0x13 / 0x19): only after STARTUP_IDLE idle in a row.
-                    Decision::Started => {
-                        let since = *self.idle_since.get_or_insert_with(Instant::now);
-                        if since.elapsed() < STARTUP_IDLE {
-                            self.check_needed = true;
-                            self.set_link(Link::Busy);
-                            return;
-                        }
-                        self.idle_since = None;
-                        let trigger = Trigger::Auto {
-                            seen: self.seen_at.map(|t| t.elapsed()).unwrap_or_default(),
-                            idle: since.elapsed(),
-                        };
-                        self.start_up(None, trigger);
-                    }
-                }
+                let line = format!(
+                    "Automatic start-up not run: the printer did not report that it finished its own start-up within {} s ({report}). Use Start printer.",
+                    ReadyGate::FALLBACK.as_secs()
+                );
+                log_startup(&line);
+                self.update(|s| s.last_startup = Some(line));
+                self.set_link(Link::NotReady(regs));
+            }
+            // Like Colorbox: run the start-up every time the app opens and
+            // whenever the printer reappears (re-plugged or power cycled);
+            // re-running it on a started printer is harmless.
+            Ready::Done(ready) => {
+                drop(p);
+                self.gate = None;
+                let trigger = Trigger::Auto {
+                    seen: self.seen_at.map(|t| t.elapsed()).unwrap_or_default(),
+                    ready,
+                };
+                self.start_up(None, trigger);
             }
         }
     }
@@ -683,7 +706,7 @@ impl Service {
         match result {
             Ok(report) => {
                 let total = t0.elapsed();
-                let line = breakdown(&mode, total, open_t, &report, trigger);
+                let line = breakdown(&mode, total, open_t, &report, &trigger);
                 log_startup(&line);
                 self.panel_session = false;
                 self.keys.lost(false);

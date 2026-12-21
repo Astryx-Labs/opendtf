@@ -301,13 +301,8 @@ const IDLE_STOP: [(u16, u8); 5] = [
     (0x4079, 0x00),
     (0x407A, 0x00),
 ];
-const IDLE_RESTORE: [(u16, u8); 5] = [
-    (0x4A0F, 0x20),
-    (0x4078, 0x9E),
-    (0x407B, 0x05),
-    (0x4079, 0x3C),
-    (0x407A, 0x00),
-];
+/// The white ink circulation on (the same values as the start-up's).
+const IDLE_RESTORE: [(u16, u8); 5] = opendtf_protocol::startup_m1630::WHITE_LOOP_ON;
 
 impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
     pub fn new(io: &'a mut L, log: &'a mut dyn FnMut(&str)) -> Self {
@@ -1033,6 +1028,17 @@ pub fn load_ink<L: MaintIo + ?Sized>(io: &mut L, log: &mut dyn FnMut(&str)) -> R
     Maint::new(io, log).run(|m| m.load_ink_inner())
 }
 
+/// White-ink circulation restart on any [`MaintIo`]: the idle-motor mode
+/// off, then back on with the same values, exactly as the vendor driver does
+/// around a clean (CAPTURE006). No pump, no carriage or tray move. The
+/// printer's firmware then runs the circulation on its own timing.
+pub fn white_loop_restart<L: MaintIo + ?Sized>(io: &mut L, log: &mut dyn FnMut(&str)) -> R<()> {
+    Maint::new(io, log).run(|m| {
+        m.idle_motor_stop()?;
+        m.idle_motor_restore()
+    })
+}
+
 /// Tray test on any [`MaintIo`].
 pub fn tray_test<L: MaintIo + ?Sized>(io: &mut L, height: u32, log: &mut dyn FnMut(&str)) -> R<()> {
     Maint::new(io, log).run(|m| m.tray_test_inner(height))
@@ -1056,6 +1062,13 @@ impl Printer {
     /// Load ink (CAPTURE006 §5.3): 5 s pump through the cap. ≈ 6 s.
     pub fn load_ink(&mut self, log: &mut dyn FnMut(&str)) -> Result<(), MaintError> {
         let r = load_ink(self, log);
+        let _ = self.pump_off();
+        r
+    }
+
+    /// White-ink circulation restart (see [`white_loop_restart`]).
+    pub fn white_loop_restart(&mut self, log: &mut dyn FnMut(&str)) -> Result<(), MaintError> {
+        let r = white_loop_restart(self, log);
         let _ = self.pump_off();
         r
     }

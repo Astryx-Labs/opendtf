@@ -2,6 +2,11 @@
 //! wire, in the same order, as before the runner's overhead work (progress
 //! throttling, per-phase timing, the USB read path). Never touches USB: the
 //! board is a simulator behind the runner's `Link`.
+//!
+//! The CAPTURE015 edits (2026-12-21: first pause, `0x410B` read-modify-write,
+//! register block after the upload) changed the pinned values on purpose;
+//! `differs_from_the_previous_startup_only_by_the_capture015_edits` proves
+//! that undoing exactly those edits gives the previous golden values.
 
 use std::collections::HashMap;
 
@@ -22,6 +27,10 @@ impl Fnv {
         }
     }
 }
+
+/// Transfers the register block after the upload adds: 6 writes, 6 reads,
+/// 6 write-backs (read-modify-writes).
+const END_BLOCK_SENDS: usize = 18;
 
 /// Simulated board (register memory, head waveform memory, 0x400F idle) that
 /// records every call the runner makes.
@@ -107,26 +116,46 @@ impl Link for Rec {
 }
 
 /// The generated script, serialized, pinned.
-const SCRIPT_HASH: u64 = 0xcba0_9d1f_6f48_4f92;
+const SCRIPT_HASH: u64 = 0xfe39_7264_6ee5_3402;
 /// The runner's sends and reply reads on the simulated board, pinned.
-const WIRE_HASH: u64 = 0x98c1_2c29_8908_63b5;
+const WIRE_HASH: u64 = 0x1a28_2693_137a_275f;
+
+/// The same two values before the CAPTURE015 edits (first pause 424 + 79 ms,
+/// fixed `0x410B` pulse 00/4E/0E, no register block after the upload).
+const PREVIOUS_SCRIPT_HASH: u64 = 0xcba0_9d1f_6f48_4f92;
+const PREVIOUS_WIRE_HASH: u64 = 0x98c1_2c29_8908_63b5;
+
+/// Script and wire hashes, sends, and the run's pauses.
+fn pin(script: &opendtf_usb::startup::Script) -> (u64, u64, usize, Vec<u64>) {
+    let mut h = Fnv::new();
+    h.eat(&script.to_bytes());
+    let mut rec = Rec::new();
+    let r = run_on(&mut rec, script, RunOptions::builtin(), &mut |_| {}).unwrap();
+    assert_eq!(r.sent, rec.sends);
+    assert_eq!(rec.controls, 0, "never sends the vendor authentication");
+    (h.0, rec.wire.0, rec.sends, rec.sleeps)
+}
+
+/// The new start-up is the previous one plus exactly the CAPTURE015 edits:
+/// undoing them gives the previous golden script and wire, byte for byte.
+#[test]
+fn differs_from_the_previous_startup_only_by_the_capture015_edits() {
+    use opendtf_protocol::startup_m1630::without_capture015_edits;
+    let (script, wire, sends, _) = pin(&without_capture015_edits(&builtin()));
+    assert_eq!(script, PREVIOUS_SCRIPT_HASH, "previous script");
+    assert_eq!(wire, PREVIOUS_WIRE_HASH, "previous wire");
+    assert_eq!(sends, 39_134);
+}
 
 #[test]
 fn builtin_startup_is_byte_identical_on_the_wire() {
     let script = builtin();
-    let mut h = Fnv::new();
-    h.eat(&script.to_bytes());
-    let mut rec = Rec::new();
-    let r = run_on(&mut rec, &script, RunOptions::builtin(), &mut |_| {}).unwrap();
-    eprintln!(
-        "script {:#018x} wire {:#018x} sends {} replies {}",
-        h.0, rec.wire.0, rec.sends, rec.replies
-    );
-    assert_eq!(h.0, SCRIPT_HASH, "generated script changed");
-    assert_eq!(rec.wire.0, WIRE_HASH, "transfers on the wire changed");
-    assert_eq!(rec.sends, 39_134, "39 132 transfers + 2 waits");
-    assert_eq!(r.sent, 39_134);
-    assert_eq!(rec.controls, 0, "never sends the vendor authentication");
+    let (h, wire, sends, sleeps) = pin(&script);
+    eprintln!("script {h:#018x} wire {wire:#018x} sends {sends}");
+    assert_eq!(h, SCRIPT_HASH, "generated script changed");
+    assert_eq!(wire, WIRE_HASH, "transfers on the wire changed");
+    // 39 132 transfers + 2 waits, + the register block after the upload.
+    assert_eq!(sends, 39_134 + END_BLOCK_SENDS);
     // Every pause of the script, in order and unchanged (the polls end at
     // once on the simulator, so no 5 ms retry pauses).
     let pauses: Vec<u64> = script
@@ -137,6 +166,7 @@ fn builtin_startup_is_byte_identical_on_the_wire() {
             _ => None,
         })
         .collect();
-    assert_eq!(rec.sleeps, pauses);
-    assert_eq!(pauses.iter().sum::<u64>(), 3_860);
+    assert_eq!(sleeps, pauses);
+    // 3 860 ms before, minus 424 + 79 ms, plus 29 ms (CAPTURE015 §4).
+    assert_eq!(pauses.iter().sum::<u64>(), 3_860 - 424 - 79 + 29);
 }

@@ -55,13 +55,13 @@ Reads of the 32-bit counters 0x417C (carriage position) and 0x4A04 carry 3 in th
 
 Every start-up logs one line (app: `startup.log` in the settings folder and Settings › Printer ›
 Connection › "Last start-up"; CLI: after `start-up complete`): opening the printer, the runner's
-board set-up transfers, the pauses (3.86 s, the vendor's, unchanged), the two 0x400F waits, each
-head bank's upload, and the final cap. For an automatic start-up it also says how long the app
-waited: it starts only after the printer has read idle for 20 s in a row (`STARTUP_IDLE`, checked
-every 3 s), so a freshly powered printer starts ~21–24 s after it is seen idle.
+board set-up transfers, the pauses (3.39 s), the two 0x400F waits, each head bank's upload, and the
+final cap ("confirmed" or "fixed wait"). For an automatic start-up it also says what released the
+wait and how long it took (below).
 
-The standard start-up sends 39 134 transfers (39 132 + the two waits); `tests/startup_golden.rs`
-pins them byte for byte. The upload is 4 × 3 252 bytes × 3 transfers (write; address; read back).
+The standard start-up sends 39 152 transfers (39 132 + the two waits + 18 for the register block
+after the upload); `tests/startup_golden.rs` pins them byte for byte, and proves that undoing the
+CAPTURE015 edits (§6) gives the previous golden script and wire exactly. The upload is 4 × 3 252 bytes × 3 transfers (write; address; read back).
 
 **Fast head start-up** (Settings › Printer › Connection, off by default; CLI `init --fast [K]`)
 packs each byte's six register ops (address, data write, address, read) into one transfer, `K`
@@ -72,4 +72,63 @@ K > 1 puts several reads in one transfer, which the board was seen to answer inc
 (2026-12-18, before readers were long-lived): the runner then waits for four bytes per read and
 stops on a missing or different reply. Any failure in fast mode stops the start-up, switches the
 pump off, caps the head and turns the setting off ("Fast start-up failed; using the standard
-start-up next time"). Transfers: K = 1 13 116, K = 4 3 360.
+start-up next time"). Transfers: K = 1 13 116, K = 4 3 360 (each + 18 since the register block of §6).
+
+## 6. Capture 015 edits (power-on with the vendor software, 2026-12-21)
+
+`tools/capture015/CAPTURE015.md` recorded a cold power-on with the vendor software. It changed four
+things; all re-express functional values (register, bit, value, timing) only.
+
+**When the app starts the printer (`ReadyGate`, `opendtf_protocol::startup`).** The app no longer
+waits for 20 s of idle `0x400F`: that status reads 0x19 for up to ~16 s in a row while the printer is
+still running its own power-on routine ("clearing", pump running). Instead it holds the device open
+and reads `0x4008`, `0x4004`, `0x400F` and `0x410F` every 0.6 s (read-only; the registers the vendor
+driver polls during clearing, when it writes nothing; `0x40C0` is not read during the wait). The
+printer has finished when, on every reading:
+
+* `0x4008` bit 4 is set (the board is up, ~10.7 s after power-on);
+* `0x4004` is 0x00 or 0x01 (0x0A = clearing; any other value keeps waiting);
+* `0x400F` is 0x13, 0x17 or 0x19 (`needs_startup`'s Started values, unchanged);
+* `0x410F` bit 0 is set (clear = the pump / head-block state of a clean);
+
+on two consecutive readings at least 1 s apart, with all four values unchanged for 3 s (an idle
+guard for cases no capture has shown yet, e.g. a clean started from the panel). On capture 015's
+timeline that releases at ~59.6 s (the vendor started at 56.2 s; the 20 s rule gave 59–80 s). A
+printer that is already started releases after ~3 s (was 21–24 s). After 120 s without that the
+app stops waiting, shows the four values ("Not started") and leaves Start printer to the user. Safety
+and end-stop states are still only shown. `startup.log` names the release (or the time-out), the
+wait, the number of readings, the last values and the time spent per reason (board booting,
+clearing, not idle, pump / head block, settling).
+
+`needs_startup` is unchanged. It is only reached through the gate now; the app still runs the
+start-up every time the printer appears (re-running it on a started printer is harmless).
+
+**First pause.** `sleep(424)` + `sleep(79)` around the first two `0x4004` reads (capture 005's poll
+phase) became one 29 ms pause between the two reads, as in capture 015: −474 ms.
+
+**Head-board pulse.** `0x410B` is read-modify-write, as the vendor does it: `R`, `R|0x4E`, `R|0x0E`
+(capture 005: R = 0x00 → 00/4E/0E, the old fixed values; 006 and 015: R = 0x1E → 1E/5E/1E). Only the
+bits seen set in that read (mask 0x1E) are carried over, so the pulse never writes a value the vendor
+was not seen to write (e.g. not bit 7 of the 0xDE head-block state). Script step
+`Step::ReadModify { reg, keep, data }`: `validate` refuses one without an earlier read of its register
+(or with reads, or without a write to it); the runner stops if that read got no answer.
+
+**Register block after the upload** (CAPTURE006 phase E, the same values in 005, 006 and 015):
+`4160..61` = FF FF; `412C..2F` = CE FF 7D 00; `R 4A0F`, `4A0F` = 20; `40C3` = 1E, `40C6` = 00,
+`40C4` = 3C, `40C5` = 00; **white ink loop on** (`R 4A0F`; `4A0F` = 20, `4078` = 9E, `407B` = 05,
+`4079` = 3C, `407A` = 00: `startup_m1630::WHITE_LOOP_ON`, also `Printer::white_loop_on`); `4009`,
+`40C1` read and written back; `4004` = 01 (started by a host); `400A`, `40E0` (twice) read and
+written back. **Left out:** the vendor's `40DC..40DF` = 64 00 64 00: they are in the flash command
+block 0x40D0–0x40DF, which OpenDTF never writes (`validate` refuses them). `4A0F` reads 0x00 after a
+power cycle, so before this the white ink did not circulate after an OpenDTF start-up until the end
+of a job, clean or load ink.
+
+**Cap.** After the start-up the cap no longer always waits 2.5 s after the tray-up trigger: it polls
+`0x400F` (with the `0x4008` heartbeat) and ends when the move is done and confirmed as
+`maint::tray_up` confirms it (`0x400F` = 0x19, `0x4A0C` bit 1). Without the confirmation within
+2.5 s it ends exactly as before. The vendor's cap takes 1.24–1.34 s: about −1.2 s. Job-end caps are
+unchanged.
+
+Expected start-up (standard, after the gate): ~7 s instead of ~8.7 s (pauses −0.47 s, cap
+−1.2 s, block +~10 ms).
+

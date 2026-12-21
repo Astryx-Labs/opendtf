@@ -95,13 +95,8 @@ pub(crate) const IDLE_STOP: [(u16, u8); 5] = [
     (0x4079, 0x00),
     (0x407A, 0x00),
 ];
-pub(crate) const IDLE_RESTORE: [(u16, u8); 5] = [
-    (0x4A0F, 0x20),
-    (0x4078, 0x9E),
-    (0x407B, 0x05),
-    (0x4079, 0x3C),
-    (0x407A, 0x00),
-];
+/// The white ink circulation on ([`Printer::white_loop_on`]).
+pub(crate) const IDLE_RESTORE: [(u16, u8); 5] = opendtf_protocol::startup_m1630::WHITE_LOOP_ON;
 
 /// Front panel while paused / canceling (ASCII only).
 fn panel_phase(word: &str, pct: &str) -> [String; 4] {
@@ -320,6 +315,20 @@ where
     })
 }
 
+/// How long [`Printer::cap`] waits after the tray-up trigger (the vendor's
+/// capping takes 1.24–1.35 s).
+pub const CAP_WAIT_MS: u64 = 2500;
+
+/// How a cap ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapEnd {
+    /// The tray-up was seen to end and confirmed (`0x400F` = 0x19, `0x4A0C`
+    /// bit 1) this long after its trigger.
+    Confirmed(Duration),
+    /// Waited the fixed [`CAP_WAIT_MS`] (not confirmed earlier, or not asked).
+    Waited,
+}
+
 impl Printer {
     /// Job reset pulse: `0x4008` = 0x51 then back to 0x11, then `0x4108` = 0x88.
     /// The vendor always returns 0x4008 to 0x11 straight away; leaving it at
@@ -328,6 +337,16 @@ impl Printer {
         self.write(&[(0x4008, 0x51)])?;
         self.write(&[(0x4008, 0x11)])?;
         self.write(&[(0x4108, 0x88)])
+    }
+
+    /// Turn the white ink circulation on, as the vendor driver does at the
+    /// end of its start-up, clean and load ink ("open white ink loop"):
+    /// read `0x4A0F`, then write it 0x20 with the `0x4078..0x407B` block
+    /// ([`opendtf_protocol::startup_m1630::WHITE_LOOP_ON`]). The built-in
+    /// start-up already does this; this is for anything else that needs it.
+    pub fn white_loop_on(&mut self) -> Result<(), PrinterError> {
+        self.read(&[0x4A0F])?;
+        self.write(&opendtf_protocol::startup_m1630::WHITE_LOOP_ON)
     }
 
     /// Wait `ms`, writing the `0x4008` = 0x11 heartbeat about every 90 ms as
@@ -582,6 +601,21 @@ impl Printer {
     /// carriage does not travel (it stays at home in the capture); this
     /// settles the head into the cap. Only allowed at home.
     pub fn cap(&mut self) -> Result<(), PassError> {
+        self.cap_with(false).map(|_| ())
+    }
+
+    /// [`Self::cap`], but instead of always waiting [`CAP_WAIT_MS`] it
+    /// stops as soon as the tray-up has ended and is confirmed as
+    /// `maint::tray_up` checks it: `0x400F` bit 0 back (move done) and then
+    /// `0x400F` = 0x19 with `0x4A0C` bit 1 set (tray raised). Never waits
+    /// longer than [`Self::cap`]; without the confirmation within that time
+    /// it ends exactly as [`Self::cap`] does. Used after the start-up (the
+    /// vendor polls `0x400F` there too: 1.24–1.34 s, CAPTURE015 §2).
+    pub fn cap_confirmed(&mut self) -> Result<CapEnd, PassError> {
+        self.cap_with(true)
+    }
+
+    fn cap_with(&mut self, confirm: bool) -> Result<CapEnd, PassError> {
         self.wait_profile_done()?;
         let p = self.wait_settled(Duration::from_millis(200), Duration::from_secs(5))?;
         if !(-15..=15).contains(&p) {
@@ -604,8 +638,37 @@ impl Printer {
         self.write(&w)?;
         self.write(&[(0x400B, 0xC1)])?;
         self.write(&[(0x400B, 0xC0)])?;
-        self.idle(2500)?;
-        Ok(())
+        if !confirm {
+            self.idle(CAP_WAIT_MS)?;
+            return Ok(CapEnd::Waited);
+        }
+        let t0 = self.now();
+        let end = t0 + Duration::from_millis(CAP_WAIT_MS);
+        let mut beat = t0;
+        let mut started = false;
+        self.sleep(Duration::from_millis(20));
+        while self.now() < end {
+            // The vendor's 0x4008 heartbeat, as in `idle`.
+            if self.now() - beat >= Duration::from_millis(90) {
+                self.write(&[(0x4008, 0x11)])?;
+                beat = self.now();
+            }
+            let v = self.read(&[0x400F])?[0];
+            if v & 0x01 == 0 {
+                started = true;
+            } else if (started || self.now() - t0 > Duration::from_millis(300))
+                && v == 0x19
+                && self.read(&[0x4A0C])?[0] & 0x02 != 0
+            {
+                return Ok(CapEnd::Confirmed(self.now() - t0));
+            }
+            let left = end.saturating_sub(self.now());
+            self.sleep(Duration::from_millis(10).min(left));
+        }
+        // Not confirmed in time: what `cap` does (it waited this long too).
+        let left = end.saturating_sub(self.now());
+        self.idle(left.as_millis() as u64)?;
+        Ok(CapEnd::Waited)
     }
 
     /// Head drive and fire off. Safe to call at any time.

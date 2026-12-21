@@ -1252,3 +1252,154 @@ fn every_speed_resumes_after_a_clean() {
         assert_safe(&s, &lines);
     }
 }
+
+// ── the built-in start-up on the simulator (CAPTURE015 edits) ─────────
+
+/// Writes to `addr` in order.
+fn writes_to(sim: &SimHandle, addr: u16) -> Vec<u8> {
+    let s = sim.lock().unwrap();
+    s.writes
+        .iter()
+        .filter(|w| w.addr == addr)
+        .map(|w| w.val)
+        .collect()
+}
+
+#[test]
+fn startup_pulses_410b_read_modify_write_keeping_its_bits() {
+    use crate::startup::{RunOptions, builtin, run};
+    // 0x00 after a power cycle (capture 005), 0x1E (006, 015); 0x10 and
+    // 0xDE never seen there.
+    for (before, want) in [
+        (0x00, [0x00, 0x4E, 0x0E]),
+        (0x1E, [0x1E, 0x5E, 0x1E]),
+        (0x10, [0x10, 0x5E, 0x1E]),
+        (0xDE, [0x1E, 0x5E, 0x1E]),
+    ] {
+        let (mut p, sim) = sim_printer(13_000);
+        {
+            let mut s = sim.lock().unwrap();
+            s.set(0x410B, before);
+            s.set(0x4009, 0x94);
+            s.set(0x40C1, 0x28);
+            // 015 read 0x72 here; the vendor writes 0x52 anyway.
+            s.set(0x400A, 0x72);
+            s.set(0x4A0F, 0x00);
+        }
+        let r = run(&mut p, &builtin(), RunOptions::builtin(), &mut |_| {})
+            .unwrap_or_else(|e| panic!("410B={before:#04x}: {e}"));
+        assert_eq!(writes_to(&sim, 0x410B), want, "410B={before:#04x}");
+        // The block after the upload: write-backs of what was read, the
+        // init state, and the white ink loop on.
+        assert_eq!(writes_to(&sim, 0x4009), [0x94]);
+        assert_eq!(writes_to(&sim, 0x40C1), [0x28]);
+        assert_eq!(writes_to(&sim, 0x4004), [0x01]);
+        // Write-back of the 0x00 read (as in 015), then the loop on.
+        assert_eq!(writes_to(&sim, 0x4A0F), [0x00, 0x20]);
+        assert_eq!(writes_to(&sim, 0x400A), [0x52]);
+        assert_eq!(writes_to(&sim, 0x4078), [0x9E]);
+        assert!(
+            !sim.lock()
+                .unwrap()
+                .writes
+                .iter()
+                .any(|w| is_flash(w.addr) || (0x40D0..=0x40DF).contains(&w.addr)),
+            "no flash writes"
+        );
+        let s = sim.lock().unwrap();
+        assert!(s.violations.is_empty(), "{:?}", s.violations);
+        assert!(!s.pump_on());
+        assert!(s.capped_now(), "ends capped");
+        assert!(r.timing.cap_confirmed, "{}", r.timing.summary());
+    }
+}
+
+/// A wire that answers every `0x4A0C` read with 0 (tray never confirmed
+/// raised) on top of the simulator.
+struct No4a0c(crate::sim_wire::SimWire);
+impl crate::Wire for No4a0c {
+    fn bulk_out(&mut self, e: u8, d: &[u8], t: Duration) -> Result<(), crate::UsbError> {
+        self.0.bulk_out(e, d, t)
+    }
+    fn bulk_out_end(&mut self, e: u8, d: &[u8], t: Duration) -> Result<(), crate::UsbError> {
+        self.0.bulk_out_end(e, d, t)
+    }
+    fn bulk_in(&mut self, e: u8, m: usize, t: Duration) -> Result<Vec<u8>, crate::UsbError> {
+        let mut r = self.0.bulk_in(e, m, t)?;
+        if r.len() == 4 && r[1] == 0x0C && r[2] == 0x4A {
+            r[0] = 0;
+        }
+        Ok(r)
+    }
+    fn control(&mut self, s: [u8; 8], d: &[u8], t: Duration) -> Result<Vec<u8>, crate::UsbError> {
+        self.0.control(s, d, t)
+    }
+    fn sleep(&mut self, d: Duration) {
+        self.0.sleep(d)
+    }
+    fn now(&self) -> Duration {
+        self.0.now()
+    }
+}
+
+#[test]
+fn the_confirmed_cap_never_waits_longer_than_the_fixed_one() {
+    use crate::one_pass::{CAP_WAIT_MS, CapEnd};
+    // Confirmed: ends when the tray-up is done (the simulated tray takes
+    // well under the fixed wait).
+    let (mut p, sim) = sim_printer(13_000);
+    p.tray_down().unwrap();
+    let trigger = |sim: &SimHandle| {
+        let s = sim.lock().unwrap();
+        s.writes
+            .iter()
+            .rev()
+            .find(|w| w.addr == 0x4054)
+            .map(|w| w.t)
+            .unwrap()
+    };
+    let end = p.cap_confirmed().unwrap();
+    let CapEnd::Confirmed(d) = end else {
+        panic!("{end:?}")
+    };
+    assert!(d < Duration::from_millis(CAP_WAIT_MS), "{d:?}");
+    let t0 = trigger(&sim);
+    {
+        let s = sim.lock().unwrap();
+        assert!(s.capped_now());
+        assert!(s.t - t0 < CAP_WAIT_MS, "{} ms", s.t - t0);
+    }
+    // Not confirmed: waits exactly as long as the fixed cap, no longer.
+    let sim2: SimHandle = Arc::new(std::sync::Mutex::new(Sim::printing(13_000)));
+    let mut p = Printer::with_wire(
+        Box::new(No4a0c(crate::sim_wire::SimWire::new(sim2.clone()))),
+        opendtf_protocol::motion::print_limits(13_000),
+    );
+    p.tray_down().unwrap();
+    assert_eq!(p.cap_confirmed().unwrap(), CapEnd::Waited);
+    let t_conf = {
+        let t0 = trigger(&sim2);
+        sim2.lock().unwrap().t - t0
+    };
+    // The fixed cap, on the same board.
+    let sim3: SimHandle = Arc::new(std::sync::Mutex::new(Sim::printing(13_000)));
+    let mut p = Printer::with_wire(
+        Box::new(crate::sim_wire::SimWire::new(sim3.clone())),
+        opendtf_protocol::motion::print_limits(13_000),
+    );
+    p.tray_down().unwrap();
+    p.cap().unwrap();
+    let t_fixed = {
+        let t0 = trigger(&sim3);
+        sim3.lock().unwrap().t - t0
+    };
+    assert!(
+        t_conf <= t_fixed,
+        "confirmed {t_conf} ms, fixed {t_fixed} ms"
+    );
+    assert!(
+        t_conf + 100 >= CAP_WAIT_MS,
+        "fell back to the fixed wait: {t_conf} ms"
+    );
+    assert!(sim2.lock().unwrap().capped_now());
+}
