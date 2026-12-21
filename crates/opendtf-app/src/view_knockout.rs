@@ -113,6 +113,9 @@ pub fn knockout_group(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 
 // ── pieces ────────────────────────────────────────────────────────────
 
+/// What a finished step's button does.
+type StepBack = fn(&mut State);
+
 /// Design → Shirt → Tune, the current step filled, done steps checked.
 fn step_bar(step: Step) -> El {
     let at = match step {
@@ -150,11 +153,42 @@ fn step_bar(step: Step) -> El {
                     .color(muted()),
             )
         };
-        r = r.child(dot).child(
-            text(name)
-                .font(if i == at { STRONG } else { view_kit::BODY })
-                .color(if i == at { txt() } else { muted() }),
-        );
+        let label = text(name)
+            .font(if i == at { STRONG } else { view_kit::BODY })
+            .color(if i < at {
+                link()
+            } else if i == at {
+                txt()
+            } else {
+                muted()
+            });
+        // A finished step is a button back to it (Design: pick another
+        // design; Shirt: choose another shirt).
+        let back: Option<(StepBack, &str)> = match (i < at, i) {
+            (true, 0) => Some((State::ko_change_design, "Choose another design")),
+            (true, 1) => Some((State::ko_change_shirt, "Choose another shirt")),
+            _ => None,
+        };
+        r = match back {
+            Some((f, help)) => r.child(
+                press(
+                    row()
+                        .gap(6.0)
+                        .center_y()
+                        .px(2.0)
+                        .py(2.0)
+                        .radius(4.0)
+                        .hover(c(0x23272f)),
+                    format!("ko-step-{i}"),
+                    help.to_string(),
+                )
+                .help(help.to_string())
+                .child(dot)
+                .child(label)
+                .on_press(f),
+            ),
+            None => r.child(dot).child(label),
+        };
     }
     r
 }
@@ -269,7 +303,15 @@ fn change(key: &str, help: &str, f: fn(&mut State)) -> El {
         format!("Change: {help}"),
     )
     .help(help.to_string())
-    .child(text("Change").font(view_kit::BODY).color(link()))
+    .child(
+        text(if key == "ko-change-shirt" {
+            "Change shirt"
+        } else {
+            "Change"
+        })
+        .font(view_kit::BODY)
+        .color(link()),
+    )
     .on_press(f)
 }
 

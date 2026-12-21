@@ -136,4 +136,3 @@ and 90 ms (dots) / 165 ms (FM) on a 6000 × 4000 image. Live dragging runs on th
 * A separate "white knockout" of white areas on light shirts beyond the white-shirt preset. Per-ink
   knockouts are not planned: a whole-design knockout (as in common garment separation tools) is the
   standard workflow, and the halftoned underbase (4b) covers the white-only case.
-* Not yet test-printed (WIP).

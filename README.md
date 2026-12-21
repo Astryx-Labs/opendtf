@@ -24,7 +24,7 @@ OpenDTF is a free, open-source driver and RIP for the **Lancelot M1630 Pro** DTF
 - **Prints straight from your Mac or Linux PC.** OpenDTF has its own USB driver for the M1630 Pro, so no Windows PC and no vendor software are needed. Other RIPs for the M1630 Pro still hand the job to the printer's Windows software.
 - **No length limits.** Print a gang sheet as long as your roll. OpenDTF streams each print to the printer as it goes, so there's no job file to fill your disk and no size cap.
 - **One app instead of two.** Colorbox splits the work between a RIP and a separate driver program. OpenDTF lays out, RIPs and drives the printer in one window, and streams each print straight to the printer without filling your disk with job files.
-- **Halftones and knockouts for softer, lighter prints (WIP).** Turn solid areas into halftone dots, knock out the garment color, and halftone the white underbase under large designs, so prints feel softer, breathe better and use less ink. Preview it all live on the shirt color.
+- **Halftones and knockouts for softer, lighter prints.** Turn solid areas into halftone dots, knock out the garment color, and halftone the white underbase under large designs, so prints feel softer, breathe better and use less ink. Preview it all live on the shirt color.
 - **A modern RIP.** Non-destructive image editing, background removal, gang sheets with shape-aware nesting, and a live preview of every ink channel, built in.
 - **Know your costs before you print.** Ink, film, time and cost for every print, plus preflight checks that catch low-resolution art and ghost pixels (semi-transparent edges that print as a speckled white halo).
 - **Built in Rust.** Fast, memory-safe and native, with no runtime to install. The source is open under the Apache 2.0 license, so anyone can check it, fix it and improve it.
@@ -69,10 +69,10 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Snapping, smart guides and grid | ? | ? | ✓ |
 | Undo for print settings (white, ink, speed, media…) | ? | ? | ✓ |
 | Help › Export support bundle (logs, no personal data) | ? | ? | ✓ |
-| Live halftones (dots, lines, cross, grid) | — | ✓ | ✓ (WIP) |
-| Black, white and color knockouts to the garment | — | ✓ (black) | ✓ (WIP) |
-| Halftoned white underbase (lighter, softer large prints) | — | ? | ✓ (WIP) |
-| Live preview on the garment color (thin white shows the shirt through) | — | ? (light or dark background preview) | ✓ (WIP) |
+| Live halftones (dots, lines, cross, grid) | — | ✓ | ✓ |
+| Black, white and color knockouts to the garment | — | ✓ (black) | ✓ |
+| Halftoned white underbase (lighter, softer large prints) | — | ? | ✓ |
+| Live preview on the garment color (thin white shows the shirt through) | — | ? (light or dark background preview) | ✓ |
 | Open folders, ZIP files and multipage PDFs in one go | ? | ✓ | ✓ |
 | Print speed (Low / Medium / High) | ✓ | — (Hoson only, not the M1630 Pro) | ✓ (both directions) |
 | Two-way alignment per speed | ✓ (factory-mode calibration) | — (not for the M1630 Pro) | ✓ (in Settings, Medium aligned out of the box) |
@@ -96,7 +96,7 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 - Opens PNG, JPEG, TIFF, WebP, GIF, HEIC, SVG and PDF; SVG and PDF stay sharp at any size.
 - One-click ghost pixel removal, so soft shadows and glows don't print as a speckled white halo.
 
-**Halftones and knockouts (WIP)**
+**Halftones and knockouts**
 - Black, white and color knockouts: the parts of the design that match the shirt are removed and fade out through halftone dots (round, line, square or FM), so the shirt shows through and the white underbase follows the dots. Pick the shirt color on the artwork.
 - Artistic halftones: dot, line, cross and square screens, with lines per inch and angle.
 - Live and non-destructive: every setting updates as you drag, and Reset brings the artwork back.
