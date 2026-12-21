@@ -375,6 +375,9 @@ pub struct Plan {
     pub home_adjust: i32,
     /// Cut the film after printing (feed 100 mm, cut, pull back 60 mm).
     pub auto_cut: bool,
+    /// Feed this much blank film after printing (the job queue's gap
+    /// between jobs), mm; 0 = none. Never together with `auto_cut`.
+    pub gap_mm: f64,
     /// Drops in the composed job, by channel and size (ink estimate).
     pub drops: crate::cost::Drops,
 }
@@ -405,6 +408,7 @@ impl Plan {
             speed: PrintSpeed::High,
             home_adjust: 0,
             auto_cut: false,
+            gap_mm: 0.0,
             drops: Default::default(),
         }
     }
@@ -445,6 +449,7 @@ pub fn nozzle_check_job() -> Prepared {
         speed: PrintSpeed::High,
         home_adjust: 0,
         auto_cut: false,
+        gap_mm: 0.0,
         drops: Default::default(),
     };
     Prepared {
@@ -494,8 +499,31 @@ impl Prepared {
         self.plan.est_secs += sign * cut;
         self.plan.film_mm += sign * mm;
         self.plan.auto_cut = on;
+        if on {
+            self.set_gap(0.0);
+        }
+    }
+
+    /// Feed `mm` of blank film after printing (the queue's gap between
+    /// jobs; 0 = none): updates the plan's time and film. Not with the
+    /// automatic cut (its feed already leaves a gap), never for the nozzle
+    /// check, and at most [`MAX_GAP_MM`].
+    pub fn set_gap(&mut self, mm: f64) {
+        let mm = if self.plan.auto_cut || self.plan.nozzle_check || !self.plan.printable() {
+            0.0
+        } else {
+            mm.clamp(0.0, MAX_GAP_MM)
+        };
+        let d = mm - self.plan.gap_mm;
+        self.plan.film_mm += d;
+        // The feed runs at ≈ 5 mm a move, well under a second each.
+        self.plan.est_secs += d / 5.0 * 0.4;
+        self.plan.gap_mm = mm;
     }
 }
+
+/// The longest blank-film gap a job may feed after printing, mm.
+pub const MAX_GAP_MM: f64 = 50.0;
 
 impl std::fmt::Debug for Prepared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -580,6 +608,7 @@ pub fn weave_sheet(
         speed: weave.speed,
         home_adjust: weave.home_adjust,
         auto_cut: false,
+        gap_mm: 0.0,
         drops: crate::cost::Drops::count(&header, &sheet.data),
     };
     let limit = limits.max_target;
@@ -768,6 +797,32 @@ pub fn start(prep: Prepared, wake: Option<rune::Waker>) -> Result<Arc<Mutex<Prog
     )
 }
 
+/// Tests: print `prep` on the simulated printer `printer` on a worker
+/// thread, exactly as [`start`] does on the real one (without claiming
+/// [`BUSY`]: nothing touches USB).
+#[cfg(test)]
+pub fn start_on(
+    prep: Prepared,
+    mut printer: opendtf_usb::printer::Printer,
+) -> Result<Arc<Mutex<Progress>>, String> {
+    if !prep.plan.printable() {
+        return Err(prep.plan.blocker.unwrap_or_default());
+    }
+    let total = prep.passes.len();
+    spawn_worker(
+        "opendtf-print-sim",
+        total,
+        None,
+        false,
+        |p, line| {
+            if let Some(k) = pass_done(line) {
+                p.done = k;
+            }
+        },
+        move |log, ctl| run_on(&mut printer, &prep, log, ctl),
+    )
+}
+
 /// One job on the print worker: claims [`BUSY`] (one job at a time; the
 /// panel keep-alive pauses while it is set), waits for a running start-up,
 /// runs `job` with a log that updates the shared [`Progress`] (through
@@ -779,11 +834,25 @@ fn spawn_job(
     on_line: impl Fn(&mut Progress, &str) + Send + 'static,
     job: impl FnOnce(&mut dyn FnMut(&str), &JobControl) -> Result<(), String> + Send + 'static,
 ) -> Result<Arc<Mutex<Progress>>, String> {
+    spawn_worker(name, total, wake, true, on_line, job)
+}
+
+/// [`spawn_job`], optionally without claiming [`BUSY`] (the simulated
+/// printer in tests, which never touches USB).
+fn spawn_worker(
+    name: &str,
+    total: usize,
+    wake: Option<rune::Waker>,
+    claim_busy: bool,
+    on_line: impl Fn(&mut Progress, &str) + Send + 'static,
+    job: impl FnOnce(&mut dyn FnMut(&str), &JobControl) -> Result<(), String> + Send + 'static,
+) -> Result<Arc<Mutex<Progress>>, String> {
     // SeqCst pairs with `device::begin_startup`: a start-up never begins
     // once this flag is set, and the worker below waits for one in progress.
-    if BUSY
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
+    if claim_busy
+        && BUSY
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
     {
         return Err("A print job is already running.".into());
     }
@@ -798,7 +867,7 @@ fn spawn_job(
     let spawned = std::thread::Builder::new()
         .name(name.into())
         .spawn(move || {
-            let _busy = BusyGuard;
+            let _busy = claim_busy.then_some(BusyGuard);
             let wake = || {
                 if let Some(w) = &wake {
                     w()
@@ -831,7 +900,9 @@ fn spawn_job(
             wake();
         });
     if let Err(e) = spawned {
-        BUSY.store(false, Ordering::SeqCst);
+        if claim_busy {
+            BUSY.store(false, Ordering::SeqCst);
+        }
         return Err(format!("Couldn't start the print worker: {e}"));
     }
     Ok(progress)
@@ -1354,13 +1425,29 @@ fn run(prep: &Prepared, log: &mut dyn FnMut(&str), ctl: &JobControl) -> Result<(
     if matches!(prep.source, Source::None) {
         return Err(prep.plan.blocker.clone().unwrap_or_default());
     }
-    let geometry: Vec<Pass> = prep.passes.iter().map(|g| g.1).collect();
     log("opening the printer");
     let mut printer = open_printer()?;
     if let Some(w) = &printer.profile_warning {
         log(&format!("WARNING: {w}"));
     }
-    let r = match &prep.source {
+    let r = run_on(&mut printer, prep, log, ctl);
+    drop(printer);
+    r
+}
+
+/// Print `prep` on an open printer (the real one from [`run`], the
+/// simulator in tests), then the automatic cut or the gap feed.
+fn run_on(
+    printer: &mut opendtf_usb::printer::Printer,
+    prep: &Prepared,
+    log: &mut dyn FnMut(&str),
+    ctl: &JobControl,
+) -> Result<(), String> {
+    if matches!(prep.source, Source::None) {
+        return Err(prep.plan.blocker.clone().unwrap_or_default());
+    }
+    let geometry: Vec<Pass> = prep.passes.iter().map(|g| g.1).collect();
+    (match &prep.source {
         Source::Single { buf } => {
             printer.print_passes_ctl(&[(geometry[0], buf.as_slice())], &prep.feeds, log, ctl)
         }
@@ -1392,7 +1479,7 @@ fn run(prep: &Prepared, log: &mut dyn FnMut(&str), ctl: &JobControl) -> Result<(
             })
         }
         Source::None => unreachable!("checked above"),
-    }
+    })
     // Automatic cutter: only after a job that printed completely (never
     // after an error or a cancel), on the same connection, still BUSY.
     .and_then(|()| {
@@ -1405,13 +1492,18 @@ fn run(prep: &Prepared, log: &mut dyn FnMut(&str), ctl: &JobControl) -> Result<(
                     r.retracted_steps as f64 / Y_STEPS_PER_MM
                 ))
             })
+        } else if prep.plan.gap_mm > 0.0 {
+            // The job queue's gap between jobs: blank film, same rule.
+            log(&format!(
+                "gap before the next job: feed {:.0} mm",
+                prep.plan.gap_mm
+            ));
+            printer.feed_film(prep.plan.gap_mm, log).map(|_| ())
         } else {
             Ok(())
         }
     })
-    .map_err(|e| e.to_string());
-    drop(printer);
-    r
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

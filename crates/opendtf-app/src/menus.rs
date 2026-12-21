@@ -97,6 +97,15 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
             .enabled(native || (idle && !s.items.is_empty())),
             "mod+p",
         ),
+        keyed(
+            MenuItem::new("Add sheet to queue", |s: &mut State, tx: &mut Tx| {
+                act(s, tx, Action::AddToQueue)
+            })
+            .id("file-add-queue")
+            .menu("File")
+            .enabled(native || !s.items.is_empty()),
+            "mod+shift+p",
+        ),
         MenuItem::separator().menu("File"),
         keyed(
             // Through `on_quit_request`: unsaved changes are asked about.

@@ -43,7 +43,7 @@ pub fn preview_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         |s: &mut State| s.preview_folded = !s.preview_folded,
     );
     let mut body = view_kit::rows().gap(8.0).child(mode_control(s));
-    if s.shows_image() {
+    if s.shows_image() || s.layer == 0 {
         body = body.child(garment_control(s, k, layer));
     }
     if s.items.is_empty() {
@@ -64,7 +64,8 @@ pub fn preview_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     view_kit::section(head, open, body).key("preview-panel")
 }
 
-/// "On garment": preview the artwork on a shirt color (Image view).
+/// "On garment": preview the artwork on a shirt color (Image view, and the
+/// Print view's soft proof).
 fn garment_control(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let cur = s.print.garment;
     let mut chips = row().gap(6.0).center_y().child(chip(
@@ -230,7 +231,13 @@ fn navigator(s: &State) -> El {
         .role("img")
         .label("Navigator: click or drag to move the view")
         .size(w, h)
-        .fill(if channel { c(0xeeeef0) } else { c(0x2a2d34) })
+        .fill(if channel {
+            c(0xeeeef0)
+        } else if let Some(g) = crate::view::garment_backdrop(s) {
+            g
+        } else {
+            c(0x2a2d34)
+        })
         .clip_rounded(2.0)
         .cursor(Cursor::Pointer)
         .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| {
@@ -243,10 +250,7 @@ fn navigator(s: &State) -> El {
         });
     for (i, it) in s.items.iter().enumerate() {
         let (x, y, iw, ih) = (it.x_mm * kz, it.y_mm * kz, it.w_mm * kz, it.h_mm() * kz);
-        let mut body = el().absolute(x, y).size(iw, ih).inert();
-        if let Some(g) = crate::view::garment_backdrop(s) {
-            body = body.fill(g);
-        }
+        let body = el().absolute(x, y).size(iw, ih).inert();
         sheet = sheet.child(match crate::view::item_pixels(s, i, it) {
             Some(p) => body.pixels_fit(p, SurfaceFit::Fill),
             None => body

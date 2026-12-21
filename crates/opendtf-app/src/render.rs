@@ -72,8 +72,10 @@ pub struct Rgba {
 }
 
 pub struct Rendered {
-    /// What the transfer looks like on a dark garment (not mirrored).
+    /// The film look: the transfer over dark film (not mirrored).
     pub garment: Rgba,
+    /// What [`composite`] needs to show the transfer on any shirt color.
+    pub cells: std::sync::Arc<ProofCells>,
     /// K C M Y W, ink drawn on a neutral background.
     pub layers: [Rgba; 5],
     /// Ink coverage per channel in percent (K C M Y W).
@@ -110,6 +112,59 @@ impl Ink {
     /// Total ink: C + M + Y + K over the artwork area, percent.
     pub fn total(&self) -> f32 {
         self.channels.iter().sum()
+    }
+}
+
+/// The garment view's inputs, one entry per preview cell: ink coverage
+/// after dot gain (K C M Y W) and, with a printer profile, the soft proof
+/// (RGBA, the color over a full white base).
+pub struct ProofCells {
+    pub w: u32,
+    pub h: u32,
+    pub cells: Vec<[f32; 5]>,
+    pub proof: Option<Vec<u8>>,
+}
+
+/// The dark film behind the film look.
+const FILM: [f32; 3] = [38.0, 40.0, 48.0];
+
+/// The transfer as it looks on `garment` (`None`: on dark film). Cheap
+/// next to a render: one pass over the preview cells.
+///
+/// The result is transparent where no ink lands. On a garment, the pixels
+/// are un-premultiplied against the shirt so that, drawn over a sheet
+/// filled with that shirt color, each cell shows exactly the blended color.
+pub fn composite(c: &ProofCells, garment: Option<[u8; 3]>) -> Rgba {
+    let shirt = garment.map_or(FILM, |g| g.map(f32::from));
+    let mut data = Vec::with_capacity(c.cells.len() * 4);
+    for (i, e) in c.cells.iter().enumerate() {
+        let [k, cy, m, yy, wh] = *e;
+        let base: [f32; 3] = std::array::from_fn(|i| shirt[i] + (255.0 - shirt[i]) * wh);
+        let px: [f32; 3] = match &c.proof {
+            // The proof is the color over a full white base; scale by the
+            // actual base so thin white still shows the shirt.
+            Some(q) => std::array::from_fn(|ch| base[ch] * q[i * 4 + ch] as f32 / 255.0),
+            None => [
+                base[0] * (1.0 - cy) * (1.0 - k),
+                base[1] * (1.0 - m) * (1.0 - k),
+                base[2] * (1.0 - yy) * (1.0 - k),
+            ],
+        };
+        let alpha = e.iter().cloned().fold(0.0f32, f32::max);
+        let px = match garment {
+            // Drawn over the shirt with `alpha`, this gives `px` exactly.
+            Some(_) if alpha > 0.0 => {
+                std::array::from_fn(|ch| shirt[ch] + (px[ch] - shirt[ch]) / alpha)
+            }
+            _ => px,
+        };
+        data.extend(px.iter().map(|v| v.clamp(0.0, 255.0) as u8));
+        data.push((alpha * 255.0) as u8);
+    }
+    Rgba {
+        w: c.w,
+        h: c.h,
+        data,
     }
 }
 
@@ -274,9 +329,9 @@ pub fn render(img: &RgbaImage, s: Settings) -> Result<Rendered, String> {
         None => None,
     };
 
-    // Transparent wherever no ink lands, so items sit cleanly on the sheet.
-    let shirt = [38.0f32, 40.0, 48.0];
-    let mut garment = Vec::with_capacity((w * ph * 4) as usize);
+    // Per-cell ink after dot gain, kept so the garment view can be
+    // composited again on another shirt color without re-rendering.
+    let mut cells = Vec::with_capacity(cov.len());
     let mut layers: [Vec<u8>; 5] = Default::default();
     let tint: [[f32; 3]; 5] = [
         [20.0, 20.0, 24.0],
@@ -285,43 +340,29 @@ pub fn render(img: &RgbaImage, s: Settings) -> Result<Rendered, String> {
         [240.0, 210.0, 0.0],
         [250.0, 250.0, 250.0],
     ];
-    for (i, p) in cov.iter().enumerate() {
+    for p in &cov {
         // Ink spreads on film (dot gain): 60 % dot area reads close to solid.
         let e = p.map(|v| 1.0 - (1.0 - v.min(1.0)).powf(DOT_GAIN));
-        let [k, c, m, yy, wh] = e;
-        let base: [f32; 3] = std::array::from_fn(|i| shirt[i] + (255.0 - shirt[i]) * wh);
-        let px = match &proof {
-            // The proof is the color over a full white base; scale by the
-            // actual base so thin white still shows the shirt.
-            Some(pr) => {
-                let q = pr.as_raw();
-                std::array::from_fn(|ch| base[ch] * q[i * 4 + ch] as f32 / 255.0)
-            }
-            None => [
-                base[0] * (1.0 - c) * (1.0 - k),
-                base[1] * (1.0 - m) * (1.0 - k),
-                base[2] * (1.0 - yy) * (1.0 - k),
-            ],
-        };
-        let alpha = e.iter().cloned().fold(0.0f32, f32::max);
-        garment.extend(px.iter().map(|v| v.clamp(0.0, 255.0) as u8));
-        garment.push((alpha * 255.0) as u8);
+        cells.push(e);
         for (i, layer) in layers.iter_mut().enumerate() {
             layer.extend(tint[i].iter().map(|v| *v as u8));
             layer.push((e[i] * 255.0) as u8);
         }
     }
+    let cells = ProofCells {
+        w,
+        h: ph,
+        cells,
+        proof: proof.map(|p| p.into_raw()),
+    };
     let n = (jw as f64) * (rows as f64);
     let full_w = (s.width_mm / 25.4 * 720.0).round() as u64;
     let full_rows =
         (s.width_mm / 25.4 * img.height() as f32 / img.width() as f32 * 1440.0).round() as u64;
     let row_bytes = (full_w * 2).div_ceil(8).div_ceil(4) * 4;
     Ok(Rendered {
-        garment: Rgba {
-            w,
-            h: ph,
-            data: garment,
-        },
+        garment: composite(&cells, None),
+        cells: std::sync::Arc::new(cells),
         layers: layers.map(|data| Rgba { w, h: ph, data }),
         coverage: totals.map(|t| (t * 100.0 / n) as f32),
         ink,

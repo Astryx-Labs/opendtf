@@ -282,3 +282,28 @@ icon!(
     "odtf-drop",
     r#"<path d="M12 3.5c-3 4-5.5 7-5.5 10.2a5.5 5.5 0 0011 0C17.5 10.5 15 7.5 12 3.5z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/>"#
 );
+icon!(
+    QUEUE,
+    "odtf-queue",
+    r#"<path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>"#
+);
+icon!(
+    CLOSE,
+    "odtf-close",
+    r#"<path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round"/>"#
+);
+icon!(
+    PRINT,
+    "odtf-print",
+    r#"<path d="M6 9V4h12v5M6 18H4v-7h16v7h-2M8 14h8v6H8z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/>"#
+);
+icon!(
+    GRIP,
+    "odtf-grip",
+    r#"<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round"/>"#
+);
+icon!(
+    CHEVRON_UP,
+    "odtf-chevron-up",
+    r#"<path d="M6 15l6-6 6 6" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+);

@@ -14,6 +14,8 @@ pub enum Action {
     Save,
     SaveAs,
     Print,
+    /// ⇧⌘P: add the sheet to the job queue.
+    AddToQueue,
     Undo,
     Redo,
     Duplicate,
@@ -43,13 +45,14 @@ pub enum Action {
 
 /// The shortcut sheet (Help → Keyboard shortcuts): keys as shown on macOS,
 /// what they do. Kept next to [`action`] so the two can't drift (see tests).
-pub const SHORTCUTS: [(&str, &str, &str); 36] = [
+pub const SHORTCUTS: [(&str, &str, &str); 37] = [
     ("File", "⌘N", "New project"),
     ("File", "⇧⌘O", "Open project"),
     ("File", "⌘S", "Save project"),
     ("File", "⇧⌘S", "Save project as"),
     ("File", "⌘O", "Add artwork"),
     ("File", "⌘P", "Print sheet"),
+    ("File", "⇧⌘P", "Add the sheet to the queue"),
     ("File", "⌘,", "Settings"),
     ("Edit", "⌘Z", "Undo"),
     ("Edit", "⇧⌘Z", "Redo"),
@@ -102,6 +105,7 @@ pub fn action(ev: &KeyEvent) -> Option<Action> {
             ('s', false) => Action::Save,
             ('s', true) => Action::SaveAs,
             ('p', false) => Action::Print,
+            ('p', true) => Action::AddToQueue,
             ('z', false) => Action::Undo,
             ('z', true) => Action::Redo,
             ('y', false) => Action::TogglePreview,
@@ -235,6 +239,7 @@ pub fn run(s: &mut State, a: Action, tx: &mut Tx) -> bool {
         Action::Save => crate::project::save_then(s, tx, None),
         Action::SaveAs => crate::project::save_as_dialog(s, tx, None),
         Action::Print => s.request_print(),
+        Action::AddToQueue => s.add_to_queue(),
         Action::Undo => return s.undo(),
         Action::Redo => return s.redo(),
         Action::Duplicate => {
@@ -330,6 +335,13 @@ mod tests {
                 Action::SaveAs,
             ),
             (cmd('p'), Action::Print),
+            (
+                ev(Key::Command('P'), |m| {
+                    m.cmd = true;
+                    m.shift = true
+                }),
+                Action::AddToQueue,
+            ),
             (cmd('z'), Action::Undo),
             (
                 ev(Key::Command('z'), |m| {

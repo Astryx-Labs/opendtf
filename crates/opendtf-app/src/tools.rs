@@ -189,11 +189,6 @@ impl State {
         ));
     }
 
-    /// Preview the sheet on a garment color (`None`: the film look).
-    pub fn set_garment(&mut self, g: Option<[u8; 3]>) {
-        self.print.garment = g;
-    }
-
     /// Turn the selected item's garment knockout on (defaults, the garment
     /// color of `garment`) or off. One undo step.
     pub fn set_knockout(&mut self, garment: Option<[u8; 3]>) {
@@ -210,6 +205,7 @@ impl State {
                 None => Knockout::for_garment(g, dpi),
             });
         });
+        self.auto_dots();
     }
 
     /// Change the selected item's knockout (live while a slider moves). The
@@ -224,6 +220,9 @@ impl State {
                 k.px_per_inch = dpi;
             }
         });
+        if done {
+            self.auto_dots();
+        }
     }
 
     /// A click on item `i` at `(u, v)` while picking the garment color:

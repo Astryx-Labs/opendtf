@@ -50,6 +50,7 @@ pub fn render_all_now(s: &mut State) {
         let w = s.items[i].w_mm;
         s.apply((i, w, img, r));
     }
+    s.proofs_now();
 }
 
 fn scene_halftone(s: &mut State) {
@@ -371,6 +372,115 @@ fn scene_photo(s: &mut State) {
     add_photo_for(s, "workspace");
     render_all_now(s);
     s.set_preview(1);
+}
+
+/// Review scenes (the real order sheet): one design of the order selected
+/// and framed, with a halftone / knockout / halftoned white applied.
+fn review_on(s: &mut State, shot: &str, garment: Option<[u8; 3]>) -> bool {
+    if !order_sheet(s, true) {
+        return false;
+    }
+    s.view_size = [880.0, 640.0];
+    s.set_garment(garment);
+    if let Some(stem) = scene_art(shot)
+        .first()
+        .and_then(|p| p.file_stem())
+        .and_then(|x| x.to_str())
+        .map(str::to_string)
+    {
+        select_named(s, &stem);
+        frame_selection(s);
+    }
+    true
+}
+
+/// The tiger as a dot screen on a black shirt: dots from the light areas,
+/// knocked out (the shirt fills the shadows).
+fn scene_review_halftone_dots(s: &mut State) {
+    if !review_on(s, "white", Some([0x14, 0x14, 0x16])) {
+        return;
+    }
+    s.set_tool(Tool::Halftone);
+    s.set_halftone(true);
+    s.halftone_live(true, |h| {
+        h.pattern = 0;
+        h.lpi = 30.0;
+        h.angle = 22.0;
+        h.knockout = true;
+        h.from_light = true;
+    });
+    // Close enough to see the screen itself.
+    s.zoom_fit_selection();
+    render_all_now(s);
+}
+
+/// The macaw as a line screen on a white shirt.
+fn scene_review_halftone_lines(s: &mut State) {
+    if !review_on(s, "workspace", Some([0xf4, 0xf4, 0xf2])) {
+        return;
+    }
+    s.set_tool(Tool::Halftone);
+    s.set_halftone(true);
+    s.halftone_live(true, |h| {
+        h.pattern = 1;
+        h.lpi = 25.0;
+        h.angle = 45.0;
+        h.knockout = true;
+        h.from_light = false;
+    });
+    // Close enough to see the screen itself.
+    s.zoom_fit_selection();
+    render_all_now(s);
+}
+
+/// The tiger with a black-shirt knockout, previewed on a black shirt.
+fn scene_review_knockout_black(s: &mut State) {
+    if !review_on(s, "white", Some([0x14, 0x14, 0x16])) {
+        return;
+    }
+    s.set_tool(Tool::Halftone);
+    let dpi = s.item().map(|it| it.edit_dpi()).unwrap_or(300.0);
+    s.edit_selected(|e| {
+        e.knockout = Some(opendtf_rip::knockout::Knockout::for_garment([0, 0, 0], dpi));
+    });
+    render_all_now(s);
+}
+
+/// Halftoned white underbase: the Print view's white channel of the order,
+/// the macaw framed.
+fn scene_review_white_screen(s: &mut State) {
+    if !review_on(s, "workspace", None) {
+        return;
+    }
+    s.print.white_screen = Some(opendtf_rip::underbase::WhiteScreen::default());
+    s.collapsed = [true, true, false, true, true, true];
+    s.set_preview(1);
+    s.layer = 1;
+    render_all_now(s);
+}
+
+/// Headless: the whole order on a black shirt (Image view, "On garment").
+fn scene_garment_order(s: &mut State) {
+    if order_sheet(s, true) {
+        s.view_size = [880.0, 640.0];
+        s.zoom_fit();
+    } else {
+        scene_sheet(s);
+    }
+    // Navy reads clearly against the dark film in a screenshot.
+    s.set_garment(Some([0x1f, 0x2a, 0x44]));
+    s.set_preview(0);
+    if let Some(stem) = scene_art("white")
+        .first()
+        .and_then(|p| p.file_stem())
+        .and_then(|x| x.to_str())
+        .map(str::to_string)
+    {
+        select_named(s, &stem);
+        frame_selection(s);
+        s.select(None);
+    }
+    render_all_now(s);
 }
 
 /// Headless: the same photo with the earlier settings (small drops only, 60 % cap).
@@ -1038,6 +1148,49 @@ fn scene_fit_tall(s: &mut State) {
 
 type Scene = (&'static str, fn(&mut State));
 
+/// Headless: the whole order in the Print view, soft-proofed on a shirt.
+fn proof_on(s: &mut State, garment: [u8; 3]) {
+    if order_sheet(s, true) {
+        s.view_size = [880.0, 640.0];
+        s.zoom_fit();
+    } else {
+        scene_sheet(s);
+    }
+    s.set_garment(Some(garment));
+    s.set_preview(1);
+    s.layer = 0;
+    render_all_now(s);
+}
+
+fn scene_proof_red_shirt(s: &mut State) {
+    proof_on(s, crate::tools::GARMENTS[4].1);
+}
+
+fn scene_proof_black_shirt(s: &mut State) {
+    proof_on(s, crate::tools::GARMENTS[0].1);
+}
+
+/// A new halftone on a black shirt: Dots from switched itself to the light
+/// areas (not set by hand).
+fn scene_auto_dots_dark(s: &mut State) {
+    if !review_on(s, "white", Some([0x14, 0x14, 0x16])) {
+        return;
+    }
+    s.set_tool(Tool::Halftone);
+    s.halftone_live(true, |h| {
+        h.pattern = 0;
+        h.lpi = 30.0;
+        h.knockout = true;
+        h.from_light = false;
+    });
+    s.set_halftone(true);
+    s.zoom_fit_selection();
+    // Room for the Halftone group's Dots from.
+    s.preview_folded = true;
+    s.folded.push("Knockout");
+    render_all_now(s);
+}
+
 pub const SCENES: &[Scene] = &[
     ("color", scene_color),
     ("color-builtin", scene_color_builtin),
@@ -1049,6 +1202,14 @@ pub const SCENES: &[Scene] = &[
     ("knockout", scene_knockout),
     ("white-halftone", scene_white_halftone),
     ("photo", scene_photo),
+    ("garment-order", scene_garment_order),
+    ("review-halftone-dots", scene_review_halftone_dots),
+    ("proof-red-shirt", scene_proof_red_shirt),
+    ("proof-black-shirt", scene_proof_black_shirt),
+    ("auto-dots-dark", scene_auto_dots_dark),
+    ("review-halftone-lines", scene_review_halftone_lines),
+    ("review-knockout-black", scene_review_knockout_black),
+    ("review-white-screen", scene_review_white_screen),
     ("photo-old", scene_photo_old),
     ("photo-original", scene_photo_original),
     ("photo-dark", scene_photo_dark),
@@ -1166,7 +1327,184 @@ pub const SCENES: &[Scene] = &[
     ("nest-shapes", crate::gang::scene_nest_shapes),
     ("nest-boxes", crate::gang::scene_nest_boxes),
     ("nest-dialog", crate::gang::scene_nest_dialog),
+    ("queue-printing", scene_queue_printing),
+    ("queue-add-menu", scene_queue_add_menu),
+    ("queue-history", scene_queue_history),
+    ("queue-paused", scene_queue_paused),
 ];
+
+// ── the job queue ─────────────────────────────────────────────────────
+
+/// The sheet (the real order when `OPENDTF_SCENE_ART` is set) and three
+/// jobs made from it: the whole order, the shirt designs, the florals.
+/// The sheet is left as the whole order.
+fn queue_jobs(s: &mut State) -> Vec<crate::queue::QueueJob> {
+    let real = order_sheet(s, true);
+    if !real {
+        scene_small_sheet(s);
+    }
+    s.view_size = [820.0, 700.0];
+    s.zoom_fit();
+    let all = s.items.clone();
+    let mut jobs = Vec::new();
+    let mut take = |s: &mut State, name: &str, keep: &dyn Fn(&crate::Item) -> bool| {
+        s.items = all.iter().filter(|i| keep(i)).cloned().collect();
+        if s.items.is_empty() {
+            s.items = all.clone();
+        } else if s.items.len() != all.len() {
+            s.auto_arrange();
+        }
+        let mut j = s.snapshot_job();
+        j.info.name = name.to_string();
+        jobs.push(j);
+    };
+    take(s, "Sunday market order", &|_| true);
+    take(s, "Crew 2026 shirts", &|i| {
+        i.text.is_some() || i.name.contains("tiger") || i.name.contains("butterfly")
+    });
+    take(s, "Florals, pockets ×24", &|i| {
+        ["sunflower", "monstera", "maple", "chili", "leaf", "flower"]
+            .iter()
+            .any(|n| i.name.contains(n))
+    });
+    s.items = all;
+    s.select(None);
+    jobs
+}
+
+/// The printer printing job 1 of the queue at pass `done` of `total`.
+fn queue_printing_now(s: &mut State, done: usize, total: usize) {
+    let jobs = queue_jobs(s);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
+    let id = jobs[0].info.id;
+    for j in jobs {
+        s.jobs.push(j);
+    }
+    s.jobs.begin(id, false);
+    if let Some(a) = s.jobs.active.as_mut() {
+        a.printing = true;
+    }
+    s.jobs.armed = true;
+    let mut plan = print::Plan::example(total);
+    plan.est_secs = s.jobs.jobs[0].info.est.secs;
+    s.print_flow = PrintFlow::Printing {
+        progress: print::Progress {
+            done,
+            total,
+            last: format!("pass {done}/{total}: -> 2944 cols"),
+            finished: None,
+            ..Default::default()
+        },
+        plan,
+    };
+}
+
+/// Headless: the queue panel while job 1 of 3 prints.
+fn scene_queue_printing(s: &mut State) {
+    queue_printing_now(s, 34, 120);
+    s.jobs.set_film_left(Some(42.0));
+    s.jobs.ui.film_field.set_value(Some(42.0));
+    s.jobs.ui.open = true;
+}
+
+/// Headless: Print sheet ▾ open while printing, and the note after adding.
+fn scene_queue_add_menu(s: &mut State) {
+    queue_printing_now(s, 34, 120);
+    let crew = s.jobs.jobs.remove(1);
+    s.jobs.jobs.truncate(1);
+    let wait = s.jobs.secs_before(u64::MAX, s.active_done());
+    s.jobs.push(crew);
+    s.jobs.ui.add_menu = true;
+    s.toast(format!(
+        "“Crew 2026 shirts” added to the queue: job 2 of 2, starts in ≈ {}.",
+        crate::queue::fmt_min(wait)
+    ));
+}
+
+/// Headless: the History tab, grouped by day.
+fn scene_queue_history(s: &mut State) {
+    let jobs = queue_jobs(s);
+    let now = crate::queue::now_ms();
+    let today = crate::queue::day_start(now);
+    let hour = 3_600_000;
+    let entry = |j: &crate::queue::QueueJob, ended: i64, outcome| crate::queue::HistoryEntry {
+        info: j.info.clone(),
+        ended,
+        secs: j.info.est.secs,
+        outcome,
+        thumb: j.thumb.clone(),
+        input: None,
+    };
+    use crate::queue::Outcome;
+    let mut florals = jobs[2].clone();
+    florals.info.print.speed = opendtf_protocol::pass::PrintSpeed::Medium;
+    for e in [
+        entry(
+            &jobs[0],
+            today - 24 * hour + 11 * hour + 40 * 60_000,
+            Outcome::Printed,
+        ),
+        entry(
+            &florals,
+            today - 24 * hour + 16 * hour + 2 * 60_000,
+            Outcome::Canceled {
+                done: 61,
+                total: 98,
+            },
+        ),
+        entry(
+            &jobs[0],
+            (today + 14 * hour + 14 * 60_000).min(now - 2 * hour),
+            Outcome::Printed,
+        ),
+        entry(
+            &jobs[1],
+            (today + 14 * hour + 25 * 60_000).min(now - hour),
+            Outcome::Printed,
+        ),
+    ] {
+        s.jobs.record(e);
+    }
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
+    s.jobs.ui.open = true;
+    s.jobs.ui.tab = crate::queue::Tab::History;
+}
+
+/// Headless: the queue stopped (the cover opened during job 2), and too
+/// little film left for the rest.
+fn scene_queue_paused(s: &mut State) {
+    let mut jobs = queue_jobs(s);
+    jobs.remove(0);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
+    let need: f64 = jobs.iter().map(|j| j.info.film_m()).sum();
+    let id = jobs[0].info.id;
+    let name = jobs[0].info.name.clone();
+    for j in jobs {
+        s.jobs.push(j);
+    }
+    s.jobs
+        .set_film_left(Some((need * 0.8 * 10.0).round() / 10.0));
+    s.jobs.ui.film_field.set_value(s.jobs.film_left_m);
+    s.jobs.begin(id, false);
+    s.jobs.end(
+        crate::queue::Outcome::Failed {
+            done: 17,
+            total: 82,
+            reason: "the printer reports a blocking state (400f=0x41); cover open?".into(),
+        },
+        95.0,
+        0.0,
+        "The printer's cover was opened. The head is parked and capped. Nothing else in the \
+         queue will start until you choose.",
+    );
+    if let Some(st) = s.jobs.stop.as_mut() {
+        st.name = name;
+    }
+    s.jobs.ui.open = true;
+}
 
 // ── projects, presets, cost ───────────────────────────────────────────
 

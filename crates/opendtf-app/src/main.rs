@@ -40,6 +40,7 @@ mod prefs;
 mod presets;
 mod print;
 mod project;
+mod queue;
 mod render;
 mod scenes;
 mod scope;
@@ -56,6 +57,7 @@ mod view_options;
 mod view_prefs;
 mod view_preview;
 mod view_project;
+mod view_queue;
 mod view_tools;
 mod view_update;
 
@@ -106,12 +108,77 @@ const UNDO_MAX: usize = 100;
 
 #[derive(Clone)]
 pub struct Preview {
+    /// The film look (no garment chosen).
     pub garment: Pixels,
     pub layers: [Pixels; 5],
     pub coverage: [f32; 5],
     /// Ink use in separation terms (the Preview panel's ink bars).
     pub ink: render::Ink,
+    /// What the garment proofs are composited from.
+    pub cells: Arc<render::ProofCells>,
+    /// Soft proofs on garment colors, most recently made first (at most
+    /// [`PROOF_CACHE`]). Stale ones came from the previous render and show
+    /// only until a fresh one for the color is ready.
+    pub proofs: Vec<GarmentProof>,
 }
+
+#[derive(Clone)]
+pub struct GarmentProof {
+    pub garment: [u8; 3],
+    pub px: Pixels,
+    pub fresh: bool,
+}
+
+/// A shirt dark enough (CIE L* below 50) that halftone dots should come
+/// from the art's light areas.
+pub fn dark_shirt(g: [u8; 3]) -> bool {
+    opendtf_rip::filters::lab(g)[0] < 50.0
+}
+
+/// Garment proofs kept per item (switching back and forth is instant).
+const PROOF_CACHE: usize = 4;
+/// Quiet time after a garment color change before proofs are made: a
+/// quick run through the swatches only makes the last one.
+const PROOF_DEBOUNCE: Duration = Duration::from_millis(200);
+
+impl Preview {
+    /// The garment view for `garment`: its proof (fresh, else the stale one
+    /// from the last render), else the last proof made while a new one is
+    /// on its way, else the film look.
+    pub fn garment_px(&self, garment: Option<[u8; 3]>) -> &Pixels {
+        let Some(g) = garment else {
+            return &self.garment;
+        };
+        let mut hit = self.proofs.iter().filter(|p| p.garment == g);
+        hit.clone()
+            .find(|p| p.fresh)
+            .or_else(|| hit.next())
+            .or(self.proofs.first())
+            .map_or(&self.garment, |p| &p.px)
+    }
+
+    /// Needs a fresh proof for `garment`.
+    pub fn wants_proof(&self, garment: [u8; 3]) -> bool {
+        !self.proofs.iter().any(|p| p.fresh && p.garment == garment)
+    }
+
+    fn add_proof(&mut self, garment: [u8; 3], px: Pixels) {
+        self.proofs.retain(|p| p.garment != garment);
+        self.proofs.insert(
+            0,
+            GarmentProof {
+                garment,
+                px,
+                fresh: true,
+            },
+        );
+        self.proofs.truncate(PROOF_CACHE);
+    }
+}
+
+/// Finished garment proofs: the color and, per item, the cells they were
+/// made from with the result.
+type ProofDone = ([u8; 3], Vec<(Arc<render::ProofCells>, render::Rgba)>);
 
 /// A spot white channel loaded with the artwork (TIFF "W1" / "White").
 #[derive(Clone)]
@@ -173,6 +240,9 @@ pub struct Item {
     pub edits: Edits,
     /// Artistic halftone applied after the edits.
     pub halftone: Option<ArtHalftone>,
+    /// The halftone's Dots from was chosen by hand: it no longer follows
+    /// the shirt (see [`State::auto_dots`]).
+    pub dots_pinned: bool,
     /// The working image (`source` → edits → halftone): what previews and prints.
     pub image: Arc<RgbaImage>,
     /// Width of the edited artwork before the halftone (the halftone may
@@ -247,6 +317,7 @@ impl Item {
             source,
             edits: Edits::default(),
             halftone: None,
+            dots_pinned: false,
             made: (Edits::default(), None),
             x_mm: 0.0,
             y_mm: 0.0,
@@ -340,6 +411,31 @@ impl Item {
     pub fn edit_dpi(&self) -> f32 {
         self.edited_w as f32 / (self.w_mm / 25.4)
     }
+    /// Keep the halftone and knockout screens at their set lines per inch on
+    /// the garment: they're stored at the artwork's resolution, which changes
+    /// when the item is resized (a 35 lpi screen would otherwise become 17 lpi
+    /// at twice the size). True if a screen changed (the item is then stale).
+    pub fn sync_screen_dpi(&mut self) -> bool {
+        let dpi = self.edit_dpi();
+        if !dpi.is_finite() || dpi <= 0.0 {
+            return false;
+        }
+        let off = |v: f32| v.is_finite() && ((v - dpi) / dpi).abs() > 0.005;
+        let mut changed = false;
+        if let Some(h) = self.halftone.as_mut()
+            && off(h.px_per_inch)
+        {
+            h.px_per_inch = dpi;
+            changed = true;
+        }
+        if let Some(k) = self.edits.knockout.as_mut()
+            && off(k.px_per_inch)
+        {
+            k.px_per_inch = dpi;
+            changed = true;
+        }
+        changed
+    }
     /// The working image doesn't reflect the edit stack yet.
     pub fn stale(&self) -> bool {
         self.made != (self.edits, self.halftone)
@@ -367,6 +463,7 @@ impl Item {
             angle_deg: 0.0,
             knockout: false,
             px_per_inch: f32::NAN,
+            from_light: false,
         });
         self.made.1 = never;
         self.live_made.1 = never;
@@ -607,8 +704,9 @@ pub struct Print {
     /// Halftoned white underbase: under solid color only part of the area
     /// gets white, as dots (lighter, softer large prints). `None` = solid.
     pub white_screen: Option<opendtf_rip::underbase::WhiteScreen>,
-    /// Preview the artwork on this garment color (canvas and Preview panel,
-    /// Image view); `None` = the film look. View only: prints don't change.
+    /// Preview the artwork on this garment color (canvas and Preview panel:
+    /// the Image view, and the Print view as a soft proof); `None` = the film
+    /// look. View only: prints don't change.
     pub garment: Option<[u8; 3]>,
 }
 
@@ -714,6 +812,8 @@ pub struct Halftone {
     pub lpi: f32,
     pub angle: f32,
     pub knockout: bool,
+    /// Dots from the light areas (dark shirts) instead of the dark ones.
+    pub from_light: bool,
 }
 
 impl Halftone {
@@ -727,6 +827,7 @@ impl Halftone {
             lpi: h.lpi,
             angle: h.angle_deg,
             knockout: h.knockout,
+            from_light: h.from_light,
         }
     }
 
@@ -738,6 +839,7 @@ impl Halftone {
             angle_deg: self.angle,
             knockout: self.knockout,
             px_per_inch,
+            from_light: self.from_light,
         }
     }
 }
@@ -749,6 +851,7 @@ impl Default for Halftone {
             lpi: 35.0,
             angle: 22.0,
             knockout: true,
+            from_light: false,
         }
     }
 }
@@ -1119,6 +1222,8 @@ pub struct State {
     live_job: Latest<LiveDone>,
     /// Fires [`SETTLE`] after the last live step: time for full resolution.
     settle: Latest<()>,
+    /// Garment soft proofs (debounced; newest color wins).
+    proof_job: Latest<ProofDone>,
     /// Numbers live and full-resolution requests (see `Item::art_seq`).
     seq: u64,
     /// Time the last proxy update took, ms.
@@ -1181,10 +1286,23 @@ pub struct State {
     pub overlap_cache: std::cell::RefCell<Option<OverlapCache>>,
     /// The status bar's Preflight popover is open.
     pub preflight_open: bool,
+    /// The job queue and the print history (`queue.rs`).
+    pub jobs: queue::Queue,
+    /// A queued job being composed and woven for the printer.
+    queue_prep: Latest<Result<print::Prepared, String>>,
+    /// "Print sheet": the sheet as it was when the dialog opened; it joins
+    /// the queue as its active job when the print is confirmed.
+    pub print_now: Option<queue::QueueJob>,
+    /// Tests: print on this simulated printer instead of USB.
+    #[cfg(test)]
+    pub sim_printer: Option<Box<dyn FnMut() -> opendtf_usb::printer::Printer + Send>>,
+    /// Tests: pause each simulated job as it starts.
+    #[cfg(test)]
+    pub sim_pause_at_start: bool,
 }
 
 /// Edits still to apply to an item for printing: source, edits, halftone.
-type Pending = (Arc<RgbaImage>, Edits, Option<ArtHalftone>);
+pub type Pending = (Arc<RgbaImage>, Edits, Option<ArtHalftone>);
 
 /// A finished preview: item index, width and image it was rendered for.
 type RenderDone = (usize, f32, Arc<RgbaImage>, Result<Rendered, String>);
@@ -1276,6 +1394,7 @@ impl Default for State {
             live_inflight: false,
             live_job: Latest::default(),
             settle: Latest::default().debounce(SETTLE),
+            proof_job: Latest::default().debounce(PROOF_DEBOUNCE),
             seq: 0,
             live_ms: None,
             before_view: false,
@@ -1307,6 +1426,13 @@ impl Default for State {
             prefs: prefs::PrefsUi::default(),
             overlap_cache: Default::default(),
             preflight_open: false,
+            jobs: queue::Queue::default(),
+            queue_prep: Latest::default(),
+            print_now: None,
+            #[cfg(test)]
+            sim_printer: None,
+            #[cfg(test)]
+            sim_pause_at_start: false,
         };
         s.project.mark_saved(s.fingerprint());
         s
@@ -1349,6 +1475,8 @@ impl State {
                 s.prices = cost::Prices::load(&dir);
                 s.price_fields = cost::price_fields(&s.prices);
                 s.init_prefs(&dir);
+                s.jobs = queue::Queue::load(&dir.join(queue::DIR));
+                s.jobs.ui.film_field.set_value(s.jobs.film_left_m);
             }
         }
         // Headless renders never touch USB (not even listing devices).
@@ -1371,7 +1499,7 @@ impl State {
 
     /// Nothing runs on the print worker and no print dialog is up.
     pub fn idle(&self) -> bool {
-        matches!(self.print_flow, PrintFlow::Idle) && !print::busy()
+        matches!(self.print_flow, PrintFlow::Idle) && !print::busy() && self.jobs.active.is_none()
     }
 
     /// A modal dialog or panel is up (shortcuts wait).
@@ -1465,7 +1593,8 @@ impl State {
     /// Edits still being applied are finished on the worker first, so the
     /// print always matches the edit stacks.
     pub fn request_print(&mut self) {
-        if !matches!(self.print_flow, PrintFlow::Idle) || print::busy() {
+        self.jobs.ui.add_menu = false;
+        if !self.idle() {
             return;
         }
         self.banner = None;
@@ -1474,29 +1603,16 @@ impl State {
             return;
         }
         self.print_flow = PrintFlow::Preparing;
-        let job = (
-            self.sheet_jobs(),
-            self.roll_mm,
-            self.print.mirror,
-            self.print.margin_mm,
-            (self.job_weave(), self.print.auto_cut),
+        // The sheet as it is now: what prints, and what the queue and the
+        // history keep of this job.
+        let job = self.snapshot_job();
+        let input = job.input.clone().expect("a new snapshot has its input");
+        let auto_cut = self.print.auto_cut;
+        self.print_now = Some(job);
+        self.prepare_job.request(
+            ((*input).clone(), auto_cut),
+            |(input, auto_cut): (queue::JobInput, bool)| input.prepare(auto_cut, 0.0),
         );
-        self.prepare_job
-            .request(job, |(jobs, roll, mirror, margin, (weave, auto_cut))| {
-                let items: Vec<print::SheetItem> = jobs
-                    .into_iter()
-                    .map(|(mut it, pending)| {
-                        if let Some((src, e, h)) = pending {
-                            it.image = process(src, e, h).out;
-                        }
-                        it
-                    })
-                    .collect();
-                print::prepare(&items, roll, mirror, margin, weave).map(|mut p| {
-                    p.set_auto_cut(auto_cut);
-                    p
-                })
-            });
     }
 
     /// On a cut sheet, artwork past the sheet's end can't print.
@@ -1524,7 +1640,7 @@ impl State {
     /// "Nozzle check": no preparation needed; open the confirmation.
     pub fn request_nozzle_check(&mut self) {
         self.maint_open = false;
-        if !matches!(self.print_flow, PrintFlow::Idle) || print::busy() {
+        if !self.idle() {
             return;
         }
         self.banner = None;
@@ -1534,7 +1650,7 @@ impl State {
     /// Maintenance panel → an operation: open its confirmation.
     pub fn request_maint(&mut self, op: print::MaintOp) {
         self.maint_open = false;
-        if !matches!(self.print_flow, PrintFlow::Idle) || print::busy() {
+        if !self.idle() {
             return;
         }
         // The cut moves the film and the carriage far out: only on a
@@ -1794,6 +1910,14 @@ impl State {
         if self.print_flow.dialog_open() {
             self.prepare_job.cancel();
             self.print_flow = PrintFlow::Idle;
+            self.drop_print_now();
+        }
+    }
+
+    /// The Print dialog closed without printing: forget its snapshot.
+    fn drop_print_now(&mut self) {
+        if let Some(j) = self.print_now.take() {
+            self.jobs.forget_files(&[j.info.id]);
         }
     }
 
@@ -1804,28 +1928,67 @@ impl State {
             self.print_flow = flow;
             return;
         };
-        let plan = prep.plan.clone();
-        let nozzle_check = plan.nozzle_check;
-        match print::start(*prep, self.waker.clone()) {
-            Ok(shared) => {
-                let progress = shared.lock().map(|p| p.clone()).unwrap_or_default();
-                // Clean during long prints (Preferences → Printer → Maintenance): the
-                // saved pass counter carries over from earlier jobs.
-                let every = self.prefs.prefs.clean_every_passes;
-                progress
-                    .control
-                    .set_clean_interval((every > 0 && !nozzle_check).then_some(every));
-                progress
-                    .control
-                    .set_passes_since_clean(self.prefs.prefs.passes_since_clean);
-                self.print_progress = Some(shared);
-                self.print_flow = PrintFlow::Printing { plan, progress };
-            }
+        let nozzle_check = prep.plan.nozzle_check;
+        match self.start_prepared(*prep) {
+            Ok(()) if !nozzle_check => self.queue_print_now_started(),
+            Ok(()) => {}
             Err(e) => {
+                self.drop_print_now();
                 self.banner_title = "Print failed".into();
                 self.banner = Some(print::explain(&e));
             }
         }
+        if nozzle_check {
+            self.drop_print_now();
+        }
+    }
+
+    /// Start a prepared job on the print worker (the Print dialog's and the
+    /// queue's): the clean during long prints with the pass counter carried
+    /// over from earlier jobs.
+    fn start_prepared(&mut self, prep: print::Prepared) -> Result<(), String> {
+        let plan = prep.plan.clone();
+        let nozzle_check = plan.nozzle_check;
+        let shared = self.spawn_print(prep)?;
+        let progress = shared.lock().map(|p| p.clone()).unwrap_or_default();
+        // Clean during long prints (Preferences → Printer → Maintenance): the
+        // saved pass counter carries over from earlier jobs.
+        let every = self.prefs.prefs.clean_every_passes;
+        progress
+            .control
+            .set_clean_interval((every > 0 && !nozzle_check).then_some(every));
+        progress
+            .control
+            .set_passes_since_clean(self.prefs.prefs.passes_since_clean);
+        self.print_progress = Some(shared);
+        self.print_flow = PrintFlow::Printing { plan, progress };
+        Ok(())
+    }
+
+    #[cfg(not(test))]
+    fn spawn_print(
+        &mut self,
+        prep: print::Prepared,
+    ) -> Result<Arc<Mutex<print::Progress>>, String> {
+        print::start(prep, self.waker.clone())
+    }
+
+    /// Tests: the simulated printer when one is set (never USB).
+    #[cfg(test)]
+    fn spawn_print(
+        &mut self,
+        prep: print::Prepared,
+    ) -> Result<Arc<Mutex<print::Progress>>, String> {
+        let Some(open) = self.sim_printer.as_mut() else {
+            return Err("tests never print over USB".into());
+        };
+        let shared = print::start_on(prep, open())?;
+        if self.sim_pause_at_start
+            && let Ok(p) = shared.lock()
+        {
+            p.control.pause();
+        }
+        Ok(shared)
     }
 
     /// Pick up a finished preparation and the print worker's progress.
@@ -1850,6 +2013,10 @@ impl State {
                 self.print_progress = None;
                 let maint = self.print_flow.maintaining().map(|(op, _)| op);
                 let manual = self.print_flow.manual();
+                let sheet_plan = match &self.print_flow {
+                    PrintFlow::Printing { plan, .. } if !plan.nozzle_check => Some(plan.clone()),
+                    _ => None,
+                };
                 // Any completed head clean starts the count again.
                 if matches!(
                     maint,
@@ -1898,6 +2065,11 @@ impl State {
                     }
                     return true;
                 }
+                // A sheet job: the queue records it, and stops on an error
+                // or a cancel (its banner then says why).
+                let queue_stopped = sheet_plan
+                    .as_ref()
+                    .is_some_and(|plan| self.queue_job_ended(plan, &now, &done));
                 if matches!(&done, Err(e) if e == print::CANCELED) {
                     self.message = Some(format!(
                         "Print canceled after {} of {} passes; carriage home, head capped.",
@@ -1916,6 +2088,7 @@ impl State {
                             now.total
                         ))
                     }
+                    (Err(_), None) if queue_stopped => {}
                     (Err(e), op) => {
                         self.banner_title = match op {
                             Some(op) => format!("{} failed", op.title()),
@@ -4245,14 +4418,68 @@ impl State {
     }
 
     /// Turn the selected item's halftone on (with the panel's settings) or
-    /// off. Non-destructive; one undo step.
+    /// off. Non-destructive; one undo step. A new halftone's Dots from
+    /// follows the shirt.
     pub fn set_halftone(&mut self, on: bool) {
         let Some(i) = self.primary() else { return };
         let opts = self.halftone.options(self.items[i].edit_dpi());
         self.checkpoint();
         self.items[i].halftone = on.then_some(opts);
+        self.items[i].dots_pinned = false;
         self.message = None;
+        self.auto_dots();
         self.pump_proc();
+    }
+
+    /// Dots from, chosen by hand for the selected item: it stays put when
+    /// the shirt changes.
+    pub fn set_dots_from(&mut self, from_light: bool) {
+        self.halftone_live(true, |h| h.from_light = from_light);
+        if let Some(it) = self.primary().and_then(|i| self.items.get_mut(i))
+            && it.halftone.is_some()
+        {
+            it.dots_pinned = true;
+        }
+    }
+
+    /// The shirt item `it` prints on: its knockout's garment, else the
+    /// sheet's preview garment (`None`: not known).
+    pub fn shirt_for(&self, it: &Item) -> Option<[u8; 3]> {
+        it.edits.knockout.map(|k| k.garment).or(self.print.garment)
+    }
+
+    /// Dots from follows the shirt on every halftone not set by hand: on a
+    /// dark shirt (L* below 50) the dots come from the light areas, so the
+    /// shirt fills the shadows; on a light one, from the dark areas.
+    pub fn auto_dots(&mut self) {
+        let mut changed = false;
+        for i in 0..self.items.len() {
+            let it = &self.items[i];
+            if it.dots_pinned {
+                continue;
+            }
+            let (Some(mut h), Some(g)) = (it.halftone, self.shirt_for(it)) else {
+                continue;
+            };
+            let want = dark_shirt(g);
+            if h.from_light != want {
+                h.from_light = want;
+                self.items[i].halftone = Some(h);
+                changed = true;
+            }
+        }
+        if changed {
+            if let Some(h) = self.item().and_then(|it| it.halftone) {
+                self.halftone = Halftone::of(&h);
+            }
+            self.pump_proc();
+        }
+    }
+
+    /// Dots from is following the shirt for the selected item.
+    pub fn dots_auto(&self) -> bool {
+        self.item()
+            .is_some_and(|it| !it.dots_pinned && self.shirt_for(it).is_some())
     }
 
     /// Halftone the selected item with the panel's settings.
@@ -4412,6 +4639,18 @@ impl State {
     /// the settle timer). True when something changed.
     fn poll_jobs(&mut self) -> bool {
         let mut changed = false;
+        // After a resize (not while dragging one): re-screen halftones and
+        // knockouts at their set lines per inch.
+        if self.gesture.is_none() {
+            let mut resized = false;
+            for it in &mut self.items {
+                resized |= it.sync_screen_dpi();
+            }
+            if resized {
+                self.pump_proc();
+                changed = true;
+            }
+        }
         if let Some(r) = self.live_job.take() {
             self.live_done(r);
             changed = true;
@@ -4433,6 +4672,10 @@ impl State {
         }
         if let Some(r) = self.latest.take() {
             self.apply(r);
+            changed = true;
+        }
+        if let Some(r) = self.proof_job.take() {
+            self.proofs_done(r);
             changed = true;
         }
         changed |= self.poll_nest();
@@ -4557,18 +4800,100 @@ impl State {
             (Some(it), Ok(r)) if (it.w_mm - w).abs() < 0.5 => {
                 let px = |p: render::Rgba| Pixels::from_rgba(p.w, p.h, p.data);
                 let [k, c, m, y, wh] = r.layers;
+                // Keep showing the old proofs until fresh ones are made.
+                let proofs = it.preview.take().map_or(Vec::new(), |p| {
+                    p.proofs
+                        .into_iter()
+                        .map(|g| GarmentProof { fresh: false, ..g })
+                        .collect()
+                });
                 it.preview = Some(Preview {
                     garment: px(r.garment),
                     layers: [px(k), px(c), px(m), px(y), px(wh)],
                     coverage: r.coverage,
                     ink: r.ink,
+                    cells: r.cells,
+                    proofs,
                 });
                 it.preview_w = w;
+                self.request_proofs();
             }
             (_, Err(e)) => self.message = Some(format!("Preview failed: {e}")),
             _ => {}
         }
         self.pump();
+    }
+
+    /// Show the sheet on a garment color (`None`: the film look). View
+    /// only; the soft proofs follow in the background, and halftones that
+    /// weren't set by hand switch their Dots from to suit the shirt.
+    pub fn set_garment(&mut self, g: Option<[u8; 3]>) {
+        self.print.garment = g;
+        self.request_proofs();
+        self.auto_dots();
+    }
+
+    /// Composite garment proofs off-thread, after [`PROOF_DEBOUNCE`] of
+    /// quiet, for every item without a fresh one in the chosen color
+    /// (the canvas and the navigator show the whole sheet). A newer request
+    /// replaces a waiting one.
+    fn request_proofs(&mut self) {
+        let Some(g) = self.print.garment else {
+            self.proof_job.cancel();
+            return;
+        };
+        let want: Vec<_> = self
+            .items
+            .iter()
+            .filter_map(|it| it.preview.as_ref())
+            .filter(|p| p.wants_proof(g))
+            .map(|p| p.cells.clone())
+            .collect();
+        if want.is_empty() {
+            self.proof_job.cancel();
+            return;
+        }
+        self.proof_job.request((g, want), |(g, want)| {
+            let done = want
+                .into_iter()
+                .map(|c| {
+                    let px = render::composite(&c, Some(g));
+                    (c, px)
+                })
+                .collect();
+            (g, done)
+        });
+    }
+
+    /// Install finished proofs on the previews they were made from (a
+    /// preview rendered since then gets its own).
+    fn proofs_done(&mut self, (g, done): ProofDone) {
+        for (cells, px) in done {
+            let hit = self
+                .items
+                .iter_mut()
+                .filter_map(|it| it.preview.as_mut())
+                .find(|p| Arc::ptr_eq(&p.cells, &cells));
+            if let Some(p) = hit {
+                p.add_proof(g, Pixels::from_rgba(px.w, px.h, px.data));
+            }
+        }
+        // The color changed again meanwhile: make that one too.
+        if self.print.garment != Some(g) {
+            self.request_proofs();
+        }
+    }
+
+    /// Headless: every item's proof in the chosen garment color, now.
+    pub fn proofs_now(&mut self) {
+        self.proof_job.cancel();
+        let Some(g) = self.print.garment else { return };
+        for p in self.items.iter_mut().filter_map(|it| it.preview.as_mut()) {
+            if p.wants_proof(g) {
+                let px = render::composite(&p.cells, Some(g));
+                p.add_proof(g, Pixels::from_rgba(px.w, px.h, px.data));
+            }
+        }
     }
 
     pub fn rendering(&self) -> bool {
@@ -5137,6 +5462,7 @@ fn main() {
             update::set_waker(waker.clone());
             s.settle.set_waker(waker.clone());
             s.prepare_job.set_waker(waker.clone());
+            s.queue_prep.set_waker(waker.clone());
             s.gang.job.set_waker(waker.clone());
             s.waker = Some(waker.clone());
             if !headless() {
@@ -5156,6 +5482,13 @@ fn main() {
             changed |= s.tick_caret(tx);
             s.tick_hold(tx);
             changed |= s.poll_print();
+            let (queued, retry) = s.pump_queue();
+            changed |= queued;
+            if retry {
+                // The print worker is letting go of the printer.
+                tx.wake_after(Duration::from_millis(200));
+            }
+            changed |= s.tick_toast(tx);
             changed |= s.poll_update();
             changed |= project::tick(s, tx);
             menus::refresh(s);
@@ -5198,6 +5531,23 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn resizing_keeps_halftone_and_knockout_screens_at_their_lpi() {
+        let img = image::RgbaImage::from_pixel(600, 400, image::Rgba([90, 120, 200, 255]));
+        let mut it = Item::new("art", img, 50.8); // 2 in wide: 300 dpi
+        it.halftone = Some(Halftone::default().options(it.edit_dpi()));
+        it.edits.knockout = Some(opendtf_rip::knockout::Knockout::for_garment(
+            [0, 0, 0],
+            it.edit_dpi(),
+        ));
+        assert!(!it.sync_screen_dpi(), "already in sync");
+        it.w_mm = 101.6; // twice the size: 150 dpi
+        assert!(it.sync_screen_dpi());
+        assert!((it.halftone.unwrap().px_per_inch - 150.0).abs() < 0.5);
+        assert!((it.edits.knockout.unwrap().px_per_inch - 150.0).abs() < 0.5);
+        assert!(it.stale(), "re-screened on the next pass");
+    }
+
     use super::*;
 
     #[test]
@@ -7163,5 +7513,199 @@ mod tests {
         assert!(s.hold.is_none() && signal.released() && !signal.keep());
         // Ending twice is harmless.
         s.end_hold();
+    }
+}
+
+#[cfg(test)]
+mod garment_tests {
+    use super::*;
+    use std::time::Instant;
+
+    /// One red square item with its preview rendered.
+    fn red_sheet() -> State {
+        let img = RgbaImage::from_fn(60, 60, |x, y| {
+            if (10..50).contains(&x) && (10..50).contains(&y) {
+                image::Rgba([220, 30, 30, 255])
+            } else {
+                image::Rgba([0, 0, 0, 0])
+            }
+        });
+        let mut s = State::default();
+        s.push_item(Item::new("red", img, 40.0));
+        scenes::render_all_now(&mut s);
+        s
+    }
+
+    /// Poll background work until `done` or a few seconds pass.
+    fn wait(s: &mut State, done: impl Fn(&State) -> bool) {
+        let t = Instant::now();
+        while !done(s) {
+            assert!(t.elapsed() < Duration::from_secs(10), "timed out");
+            s.poll_jobs();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn proof_colors(s: &State) -> Vec<([u8; 3], bool)> {
+        let p = s.items[0].preview.as_ref().unwrap();
+        p.proofs.iter().map(|g| (g.garment, g.fresh)).collect()
+    }
+
+    const RED: [u8; 3] = [200, 20, 30];
+    const BLUE: [u8; 3] = [20, 40, 160];
+
+    #[test]
+    fn a_quick_run_through_garments_only_proofs_the_last() {
+        let mut s = red_sheet();
+        s.set_garment(Some(RED));
+        s.set_garment(Some(BLUE));
+        // Nothing yet: the change is still settling.
+        assert!(proof_colors(&s).is_empty());
+        wait(&mut s, |s| !proof_colors(s).is_empty());
+        assert_eq!(proof_colors(&s), [(BLUE, true)]);
+        // Settled: no red proof follows.
+        std::thread::sleep(PROOF_DEBOUNCE * 2);
+        s.poll_jobs();
+        assert_eq!(proof_colors(&s), [(BLUE, true)]);
+    }
+
+    #[test]
+    fn back_to_film_cancels_a_waiting_proof() {
+        let mut s = red_sheet();
+        s.set_garment(Some(RED));
+        s.set_garment(None);
+        std::thread::sleep(PROOF_DEBOUNCE * 2);
+        s.poll_jobs();
+        assert!(proof_colors(&s).is_empty());
+        let p = s.items[0].preview.as_ref().unwrap();
+        assert!(std::ptr::eq(p.garment_px(None), &p.garment));
+    }
+
+    #[test]
+    fn proofs_are_cached_by_color_and_kept_until_a_new_one_is_ready() {
+        let mut s = red_sheet();
+        s.set_garment(Some(RED));
+        s.proofs_now();
+        s.set_garment(Some(BLUE));
+        // Blue is on its way: the red proof shows meanwhile.
+        {
+            let p = s.items[0].preview.as_ref().unwrap();
+            assert!(std::ptr::eq(p.garment_px(Some(BLUE)), &p.proofs[0].px));
+            assert_eq!(p.proofs[0].garment, RED);
+        }
+        s.proofs_now();
+        assert_eq!(proof_colors(&s), [(BLUE, true), (RED, true)]);
+        // Back to red: cached, nothing to make.
+        s.set_garment(Some(RED));
+        assert!(!s.items[0].preview.as_ref().unwrap().wants_proof(RED));
+        // A re-render keeps the old proofs (stale) until fresh ones arrive.
+        s.queue.push_back(0);
+        s.pump();
+        wait(&mut s, |s| !s.rendering());
+        assert_eq!(proof_colors(&s), [(BLUE, false), (RED, false)]);
+        let p = s.items[0].preview.as_ref().unwrap();
+        assert!(std::ptr::eq(p.garment_px(Some(RED)), &p.proofs[1].px));
+        wait(&mut s, |s| proof_colors(s).contains(&(RED, true)));
+    }
+
+    #[test]
+    fn the_proof_shows_the_garment_where_white_is_thin() {
+        // Cells: full white, half white, no ink. No profile.
+        let c = render::ProofCells {
+            w: 3,
+            h: 1,
+            cells: vec![
+                [0.0, 0.0, 0.0, 0.0, 1.0],
+                [0.0, 0.0, 0.0, 0.0, 0.5],
+                [0.0; 5],
+            ],
+            proof: None,
+        };
+        let on = render::composite(&c, Some(BLUE));
+        // Drawn over the garment-filled sheet the way the canvas does.
+        let over = |i: usize| -> [f32; 3] {
+            let a = on.data[i * 4 + 3] as f32 / 255.0;
+            std::array::from_fn(|ch| on.data[i * 4 + ch] as f32 * a + BLUE[ch] as f32 * (1.0 - a))
+        };
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 2.0);
+        assert!(near(over(0), [255.0; 3]), "solid white: {:?}", over(0));
+        // Half white: halfway between the shirt and white.
+        let half = BLUE.map(|v| (v as f32 + 255.0) / 2.0);
+        assert!(near(over(1), half), "{:?} vs {half:?}", over(1));
+        assert_eq!(on.data[11], 0, "no ink: the shirt shows");
+        // The film look is unchanged.
+        let film = render::composite(&c, None);
+        assert_eq!(film.data[3], 255);
+        assert_eq!(film.data[11], 0);
+    }
+
+    #[test]
+    fn a_rendered_proof_keeps_the_art_color_on_the_garment() {
+        let mut s = red_sheet();
+        s.set_garment(Some(BLUE));
+        s.proofs_now();
+        let p = s.items[0].preview.as_ref().unwrap();
+        let on = render::composite(&p.cells, Some(BLUE));
+        let film = render::composite(&p.cells, None);
+        let (w, h) = (p.cells.w as usize, p.cells.h as usize);
+        let mid = (h / 2 * w + w / 2) * 4;
+        // Solid art over a full white base: the same color on any shirt.
+        assert_eq!(&on.data[mid..mid + 4], &film.data[mid..mid + 4]);
+        assert!(on.data[mid] > 200 && on.data[mid + 1] < 60);
+        assert_eq!(on.data[3], 0, "outside the art: the shirt shows");
+    }
+
+    fn halftoned() -> State {
+        let mut s = red_sheet();
+        s.select(Some(0));
+        s.set_halftone(true);
+        s
+    }
+
+    fn from_light(s: &State) -> bool {
+        s.items[0].halftone.unwrap().from_light
+    }
+
+    #[test]
+    fn dots_from_follows_the_shirt_until_set_by_hand() {
+        let mut s = halftoned();
+        assert!(!from_light(&s), "no shirt known: unchanged");
+        assert!(!s.dots_auto());
+        s.set_garment(Some([20, 20, 24]));
+        assert!(from_light(&s), "dark shirt: dots from the light areas");
+        assert!(s.dots_auto());
+        s.set_garment(Some([240, 240, 235]));
+        assert!(!from_light(&s), "light shirt: dots from the dark areas");
+        s.set_garment(Some(RED));
+        assert!(from_light(&s), "red is a dark shirt (L* < 50)");
+        // By hand: pinned, and it stays put.
+        s.set_dots_from(false);
+        assert!(s.items[0].dots_pinned);
+        assert!(!s.dots_auto());
+        s.set_garment(Some([10, 10, 10]));
+        assert!(!from_light(&s));
+        // A new halftone follows the shirt again.
+        s.set_halftone(false);
+        s.set_halftone(true);
+        assert!(!s.items[0].dots_pinned);
+        assert!(from_light(&s));
+    }
+
+    #[test]
+    fn the_knockout_shirt_wins_over_the_preview_garment() {
+        let mut s = halftoned();
+        s.set_garment(Some([250, 250, 250]));
+        assert!(!from_light(&s));
+        s.set_knockout(Some([15, 15, 20]));
+        assert!(from_light(&s), "knocked out for a black shirt");
+    }
+
+    #[test]
+    fn dark_shirts_are_below_l_star_50() {
+        assert!(dark_shirt([0, 0, 0]));
+        assert!(dark_shirt([30, 40, 90])); // navy
+        assert!(dark_shirt([118, 118, 118])); // L* ≈ 49.7
+        assert!(!dark_shirt([120, 120, 120])); // L* ≈ 50.4
+        assert!(!dark_shirt([255, 255, 255]));
     }
 }

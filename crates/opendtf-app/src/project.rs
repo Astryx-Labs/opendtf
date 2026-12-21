@@ -234,6 +234,9 @@ pub struct ItemFile {
     /// The non-destructive edit stack (rotation and flips included).
     pub edits: Edits,
     pub halftone: Option<ArtHalftone>,
+    /// Dots from was set by hand (it doesn't follow the shirt).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dots_pinned: bool,
     /// Text tool parameters: the item is re-drawn from these.
     pub text: Option<TextSpec>,
     /// A copy of the source, for items with no file or with "Embed images".
@@ -536,6 +539,7 @@ impl ItemFile {
         }
         it.edits = self.edits;
         it.halftone = self.halftone;
+        it.dots_pinned = self.dots_pinned;
         it.text = self.text.clone();
         it
     }
@@ -550,6 +554,8 @@ pub enum After {
     /// Show the Open dialog.
     Open,
     OpenPath(PathBuf),
+    /// Open a printed job from the history (its id).
+    OpenJob(crate::queue::JobId),
     Close,
     Quit,
 }
@@ -743,6 +749,7 @@ impl State {
                 page: it.vector.as_ref().map(|v| v.page).filter(|p| *p > 0),
                 edits: it.edits,
                 halftone: it.halftone,
+                dots_pinned: it.dots_pinned,
                 text: it.text.clone(),
                 embedded,
             });
@@ -1068,6 +1075,28 @@ pub fn find_files(root: &Path, names: &[String]) -> Vec<(String, PathBuf)> {
     out
 }
 
+/// A state holding `f`'s sheet, for the print pipeline only (the job
+/// queue makes a saved job's print input from it): items placed as saved,
+/// nothing processed or previewed. Fails when an image can't be found.
+pub fn scratch_state(f: ProjectFile) -> Result<State, String> {
+    let mut t = State::default();
+    t.media = f.sheet.media;
+    t.roll_mm = t.media.width_mm().max(10.0);
+    t.spacing_mm = f.sheet.spacing_mm;
+    t.print = f.sheet.print;
+    f.sheet.color.apply(&mut t.color);
+    for itf in &f.items {
+        let Some((art, path)) = itf.source(None) else {
+            return Err(format!(
+                "“{}” can't be found any more: open the job from the history to relink it.",
+                itf.file_name()
+            ));
+        };
+        t.place_loaded(itf, art, path, None);
+    }
+    Ok(t)
+}
+
 // ── commands (menus, keys, dialogs) ───────────────────────────────────
 
 /// Run `after` now, or ask about unsaved changes first.
@@ -1086,6 +1115,7 @@ pub fn proceed(s: &mut State, tx: &mut Tx, after: After) {
         After::New => s.new_project(),
         After::Open => open_dialog(tx),
         After::OpenPath(p) => s.open_project(&p),
+        After::OpenJob(id) => s.open_history_now(id),
         After::Close => {
             s.project.discarding = true;
             tx.close_window();
@@ -1276,6 +1306,7 @@ pub mod tests {
         s.items[0].edits.crop = Some([0.1, 0.2, 0.5, 0.6]);
         s.items[0].edits.adjust.saturation = 25.0;
         s.items[1].halftone = Some(ArtHalftone::default());
+        s.items[1].dots_pinned = true;
         s.items[1].edits.remove_bg = Some(Default::default());
         s.text.text = "Hi".into();
         s.text_edit = rune::TextEdit::new("Hi");
@@ -1400,6 +1431,10 @@ pub mod tests {
         // Linked: only the in-memory item is embedded.
         let f = parse(&text).unwrap();
         let embedded: Vec<bool> = f.items.iter().map(|i| i.embedded.is_some()).collect();
+        // Only a hand-set Dots from is written; absent reads as auto.
+        let pinned: Vec<bool> = f.items.iter().map(|i| i.dots_pinned).collect();
+        assert_eq!(pinned, [false, true, false, false]);
+        assert_eq!(text.matches("dots_pinned").count(), 1, "{text}");
         assert_eq!(embedded, [false, false, false, true]);
 
         let mut t = State::default();
@@ -1411,6 +1446,7 @@ pub mod tests {
             assert_eq!(a.path, b.path);
             assert_eq!(*a.source, *b.source, "{}", a.name);
             assert_eq!((a.edits, a.halftone), (b.edits, b.halftone));
+            assert_eq!(a.dots_pinned, b.dots_pinned, "{}", a.name);
         }
         assert_eq!(t.media, s.media);
         assert_eq!(t.print, s.print);

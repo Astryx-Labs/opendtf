@@ -1407,16 +1407,17 @@ fn control_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             .on_press(|s: &mut State| s.preflight_open = !s.preflight_open);
         preflight_popover(s, k, seg, layer)
     });
-    let can_print = idle && !s.items.is_empty();
-    let (label_text, help) = if printing {
-        ("Printing…", "One job at a time: this sheet is printing")
-    } else if s.items.is_empty() {
-        ("Print sheet", "Add artwork first")
+    // Print sheet ▾: Print now while the printer is free, else the sheet
+    // joins the queue; the ▾ menu has both and "Add copies…".
+    let has_items = !s.items.is_empty();
+    let free = idle && s.idle();
+    let can_print = has_items;
+    let help = if !has_items {
+        "Add artwork first"
+    } else if free {
+        "Plan the job, then print it on the M1630 Pro (⌘P) · ▾ for the queue"
     } else {
-        (
-            "Print sheet",
-            "Plan the job, then print it on the M1630 Pro",
-        )
+        "The printer is busy: adds this sheet to the queue (⇧⌘P)"
     };
     let mut print_seg = bar_seg(
         "print",
@@ -1425,7 +1426,7 @@ fn control_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         if can_print { c(0xffffff) } else { c(0x3a3f4a) },
     )
     .px(14.0)
-    .child(text(label_text).font(type_::LABEL).color(if can_print {
+    .child(text("Print sheet").font(type_::LABEL).color(if can_print {
         c(0x111317)
     } else {
         muted()
@@ -1435,14 +1436,35 @@ fn control_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             .role("button")
             .label("Print sheet")
             .cursor(Cursor::Pointer)
-            .on_press(|s: &mut State| s.request_print());
+            .on_press(|s: &mut State| {
+                if s.idle() {
+                    s.request_print()
+                } else {
+                    s.add_to_queue()
+                }
+            });
     }
+    let more = bar_seg(
+        "print-more",
+        "Add to queue, Print now, copies".to_string(),
+        if can_print { c(0xd9dce1) } else { c(0x343944) },
+        if can_print { c(0xeceef1) } else { c(0x343944) },
+    )
+    .px(8.0)
+    .border_sides([0.0, 0.0, 0.0, 1.0], c(0xb9bdc4))
+    .role("button")
+    .label("Print options")
+    .cursor(Cursor::Pointer)
+    .child(rune::icon(&icons::CHEVRON, 13.0).color(if can_print { c(0x111317) } else { muted() }))
+    .on_press(|s: &mut State| s.jobs.ui.add_menu = !s.jobs.ui.add_menu);
+    let more = crate::view_queue::print_menu(s, k, more, layer);
     let action = row()
         .key("print-group")
         .center_y()
         .clip_rounded(7.0)
         .children(check)
-        .child(print_seg);
+        .child(print_seg)
+        .child(more);
     row()
         .key("control-bar")
         .gap(6.0)
@@ -1507,7 +1529,7 @@ fn layers(s: &State, k: &Kit) -> El {
 
 fn view_layer<'a>(s: &State, p: &'a crate::Preview) -> &'a rune::Pixels {
     match s.layer {
-        0 => &p.garment,
+        0 => p.garment_px(s.print.garment),
         1 => &p.layers[4],
         n => &p.layers[n - 2],
     }
@@ -1517,12 +1539,13 @@ fn view_layer<'a>(s: &State, p: &'a crate::Preview) -> &'a rune::Pixels {
 /// navigator): the untouched art while Before is held, the edited art in
 /// Image mode or while editing, else its print preview layer (`None` until
 /// that's rendered).
-/// The garment color behind the artwork in the Image view, when the sheet
-/// is previewed on a garment (halftones and knockouts show the shirt).
+/// The garment color behind the artwork when the sheet is previewed on a
+/// garment: in the Image view (halftones and knockouts show the shirt) and
+/// in the Print view's composite (the soft proof on the shirt).
 pub fn garment_backdrop(s: &State) -> Option<Color> {
     s.print
         .garment
-        .filter(|_| s.shows_image())
+        .filter(|_| s.shows_image() || s.layer == 0)
         .map(crate::view_edit::rgb_color)
 }
 
@@ -1563,9 +1586,6 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
         } else {
             Cursor::Pointer
         });
-    if let Some(g) = garment_backdrop(s) {
-        body = body.fill(g);
-    }
     body = match item_pixels(s, i, it) {
         Some(p) => body.pixels_fit(p, SurfaceFit::Fill),
         None => body
@@ -1837,8 +1857,12 @@ fn text_overlay(s: &State) -> Vec<El> {
 fn canvas(s: &State, k: &Kit) -> El {
     let z = s.zoom;
     let len = s.length_mm();
+    // On a garment, the whole sheet is the shirt; each design composites
+    // over it (knocked-out areas show the garment).
     let fill = if !s.shows_image() && matches!(s.layer, 2..=5) {
         paper()
+    } else if let Some(g) = garment_backdrop(s) {
+        g
     } else {
         film()
     };
@@ -2006,6 +2030,7 @@ fn canvas(s: &State, k: &Kit) -> El {
         .h_full()
         .fill(bg_canvas())
         .child(col().w_full().grow(1.0).shrink().min_h(0.0).child(body))
+        .children(crate::view_queue::toast(s))
 }
 
 // ── inspector ─────────────────────────────────────────────────────────
@@ -3137,6 +3162,7 @@ fn status_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(value(link)),
         )
         .children(progress)
+        .children(crate::view_queue::chip(s))
         .child(
             text(msg)
                 .role("status")
@@ -3313,6 +3339,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(toolbar(s, &k, inset, &mut layer))
         .child(crate::view_options::options_bar(s, &k, &mut layer))
         .children(startup_banner(s, &k))
+        .children(crate::view_queue::safety_banner(s))
         .children(banner(s, &k))
         .child(
             row()
@@ -3323,7 +3350,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(tool_rail(s, &k))
                 .child(layers(s, &k))
                 .child(canvas(s, &k))
-                .child(inspector(s, &k, &mut layer)),
+                .child(if s.jobs.ui.open {
+                    crate::view_queue::panel(s, &k, &mut layer)
+                } else {
+                    inspector(s, &k, &mut layer)
+                }),
         )
         .child(status_bar(s, &k, &mut layer))
         .on_drop_files(|s: &mut State, files: &[PathBuf], tx: &mut Tx| {
@@ -3336,6 +3367,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     crate::view_project::dialogs(s, &k, &mut layer);
     crate::view_prefs::dialog(s, &k, &mut layer);
     crate::view_gang::dialogs(s, &k, &mut layer);
+    crate::view_queue::dialogs(s, &k, &mut layer);
     // Key releases reach the root wherever focus is (Space ends the hand).
     rune_kit::root(body, layer)
         .on_key_up(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| crate::keys::on_key_up(s, ev))

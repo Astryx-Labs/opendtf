@@ -57,12 +57,32 @@ selected item while you drag (on the display proxy, with the same dots per inch 
 result via `edit::proxy_factor`; full resolution on release or after a pause; one undo step per drag).
 The tool's Reset removes the halftone and the knockout together.
 
+**Dots from dark or light areas.** By default a cell's dot grows with the art's darkness (right for white
+and light shirts: the shirt is the light). For a dark shirt with Knock out, choose **Dots from: Light
+areas**: the dot grows with lightness, so highlights print as big dots and the shadows drop out into the
+shirt, instead of printing dark ink the shirt already provides.
+
+The choice follows the shirt automatically: the item's knockout garment if it has one, else the
+previewed garment. On a dark shirt (CIE L* below 50) the dots come from the light areas; on a light one,
+from the dark areas. A new halftone starts that way too. Picking Dots from by hand pins the item's choice
+(saved in the project as `dots_pinned`); it then stays put when the shirt changes, until the halftone is
+switched off and on again. The tooltip ends in "· auto" while the choice is still automatic.
+
 ## 4. Garment preview
 
-Preview → **On garment** shows the sheet on a shirt color (black, white, heather gray, navy, red; or the
-knockout's picked color via "Preview on this shirt") behind the artwork on the canvas and in the Preview
-panel's Image view. It is saved with the sheet settings and changes nothing that prints. "Use preview
-garment" in the Knockout group knocks out the previewed shirt color.
+Preview → **On garment** (black, white, heather gray, navy, red; or the knockout's picked color via
+"Preview on this shirt") shows the whole sheet as the shirt, on the canvas and in the Preview panel's Image
+view: the sheet itself takes the shirt color and every design composites over it, so knocked-out areas and
+the gaps between halftone dots show the shirt. It is saved with the sheet settings and changes nothing that
+prints. "Use preview garment" in the Knockout group knocks out the previewed shirt color.
+
+The Print view's composite is a soft proof on the same shirt: thin white shows the shirt through, and ink
+without white mixes with it. A render keeps each item's ink coverage per preview cell (after dot gain) and,
+with a printer profile, its proof colors (`render::ProofCells`), so a garment change only re-composites
+(`render::composite`), off the UI thread, after 200 ms without another change (a quick run through the
+swatches makes only the last one). Each item keeps its last four garment proofs, so switching back is
+instant; until a new proof is ready, the previous one stays on screen. Film shows the film look, as
+before. Every item gets a proof, since the navigator shows the whole sheet.
 
 ## 4b. Halftoned white underbase
 
@@ -94,8 +114,7 @@ and 90 ms (dots) / 165 ms (FM) on a 6000 × 4000 image. Live dragging runs on th
 
 ## 6. Not yet
 
-* Per-ink knockouts (e.g. halftoning only the white underbase while keeping color solid) and a
-  separate "white knockout" of white areas on light shirts beyond the white-shirt preset.
-* The screen is a fixed size in pixels after it is set: resizing an item changes its physical lpi until a
-  knockout or halftone setting is touched again.
+* A separate "white knockout" of white areas on light shirts beyond the white-shirt preset. Per-ink
+  knockouts are not planned: a whole-design knockout (as in common garment separation tools) is the
+  standard workflow, and the halftoned underbase (4b) covers the white-only case.
 * Not yet test-printed (WIP).

@@ -98,6 +98,10 @@ pub struct ArtHalftone {
     pub knockout: bool,
     /// Resolution of the source image as placed.
     pub px_per_inch: f32,
+    /// Dot size follows the art's lightness instead of its darkness: for dark
+    /// shirts (with knock-out, the shirt fills the dark parts, so the bright
+    /// parts get the big dots).
+    pub from_light: bool,
 }
 
 impl Default for ArtHalftone {
@@ -108,6 +112,7 @@ impl Default for ArtHalftone {
             angle_deg: 22.0,
             knockout: true,
             px_per_inch: 300.0,
+            from_light: false,
         }
     }
 }
@@ -127,11 +132,14 @@ fn cell_px(opts: &ArtHalftone) -> f32 {
     (opts.px_per_inch.max(1.0) / opts.lpi.max(0.1)).max(1.0)
 }
 
+/// A pixel's screen coverage: its darkness (or, `from_light`, its lightness)
+/// times its alpha.
 #[inline]
-fn darkness(p: &Rgba<u8>) -> f32 {
+fn tone(p: &Rgba<u8>, from_light: bool) -> f32 {
     let [r, g, b, a] = p.0;
-    let lum = (0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32) / 255.0;
-    (1.0 - lum).clamp(0.0, 1.0) * a as f32 / 255.0
+    let lum = ((0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32) / 255.0).clamp(0.0, 1.0);
+    let v = if from_light { lum } else { 1.0 - lum };
+    v * a as f32 / 255.0
 }
 
 /// Apply the artistic halftone. The result is the source size times
@@ -180,7 +188,7 @@ pub fn apply(img: &RgbaImage, opts: &ArtHalftone) -> RgbaImage {
                 let v = (cv as f32 + (l as f32 + 0.5) / n as f32) * cell;
                 let (x, y) = (u * cos - v * sin, u * sin + v * cos);
                 if x >= 0.0 && y >= 0.0 && x < w as f32 && y < h as f32 {
-                    sum += darkness(img.get_pixel(x as u32, y as u32));
+                    sum += tone(img.get_pixel(x as u32, y as u32), opts.from_light);
                 }
             }
         }
@@ -260,6 +268,7 @@ mod tests {
             angle_deg: angle,
             knockout: true,
             px_per_inch: 300.0, // 15 px cells, no upscale
+            from_light: false,
         }
     }
 
@@ -371,5 +380,27 @@ mod tests {
                 assert!((a - c).abs() < 0.01, "{p:?} c={c}: {a}");
             }
         }
+    }
+
+    #[test]
+    fn dots_from_light_areas_invert_the_coverage() {
+        // A light (near-white) patch: from the dark areas it barely prints;
+        // from the light areas it's nearly solid (dark shirts).
+        let img = RgbaImage::from_pixel(120, 120, Rgba([235, 235, 235, 255]));
+        let opaque = |o: &ArtHalftone| {
+            let out = apply(&img, o);
+            let n = out.pixels().filter(|p| p.0[3] > 127).count();
+            n as f32 / (out.width() * out.height()) as f32
+        };
+        let dark = ArtHalftone {
+            lpi: 20.0,
+            ..ArtHalftone::default()
+        };
+        let light = ArtHalftone {
+            from_light: true,
+            ..dark
+        };
+        assert!(opaque(&dark) < 0.15, "{}", opaque(&dark));
+        assert!(opaque(&light) > 0.8, "{}", opaque(&light));
     }
 }

@@ -36,6 +36,7 @@ fn unsaved_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let then = match after {
         After::New => "start a new project",
         After::Open | After::OpenPath(_) => "open another project",
+        After::OpenJob(_) => "open the printed job",
         After::Close => "close the window",
         After::Quit => "quit",
     };

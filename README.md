@@ -63,10 +63,13 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Unlimited print length (streamed, no job files) | ? | ? | ✓ |
 | Ink, film, time and cost per print | ? | ? | ✓ |
 | Ghost pixel check and one-click fix | ? | ? | ✓ |
+| Job queue (reorder, pause before each job, stops safely on errors) | ? | ? | ✓ |
+| Print history with reprint | ? | ? | ✓ |
 | Live halftones (dots, lines, cross, grid) | — | ✓ | ✓ (WIP) |
 | Black, white and color knockouts to the garment | — | ✓ (black) | ✓ (WIP) |
 | Halftoned white underbase (lighter, softer large prints) | — | ? | ✓ (WIP) |
 | Live preview on the garment color | — | ? | ✓ (WIP) |
+| Print preview on the garment color (thin white shows the shirt) | ? | ? | ✓ |
 | Open folders, ZIP files and multipage PDFs in one go | ? | ✓ | ✓ |
 | Print speed (Low / Medium / High) | ✓ | ✓ (Hoson printers) | ✓ (both directions) |
 | Two-way alignment per speed | ✓ (factory-mode calibration) | ? | ✓ (in Settings, Medium aligned out of the box) |

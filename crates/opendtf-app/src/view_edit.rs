@@ -757,6 +757,12 @@ fn text_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
 
 fn halftone_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     let h = s.halftone_shown();
+    // Dots from follows the shirt until it's picked by hand.
+    let auto = if s.dots_auto() {
+        " · auto: follows the shirt until you pick one"
+    } else {
+        ""
+    };
     let on = s.item().is_some_and(|it| it.halftone.is_some());
     let mut body = view_kit::rows().child(view_kit::switch_row(
         k,
@@ -810,6 +816,20 @@ fn halftone_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
             .default(crate::Halftone::default().angle)
             .build(s, k),
         )
+        .child(view_kit::segmented_row(
+            "Dots from",
+            view_kit::Segmented::new(
+                "ht-from",
+                &["Dark areas", "Light areas"],
+                Some(h.from_light as usize),
+                |s: &mut State, i| s.set_dots_from(i == 1),
+            )
+            .help(0, format!("Big dots where the art is dark: for white and light shirts{auto}"))
+            .help(
+                1,
+                format!("Big dots where the art is light: for dark shirts with Knock out, so the shirt fills the shadows{auto}"),
+            ),
+        ))
         .child(view_kit::switch_row(
             k,
             "ht-knockout",
