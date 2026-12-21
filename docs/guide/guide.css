@@ -142,7 +142,8 @@ ol.steps > li::before {
 .toc ol { list-style: none; padding: 0; columns: 1; }
 .toc > ol > li { margin: 7pt 0; font-weight: 600; font-size: 11.5pt; }
 .toc > ol > li > ol { font-weight: 400; font-size: 10pt; margin: 2pt 0 0 22pt; color: var(--muted); }
-.toc > ol > li > ol > li { margin: 1pt 0; }
+.toc > ol > li > ol > li { display: inline; }
+.toc > ol > li > ol > li + li::before { content: " · "; color: var(--muted); }
 .toc .n { display: inline-block; width: 22pt; color: var(--accent); }
 
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12pt; }
