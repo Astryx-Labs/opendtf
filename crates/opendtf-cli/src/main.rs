@@ -283,6 +283,13 @@ enum Cmd {
     /// the vendor's values (as around a clean), so the firmware starts a run.
     /// No pump, no moves. Dry run unless --i-am-at-the-printer.
     WhiteLoop {
+        /// Set the circulation interval in seconds (60..=3600) instead of
+        /// restarting with the vendor's 1438 s. Needs --work.
+        #[arg(long, requires = "work")]
+        interval: Option<u16>,
+        /// Run time per circulation in seconds (10..=120).
+        #[arg(long, requires = "interval")]
+        work: Option<u16>,
         #[arg(long)]
         i_am_at_the_printer: bool,
     },
@@ -621,7 +628,13 @@ fn main() -> Result<()> {
             i_am_at_the_printer,
         } => maintenance(Maint::TrayTest(height), i_am_at_the_printer),
         Cmd::WhiteLoop {
+            interval: Some(i),
+            work: Some(w),
             i_am_at_the_printer,
+        } => maintenance(Maint::WhiteLoopSet(i, w), i_am_at_the_printer),
+        Cmd::WhiteLoop {
+            i_am_at_the_printer,
+            ..
         } => maintenance(Maint::WhiteLoop, i_am_at_the_printer),
         Cmd::Park {
             i_am_at_the_printer,
@@ -2020,6 +2033,7 @@ enum Maint {
     LoadInk,
     TrayTest(u32),
     WhiteLoop,
+    WhiteLoopSet(u16, u16),
 }
 
 /// Head cleaning, load ink, tray test. Without `live`, the operation runs on
@@ -2032,12 +2046,16 @@ fn maintenance(op: Maint, live: bool) -> Result<()> {
         Maint::LoadInk => "load ink".to_string(),
         Maint::TrayTest(h) => format!("tray test at {h} (no pump)"),
         Maint::WhiteLoop => "white-ink circulation restart (no pump, no moves)".to_string(),
+        Maint::WhiteLoopSet(i, w) => {
+            format!("white-ink circulation: {w} s every {i} s (no pump, no moves)")
+        }
     };
     let run = |io: &mut dyn MaintIo, log: &mut dyn FnMut(&str)| match op {
         Maint::Clean => maint::clean(io, log),
         Maint::LoadInk => maint::load_ink(io, log),
         Maint::TrayTest(h) => maint::tray_test(io, h, log),
         Maint::WhiteLoop => maint::white_loop_restart(io, log),
+        Maint::WhiteLoopSet(i, w) => maint::white_loop_set(io, i, w, log),
     };
     let mut log = |l: &str| println!("  {l}");
     if !live {
@@ -2073,6 +2091,7 @@ fn maintenance(op: Maint, live: bool) -> Result<()> {
         Maint::LoadInk => p.load_ink(&mut log),
         Maint::TrayTest(h) => p.tray_test(h, &mut log),
         Maint::WhiteLoop => p.white_loop_restart(&mut log),
+        Maint::WhiteLoopSet(i, w) => p.white_loop_set(i, w, &mut log),
     };
     drop(p);
     r?;

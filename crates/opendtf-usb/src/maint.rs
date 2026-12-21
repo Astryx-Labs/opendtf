@@ -1028,6 +1028,38 @@ pub fn load_ink<L: MaintIo + ?Sized>(io: &mut L, log: &mut dyn FnMut(&str)) -> R
     Maint::new(io, log).run(|m| m.load_ink_inner())
 }
 
+/// Allowed white-ink circulation timing for tests and settings: every
+/// 60 s to 1 h, running 10 to 120 s (the vendor's 1438 s / 60 s is inside).
+pub const WHITE_LOOP_INTERVAL_RANGE: std::ops::RangeInclusive<u16> = 60..=3600;
+pub const WHITE_LOOP_WORK_RANGE: std::ops::RangeInclusive<u16> = 10..=120;
+
+/// Set the white-ink circulation timing: the idle-motor mode off, then on
+/// with `interval_s` / `work_s` (CAPTURE016). No pump, no moves.
+pub fn white_loop_set<L: MaintIo + ?Sized>(
+    io: &mut L,
+    interval_s: u16,
+    work_s: u16,
+    log: &mut dyn FnMut(&str),
+) -> R<()> {
+    if !WHITE_LOOP_INTERVAL_RANGE.contains(&interval_s) || !WHITE_LOOP_WORK_RANGE.contains(&work_s)
+    {
+        return Err(MaintError::Refused(format!(
+            "white-ink circulation every {interval_s} s for {work_s} s is outside \
+             {WHITE_LOOP_INTERVAL_RANGE:?} s / {WHITE_LOOP_WORK_RANGE:?} s"
+        )));
+    }
+    let regs = opendtf_protocol::startup_m1630::white_loop_on(interval_s, work_s);
+    Maint::new(io, log).run(|m| {
+        m.idle_motor_stop()?;
+        m.say(&format!(
+            "white-ink circulation on: {work_s} s every {interval_s} s (4078..7B as I/W)"
+        ));
+        m.wr(&regs)?;
+        m.idle_stopped = false;
+        Ok(())
+    })
+}
+
 /// White-ink circulation restart on any [`MaintIo`]: the idle-motor mode
 /// off, then back on with the same values, exactly as the vendor driver does
 /// around a clean (CAPTURE006). No pump, no carriage or tray move. The
@@ -1062,6 +1094,18 @@ impl Printer {
     /// Load ink (CAPTURE006 §5.3): 5 s pump through the cap. ≈ 6 s.
     pub fn load_ink(&mut self, log: &mut dyn FnMut(&str)) -> Result<(), MaintError> {
         let r = load_ink(self, log);
+        let _ = self.pump_off();
+        r
+    }
+
+    /// Set the white-ink circulation timing (see [`white_loop_set`]).
+    pub fn white_loop_set(
+        &mut self,
+        interval_s: u16,
+        work_s: u16,
+        log: &mut dyn FnMut(&str),
+    ) -> Result<(), MaintError> {
+        let r = white_loop_set(self, interval_s, work_s, log);
         let _ = self.pump_off();
         r
     }

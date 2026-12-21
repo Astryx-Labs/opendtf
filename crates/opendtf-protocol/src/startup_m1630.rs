@@ -249,6 +249,26 @@ pub const PULSE_KEEP: u8 = 0x1E;
 /// 005, 006 and 015, at the end of every start-up, clean and load ink.
 /// `0x4A0F` reads 0x00 after a power cycle (CAPTURE015), so without this
 /// the loop stays off until something turns it on.
+/// The white-ink circulation timing the vendor writes (its config file's
+/// `SWhiteInk_loop`): run `work_s` seconds every `interval_s` seconds.
+/// Register names from the firmware settings file: `0x4078` = I[7:0],
+/// `0x4079` = W[7:0], `0x407A` = W[15:8], `0x407B` = I[15:8] (CAPTURE016).
+pub const WHITE_LOOP_INTERVAL_S: u16 = 1438;
+pub const WHITE_LOOP_WORK_S: u16 = 60;
+
+/// [`WHITE_LOOP_ON`] with another timing, in the vendor's write order.
+pub const fn white_loop_on(interval_s: u16, work_s: u16) -> [(u16, u8); 5] {
+    let [il, ih] = interval_s.to_le_bytes();
+    let [wl, wh] = work_s.to_le_bytes();
+    [
+        (0x4A0F, 0x20),
+        (0x4078, il),
+        (0x407B, ih),
+        (0x4079, wl),
+        (0x407A, wh),
+    ]
+}
+
 pub const WHITE_LOOP_ON: [(u16, u8); 5] = [
     (0x4A0F, 0x20),
     (0x4078, 0x9E),
@@ -646,6 +666,25 @@ mod tests {
             .filter(|op| op[3] == 0x80)
             .map(|op| (u16::from_le_bytes([op[1], op[2]]), op[0]))
             .collect()
+    }
+
+    #[test]
+    fn white_loop_timing_encodes_the_vendor_bytes() {
+        // SWhiteInk_loop 1438 s / 60 s = 4078..7B 9E 3C 00 05 (CAPTURE016).
+        assert_eq!(
+            white_loop_on(WHITE_LOOP_INTERVAL_S, WHITE_LOOP_WORK_S),
+            WHITE_LOOP_ON
+        );
+        assert_eq!(
+            white_loop_on(120, 30),
+            [
+                (0x4A0F, 0x20),
+                (0x4078, 120),
+                (0x407B, 0),
+                (0x4079, 30),
+                (0x407A, 0)
+            ]
+        );
     }
 
     #[test]
