@@ -34,7 +34,7 @@ by Pete Batard and contributors: https://github.com/pbatard/libwdi
 (source: https://github.com/pbatard/libwdi/tree/v1.5.1). It is licensed under
 the GNU Lesser General Public License, version 3 or later (COPYING-LGPL, which
 builds on the GNU GPL in COPYING); it is a separate program from OpenDTF, which
-is licensed under the Apache License 2.0. It embeds driver files redistributed
+is licensed under the GNU AGPL v3 or later. It embeds driver files redistributed
 by Microsoft (WinUSB, from the Windows Driver Kit 8.0 redistributable
 components), libusb-win32 and libusbK; OpenDTF only installs WinUSB.
 

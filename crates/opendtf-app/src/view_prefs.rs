@@ -937,7 +937,7 @@ fn connection(s: &State, k: &Kit) -> Vec<El> {
                     value_text(if script { "Recorded" } else { "Built in" }),
                 ),
                 setting(
-                    "Fast head start-up (experimental)",
+                    "Fast head start-up",
                     "Sends each head waveform byte's write and read-back in one transfer instead \
                      of three, for a quicker start-up. Every byte is still read back and checked; \
                      if anything differs, the start-up stops, the head is capped and OpenDTF \
@@ -946,7 +946,7 @@ fn connection(s: &State, k: &Kit) -> Vec<El> {
                     switch(
                         k,
                         "prefs-fast-startup",
-                        "Fast head start-up (experimental)",
+                        "Fast head start-up",
                         p.fast_startup,
                         |s: &mut State| s.set_prefs(|p| p.fast_startup = !p.fast_startup),
                     ),

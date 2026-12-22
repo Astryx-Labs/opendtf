@@ -11,8 +11,8 @@ OpenDTF is EXPERIMENTAL software. You use it entirely at your own risk.
 
 2. No warranty. OpenDTF is provided "AS IS", without warranties or conditions
    of any kind, express or implied, including fitness for a particular
-   purpose, merchantability and non-infringement (Apache License 2.0,
-   section 7). Version numbers, including 1.0 and later, are not a promise of
+   purpose, merchantability and non-infringement (GNU AGPL v3,
+   section 15). Version numbers, including 1.0 and later, are not a promise of
    stability, completeness or safety.
 
 3. No liability. To the maximum extent permitted by law, the authors,
@@ -20,7 +20,7 @@ OpenDTF is EXPERIMENTAL software. You use it entirely at your own risk.
    incidental, special, consequential or other damages arising from the use
    of, or inability to use, OpenDTF, including damage to hardware, lost
    materials, lost production or profit, lost data, voided warranties, injury
-   or damage to property (Apache License 2.0, section 8).
+   or damage to property (GNU AGPL v3, section 16).
 
 4. Your responsibility. You alone decide whether to run OpenDTF on your
    printer. Stay at the printer while it runs, keep a hand near the power

@@ -93,7 +93,7 @@
 </ol>
 <figure class="half"><img src="img/getting-started.jpg" alt="Getting started"><figcaption>Help → Getting started: the six steps from a blank sheet to a print.</figcaption></figure>
 <p><b>Settings → Printer → Connection</b> shows how the last start-up went, with its time (<span class="ui">Last start-up</span>; also written to <code>startup.log</code> in the settings folder).</p>
-<p><b>Fast head start-up (experimental)</b>, on the same page, makes the built-in start-up quicker by sending the head settings in fewer transfers. It's off by default. Every value is still read back and checked; if anything differs, the start-up stops, the head is capped, and OpenDTF turns the option off and uses the standard start-up from then on.</p>
+<p><b>Fast head start-up</b>, on the same page, makes the built-in start-up quicker by sending the head settings in fewer transfers. It's on by default. Every value is still read back and checked; if anything differs, the start-up stops, the head is capped, and OpenDTF turns the option off and uses the standard start-up from then on.</p>
 <p>Color works out of the box: OpenDTF has a <b>built-in M1630 profile</b>. If you have the printer's profile package (<code>.pmm</code>), OpenDTF finds and loads it on its own; you can also choose it under <span class="ui">Color</span>.</p>
 
 <h2 id="windows-driver">The Windows printer driver</h2>
@@ -454,7 +454,7 @@
   <tr><td>Print defaults</td><td>Print speed for new sheets · Apply to this sheet</td></tr>
   <tr><td>Hot folder</td><td>Watch a hot folder · folder · layout of new files · move processed files (chapter 8)</td></tr>
   <tr><td colspan="2"><b>Printer</b></td></tr>
-  <tr><td>Connection</td><td>Printer status · start-up script (built in) · Fast head start-up (experimental, off by default) · settings folder · last start-up and its time · USB driver switch (Windows)</td></tr>
+  <tr><td>Connection</td><td>Printer status · start-up script (built in) · Fast head start-up (on by default) · settings folder · last start-up and its time · USB driver switch (Windows)</td></tr>
   <tr><td>Calibration</td><td>Two-way alignment per speed · carriage travel</td></tr>
   <tr><td>Maintenance</td><td>Clean during long prints (Off, 400, 800 or 1600 passes) · passes since last clean · Run now: nozzle check, head cleaning, power flush, load ink</td></tr>
   <tr><td>White ink</td><td>Stirring: run time (s) and interval (min), Lancelot default 60 s every 30 min · Circulation: run time (s) and interval (min), Lancelot default 60 s every 1438 min · Reset to Lancelot defaults (or each card's Reset). Sent to a started, idle printer at once, else at its next start-up</td></tr>
@@ -558,7 +558,7 @@
 <p>The log itself is in the <code>logs</code> folder inside OpenDTF's settings folder (shown in Settings → Printer → Connection). It's small: a few files of 512 KB at most, replaced as they fill up.</p>
 
 <h2>License</h2>
-<p>OpenDTF is free and open source under the Apache License 2.0. The Windows packages also include libwdi's <code>wdi-simple</code> (LGPL-3.0) to install the USB driver, and Microsoft's DirectX Shader Compiler, each under its own license. See <code>NOTICE</code> in the repository and in each package.</p>
+<p>OpenDTF is free and open source under the GNU Affero General Public License v3 or later (AGPL-3.0-or-later). An additional permission (AGPL section 7) allows combining it with the Microsoft DirectX Shader Compiler that the Windows packages include. The Windows packages also include libwdi's <code>wdi-simple</code> (LGPL-3.0) to install the USB driver, and Microsoft's DirectX Shader Compiler, each under its own license. See <code>NOTICE</code> in the repository and in each package.</p>
 <p class="small">OpenDTF is not affiliated with Lancelot or any printer manufacturer, dealer, print-head maker or RIP vendor. Product names are used only to describe compatibility.</p>
 
 </body>

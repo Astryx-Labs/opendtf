@@ -51,5 +51,5 @@ OpenDTF (installer or install.ps1), or delete the folder (zip). See DISCLAIMER.t
 Safety: OpenDTF moves real hardware. Stay at the printer the first time you
 use it, with the cover closed and a hand near the power switch.
 
-License: Apache License 2.0 (see LICENSE and NOTICE).
+License: GNU Affero General Public License v3 or later (see LICENSE and NOTICE).
 https://github.com/Astryx-Labs/opendtf

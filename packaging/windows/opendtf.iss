@@ -27,7 +27,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-; The license page: the disclaimer first, then the Apache License. The user
+; The license page: the disclaimer first, then the GNU AGPL v3. The user
 ; must accept it to install.
 LicenseFile={#Stage}\LICENSE-AND-DISCLAIMER.txt
 ; What the driver step does and how to redo it, shown after the install.

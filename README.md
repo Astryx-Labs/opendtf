@@ -4,7 +4,7 @@
 [![Release build](https://github.com/Astryx-Labs/opendtf/actions/workflows/release.yml/badge.svg)](https://github.com/Astryx-Labs/opendtf/actions/workflows/release.yml)
 [![Latest release](https://img.shields.io/github/v/release/Astryx-Labs/opendtf?include_prereleases&sort=semver&label=release)](https://github.com/Astryx-Labs/opendtf/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Astryx-Labs/opendtf/total?label=downloads)](https://github.com/Astryx-Labs/opendtf/releases)
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL%20v3-blue)](LICENSE)
 ![Platforms: macOS, Windows, Linux](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-informational)
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange?logo=rust)
 [![Last commit](https://img.shields.io/github/last-commit/Astryx-Labs/opendtf)](https://github.com/Astryx-Labs/opendtf/commits/main)
@@ -27,7 +27,7 @@ OpenDTF is a free, open-source driver and RIP for the **Lancelot M1630 Pro** DTF
 - **Halftones and knockouts for softer, lighter prints.** Turn solid areas into halftone dots, knock out the garment color, and halftone the white underbase under large designs, so prints feel softer, breathe better and use less ink. Preview it all live on the shirt color.
 - **A modern RIP.** Non-destructive image editing, background removal, gang sheets with shape-aware nesting, and a live preview of every ink channel, built in.
 - **Know your costs before you print.** Ink, film, time and cost for every print, plus preflight checks that catch low-resolution art and ghost pixels (semi-transparent edges that print as a speckled white halo).
-- **Built in Rust.** Fast, memory-safe and native, with no runtime to install. The source is open under the Apache 2.0 license, so anyone can check it, fix it and improve it.
+- **Built in Rust.** Fast, memory-safe and native, with no runtime to install. The source is open under the GNU AGPL v3, so anyone can check it, fix it and improve it, and any version that is shared, or offered to others over a network, has to stay open too.
 
 ## OpenDTF, Colorbox and NXRIP
 
@@ -40,7 +40,7 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | **Windows** | ✓ | ✓ | ✓ |
 | **Prints to the M1630 Pro directly from Mac or Linux** | — | — (file output; prints through the printer's Windows software) | ✓ (own USB driver) |
 | RIP and printer control in one app | — (RIP plus a separate driver program) | — (not for the M1630 Pro) | ✓ |
-| Open source, free for good | — (comes with the Lancelot printer) | — (free during public testing) | ✓ (Apache 2.0) |
+| Open source, free for good | — (comes with the Lancelot printer) | — (free during public testing) | ✓ (AGPL v3) |
 | 720 × 1440 dpi weave, CMYK + white | ✓ | ✓ | ✓ |
 | White modes: under color, fill, gradient ±, spot channel, inverse | ✓ | ? | ✓ |
 | White ink volume: normal or double | ✓ | ? | ✓ |
@@ -175,8 +175,8 @@ OpenDTF moves real hardware: the carriage, the capping station, the ink pump, th
 
 OpenDTF is an experimental, community project. By downloading, building, installing or using it, you accept the following:
 
-- **No warranty.** OpenDTF is provided "AS IS", without warranties or conditions of any kind, express or implied, including fitness for a particular purpose, merchantability and non-infringement (Apache License 2.0, section 7). Version numbers, including 1.0 and later, are not a promise of stability, completeness or safety.
-- **No liability.** To the maximum extent permitted by law, the authors, contributors and maintainers are not liable for any direct, indirect, incidental, special, consequential or other damages arising from the use of, or inability to use, OpenDTF (Apache License 2.0, section 8). That includes, without limitation:
+- **No warranty.** OpenDTF is provided "AS IS", without warranties or conditions of any kind, express or implied, including fitness for a particular purpose, merchantability and non-infringement (GNU AGPL v3, section 15). Version numbers, including 1.0 and later, are not a promise of stability, completeness or safety.
+- **No liability.** To the maximum extent permitted by law, the authors, contributors and maintainers are not liable for any direct, indirect, incidental, special, consequential or other damages arising from the use of, or inability to use, OpenDTF (GNU AGPL v3, section 16). That includes, without limitation:
   - damage to printers, print heads, dampers, pumps, capping stations, cutters, control boards, firmware or other hardware;
   - wasted, spilled or dried ink, film, powder, garments or other materials;
   - head strikes, crashes, clogs, flooding, overheating or fire;
@@ -198,6 +198,6 @@ Bug reports, printer reports and pull requests are welcome. Read [CONTRIBUTING.m
 
 ## License
 
-[Apache License 2.0](LICENSE). See [NOTICE](NOTICE). The license's disclaimer of warranty (section 7) and limitation of liability (section 8) apply in full; see also the [Disclaimer](#disclaimer).
+[GNU Affero General Public License v3 or later](LICENSE) (AGPL-3.0-or-later). See [NOTICE](NOTICE). Versions up to and including 1.0.0-rc.26 were released under the Apache License 2.0. As an additional permission under AGPL section 7, OpenDTF may be combined with the Microsoft DirectX Shader Compiler (`dxcompiler.dll`, `dxil.dll`), which the Windows packages include for faster drawing; see [NOTICE](NOTICE). The license's disclaimer of warranty (section 15) and limitation of liability (section 16) apply in full; see also the [Disclaimer](#disclaimer).
 
 OpenDTF is an independent project, not affiliated with or endorsed by Lancelot, B Transfer, Colorbox or any other printer maker, dealer or RIP vendor. It contains no vendor code, firmware or files, and no vendor software was disassembled; [how it was built](docs/CLEAN_ROOM.md) is documented. Product names are used only to describe compatibility and remain the property of their owners.

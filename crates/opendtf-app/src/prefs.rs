@@ -284,10 +284,14 @@ pub struct Prefs {
     /// Run a manual cut (no film feed) when the printer's Film Cutting
     /// Switch is pressed. Off by default: the switch is then ignored.
     pub manual_cutter: bool,
-    /// Experimental: pack each head waveform byte's write, address and
-    /// read-back into one transfer during the built-in start-up. Off by
-    /// default; turned off again automatically if a fast start-up fails.
+    /// Pack each head waveform byte's write, address and read-back into
+    /// one transfer during the built-in start-up. On by default since 1.0;
+    /// turned off again automatically if a fast start-up fails.
     pub fast_startup: bool,
+    /// The 1.0 default (fast start-up on) has been applied once to these
+    /// preferences, so a later "off" (by hand or after a failure) sticks.
+    #[serde(default)]
+    pub fast_default_applied: bool,
     /// The color picker's recent colors, newest first.
     pub recent_colors: Vec<[u8; 3]>,
     /// The color picker's saved swatches.
@@ -450,7 +454,8 @@ impl Default for Prefs {
             open_last: false,
             keep_alive: true,
             manual_cutter: false,
-            fast_startup: false,
+            fast_startup: true,
+            fast_default_applied: true,
             clean_every_passes: crate::print::DEFAULT_CLEAN_EVERY_PASSES,
             passes_since_clean: 0,
             bidi_adjust: [0; 3],
@@ -486,7 +491,19 @@ impl Prefs {
 
     /// [`Prefs::load`] and its warning.
     pub fn load_checked(dir: &Path) -> crate::store::Loaded<Self> {
-        crate::store::load_json(&Self::path(dir), VERSION, "Preferences")
+        let mut l: crate::store::Loaded<Self> =
+            crate::store::load_json(&Self::path(dir), VERSION, "Preferences");
+        l.value.apply_one_time_defaults();
+        l
+    }
+
+    /// Defaults that changed for existing preferences, applied once.
+    /// 1.0: fast head start-up on (it was off and experimental before).
+    pub fn apply_one_time_defaults(&mut self) {
+        if !self.fast_default_applied {
+            self.fast_startup = true;
+            self.fast_default_applied = true;
+        }
     }
 
     /// From the settings folder, outside a headless run.
@@ -916,6 +933,7 @@ mod tests {
             keep_alive: false,
             manual_cutter: true,
             fast_startup: true,
+            fast_default_applied: true,
             clean_every_passes: 800,
             passes_since_clean: 123,
             bidi_adjust: [0, -7, 4],
@@ -1068,10 +1086,26 @@ mod tests {
     }
 
     #[test]
+    fn fast_startup_turns_on_once_for_existing_preferences() {
+        let dir = std::env::temp_dir().join(format!("odtf-fast-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A file from before 1.0: fast start-up off, no marker.
+        std::fs::write(dir.join(FILE), r#"{"version":1,"fast_startup":false}"#).unwrap();
+        let p = Prefs::load(&dir);
+        assert!(p.fast_startup, "turned on once by the 1.0 default");
+        assert!(p.fast_default_applied);
+        // Turned off later (by hand or after a failure): it stays off.
+        let mut p = p;
+        p.fast_startup = false;
+        p.save(&dir).unwrap();
+        assert!(!Prefs::load(&dir).fast_startup, "a later choice sticks");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_failed_fast_startup_turns_the_setting_off_for_good() {
         let mut s = State::default();
-        assert!(!Prefs::default().fast_startup, "off by default");
-        assert!(!s.device.lock().unwrap().fast_startup);
+        assert!(Prefs::default().fast_startup, "on by default since 1.0");
         s.set_prefs(|p| p.fast_startup = true);
         assert!(s.device.lock().unwrap().fast_startup);
         assert!(!s.take_fast_startup_failure());

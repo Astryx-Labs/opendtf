@@ -1895,6 +1895,7 @@ fn prefs_page(s: &mut State, page: crate::prefs::Page) {
 /// sent at 6:52 PM today.
 fn scene_prefs_white_ink(s: &mut State) {
     prefs_page(s, crate::prefs::Page::WhiteInk);
+    s.usb = Some("M1630 Pro".into());
     s.link = device::Link::Ready;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

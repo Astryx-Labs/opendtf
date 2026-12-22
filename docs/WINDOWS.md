@@ -184,8 +184,8 @@ OpenDTF moves real hardware: the carriage, the capping station, the ink pump, th
 
 OpenDTF is an experimental, community project. By downloading, building, installing or using it, you accept the following:
 
-- **No warranty.** OpenDTF is provided "AS IS", without warranties or conditions of any kind, express or implied, including fitness for a particular purpose, merchantability and non-infringement (Apache License 2.0, section 7). Version numbers, including 1.0 and later, are not a promise of stability, completeness or safety.
-- **No liability.** To the maximum extent permitted by law, the authors, contributors and maintainers are not liable for any direct, indirect, incidental, special, consequential or other damages arising from the use of, or inability to use, OpenDTF (Apache License 2.0, section 8). That includes, without limitation:
+- **No warranty.** OpenDTF is provided "AS IS", without warranties or conditions of any kind, express or implied, including fitness for a particular purpose, merchantability and non-infringement (GNU AGPL v3, section 15). Version numbers, including 1.0 and later, are not a promise of stability, completeness or safety.
+- **No liability.** To the maximum extent permitted by law, the authors, contributors and maintainers are not liable for any direct, indirect, incidental, special, consequential or other damages arising from the use of, or inability to use, OpenDTF (GNU AGPL v3, section 16). That includes, without limitation:
   - damage to printers, print heads, dampers, pumps, capping stations, cutters, control boards, firmware or other hardware;
   - wasted, spilled or dried ink, film, powder, garments or other materials;
   - head strikes, crashes, clogs, flooding, overheating or fire;

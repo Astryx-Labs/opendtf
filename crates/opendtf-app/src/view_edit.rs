@@ -1495,7 +1495,7 @@ fn about_body(s: &State) -> El {
             .wrap(),
         )
         .child(label(
-            "Open source under the Apache License 2.0. UI built with Rune.",
+            "Free software under the GNU AGPL v3 or later. Source: github.com/Astryx-Labs/opendtf. UI built with Rune.",
         ))
 }
 

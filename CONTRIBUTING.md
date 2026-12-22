@@ -49,4 +49,4 @@ cargo +1.99.1 fmt --all
 
 ## 5. License
 
-By contributing, you agree that your contributions are licensed under the [Apache License 2.0](LICENSE), as section 5 of the license describes.
+By contributing, you agree that your contributions are licensed under the [GNU Affero General Public License v3 or later](LICENSE), the license of the project.

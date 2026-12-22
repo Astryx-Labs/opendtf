@@ -31,7 +31,7 @@
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>© 2026 The OpenDTF contributors · Apache-2.0</string>
+	<string>© 2026 The OpenDTF contributors · AGPL-3.0-or-later</string>
 
 	<!-- OpenDTF projects (.odtf, JSON inside). -->
 	<key>UTExportedTypeDeclarations</key>
