@@ -59,6 +59,10 @@ enum Op {
     },
     /// Select a waveform bank (0x41C3) and write the waveform memory.
     Upload(u8),
+    /// The stir timing ([`white_stir`] of the script's [`WhiteTiming`]).
+    WhiteStir,
+    /// The circulation on ([`white_loop_on`] of the script's [`WhiteTiming`]).
+    WhiteLoopOn,
 }
 
 const fn read(reg: u16) -> Op {
@@ -249,16 +253,78 @@ pub const PULSE_KEEP: u8 = 0x1E;
 /// 005, 006 and 015, at the end of every start-up, clean and load ink.
 /// `0x4A0F` reads 0x00 after a power cycle (CAPTURE015), so without this
 /// the loop stays off until something turns it on.
-/// The white-ink circulation timing the vendor writes (its config file's
-/// `SWhiteInk_loop`): run `work_s` seconds every `interval_s` seconds.
-/// Register names from the firmware settings file: `0x4078` = I[7:0],
-/// `0x4079` = W[7:0], `0x407A` = W[15:8], `0x407B` = I[15:8] (CAPTURE016).
-pub const WHITE_LOOP_INTERVAL_S: u16 = 1438;
+/// The white-ink timing the vendor writes (its config file's `SWhiteInk_loop`
+/// and `SWhiteInk_stir`). Intervals are in MINUTES, run times in SECONDS:
+/// capture 017 saw the stir run about 65 s every 29.8 min with interval 30 /
+/// work 60, and no circulation in an hour with interval 1438 (about a day).
+/// Register names from the firmware settings file (CAPTURE016):
+/// circulation `0x4078` = I[7:0], `0x4079` = W[7:0], `0x407A` = W[15:8],
+/// `0x407B` = I[15:8]; stir `0x40C3` = I1[7:0], `0x40C4` = W1[7:0],
+/// `0x40C5` = W1[15:8], `0x40C6` = I1[15:8].
+pub const WHITE_LOOP_INTERVAL_MIN: u16 = 1438;
 pub const WHITE_LOOP_WORK_S: u16 = 60;
+pub const WHITE_STIR_INTERVAL_MIN: u16 = 30;
+pub const WHITE_STIR_WORK_S: u16 = 60;
+
+/// Allowed white-ink timing (settings, CLI): an interval of 1 min to
+/// 1440 min (a day; the vendor's 30 and 1438 are inside), running 10 to
+/// 120 s (the vendor's 60 s is inside).
+pub const WHITE_INTERVAL_MIN_RANGE: std::ops::RangeInclusive<u16> = 1..=1440;
+pub const WHITE_WORK_S_RANGE: std::ops::RangeInclusive<u16> = 10..=120;
+
+/// White-ink timing: how long (seconds) and how often (minutes, start to
+/// start) the printer circulates and stirs its white ink. The firmware runs
+/// both on its own timers once set; [`Default`] is the vendor's (Lancelot)
+/// setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WhiteTiming {
+    pub loop_every_min: u16,
+    pub loop_for_s: u16,
+    pub stir_every_min: u16,
+    pub stir_for_s: u16,
+}
+
+impl Default for WhiteTiming {
+    /// The vendor's: circulate 60 s every 1438 min, stir 60 s every 30 min.
+    fn default() -> Self {
+        Self {
+            loop_every_min: WHITE_LOOP_INTERVAL_MIN,
+            loop_for_s: WHITE_LOOP_WORK_S,
+            stir_every_min: WHITE_STIR_INTERVAL_MIN,
+            stir_for_s: WHITE_STIR_WORK_S,
+        }
+    }
+}
+
+impl WhiteTiming {
+    /// Inside [`WHITE_INTERVAL_MIN_RANGE`] / [`WHITE_WORK_S_RANGE`]?
+    pub fn valid(&self) -> bool {
+        let ok = |i: u16, w: u16| {
+            WHITE_INTERVAL_MIN_RANGE.contains(&i) && WHITE_WORK_S_RANGE.contains(&w)
+        };
+        ok(self.loop_every_min, self.loop_for_s) && ok(self.stir_every_min, self.stir_for_s)
+    }
+
+    /// Itself if [`Self::valid`], else the vendor's timing (never send a
+    /// timing outside the tested ranges).
+    pub fn or_default(self) -> Self {
+        if self.valid() { self } else { Self::default() }
+    }
+
+    /// The circulation on with this timing ([`white_loop_on`]).
+    pub fn loop_on(&self) -> [(u16, u8); 5] {
+        white_loop_on(self.loop_every_min, self.loop_for_s)
+    }
+
+    /// The stir timing ([`white_stir`]).
+    pub fn stir(&self) -> [(u16, u8); 4] {
+        white_stir(self.stir_every_min, self.stir_for_s)
+    }
+}
 
 /// [`WHITE_LOOP_ON`] with another timing, in the vendor's write order.
-pub const fn white_loop_on(interval_s: u16, work_s: u16) -> [(u16, u8); 5] {
-    let [il, ih] = interval_s.to_le_bytes();
+pub const fn white_loop_on(interval_min: u16, work_s: u16) -> [(u16, u8); 5] {
+    let [il, ih] = interval_min.to_le_bytes();
     let [wl, wh] = work_s.to_le_bytes();
     [
         (0x4A0F, 0x20),
@@ -267,6 +333,13 @@ pub const fn white_loop_on(interval_s: u16, work_s: u16) -> [(u16, u8); 5] {
         (0x4079, wl),
         (0x407A, wh),
     ]
+}
+
+/// The stir timing, in the vendor's write order (`40C3, 40C6, 40C4, 40C5`).
+pub const fn white_stir(interval_min: u16, work_s: u16) -> [(u16, u8); 4] {
+    let [il, ih] = interval_min.to_le_bytes();
+    let [wl, wh] = work_s.to_le_bytes();
+    [(0x40C3, il), (0x40C6, ih), (0x40C4, wl), (0x40C5, wh)]
 }
 
 pub const WHITE_LOOP_ON: [(u16, u8); 5] = [
@@ -298,10 +371,11 @@ const END_BLOCK: &[Op] = &[
         // cycle in 015, 0x20 in 006); the loop goes on with WHITE_LOOP_ON.
         read(0x4a0f),
         rmw(0x4a0f, 0xff, &[(0x4a0f, 0x00)]),
-        write(&[(0x40c3, 0x1e), (0x40c6, 0x00), (0x40c4, 0x3c), (0x40c5, 0x00)]),
-        // white_loop_on
+        // The stir timing (vendor: 1E 00 3C 00 = 60 s every 30 min).
+        Op::WhiteStir,
+        // white_loop_on (vendor: WHITE_LOOP_ON)
         read(0x4a0f),
-        write(&WHITE_LOOP_ON),
+        Op::WhiteLoopOn,
         read(0x4009),
         rmw(0x4009, 0xff, &[(0x4009, 0x00)]),
         read(0x40c1),
@@ -462,9 +536,17 @@ fn op(reg: u16, v: u8, kind: u8) -> [u8; 4] {
 }
 
 /// The generated start-up as a [`Script`]: the vendor's transfers, one
-/// waveform byte in three transfers (write; address; read back).
+/// waveform byte in three transfers (write; address; read back), with the
+/// vendor's white-ink timing.
 pub fn script() -> Script {
-    build(None)
+    script_with(WhiteTiming::default())
+}
+
+/// [`script`] with another white-ink timing: only the stir and circulation
+/// bytes of the register block differ (an invalid timing falls back to the
+/// vendor's, [`WhiteTiming::or_default`]).
+pub fn script_with(white: WhiteTiming) -> Script {
+    build(None, white.or_default())
 }
 
 /// Largest [`script_fast`] packing: 16 bytes = 96 ops, a 384-byte transfer
@@ -478,7 +560,15 @@ pub const FAST_MAX_BYTES: usize = 16;
 /// [`script`] op for op; every byte is still read back and compared (the
 /// expected reply of a transfer is its reads' replies in order).
 pub fn script_fast(bytes_per_transfer: usize) -> Script {
-    build(Some(bytes_per_transfer.clamp(1, FAST_MAX_BYTES)))
+    script_fast_with(bytes_per_transfer, WhiteTiming::default())
+}
+
+/// [`script_fast`] with another white-ink timing (see [`script_with`]).
+pub fn script_fast_with(bytes_per_transfer: usize, white: WhiteTiming) -> Script {
+    build(
+        Some(bytes_per_transfer.clamp(1, FAST_MAX_BYTES)),
+        white.or_default(),
+    )
 }
 
 /// The six ops of one waveform byte: address + data write, address again,
@@ -492,7 +582,7 @@ fn byte_ops(a: u16, v: u8) -> ([[u8; 4]; 6], [u8; 4]) {
     )
 }
 
-fn build(pack: Option<usize>) -> Script {
+fn build(pack: Option<usize>, white: WhiteTiming) -> Script {
     let mut steps = Vec::new();
     let out = |data: Vec<u8>, reply: Option<Vec<u8>>| Step::Out { data, reply };
     let mem = memory_writes();
@@ -509,6 +599,17 @@ fn build(pack: Option<usize>) -> Script {
                 keep,
                 data: regs.iter().flat_map(|&(r, v)| op(r, v, 0x80)).collect(),
             }),
+            Op::WhiteStir | Op::WhiteLoopOn => {
+                let regs: Vec<(u16, u8)> = if matches!(o, Op::WhiteStir) {
+                    white.stir().to_vec()
+                } else {
+                    white.loop_on().to_vec()
+                };
+                steps.push(out(
+                    regs.iter().flat_map(|&(r, v)| op(r, v, 0x80)).collect(),
+                    None,
+                ))
+            }
             Op::Sleep(ms) => steps.push(Step::Sleep { ms }),
             Op::Poll {
                 reg,
@@ -672,8 +773,17 @@ mod tests {
     fn white_loop_timing_encodes_the_vendor_bytes() {
         // SWhiteInk_loop 1438 s / 60 s = 4078..7B 9E 3C 00 05 (CAPTURE016).
         assert_eq!(
-            white_loop_on(WHITE_LOOP_INTERVAL_S, WHITE_LOOP_WORK_S),
+            white_loop_on(WHITE_LOOP_INTERVAL_MIN, WHITE_LOOP_WORK_S),
             WHITE_LOOP_ON
+        );
+        assert_eq!(
+            white_stir(WHITE_STIR_INTERVAL_MIN, WHITE_STIR_WORK_S),
+            [
+                (0x40C3, 0x1E),
+                (0x40C6, 0x00),
+                (0x40C4, 0x3C),
+                (0x40C5, 0x00)
+            ]
         );
         assert_eq!(
             white_loop_on(120, 30),
@@ -756,6 +866,76 @@ mod tests {
             validate(&with_dc),
             Err(crate::startup::Refusal::FlashWrite(n))
         );
+    }
+
+    #[test]
+    fn white_timing_changes_only_the_stir_and_circulation_bytes() {
+        let t = WhiteTiming {
+            loop_every_min: 720,
+            loop_for_s: 90,
+            stir_every_min: 20,
+            stir_for_s: 45,
+        };
+        assert!(t.valid());
+        for (std, custom) in [
+            (script(), script_with(t)),
+            (script_fast(4), script_fast_with(4, t)),
+        ] {
+            assert_eq!(std.steps.len(), custom.steps.len());
+            type Writes = Vec<(u16, u8)>;
+            let changed: Vec<(Writes, Writes)> = std
+                .steps
+                .iter()
+                .zip(&custom.steps)
+                .filter(|(a, b)| a != b)
+                .map(|(a, b)| match (a, b) {
+                    (Step::Out { data: a, .. }, Step::Out { data: b, .. }) => {
+                        (writes(a), writes(b))
+                    }
+                    other => panic!("unexpected change {other:?}"),
+                })
+                .collect();
+            assert_eq!(
+                changed,
+                vec![
+                    (white_stir(30, 60).to_vec(), white_stir(20, 45).to_vec()),
+                    (WHITE_LOOP_ON.to_vec(), white_loop_on(720, 90).to_vec()),
+                ]
+            );
+            // The same registers in the same order; only the values differ.
+            for (a, b) in &changed {
+                assert!(a.iter().zip(b).all(|(x, y)| x.0 == y.0));
+            }
+            validate(&custom).expect("still passes the safety checks");
+        }
+        // The vendor's timing is the standard start-up, and an invalid one
+        // falls back to it.
+        assert_eq!(script_with(WhiteTiming::default()), script());
+        let bad = WhiteTiming {
+            stir_for_s: 500,
+            ..t
+        };
+        assert!(!bad.valid());
+        assert_eq!(script_with(bad), script());
+    }
+
+    #[test]
+    fn white_timing_ranges() {
+        let d = WhiteTiming::default();
+        assert!(d.valid());
+        let with = |f: fn(&mut WhiteTiming)| {
+            let mut t = d;
+            f(&mut t);
+            t.valid()
+        };
+        assert!(with(|t| t.stir_every_min = 1));
+        assert!(with(|t| t.loop_every_min = 1440));
+        assert!(!with(|t| t.loop_every_min = 0));
+        assert!(!with(|t| t.stir_every_min = 1441));
+        assert!(with(|t| t.stir_for_s = 10));
+        assert!(with(|t| t.loop_for_s = 120));
+        assert!(!with(|t| t.loop_for_s = 9));
+        assert!(!with(|t| t.stir_for_s = 121));
     }
 
     #[test]

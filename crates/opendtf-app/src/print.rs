@@ -803,11 +803,37 @@ pub fn busy() -> bool {
     BUSY.load(Ordering::SeqCst)
 }
 
-struct BusyGuard;
+pub(crate) struct BusyGuard;
 impl Drop for BusyGuard {
     fn drop(&mut self) {
         BUSY.store(false, Ordering::SeqCst);
     }
+}
+
+/// Claim [`BUSY`] for a short printer operation off the print worker (the
+/// printer service sending the white-ink timing): `None` while a job,
+/// maintenance or a manual move runs. No job can start until it is dropped.
+pub(crate) fn claim_busy() -> Option<BusyGuard> {
+    BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .ok()
+        .map(|_| BusyGuard)
+}
+
+/// The white-ink timing from the preferences, for every printer the app
+/// opens ([`open_printer`], the printer service). One process-wide value
+/// because the print worker opens its printer on its own thread; set by
+/// `State::push_keep_alive` whenever the preferences change.
+static WHITE_INK: Mutex<Option<opendtf_usb::maint::WhiteTiming>> = Mutex::new(None);
+
+pub fn set_white_ink(t: opendtf_usb::maint::WhiteTiming) {
+    if let Ok(mut w) = WHITE_INK.lock() {
+        *w = Some(t.or_default());
+    }
+}
+
+/// The timing in use (the Lancelot defaults until the preferences load).
+pub fn white_ink() -> opendtf_usb::maint::WhiteTiming {
+    WHITE_INK.lock().ok().and_then(|w| *w).unwrap_or_default()
 }
 
 /// "pass k/N: …" → k.
@@ -1472,7 +1498,12 @@ pub fn open_printer() -> Result<opendtf_usb::printer::Printer, String> {
     let t = Instant::now();
     loop {
         match Printer::open() {
-            Ok(p) => return Ok(p),
+            Ok(mut p) => {
+                // Restores after a clean, a job or a cut use the user's
+                // circulation timing.
+                p.set_white_ink(white_ink());
+                return Ok(p);
+            }
             Err(e @ PrinterError::Usb(UsbError::NotFound(..))) => return Err(e.to_string()),
             Err(e) if t.elapsed() >= std::time::Duration::from_secs(2) => {
                 return Err(e.to_string());

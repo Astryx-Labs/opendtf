@@ -33,7 +33,7 @@
     <li><span class="n">8</span><a href="#printing">Printing</a>
       <ol><li><a href="#output">Output settings</a></li><li><a href="#print-dialog">The Print dialog</a></li><li><a href="#during">During a print</a></li><li><a href="#queue">The job queue</a></li><li><a href="#history">Print history</a></li><li><a href="#hotfolder">The hot folder</a></li></ol></li>
     <li><span class="n">9</span><a href="#maintenance">Maintenance</a>
-      <ol><li><a href="#moving">Moving the film and carriage</a></li><li><a href="#long-prints">Head cleaning during long prints</a></li><li><a href="#alignment">Two-way alignment</a></li></ol></li>
+      <ol><li><a href="#moving">Moving the film and carriage</a></li><li><a href="#long-prints">Head cleaning during long prints</a></li><li><a href="#white-ink-timing">White ink stirring and circulation</a></li><li><a href="#alignment">Two-way alignment</a></li></ol></li>
     <li><span class="n">10</span><a href="#settings">Settings reference</a></li>
     <li><span class="n">11</span><a href="#costs">Costs and estimates</a></li>
     <li><span class="n">12</span><a href="#files">Projects, updates and shortcuts</a></li>
@@ -416,6 +416,18 @@
 <h2 id="long-prints">Head cleaning during long prints</h2>
 <p>Like Colorbox, OpenDTF cleans the head every <b>800 printed passes</b>, counted across jobs. You can choose Off, 400, 800 or 1600 in Settings → Maintenance. It waits for a safe point: after a pass that ends at the home side, and between items on a gang sheet when one is close. Then it parks, caps, cleans (≈ 45 s) and continues. <b>The film doesn't move, so the print stays in register.</b> The page also shows <span class="ui">Passes since last clean</span> (with <span class="ui">Reset</span>). Any head cleaning or power flush resets the count.</p>
 
+<h2 id="white-ink-timing">White ink stirring and circulation</h2>
+<p>White ink is heavy: left alone, its pigment settles in the tank and the lines. The printer keeps it moving on its own timers, with two jobs:</p>
+<ul>
+  <li><b>Stirring</b> mixes the white ink tank. Lancelot default: <b>60 s every 30 min</b>.</li>
+  <li><b>Circulation</b> moves white ink through the lines. Lancelot default: <b>60 s every 1438 min</b> (23 h 58 min, about once a day).</li>
+</ul>
+<p>Set both in <b>Settings → Printer → White ink</b>. Run times are in <b>seconds</b> (10 to 120 s); intervals are in <b>minutes</b>, from the start of one run to the start of the next (1 min to 24 h). A value outside those ranges is shown in red and not used; the setting keeps its previous value. A card you've changed shows <span class="ui">Changed</span> and its own <span class="ui">Reset</span>; double-click <span class="ui">Run</span> or <span class="ui">every</span> to reset just that value, or use <span class="ui">Reset to Lancelot defaults</span> for both cards.</p>
+<p><b>When a change applies.</b> If the printer is started and idle, OpenDTF sends the new timing at once and the page says <span class="ui">Sent to the printer at</span> and the time. If a print, cleaning or move is running, it's sent right after that finishes. If the printer is off or not started, the change is saved and goes out with the next start-up. A new stirring timing takes effect right away; for circulation, the next run comes one full interval after the change.</p>
+<p>OpenDTF pauses stirring and circulation while it prints, cleans or moves the head or film, and turns them back on afterwards with your timing, like Colorbox. The printer keeps its schedule when no computer is connected.</p>
+<div class="callout tip"><b>Print rarely?</b>Stirring and circulation only run while the printer is switched on. Leave it on between print days, or use the printer's holiday mode for long breaks.</div>
+<figure><img src="img/prefs-white-ink.jpg" alt="Settings, White ink"><figcaption>Settings → Printer → White ink.</figcaption></figure>
+
 <h2 id="alignment">Two-way alignment</h2>
 <p>When printing both ways, the passes coming back must land exactly on the passes going out. <b>Settings → Printer → Calibration → Two-way alignment</b> has one value per speed, in steps of 1/720 in (0.035 mm). Each speed starts at Colorbox's values, and Medium is already corrected.</p>
 <ol class="steps">
@@ -445,6 +457,7 @@
   <tr><td>Connection</td><td>Printer status · start-up script (built in) · Fast head start-up (experimental, off by default) · settings folder · last start-up and its time · USB driver switch (Windows)</td></tr>
   <tr><td>Calibration</td><td>Two-way alignment per speed · carriage travel</td></tr>
   <tr><td>Maintenance</td><td>Clean during long prints (Off, 400, 800 or 1600 passes) · passes since last clean · Run now: nozzle check, head cleaning, power flush, load ink</td></tr>
+  <tr><td>White ink</td><td>Stirring: run time (s) and interval (min), Lancelot default 60 s every 30 min · Circulation: run time (s) and interval (min), Lancelot default 60 s every 1438 min · Reset to Lancelot defaults (or each card's Reset). Sent to a started, idle printer at once, else at its next start-up</td></tr>
   <tr><td>Panel &amp; cutter</td><td>Keep the printer's panel on the ready screen, so its front-panel keys work while OpenDTF runs · Manual cutter (the printer's Film Cutting Switch)</td></tr>
   <tr><td colspan="2"><b>Business</b></td></tr>
   <tr><td>Costs</td><td>Ink and film prices for the cost estimates (chapter 11)</td></tr>

@@ -5,10 +5,10 @@
 //! (File → New) and the next launch.
 
 use rune::tok::type_;
-use rune::{Cursor, El, Key, Tx, col, el, row, text};
+use rune::{Cursor, El, Key, Tx, col, el, icon, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Dialog, Kit, NumberField, SegmentedControl, Select, SelectAppearance,
-    Switch, TextInput,
+    Button, ButtonVariant, ControlSize, Dialog, Kit, Link as LinkButton, NumberField,
+    SegmentedControl, Select, SelectAppearance, Switch, TextInput,
 };
 
 use crate::State;
@@ -50,6 +50,9 @@ fn green() -> rune::Color {
 }
 fn accent() -> rune::Color {
     c(0x4c8dff)
+}
+fn error_text() -> rune::Color {
+    c(0xffb3a8)
 }
 
 pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
@@ -265,6 +268,7 @@ fn page_key(p: Page) -> &'static str {
         Page::Connection => "connection",
         Page::Calibration => "calibration",
         Page::Maintenance => "maintenance",
+        Page::WhiteInk => "white-ink",
         Page::Panel => "panel",
         Page::Costs => "costs",
     }
@@ -305,6 +309,7 @@ fn page_body(s: &State, k: &Kit, layer: &mut Vec<El>, p: Page) -> Vec<El> {
         Page::Connection => connection(s, k),
         Page::Calibration => calibration(s, k),
         Page::Maintenance => maintenance(s, k),
+        Page::WhiteInk => white_ink(s, k),
         Page::Panel => panel_page(s, k),
         Page::Costs => costs(s, k),
     }
@@ -1351,6 +1356,258 @@ fn maintenance(s: &State, k: &Kit) -> Vec<El> {
     vec![auto, now]
 }
 
+// ── White ink ─────────────────────────────────────────────────────────
+
+/// One white-ink number field ("Run" / "every"): its label resets the
+/// value to the Lancelot default on a double-click.
+fn white_field(s: &State, k: &Kit, i: usize, label: &str, a11y: &'static str, unit: &str) -> El {
+    use prefs::{WhiteInk, white_get};
+    let d = white_get(&WhiteInk::default(), i);
+    let bad = s.prefs.white_bad[i].is_some();
+    let field = NumberField::new(&s.prefs.white_fields[i])
+        .label(a11y)
+        .suffix(unit.to_string())
+        .range(0.0..=100_000.0)
+        .integer()
+        .invalid(bad)
+        .on_edit(move |s: &mut State| &mut s.prefs.white_fields[i])
+        .on_commit(move |s: &mut State, v| s.commit_white_field(i, v))
+        .build(k)
+        .key(format!("prefs-white-{i}"))
+        .w(if prefs::white_field_is_run(i) {
+            78.0
+        } else {
+            92.0
+        });
+    row()
+        .gap(6.0)
+        .center_y()
+        .child(
+            text(label.to_string())
+                .font(BODY)
+                .color(muted())
+                .cursor(Cursor::Pointer)
+                .help(format!("Double-click to reset to {d} {unit}"))
+                .on_double_press(move |s: &mut State| s.reset_white_value(i))
+                .key(format!("prefs-white-{i}-label")),
+        )
+        .child(field)
+}
+
+/// A white-ink card: Stirring (`stir`) or Circulation.
+fn white_card(s: &State, k: &Kit, stir: bool) -> El {
+    use prefs::{W_LOOP_EVERY, W_LOOP_FOR, W_STIR_EVERY, W_STIR_FOR, WhiteInk, fmt_minutes};
+    let w = s.prefs.prefs.white_ink;
+    let d = WhiteInk::default();
+    let (title, sub, verb, run, every, d_run, d_every, changed, fi, fe, note) = if stir {
+        (
+            "Stirring",
+            "Mixes the white ink tank",
+            "Stir",
+            w.stir_for_s,
+            w.stir_every_min,
+            d.stir_for_s,
+            d.stir_every_min,
+            w.stir_changed(),
+            W_STIR_FOR,
+            W_STIR_EVERY,
+            "A change takes effect right away.",
+        )
+    } else {
+        (
+            "Circulation",
+            "Moves white ink through the lines",
+            "Circulate",
+            w.circulate_for_s,
+            w.circulate_every_min,
+            d.circulate_for_s,
+            d.circulate_every_min,
+            w.circulate_changed(),
+            W_LOOP_FOR,
+            W_LOOP_EVERY,
+            "The next run comes one full interval after you change it.",
+        )
+    };
+    let key = if stir { "stir" } else { "circulation" };
+    let right = if changed {
+        row()
+            .gap(10.0)
+            .center_y()
+            .child(badge("Changed", txt()).key(format!("prefs-white-{key}-changed")))
+            .child(
+                LinkButton::new("Reset")
+                    .on_press(move |s: &mut State| s.reset_white_card(stir))
+                    .build(k)
+                    .key(format!("prefs-white-{key}-reset")),
+            )
+    } else {
+        row()
+            .center_y()
+            .child(text(sub.to_string()).font(CAPTION).color(muted()))
+    }
+    // The same title bar height with or without the pill.
+    .h(20.0);
+    let head = row()
+        .w_full()
+        .center_y()
+        .gap(12.0)
+        .child(card_title(title))
+        .child(right);
+    let mut errors = Vec::new();
+    if s.prefs.white_bad[fi].is_some() {
+        errors.push(format!(
+            "Run time must be {} to {} s. Keeping {run} s.",
+            opendtf_usb::maint::WHITE_WORK_S_RANGE.start(),
+            opendtf_usb::maint::WHITE_WORK_S_RANGE.end()
+        ));
+    }
+    if s.prefs.white_bad[fe].is_some() {
+        errors.push(format!(
+            "Interval must be {} to {} min. Keeping {}.",
+            opendtf_usb::maint::WHITE_INTERVAL_MIN_RANGE.start(),
+            opendtf_usb::maint::WHITE_INTERVAL_MIN_RANGE.end(),
+            fmt_minutes(every)
+        ));
+    }
+    let hint = if !errors.is_empty() {
+        text(errors.join(" ")).font(CAPTION).color(error_text())
+    } else if changed {
+        text(format!(
+            "Lancelot default: {d_run} s every {}.",
+            fmt_minutes(d_every)
+        ))
+        .font(CAPTION)
+        .color(muted())
+    } else {
+        text(format!("Lancelot default. {note}"))
+            .font(CAPTION)
+            .color(muted())
+    };
+    let body = row()
+        .w_full()
+        .px(18.0)
+        .py(14.0)
+        .gap(14.0)
+        .center_y()
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(3.0)
+                .child(
+                    text(format!("{verb} for {run} s, every {}", fmt_minutes(every)))
+                        .font(BODY)
+                        .color(txt())
+                        .key(format!("prefs-white-{key}-summary")),
+                )
+                .child(hint.w_full().wrap().key(format!("prefs-white-{key}-hint"))),
+        )
+        .child(white_field(
+            s,
+            k,
+            fi,
+            "Run",
+            if stir {
+                "Stir run time"
+            } else {
+                "Circulation run time"
+            },
+            "s",
+        ))
+        .child(white_field(
+            s,
+            k,
+            fe,
+            "every",
+            if stir {
+                "Stir interval"
+            } else {
+                "Circulation interval"
+            },
+            "min",
+        ));
+    card(Some(head), vec![body]).key(format!("prefs-white-{key}"))
+}
+
+fn white_ink(s: &State, k: &Kit) -> Vec<El> {
+    let (sent, status) = s.white_ink_status();
+    let at_defaults = s.white_ink_at_defaults();
+    let mut reset = Button::new("Reset to Lancelot defaults")
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Small)
+        .leading_with(|col| icon(&crate::icons::RESET, 13.0).color(col))
+        .disabled(at_defaults);
+    if at_defaults {
+        reset = reset.help("Already at Lancelot defaults");
+    } else {
+        reset = reset.on_press(|s: &mut State| s.reset_white_ink());
+    }
+    let status_row = row()
+        .w_full()
+        .gap(12.0)
+        .center_y()
+        .child(
+            row()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(8.0)
+                .center_y()
+                .child(
+                    el().size(7.0, 7.0)
+                        .radius(3.5)
+                        .fill(if sent { green() } else { amber() }),
+                )
+                .child(
+                    text(status)
+                        .font(BODY)
+                        .color(muted())
+                        .key("prefs-white-status"),
+                ),
+        )
+        .child(reset.build(k).key("prefs-white-reset"));
+    let para = |t: &str| {
+        text(t.to_string())
+            .font(CAPTION)
+            .color(muted())
+            .w_full()
+            .wrap()
+    };
+    let info = row()
+        .key("prefs-white-info")
+        .w_full()
+        .gap(10.0)
+        .px(14.0)
+        .py(12.0)
+        .radius(10.0)
+        .fill(panel())
+        .child(icon(&crate::icons::INFO, 16.0).color(muted()).mt(1.0))
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(6.0)
+                .child(para(
+                    "OpenDTF pauses stirring and circulation while it prints, cleans or moves the \
+                     head or film, and turns them back on afterwards, like Colorbox. The printer \
+                     keeps its schedule when no computer is connected. Run times: 10 to 120 s. \
+                     Intervals: 1 min to 24 h.",
+                ))
+                .child(para(
+                    "Print rarely? Both only run while the printer is on. Leave it on between \
+                     print days, or use the printer's holiday mode for long breaks.",
+                )),
+        );
+    vec![
+        white_card(s, k, true),
+        white_card(s, k, false),
+        status_row,
+        info,
+    ]
+}
+
 fn panel_page(s: &State, k: &Kit) -> Vec<El> {
     let p = &s.prefs.prefs;
     vec![card(
@@ -1460,5 +1717,121 @@ mod tests {
         assert_eq!(fmt_thousands(13786), "13,786");
         assert_eq!(fmt_thousands(800), "800");
         assert_eq!(fmt_thousands(1000000), "1,000,000");
+    }
+
+    mod white_ink_ui {
+        use rune::{Env, KeyEvent, Mods, Runtime};
+
+        use crate::prefs::{Page, W_LOOP_FOR, W_STIR_EVERY, WhiteInk};
+        use crate::{State, view};
+
+        fn app(f: impl FnOnce(&mut State)) -> Runtime<State> {
+            let mut s = State::default();
+            s.open_prefs();
+            s.prefs_open_page(Page::WhiteInk);
+            f(&mut s);
+            let mut rt = Runtime::new(s, view::view, (1440.0, 900.0), Env::new(true, 1.0));
+            rt.frame(0.0);
+            for _ in 0..30 {
+                rt.frame(1.0 / 60.0);
+            }
+            rt
+        }
+
+        fn find(rt: &Runtime<State>, key: &str) -> Option<[f32; 4]> {
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .map(|e| e.rect)
+        }
+
+        fn mid(rt: &Runtime<State>, key: &str) -> (f32, f32) {
+            let r = find(rt, key).unwrap_or_else(|| panic!("no {key}"));
+            (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)
+        }
+
+        fn click(rt: &mut Runtime<State>, key: &str, times: usize) {
+            let at = mid(rt, key);
+            rt.pointer_move(at.0, at.1);
+            for _ in 0..times {
+                rt.pointer_down(at.0, at.1);
+                rt.pointer_up(at.0, at.1);
+            }
+            for _ in 0..5 {
+                rt.frame(1.0 / 60.0);
+            }
+        }
+
+        #[test]
+        fn double_clicking_a_label_resets_that_value() {
+            let mut rt = app(|s| {
+                s.commit_white_field(W_STIR_EVERY, Some(20.0));
+                s.commit_white_field(W_LOOP_FOR, Some(90.0));
+            });
+            click(&mut rt, &format!("prefs-white-{W_STIR_EVERY}-label"), 2);
+            let w = rt.state.prefs.prefs.white_ink;
+            assert_eq!(w.stir_every_min, 30);
+            assert_eq!(w.circulate_for_s, 90, "the other values stay");
+            // A single click does nothing.
+            click(&mut rt, &format!("prefs-white-{W_LOOP_FOR}-label"), 1);
+            assert_eq!(rt.state.prefs.prefs.white_ink.circulate_for_s, 90);
+        }
+
+        #[test]
+        fn a_changed_card_shows_changed_and_its_own_reset() {
+            let mut rt = app(|s| {
+                s.commit_white_field(W_STIR_EVERY, Some(20.0));
+                s.commit_white_field(W_LOOP_FOR, Some(90.0));
+            });
+            assert!(find(&rt, "prefs-white-stir-changed").is_some());
+            assert!(find(&rt, "prefs-white-circulation-changed").is_some());
+            click(&mut rt, "prefs-white-stir-reset", 1);
+            let w = rt.state.prefs.prefs.white_ink;
+            assert!(!w.stir_changed());
+            assert_eq!(w.circulate_for_s, 90);
+            assert!(find(&rt, "prefs-white-stir-changed").is_none());
+            assert!(find(&rt, "prefs-white-stir-reset").is_none());
+            assert!(find(&rt, "prefs-white-circulation-reset").is_some());
+        }
+
+        #[test]
+        fn the_page_reset_is_greyed_out_at_the_defaults() {
+            let mut rt = app(|_| {});
+            assert!(rt.state.white_ink_at_defaults());
+            click(&mut rt, "prefs-white-reset", 1);
+            assert_eq!(rt.state.prefs.prefs.white_ink, WhiteInk::default());
+            let mut rt = app(|s| s.commit_white_field(W_STIR_EVERY, Some(20.0)));
+            click(&mut rt, "prefs-white-reset", 1);
+            assert_eq!(rt.state.prefs.prefs.white_ink, WhiteInk::default());
+        }
+
+        #[test]
+        fn typing_an_out_of_range_run_time_is_refused_and_shown() {
+            let mut rt = app(|_| {});
+            click(&mut rt, &format!("prefs-white-{W_LOOP_FOR}"), 1);
+            let key = |rt: &mut Runtime<State>, key: rune::Key| {
+                rt.key(KeyEvent {
+                    key,
+                    mods: Mods::default(),
+                })
+            };
+            key(&mut rt, rune::Key::End);
+            for _ in 0..4 {
+                key(&mut rt, rune::Key::Backspace);
+            }
+            for ch in "200".chars() {
+                rt.key(KeyEvent {
+                    key: rune::Key::Text(ch.to_string()),
+                    mods: Mods::default(),
+                });
+            }
+            rt.key(KeyEvent {
+                key: rune::Key::Enter,
+                mods: Mods::default(),
+            });
+            rt.frame(1.0 / 60.0);
+            assert_eq!(rt.state.prefs.prefs.white_ink.circulate_for_s, 60);
+            assert_eq!(rt.state.prefs.white_bad[W_LOOP_FOR], Some(200.0));
+        }
     }
 }

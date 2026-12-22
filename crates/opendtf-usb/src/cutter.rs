@@ -38,7 +38,7 @@ use opendtf_protocol::motion::{
 use crate::control::JobControl;
 use crate::keys::{KEY_IDLE, is_key_code};
 use crate::one_pass::{
-    FEED_IDLE, IDLE_RESTORE, IDLE_STOP, PassError, RETURN_TO, TOLERANCE, cmd_counts, idle_400b,
+    FEED_IDLE, IDLE_STOP, PassError, RETURN_TO, TOLERANCE, cmd_counts, idle_400b,
 };
 use crate::printer::Printer;
 
@@ -527,7 +527,7 @@ impl Printer {
         }
         // 9. Forward again, idle motor back, cap.
         self.restore_feed_forward()?;
-        self.write(&IDLE_RESTORE)?;
+        self.write(&self.idle_restore())?;
         self.cap()?;
         log("[100%] cut: done, head capped");
         Ok(CutReport {

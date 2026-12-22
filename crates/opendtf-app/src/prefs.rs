@@ -41,13 +41,14 @@ pub enum Page {
     Connection,
     Calibration,
     Maintenance,
+    WhiteInk,
     Panel,
     Costs,
 }
 
 impl Page {
     /// Sidebar order.
-    pub const ALL: [Page; 11] = [
+    pub const ALL: [Page; 12] = [
         Page::General,
         Page::Appearance,
         Page::Updates,
@@ -57,6 +58,7 @@ impl Page {
         Page::Connection,
         Page::Calibration,
         Page::Maintenance,
+        Page::WhiteInk,
         Page::Panel,
         Page::Costs,
     ];
@@ -67,7 +69,11 @@ impl Page {
         match self {
             Page::General | Page::Appearance | Page::Updates => "App",
             Page::Media | Page::PrintDefaults | Page::HotFolder => "New sheets",
-            Page::Connection | Page::Calibration | Page::Maintenance | Page::Panel => "Printer",
+            Page::Connection
+            | Page::Calibration
+            | Page::Maintenance
+            | Page::WhiteInk
+            | Page::Panel => "Printer",
             Page::Costs => "Business",
         }
     }
@@ -83,6 +89,7 @@ impl Page {
             Page::Connection => "Connection",
             Page::Calibration => "Calibration",
             Page::Maintenance => "Maintenance",
+            Page::WhiteInk => "White ink",
             Page::Panel => "Panel & cutter",
             Page::Costs => "Costs",
         }
@@ -101,6 +108,10 @@ impl Page {
             Page::Calibration => "Line the prints up with your machine.",
             Page::Maintenance => {
                 "Keep the head healthy on long runs, and run the printer's maintenance steps."
+            }
+            Page::WhiteInk => {
+                "The printer stirs and circulates white ink on its own timer so the pigment \
+                 doesn't settle. Set how often."
             }
             Page::Panel => "The printer's front panel and its Film Cutting Switch.",
             Page::Costs => "Prices for the ink, film and cost estimates.",
@@ -182,6 +193,21 @@ impl Page {
                 "purge",
                 "load ink",
                 "clog",
+            ],
+            Page::WhiteInk => &[
+                "white ink",
+                "stirring",
+                "stir",
+                "circulation",
+                "circulate",
+                "agitation",
+                "mixing",
+                "settling",
+                "pigment",
+                "run time",
+                "interval",
+                "lancelot default",
+                "holiday mode",
             ],
             Page::Panel => &[
                 "panel",
@@ -291,6 +317,116 @@ pub struct Prefs {
     pub snap: crate::snap::SnapPrefs,
     /// Settings → Hot folder (off by default).
     pub hot_folder: crate::hotfolder::HotFolder,
+    /// Settings → Printer → White ink: how long and how often the printer
+    /// stirs and circulates its white ink (Lancelot defaults).
+    pub white_ink: WhiteInk,
+}
+
+/// The white-ink timing the user set: run times in seconds, intervals in
+/// minutes (start to start), as the printer takes them
+/// ([`opendtf_usb::maint::WhiteTiming`]). Missing keys are the Lancelot
+/// (vendor) defaults: stir 60 s every 30 min, circulate 60 s every 1438 min.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WhiteInk {
+    pub stir_for_s: u16,
+    pub stir_every_min: u16,
+    pub circulate_for_s: u16,
+    pub circulate_every_min: u16,
+}
+
+impl Default for WhiteInk {
+    fn default() -> Self {
+        Self::from_timing(WhiteTiming::default())
+    }
+}
+
+impl WhiteInk {
+    pub fn from_timing(t: WhiteTiming) -> Self {
+        Self {
+            stir_for_s: t.stir_for_s,
+            stir_every_min: t.stir_every_min,
+            circulate_for_s: t.loop_for_s,
+            circulate_every_min: t.loop_every_min,
+        }
+    }
+
+    /// The timing to send: this one, or the Lancelot defaults if it is out of
+    /// range (a hand-edited file); never anything outside the tested ranges.
+    pub fn timing(&self) -> WhiteTiming {
+        WhiteTiming {
+            loop_every_min: self.circulate_every_min,
+            loop_for_s: self.circulate_for_s,
+            stir_every_min: self.stir_every_min,
+            stir_for_s: self.stir_for_s,
+        }
+        .or_default()
+    }
+
+    /// The stirring differs from the Lancelot default.
+    pub fn stir_changed(&self) -> bool {
+        let d = Self::default();
+        (self.stir_for_s, self.stir_every_min) != (d.stir_for_s, d.stir_every_min)
+    }
+
+    /// The circulation differs from the Lancelot default.
+    pub fn circulate_changed(&self) -> bool {
+        let d = Self::default();
+        (self.circulate_for_s, self.circulate_every_min)
+            != (d.circulate_for_s, d.circulate_every_min)
+    }
+}
+
+use opendtf_usb::maint::{WHITE_INTERVAL_MIN_RANGE, WHITE_WORK_S_RANGE, WhiteTiming};
+
+/// White-ink fields (`PrefsUi::white_fields`): stir run, stir interval,
+/// circulation run, circulation interval.
+pub const W_STIR_FOR: usize = 0;
+pub const W_STIR_EVERY: usize = 1;
+pub const W_LOOP_FOR: usize = 2;
+pub const W_LOOP_EVERY: usize = 3;
+
+/// Is a run time (`for_s`) or interval field?
+pub fn white_field_is_run(i: usize) -> bool {
+    i == W_STIR_FOR || i == W_LOOP_FOR
+}
+
+/// Is `v` allowed in white-ink field `i`?
+pub fn white_value_ok(i: usize, v: f64) -> bool {
+    let r = if white_field_is_run(i) {
+        WHITE_WORK_S_RANGE
+    } else {
+        WHITE_INTERVAL_MIN_RANGE
+    };
+    v.fract() == 0.0 && v >= *r.start() as f64 && v <= *r.end() as f64
+}
+
+/// "30 min", "1 h", "23 h 58 min".
+pub fn fmt_minutes(m: u16) -> String {
+    match (m / 60, m % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
+/// Field `i`'s value in `w`.
+pub fn white_get(w: &WhiteInk, i: usize) -> u16 {
+    match i {
+        W_STIR_FOR => w.stir_for_s,
+        W_STIR_EVERY => w.stir_every_min,
+        W_LOOP_FOR => w.circulate_for_s,
+        _ => w.circulate_every_min,
+    }
+}
+
+fn white_set(w: &mut WhiteInk, i: usize, v: u16) {
+    match i {
+        W_STIR_FOR => w.stir_for_s = v,
+        W_STIR_EVERY => w.stir_every_min = v,
+        W_LOOP_FOR => w.circulate_for_s = v,
+        _ => w.circulate_every_min = v,
+    }
 }
 
 impl Prefs {
@@ -327,6 +463,7 @@ impl Default for Prefs {
             update_skip: String::new(),
             snap: crate::snap::SnapPrefs::default(),
             hot_folder: crate::hotfolder::HotFolder::default(),
+            white_ink: WhiteInk::default(),
         }
     }
 }
@@ -390,6 +527,11 @@ pub struct PrefsUi {
     pub fields: [NumberFieldState; 7],
     /// An open select ("prefs-media", "prefs-autosave").
     pub select: Option<&'static str>,
+    /// White ink: run and interval fields (see the `W_*` indices).
+    pub white_fields: [NumberFieldState; 4],
+    /// White ink: an out-of-range value typed into a field (shown with an
+    /// error; the saved setting keeps its value).
+    pub white_bad: [Option<f64>; 4],
 }
 
 /// Headless review only: `OPENDTF_THEME=light … --snap … --scene NAME`
@@ -415,6 +557,8 @@ impl Default for PrefsUi {
             query: rune::TextEdit::new(""),
             fields: std::array::from_fn(|_| NumberFieldState::new(None)),
             select: None,
+            white_fields: std::array::from_fn(|_| NumberFieldState::new(None)),
+            white_bad: [None; 4],
         }
     }
 }
@@ -515,12 +659,102 @@ impl State {
     }
 
     /// Tell the printer service whether to keep the panel alive and whether
-    /// the Film Cutting Switch may cut.
+    /// the Film Cutting Switch may cut; and the print worker and the service
+    /// the white-ink timing (the service sends a new one to a started, idle
+    /// printer, [`crate::device`]).
     fn push_keep_alive(&mut self) {
+        let white = self.prefs.prefs.white_ink.timing();
+        crate::print::set_white_ink(white);
         if let Ok(mut d) = self.device.lock() {
             d.keep_alive = self.prefs.prefs.keep_alive;
             d.manual_cutter = self.prefs.prefs.manual_cutter;
             d.fast_startup = self.prefs.prefs.fast_startup;
+            d.white_ink = white;
+        }
+    }
+
+    /// A white-ink field was committed: an allowed value is saved (and sent
+    /// to the printer when it is started and idle); anything else is shown
+    /// as an error and the setting keeps its value.
+    pub fn commit_white_field(&mut self, i: usize, v: Option<f64>) {
+        let i = i.min(W_LOOP_EVERY);
+        match v.filter(|v| v.is_finite()) {
+            Some(v) if white_value_ok(i, v) => {
+                self.prefs.white_bad[i] = None;
+                self.set_prefs(|p| white_set(&mut p.white_ink, i, v as u16));
+            }
+            Some(v) => {
+                self.prefs.white_bad[i] = Some(v);
+                self.prefs.white_fields[i].set_value(Some(v));
+            }
+            None => {
+                self.prefs.white_bad[i] = None;
+                self.sync_prefs_fields();
+            }
+        }
+    }
+
+    /// "Reset to Lancelot defaults".
+    pub fn reset_white_ink(&mut self) {
+        self.prefs.white_bad = [None; 4];
+        self.set_prefs(|p| p.white_ink = WhiteInk::default());
+    }
+
+    /// A card's "Reset": its two values back to the Lancelot default
+    /// (`stir` = Stirring, else Circulation), applied like any change.
+    pub fn reset_white_card(&mut self, stir: bool) {
+        let fields = if stir {
+            [W_STIR_FOR, W_STIR_EVERY]
+        } else {
+            [W_LOOP_FOR, W_LOOP_EVERY]
+        };
+        for i in fields {
+            self.prefs.white_bad[i] = None;
+        }
+        let d = WhiteInk::default();
+        self.set_prefs(|p| {
+            for i in fields {
+                white_set(&mut p.white_ink, i, white_get(&d, i));
+            }
+        });
+    }
+
+    /// Double-click on a field's label ("Run" / "every"): that one value
+    /// back to its Lancelot default.
+    pub fn reset_white_value(&mut self, i: usize) {
+        let i = i.min(W_LOOP_EVERY);
+        self.prefs.white_bad[i] = None;
+        let d = white_get(&WhiteInk::default(), i);
+        self.set_prefs(|p| white_set(&mut p.white_ink, i, d));
+    }
+
+    /// Both cards are at the Lancelot defaults (nothing to reset).
+    pub fn white_ink_at_defaults(&self) -> bool {
+        let w = &self.prefs.prefs.white_ink;
+        !w.stir_changed()
+            && !w.circulate_changed()
+            && self.prefs.white_bad.iter().all(Option::is_none)
+    }
+
+    /// The white-ink status line: `(sent, text)`; `sent` = the printer has
+    /// the current setting (green), else it goes out later (amber).
+    pub fn white_ink_status(&self) -> (bool, String) {
+        let want = self.prefs.prefs.white_ink.timing();
+        let link = self.link.clone();
+        let sent = self.device.lock().ok().and_then(|d| d.white_sent);
+        match sent {
+            Some((t, at)) if t == want && link == crate::device::Link::Ready => (
+                true,
+                format!("Sent to the printer at {}", crate::queue::clock(at)),
+            ),
+            _ if link == crate::device::Link::Ready => (
+                false,
+                "Saved. Sent to the printer when the current job or move finishes.".into(),
+            ),
+            _ => (
+                false,
+                "Saved. Sent to the printer when it next starts up.".into(),
+            ),
         }
     }
 
@@ -554,6 +788,12 @@ impl State {
         for (f, v) in self.prefs.fields.iter_mut().zip(vals) {
             if !f.is_focused() && !f.is_scrubbing() {
                 f.set_value(v.map(|v| (v * 100.0).round() / 100.0));
+            }
+        }
+        let w = p.white_ink;
+        for (i, f) in self.prefs.white_fields.iter_mut().enumerate() {
+            if self.prefs.white_bad[i].is_none() && !f.is_focused() && !f.is_scrubbing() {
+                f.set_value(Some(white_get(&w, i) as f64));
             }
         }
     }
@@ -602,6 +842,12 @@ mod tests {
         );
         s.prefs.query = rune::TextEdit::new("");
         s.prefs_step(1);
+        assert_eq!(
+            s.prefs.page,
+            Page::WhiteInk,
+            "between Maintenance and Panel"
+        );
+        s.prefs_step(1);
         assert_eq!(s.prefs.page, Page::Panel);
         s.prefs.select = Some("prefs-autosave");
         s.prefs_open_page(Page::General);
@@ -637,6 +883,8 @@ mod tests {
             ("bidi_adjust", Page::Calibration, "two-way alignment"),
             ("check_updates", Page::Updates, "check for updates"),
             ("snap", Page::General, "grid"),
+            ("white_ink", Page::WhiteInk, "stirring"),
+            ("white_ink", Page::WhiteInk, "circulation"),
         ];
         for (field, page, word) in place {
             assert!(
@@ -696,6 +944,12 @@ mod tests {
                 layout: crate::hotfolder::Layout::PerFile,
                 move_done: false,
             },
+            white_ink: WhiteInk {
+                stir_for_s: 45,
+                stir_every_min: 20,
+                circulate_for_s: 90,
+                circulate_every_min: 720,
+            },
         }
     }
 
@@ -743,6 +997,7 @@ mod tests {
         assert_eq!(l.value.theme, p.theme, "from the last good copy");
         assert_eq!(l.value.hot_folder, p.hot_folder);
         assert_eq!(l.value.snap, p.snap);
+        assert_eq!(l.value.white_ink, p.white_ink);
         assert!(l.warning.unwrap().contains("Preferences was damaged"));
         let bad = std::fs::read_dir(&dir).unwrap().flatten().any(|e| {
             e.file_name()
@@ -755,6 +1010,14 @@ mod tests {
         let l = Prefs::load_checked(&dir);
         assert_eq!(l.value.bidi_adjust, p.bidi_adjust);
         assert_eq!(l.value.passes_since_clean, p.passes_since_clean);
+        assert_eq!(l.value.white_ink, p.white_ink, "from the last good copy");
+        // A damaged white-ink value keeps the other settings.
+        v["white_ink"] = "fast".into();
+        std::fs::write(Prefs::path(&dir), v.to_string()).unwrap();
+        let l = Prefs::load_checked(&dir);
+        assert_eq!(l.value.bidi_adjust, p.bidi_adjust);
+        assert_eq!(l.value.white_ink, p.white_ink, "from the last good copy");
+        v["white_ink"] = serde_json::to_value(p.white_ink).unwrap();
         // From a newer OpenDTF: kept aside before anything saves over it.
         v["version"] = 99.into();
         v["theme"] = serde_json::to_value(p.theme).unwrap();
@@ -824,6 +1087,106 @@ mod tests {
         assert!(!s.device.lock().unwrap().fast_startup);
         assert!(!s.device.lock().unwrap().fast_failed);
         assert_eq!(s.message.as_deref(), Some(crate::device::FAST_FAILED));
+    }
+
+    #[test]
+    fn white_ink_defaults_load_and_old_files_get_lancelots() {
+        let d = WhiteInk::default();
+        assert_eq!(
+            (
+                d.stir_for_s,
+                d.stir_every_min,
+                d.circulate_for_s,
+                d.circulate_every_min
+            ),
+            (60, 30, 60, 1438)
+        );
+        assert_eq!(d.timing(), WhiteTiming::default());
+        assert!(!d.stir_changed() && !d.circulate_changed());
+        // An old file without the key, or with only some of it.
+        let dir = temp_dir("prefs-white");
+        std::fs::write(Prefs::path(&dir), r#"{"theme":"light"}"#).unwrap();
+        assert_eq!(Prefs::load(&dir).white_ink, d);
+        std::fs::write(Prefs::path(&dir), r#"{"white_ink":{"stir_every_min":20}}"#).unwrap();
+        let w = Prefs::load(&dir).white_ink;
+        assert_eq!(w.stir_every_min, 20);
+        assert_eq!(w.stir_for_s, 60);
+        assert!(w.stir_changed() && !w.circulate_changed());
+        // Out of range in the file: the Lancelot timing is what gets sent.
+        let bad = WhiteInk {
+            stir_for_s: 500,
+            ..d
+        };
+        assert_eq!(bad.timing(), WhiteTiming::default());
+        assert_eq!(fmt_minutes(30), "30 min");
+        assert_eq!(fmt_minutes(60), "1 h");
+        assert_eq!(fmt_minutes(1438), "23 h 58 min");
+    }
+
+    #[test]
+    fn white_ink_fields_keep_invalid_values_out() {
+        let mut s = State::default();
+        s.open_prefs();
+        assert!(white_value_ok(W_STIR_FOR, 10.0) && white_value_ok(W_LOOP_FOR, 120.0));
+        assert!(!white_value_ok(W_STIR_FOR, 9.0) && !white_value_ok(W_LOOP_FOR, 121.0));
+        assert!(white_value_ok(W_STIR_EVERY, 1.0) && white_value_ok(W_LOOP_EVERY, 1440.0));
+        assert!(!white_value_ok(W_STIR_EVERY, 0.0) && !white_value_ok(W_LOOP_EVERY, 1441.0));
+        assert!(!white_value_ok(W_STIR_FOR, 30.5));
+        s.commit_white_field(W_STIR_EVERY, Some(20.0));
+        assert_eq!(s.prefs.prefs.white_ink.stir_every_min, 20);
+        assert_eq!(s.device.lock().unwrap().white_ink.stir_every_min, 20);
+        // 200 s: refused, shown, the setting keeps 60 s.
+        s.commit_white_field(W_LOOP_FOR, Some(200.0));
+        assert_eq!(s.prefs.prefs.white_ink.circulate_for_s, 60);
+        assert_eq!(s.prefs.white_bad[W_LOOP_FOR], Some(200.0));
+        assert_eq!(s.prefs.white_fields[W_LOOP_FOR].value(), Some(200.0));
+        // Another change doesn't wipe the error; a good value clears it.
+        s.set_prefs(|p| p.rulers = false);
+        assert_eq!(s.prefs.white_fields[W_LOOP_FOR].value(), Some(200.0));
+        s.commit_white_field(W_LOOP_FOR, Some(90.0));
+        assert_eq!(s.prefs.white_bad[W_LOOP_FOR], None);
+        assert_eq!(s.prefs.prefs.white_ink.circulate_for_s, 90);
+        s.reset_white_ink();
+        assert_eq!(s.prefs.prefs.white_ink, WhiteInk::default());
+        assert_eq!(s.prefs.white_fields[W_STIR_EVERY].value(), Some(30.0));
+        // Not started: saved, sent at the next start-up.
+        let (sent, line) = s.white_ink_status();
+        assert!(!sent);
+        assert_eq!(line, "Saved. Sent to the printer when it next starts up.");
+    }
+
+    #[test]
+    fn white_ink_resets_per_card_per_value_and_for_the_page() {
+        let mut s = State::default();
+        s.open_prefs();
+        assert!(s.white_ink_at_defaults(), "page reset greyed out");
+        s.commit_white_field(W_STIR_EVERY, Some(20.0));
+        s.commit_white_field(W_STIR_FOR, Some(45.0));
+        s.commit_white_field(W_LOOP_EVERY, Some(600.0));
+        assert!(!s.white_ink_at_defaults());
+        // The Stirring card's Reset: only its two values.
+        s.reset_white_card(true);
+        let w = s.prefs.prefs.white_ink;
+        assert!(!w.stir_changed());
+        assert_eq!(w.circulate_every_min, 600);
+        assert_eq!(s.device.lock().unwrap().white_ink, w.timing(), "applied");
+        // Double-click on "every": that value only.
+        s.commit_white_field(W_LOOP_FOR, Some(90.0));
+        s.reset_white_value(W_LOOP_EVERY);
+        let w = s.prefs.prefs.white_ink;
+        assert_eq!((w.circulate_for_s, w.circulate_every_min), (90, 1438));
+        assert_eq!(s.prefs.white_fields[W_LOOP_EVERY].value(), Some(1438.0));
+        // A double-click also clears an invalid entry.
+        s.commit_white_field(W_LOOP_FOR, Some(200.0));
+        assert!(!s.white_ink_at_defaults());
+        s.reset_white_value(W_LOOP_FOR);
+        assert_eq!(s.prefs.white_bad[W_LOOP_FOR], None);
+        assert!(s.white_ink_at_defaults());
+        // The page reset.
+        s.commit_white_field(W_STIR_FOR, Some(30.0));
+        s.commit_white_field(W_LOOP_FOR, Some(30.0));
+        s.reset_white_ink();
+        assert!(s.white_ink_at_defaults());
     }
 
     #[test]

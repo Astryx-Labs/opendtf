@@ -135,6 +135,43 @@ fn a_plain_job_prints_every_pass_once_and_ends_capped() {
 }
 
 #[test]
+fn a_job_turns_the_white_circulation_back_on_with_the_users_timing() {
+    let t = crate::maint::WhiteTiming {
+        loop_every_min: 600,
+        loop_for_s: 90,
+        stir_every_min: 20,
+        stir_for_s: 45,
+    };
+    let passes = job(2);
+    let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
+    let (mut p, sim) = sim_printer(13_000);
+    p.set_white_ink(t);
+    let mut it = passes.into_iter();
+    let r = p.print_stream_ctl(
+        &geometry,
+        &[202, 202],
+        &mut || it.next(),
+        &mut |_| {},
+        &JobControl::new(),
+    );
+    drop(p);
+    assert!(r.is_ok(), "{r:?}");
+    let s = sim.lock().unwrap();
+    let w: Vec<(u16, u8)> = s.writes.iter().map(|w| (w.addr, w.val)).collect();
+    let last_on = w.iter().rposition(|x| *x == (0x4A0F, 0x20)).unwrap();
+    assert_eq!(w[last_on..last_on + 5], t.loop_on());
+    // The circulation only, as the vendor: the stir set is not rewritten.
+    assert!(!w.iter().any(|(a, _)| (0x40C3..=0x40C6).contains(a)));
+    // An invalid timing falls back to the vendor's.
+    let (mut p, _) = sim_printer(13_000);
+    p.set_white_ink(crate::maint::WhiteTiming {
+        loop_for_s: 500,
+        ..t
+    });
+    assert_eq!(p.white_ink(), crate::maint::WhiteTiming::default());
+}
+
+#[test]
 fn cancel_at_every_pass_boundary_ends_safe() {
     let n = 6;
     for b in 1..n {

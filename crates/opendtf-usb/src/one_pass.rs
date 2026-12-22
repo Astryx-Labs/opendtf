@@ -95,8 +95,6 @@ pub(crate) const IDLE_STOP: [(u16, u8); 5] = [
     (0x4079, 0x00),
     (0x407A, 0x00),
 ];
-/// The white ink circulation on ([`Printer::white_loop_on`]).
-pub(crate) const IDLE_RESTORE: [(u16, u8); 5] = opendtf_protocol::startup_m1630::WHITE_LOOP_ON;
 
 /// Front panel while paused / canceling (ASCII only).
 fn panel_phase(word: &str, pct: &str) -> [String; 4] {
@@ -342,11 +340,11 @@ impl Printer {
     /// Turn the white ink circulation on, as the vendor driver does at the
     /// end of its start-up, clean and load ink ("open white ink loop"):
     /// read `0x4A0F`, then write it 0x20 with the `0x4078..0x407B` block
-    /// ([`opendtf_protocol::startup_m1630::WHITE_LOOP_ON`]). The built-in
+    /// (the user's loop timing, [`Printer::set_white_ink`]). The built-in
     /// start-up already does this; this is for anything else that needs it.
     pub fn white_loop_on(&mut self) -> Result<(), PrinterError> {
         self.read(&[0x4A0F])?;
-        self.write(&opendtf_protocol::startup_m1630::WHITE_LOOP_ON)
+        self.write(&self.idle_restore())
     }
 
     /// Wait `ms`, writing the `0x4008` = 0x11 heartbeat about every 90 ms as
@@ -709,7 +707,7 @@ impl Printer {
         self.job_reset()?;
         // Job end: the idle-motor (capping) configuration back, as the
         // vendor does before capping.
-        self.write(&IDLE_RESTORE)?;
+        self.write(&self.idle_restore())?;
         self.cap()?;
         Ok(())
     }
@@ -1078,7 +1076,7 @@ impl Printer {
                 self.park()?;
                 // The capping configuration back, as at the job end, but no
                 // job reset: the uploaded passes stay on the board.
-                self.write(&IDLE_RESTORE)?;
+                self.write(&self.idle_restore())?;
                 self.cap()?;
                 capped = true;
                 ctl.set_phase(Phase::PausedCapped);
@@ -1195,7 +1193,7 @@ impl Printer {
             self.expect_at(&m, TOLERANCE)?;
         }
         self.park()?;
-        self.write(&IDLE_RESTORE)?;
+        self.write(&self.idle_restore())?;
         self.cap()?;
         // The normal head clean: pump off on every path, ends capped.
         let r = crate::maint::clean(self, log);
@@ -1588,7 +1586,7 @@ impl Printer {
         let m = self.move_to(RETURN_TO, PROFILE_SLOW, &[])?;
         self.expect_at(&m, TOLERANCE)?;
         self.job_reset()?;
-        self.write(&IDLE_RESTORE)?;
+        self.write(&self.idle_restore())?;
         let home = self.park()?;
         log(&format!("parked at {home}"));
         self.cap()?;

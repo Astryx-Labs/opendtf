@@ -104,12 +104,24 @@ pub fn builtin() -> Script {
     opendtf_protocol::startup_m1630::script()
 }
 
+/// [`builtin`] with the user's white-ink timing (the stir and circulation
+/// writes of its last register block; the vendor's timing gives exactly
+/// [`builtin`]).
+pub fn builtin_with(white: crate::maint::WhiteTiming) -> Script {
+    opendtf_protocol::startup_m1630::script_with(white)
+}
+
 /// The experimental fast built-in start-up: the waveform bytes packed
 /// `bytes_per_transfer` to a transfer (write, address and read-back of each
 /// byte together), everything else as [`builtin`]. Run it with
 /// [`RunOptions::fast`].
 pub fn builtin_fast(bytes_per_transfer: usize) -> Script {
     opendtf_protocol::startup_m1630::script_fast(bytes_per_transfer)
+}
+
+/// [`builtin_fast`] with the user's white-ink timing (see [`builtin_with`]).
+pub fn builtin_fast_with(bytes_per_transfer: usize, white: crate::maint::WhiteTiming) -> Script {
+    opendtf_protocol::startup_m1630::script_fast_with(bytes_per_transfer, white)
 }
 
 impl RunOptions {

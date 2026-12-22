@@ -123,6 +123,18 @@ block 0x40D0–0x40DF, which OpenDTF never writes (`validate` refuses them). `4A
 power cycle, so before this the white ink did not circulate after an OpenDTF start-up until the end
 of a job, clean or load ink.
 
+**White-ink timing from Settings** (Settings → Printer → White ink, `Prefs::white_ink`): the stir
+write (`40C3/40C6` = interval in minutes lo/hi, `40C4/40C5` = run time in seconds lo/hi) and the loop
+write (`4078/407B` = interval, `4079/407A` = run time) take the user's timing
+(`startup_m1630::script_with(WhiteTiming)`, `startup::builtin_with`); nothing else in the start-up
+changes. The Lancelot defaults (stir 60 s every 30 min = 1E 00 3C 00; circulation 60 s every 1438 min =
+9E 05 3C 00) give exactly the golden start-up (`startup_golden`: same script and wire hashes); another
+timing changes only those bytes (`white_ink_timing_changes_only_its_own_bytes`). An out-of-range
+timing falls back to the defaults (`WhiteTiming::or_default`). The restores after a clean, flush,
+load ink, job or cut rewrite the loop only (as the vendor does), with the user's loop timing
+(`Printer::set_white_ink`); a change made while the printer is started is sent by the app's printer
+service when it is idle (`maint::white_timing_set`: loop off, stir, loop on).
+
 **Cap.** After the start-up the cap no longer always waits 2.5 s after the tray-up trigger: it polls
 `0x400F` (with the `0x4008` heartbeat) and ends when the move is done and confirmed as
 `maint::tray_up` confirms it (`0x400F` = 0x19, `0x4A0C` bit 1). Without the confirmation within

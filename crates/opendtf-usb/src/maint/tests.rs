@@ -159,6 +159,65 @@ fn clean_runs_the_vendor_phases_in_order() {
 }
 
 #[test]
+fn restores_use_the_users_circulation_timing_and_leave_the_stir_alone() {
+    let t = WhiteTiming {
+        loop_every_min: 600,
+        loop_for_s: 90,
+        stir_every_min: 20,
+        stir_for_s: 45,
+    };
+    let mut sim = Sim::capped();
+    sim.white_ink = t;
+    let (r, lines) = run_clean(&mut sim);
+    r.unwrap();
+    let i = find(&sim, 0, (0x4A0F, 0x20));
+    assert_eq!(from(&sim, i, 5), t.loop_on().to_vec());
+    assert!(lines.iter().any(|l| l.contains("4078..7B = 58 02 5A 00")));
+    // As the vendor does: the loop only, the stir set is not rewritten.
+    assert!(
+        !sim.writes
+            .iter()
+            .any(|w| (0x40C3..=0x40C6).contains(&w.addr))
+    );
+    // A cut, load ink and the loop restart use it too.
+    for run in [
+        |s: &mut Sim| load_ink(s, &mut |_| {}),
+        |s: &mut Sim| white_loop_restart(s, &mut |_| {}),
+    ] {
+        let mut sim = Sim::capped();
+        sim.white_ink = t;
+        run(&mut sim).unwrap();
+        let i = find(&sim, 0, (0x4A0F, 0x20));
+        assert_eq!(from(&sim, i, 5), t.loop_on().to_vec());
+    }
+}
+
+#[test]
+fn white_timing_set_writes_the_stir_then_the_loop() {
+    let t = WhiteTiming {
+        loop_every_min: 1440,
+        loop_for_s: 120,
+        stir_every_min: 1,
+        stir_for_s: 10,
+    };
+    let mut sim = Sim::capped();
+    white_timing_set(&mut sim, t, &mut |_| {}).unwrap();
+    let i = find(&sim, 0, (0x40C3, 1));
+    assert_eq!(from(&sim, i, 4), t.stir().to_vec());
+    let i = find(&sim, i, (0x4A0F, 0x20));
+    assert_eq!(from(&sim, i, 5), t.loop_on().to_vec());
+    assert!(sim.events.iter().all(|e| !e.contains("pump on")));
+    // Out of range: refused, nothing written.
+    let mut sim = Sim::capped();
+    let bad = WhiteTiming {
+        stir_for_s: 200,
+        ..t
+    };
+    assert!(white_timing_set(&mut sim, bad, &mut |_| {}).is_err());
+    assert!(sim.writes.is_empty());
+}
+
+#[test]
 fn clean_write_sequences_match_the_spec() {
     let mut sim = Sim::capped();
     run_clean(&mut sim).0.unwrap();

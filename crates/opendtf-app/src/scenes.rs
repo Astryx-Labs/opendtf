@@ -1534,6 +1534,12 @@ pub const SCENES: &[Scene] = &[
     ("prefs-maintenance", |s| {
         prefs_page(s, crate::prefs::Page::Maintenance)
     }),
+    ("prefs-white-ink", scene_prefs_white_ink),
+    ("prefs-white-ink-offline", scene_prefs_white_ink_offline),
+    ("prefs-white-ink-light", |s| {
+        scene_prefs_white_ink(s);
+        light(s);
+    }),
     ("prefs-panel", |s| prefs_page(s, crate::prefs::Page::Panel)),
     ("prefs-hot-folder", |s| {
         s.prefs.prefs.hot_folder = crate::hotfolder::HotFolder {
@@ -1883,6 +1889,32 @@ fn scene_prefs_behavior(s: &mut State) {
 fn prefs_page(s: &mut State, page: crate::prefs::Page) {
     scene_prefs(s);
     s.prefs_open_page(page);
+}
+
+/// Settings › White ink on a started, idle printer: the Lancelot defaults,
+/// sent at 6:52 PM today.
+fn scene_prefs_white_ink(s: &mut State) {
+    prefs_page(s, crate::prefs::Page::WhiteInk);
+    s.link = device::Link::Ready;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    let at = crate::queue::day_start(now) + (18 * 60 + 52) * 60_000;
+    if let Ok(mut d) = s.device.lock() {
+        d.link = device::Link::Ready;
+        d.name = Some("M1630 Pro".into());
+        d.white_sent = Some((s.prefs.prefs.white_ink.timing(), at));
+    }
+}
+
+/// Settings › White ink with the printer off: the stirring changed (every
+/// 20 min, "Changed" and "Reset"), 200 s typed for the circulation run
+/// (refused, red), saved for the next start-up.
+fn scene_prefs_white_ink_offline(s: &mut State) {
+    prefs_page(s, crate::prefs::Page::WhiteInk);
+    s.link = device::Link::Absent;
+    s.commit_white_field(crate::prefs::W_STIR_EVERY, Some(20.0));
+    s.commit_white_field(crate::prefs::W_LOOP_FOR, Some(200.0));
 }
 
 /// Settings with a search typed in the sidebar.

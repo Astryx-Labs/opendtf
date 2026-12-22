@@ -58,6 +58,10 @@ pub struct Printer {
     pub profile_warning: Option<String>,
     /// The panel shows "Cancel print?" (a job's panel RETURN).
     pub(crate) cancel_prompt_shown: bool,
+    /// The white-ink timing the user set: every place that turns the
+    /// circulation back on (after a clean, a job, a cut) uses its loop
+    /// timing. The vendor's until [`Printer::set_white_ink`].
+    white_ink: crate::maint::WhiteTiming,
 }
 
 fn hexs(b: &[u8]) -> String {
@@ -73,6 +77,24 @@ pub fn status_blocking(v: u8) -> bool {
 }
 
 impl Printer {
+    /// Use this white-ink timing from now on wherever the circulation is
+    /// turned back on (an invalid one falls back to the vendor's). Nothing
+    /// is sent: see [`Printer::white_timing_set`] for that.
+    pub fn set_white_ink(&mut self, t: crate::maint::WhiteTiming) {
+        self.white_ink = t.or_default();
+    }
+
+    /// The white-ink timing in use ([`Printer::set_white_ink`]).
+    pub fn white_ink(&self) -> crate::maint::WhiteTiming {
+        self.white_ink
+    }
+
+    /// The circulation-on writes with the timing in use (the vendor's
+    /// [`opendtf_protocol::startup_m1630::WHITE_LOOP_ON`] by default).
+    pub(crate) fn idle_restore(&self) -> [(u16, u8); 5] {
+        self.white_ink.loop_on()
+    }
+
     /// Open the M1630 Pro board (04b4:00f1) and drop any stale replies.
     ///
     /// The print-job carriage limits come from the printer profile
@@ -87,6 +109,7 @@ impl Printer {
             limits: profile.limits(),
             profile_warning,
             cancel_prompt_shown: false,
+            white_ink: crate::maint::WhiteTiming::default(),
         };
         p.drain();
         Ok(p)
@@ -103,6 +126,7 @@ impl Printer {
             limits,
             profile_warning: None,
             cancel_prompt_shown: false,
+            white_ink: crate::maint::WhiteTiming::default(),
         };
         p.drain();
         p

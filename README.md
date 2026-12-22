@@ -75,6 +75,8 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Live preview on the garment color (thin white shows the shirt through) | — | ? (light or dark background preview) | ✓ |
 | Open folders, ZIP files and multipage PDFs in one go | ? | ✓ | ✓ |
 | Print speed (Low / Medium / High) | ✓ | — (Hoson only, not the M1630 Pro) | ✓ (both directions) |
+| Printer start-up, measured on the same printer: from power-on / printer already on | ≈ 66 s / ≈ 11 s | — (not for the M1630 Pro) | ≈ 64 s / ≈ 10 s (waits for the printer's own ready signal) |
+| White ink stirring and circulation timing | — (fixed in a config file) | — (not for the M1630 Pro) | ✓ (Settings › White ink) |
 | Two-way alignment per speed | ✓ (factory-mode calibration) | — (not for the M1630 Pro) | ✓ (in Settings, Medium aligned out of the box) |
 | Tells you when an update is out | ? | ? | ✓ (once a day, nothing else sent) |
 

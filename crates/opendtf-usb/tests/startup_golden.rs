@@ -170,3 +170,46 @@ fn builtin_startup_is_byte_identical_on_the_wire() {
     // 3 860 ms before, minus 424 + 79 ms, plus 29 ms (CAPTURE015 §4).
     assert_eq!(pauses.iter().sum::<u64>(), 3_860 - 424 - 79 + 29);
 }
+
+/// The user's white-ink timing: the vendor's (Lancelot default) is the
+/// golden start-up byte for byte; another one changes only the stir and
+/// circulation bytes, with the same transfers and pauses.
+#[test]
+fn white_ink_timing_changes_only_its_own_bytes() {
+    use opendtf_usb::maint::WhiteTiming;
+    use opendtf_usb::startup::builtin_with;
+    let (h, wire, sends, _) = pin(&builtin_with(WhiteTiming::default()));
+    assert_eq!((h, wire), (SCRIPT_HASH, WIRE_HASH), "default = golden");
+    let t = WhiteTiming {
+        loop_every_min: 720,
+        loop_for_s: 90,
+        stir_every_min: 20,
+        stir_for_s: 45,
+    };
+    let custom = builtin_with(t);
+    let (ch, cwire, csends, _) = pin(&custom);
+    assert_eq!(csends, sends, "same transfers");
+    assert_ne!(ch, SCRIPT_HASH);
+    assert_ne!(cwire, WIRE_HASH);
+    let a = builtin().to_bytes();
+    let b = custom.to_bytes();
+    assert_eq!(a.len(), b.len());
+    // stir 40C3/40C6 (interval 30 → 20), 40C4/40C5 (run 60 → 45);
+    // loop 4078/407B (1438 → 720 = 0x02D0), 4079/407A (60 → 90).
+    let diffs: Vec<(u8, u8)> = a
+        .iter()
+        .zip(&b)
+        .filter(|(x, y)| x != y)
+        .map(|(x, y)| (*x, *y))
+        .collect();
+    assert_eq!(
+        diffs,
+        [
+            (0x1e, 20),
+            (0x3c, 45),
+            (0x9e, 0xd0),
+            (0x05, 0x02),
+            (0x3c, 90)
+        ]
+    );
+}

@@ -29,6 +29,12 @@
 //!   quietly when another program (the CLI) has it. Quit the app (or turn
 //!   the keep-alive off) to use the CLI.
 //!
+//! * **White ink**: the white-ink timing from Settings (stir and
+//!   circulation) goes out with the built-in start-up; a change made while
+//!   the printer is started goes out at once when it is idle (no job,
+//!   maintenance, move or start-up: the service claims the busy flag for
+//!   the few writes, `print::claim_busy`), else right after it finishes.
+//!
 //! Nothing here runs under `--snap`.
 
 use std::path::{Path, PathBuf};
@@ -41,6 +47,7 @@ use opendtf_protocol::startup::{
     ReadyReport,
 };
 use opendtf_usb::UsbError;
+use opendtf_usb::maint::WhiteTiming;
 use opendtf_usb::printer::{Printer, PrinterError};
 use opendtf_usb::startup::{Event, RunOptions, Script, default_script_path, validate};
 
@@ -132,6 +139,12 @@ pub struct Shared {
     pub fast_failed: bool,
     /// Where the last start-up's time went (one line, also in startup.log).
     pub last_startup: Option<String>,
+    /// The white-ink timing from Settings (sent with the built-in start-up,
+    /// and to a started printer when it changes).
+    pub white_ink: WhiteTiming,
+    /// What the printer was last given, and when (ms since 1970); `None`
+    /// until a start-up or a send in this session, and after it went away.
+    pub white_sent: Option<(WhiteTiming, i64)>,
 }
 
 impl Default for Shared {
@@ -153,11 +166,17 @@ impl Default for Shared {
             fast_startup: false,
             fast_failed: false,
             last_startup: None,
+            white_ink: WhiteTiming::default(),
+            white_sent: None,
         }
     }
 }
 
 pub type Handle = Arc<Mutex<Shared>>;
+
+/// How long the white-ink setting must stay unchanged before it is sent, so
+/// a value being typed (60 → 6 → 6x) never reaches the printer half-typed.
+pub const WHITE_SETTLE: Duration = Duration::from_millis(1500);
 
 /// The start-up is running (process-wide).
 static STARTING: AtomicBool = AtomicBool::new(false);
@@ -350,6 +369,40 @@ fn breakdown(
     )
 }
 
+/// Should the service send the white-ink timing now? Only to a started
+/// printer (`Ready`) that doesn't have it yet, never while a start-up, job,
+/// maintenance or move runs (`busy`), and not again within
+/// [`WHITE_RETRY`] of a failed try.
+pub fn white_send_due(
+    link: &Link,
+    busy: bool,
+    want: WhiteTiming,
+    sent: Option<WhiteTiming>,
+    failed_ago: Option<Duration>,
+) -> bool {
+    *link == Link::Ready
+        && !busy
+        && sent != Some(want)
+        && failed_ago.is_none_or(|d| d >= WHITE_RETRY)
+}
+
+/// After a failed white-ink send, try again this much later.
+pub const WHITE_RETRY: Duration = Duration::from_secs(30);
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// "stir 60 s every 30 min, circulation 60 s every 1438 min".
+pub fn white_summary(t: &WhiteTiming) -> String {
+    format!(
+        "stir {} s every {} min, circulation {} s every {} min",
+        t.stir_for_s, t.stir_every_min, t.loop_for_s, t.loop_every_min
+    )
+}
+
 /// Start the service thread.
 pub fn spawn(shared: Handle, wake: rune::Waker) {
     let _ = std::thread::Builder::new()
@@ -378,6 +431,12 @@ struct Service {
     asked: Option<Instant>,
     /// The current busy period runs an action the panel asked for.
     ours: bool,
+    /// When a white-ink send last failed.
+    white_failed: Option<Instant>,
+    /// The Settings timing last seen and when it changed: a send waits
+    /// until it has been unchanged for [`WHITE_SETTLE`] (no half-typed
+    /// values reach the printer).
+    white_seen: Option<(WhiteTiming, Instant)>,
 }
 
 impl Service {
@@ -396,6 +455,8 @@ impl Service {
             keys: PanelKeys::new(),
             asked: None,
             ours: false,
+            white_failed: None,
+            white_seen: None,
         }
     }
 
@@ -486,11 +547,85 @@ impl Service {
                 self.last_check = Some(Instant::now());
                 self.check();
             }
+            self.send_white_ink();
             if self.link() == Link::Ready && self.panel_tick() {
                 std::thread::sleep(panel::TICK);
             } else {
                 self.release_panel();
                 std::thread::sleep(TICK);
+            }
+        }
+    }
+
+    /// Send the white-ink timing from Settings if the started printer
+    /// doesn't have it yet ([`white_send_due`]), holding the busy flag so no
+    /// job, maintenance or move can start meanwhile. Logged in the support
+    /// log.
+    fn send_white_ink(&mut self) {
+        let Some((want, sent)) = self
+            .shared
+            .lock()
+            .ok()
+            .map(|s| (s.white_ink, s.white_sent.map(|w| w.0)))
+        else {
+            return;
+        };
+        // Wait until the setting has stopped changing (typing a value).
+        match self.white_seen {
+            Some((seen, at)) if seen == want => {
+                if at.elapsed() < WHITE_SETTLE {
+                    return;
+                }
+            }
+            _ => {
+                self.white_seen = Some((want, Instant::now()));
+                if sent.is_some() {
+                    return;
+                }
+            }
+        }
+        let busy = print::busy() || starting();
+        let failed = self.white_failed.map(|t| t.elapsed());
+        if !white_send_due(&self.link(), busy, want, sent, failed) {
+            return;
+        }
+        // No job, maintenance, move or start-up can begin while this is held.
+        let Some(_busy) = print::claim_busy() else {
+            return;
+        };
+        if starting() {
+            return;
+        }
+        let mut lines = Vec::new();
+        // The panel's device if the service holds it, else opened for this.
+        let mut own = None;
+        let result = (|| -> Result<(), String> {
+            let p = match self.held.as_mut() {
+                Some(p) => p,
+                None => own.insert(Printer::open().map_err(|e| e.to_string())?),
+            };
+            p.set_white_ink(want);
+            p.white_timing_set(want, &mut |l| lines.push(l.to_string()))
+                .map_err(|e| e.to_string())
+        })();
+        drop(own);
+        match result {
+            Ok(()) => {
+                self.white_failed = None;
+                crate::support::info(format!(
+                    "White ink sent to the printer: {}",
+                    white_summary(&want)
+                ));
+                self.update(|s| s.white_sent = Some((want, now_ms())));
+            }
+            Err(e) => {
+                self.white_failed = Some(Instant::now());
+                self.release_panel();
+                crate::support::warn(format!(
+                    "White ink not sent ({}): {e}; {}",
+                    white_summary(&want),
+                    lines.join("; ")
+                ));
             }
         }
     }
@@ -579,6 +714,9 @@ impl Service {
             self.update(|s| {
                 s.name = None;
                 s.link = Link::Absent;
+                // Power cycled or unplugged: it gets the timing again with
+                // its next start-up.
+                s.white_sent = None;
             });
         }
     }
@@ -659,11 +797,21 @@ impl Service {
             Ok(s) => s,
             Err(e) => return self.set_link(Link::Failed(e)),
         };
+        let white = self
+            .shared
+            .lock()
+            .map(|s| s.white_ink)
+            .unwrap_or_default()
+            .or_default();
         // The experimental fast start-up replaces only the built-in one.
         let fast = builtin && self.shared.lock().is_ok_and(|s| s.fast_startup);
         let k = fast_bytes();
         if fast {
-            script = opendtf_usb::startup::builtin_fast(k);
+            script = opendtf_usb::startup::builtin_fast_with(k, white);
+        } else if builtin {
+            // The user's white-ink timing in its register block (the
+            // Lancelot defaults give exactly the golden start-up).
+            script = opendtf_usb::startup::builtin_with(white);
         }
         let opts = match (builtin, fast) {
             (true, true) => RunOptions::fast(),
@@ -711,10 +859,20 @@ impl Service {
                 self.panel_session = false;
                 self.keys.lost(false);
                 self.check_needed = false;
+                if builtin {
+                    crate::support::info(format!(
+                        "White ink sent with the start-up: {}",
+                        white_summary(&white)
+                    ));
+                }
+                self.white_failed = None;
                 self.update(|s| {
                     s.link = Link::Ready;
                     s.note = Some(format!("Printer started in {:.0} s.", total.as_secs_f64()));
                     s.last_startup = Some(line);
+                    // A recorded script carries the vendor's timing: the
+                    // service sends the user's right after.
+                    s.white_sent = builtin.then(|| (white, now_ms()));
                 });
             }
             Err(e) => {
@@ -737,5 +895,47 @@ impl Service {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn white_ink_goes_only_to_a_started_idle_printer_that_lacks_it() {
+        let d = WhiteTiming::default();
+        let t = WhiteTiming {
+            stir_every_min: 20,
+            ..d
+        };
+        // Started, idle, not sent yet (a change, or a recorded start-up).
+        assert!(white_send_due(&Link::Ready, false, t, Some(d), None));
+        assert!(white_send_due(&Link::Ready, false, t, None, None));
+        // Never while a job, maintenance, move or start-up runs: later.
+        assert!(!white_send_due(&Link::Ready, true, t, Some(d), None));
+        // Not started (or starting, absent): with the next start-up.
+        for l in [
+            Link::Absent,
+            Link::Checking,
+            Link::Busy,
+            Link::InUse,
+            Link::Starting { percent: 40 },
+            Link::Failed("x".into()),
+        ] {
+            assert!(!white_send_due(&l, false, t, None, None), "{l:?}");
+        }
+        // Already there: nothing to send.
+        assert!(!white_send_due(&Link::Ready, false, t, Some(t), None));
+        // A failed send waits before the next try.
+        let soon = Some(Duration::from_secs(1));
+        assert!(!white_send_due(&Link::Ready, false, t, Some(d), soon));
+        assert!(white_send_due(
+            &Link::Ready,
+            false,
+            t,
+            Some(d),
+            Some(WHITE_RETRY)
+        ));
     }
 }

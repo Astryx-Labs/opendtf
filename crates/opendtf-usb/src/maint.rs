@@ -118,6 +118,11 @@ pub trait MaintIo {
     fn now_ms(&self) -> u64;
     /// Front panel, best effort.
     fn panel(&mut self, lines: [&str; 4]);
+    /// The white-ink circulation on, with the timing the user set (the
+    /// writes [`Maint::idle_motor_restore`] sends). The vendor's by default.
+    fn loop_on_writes(&self) -> [(u16, u8); 5] {
+        opendtf_protocol::startup_m1630::WHITE_LOOP_ON
+    }
 }
 
 impl MaintIo for Printer {
@@ -141,6 +146,9 @@ impl MaintIo for Printer {
     }
     fn panel(&mut self, lines: [&str; 4]) {
         let _ = self.show(lines);
+    }
+    fn loop_on_writes(&self) -> [(u16, u8); 5] {
+        self.white_ink().loop_on()
     }
 }
 
@@ -289,7 +297,8 @@ impl<L: MaintIo + ?Sized> Drop for Maint<'_, L> {
         let _ = self.io.wr(&[(0x401E, 0x00)]);
         let _ = self.io.wr(&[(0x401F, 0x00)]);
         if self.idle_stopped {
-            let _ = self.io.wr(&IDLE_RESTORE);
+            let on = self.io.loop_on_writes();
+            let _ = self.io.wr(&on);
         }
     }
 }
@@ -301,8 +310,6 @@ const IDLE_STOP: [(u16, u8); 5] = [
     (0x4079, 0x00),
     (0x407A, 0x00),
 ];
-/// The white ink circulation on (the same values as the start-up's).
-const IDLE_RESTORE: [(u16, u8); 5] = opendtf_protocol::startup_m1630::WHITE_LOOP_ON;
 
 impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
     pub fn new(io: &'a mut L, log: &'a mut dyn FnMut(&str)) -> Self {
@@ -670,9 +677,17 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
         self.wr(&IDLE_STOP)
     }
 
+    /// The white-ink circulation back on, with the user's timing
+    /// ([`MaintIo::loop_on_writes`]; the vendor rewrites only the loop here,
+    /// not the stir).
     pub fn idle_motor_restore(&mut self) -> R<()> {
-        self.say("idle motor restore (4A0F=20, 4078..7B = 9E 05 3C 00)");
-        self.wr(&IDLE_RESTORE)?;
+        let on = self.io.loop_on_writes();
+        let hex: Vec<String> = on[1..].iter().map(|(_, v)| format!("{v:02X}")).collect();
+        self.say(&format!(
+            "idle motor restore (4A0F=20, 4078..7B = {})",
+            hex.join(" ")
+        ));
+        self.wr(&on)?;
         self.idle_stopped = false;
         Ok(())
     }
@@ -1028,33 +1043,44 @@ pub fn load_ink<L: MaintIo + ?Sized>(io: &mut L, log: &mut dyn FnMut(&str)) -> R
     Maint::new(io, log).run(|m| m.load_ink_inner())
 }
 
-/// Allowed white-ink circulation timing for tests and settings: every
-/// 60 s to 1 h, running 10 to 120 s (the vendor's 1438 s / 60 s is inside).
-pub const WHITE_LOOP_INTERVAL_RANGE: std::ops::RangeInclusive<u16> = 60..=3600;
-pub const WHITE_LOOP_WORK_RANGE: std::ops::RangeInclusive<u16> = 10..=120;
+pub use opendtf_protocol::startup_m1630::{
+    WHITE_INTERVAL_MIN_RANGE, WHITE_WORK_S_RANGE, WhiteTiming,
+};
 
-/// Set the white-ink circulation timing: the idle-motor mode off, then on
-/// with `interval_s` / `work_s` (CAPTURE016). No pump, no moves.
-pub fn white_loop_set<L: MaintIo + ?Sized>(
+/// Inside the allowed ranges?
+fn check_timing(t: &WhiteTiming) -> Result<(), String> {
+    if t.valid() {
+        Ok(())
+    } else {
+        Err(format!(
+            "white-ink timing {t:?} is outside {WHITE_INTERVAL_MIN_RANGE:?} min / \
+             {WHITE_WORK_S_RANGE:?} s"
+        ))
+    }
+}
+
+/// Set the white-ink timing as the vendor's end-of-start-up block does:
+/// the idle-motor mode off, the stir set, then the circulation on with its
+/// timing (CAPTURE015/016). No pump, no moves.
+pub fn white_timing_set<L: MaintIo + ?Sized>(
     io: &mut L,
-    interval_s: u16,
-    work_s: u16,
+    t: WhiteTiming,
     log: &mut dyn FnMut(&str),
 ) -> R<()> {
-    if !WHITE_LOOP_INTERVAL_RANGE.contains(&interval_s) || !WHITE_LOOP_WORK_RANGE.contains(&work_s)
-    {
-        return Err(MaintError::Refused(format!(
-            "white-ink circulation every {interval_s} s for {work_s} s is outside \
-             {WHITE_LOOP_INTERVAL_RANGE:?} s / {WHITE_LOOP_WORK_RANGE:?} s"
-        )));
-    }
-    let regs = opendtf_protocol::startup_m1630::white_loop_on(interval_s, work_s);
+    check_timing(&t).map_err(MaintError::Refused)?;
+    let (stir, on) = (t.stir(), t.loop_on());
     Maint::new(io, log).run(|m| {
         m.idle_motor_stop()?;
         m.say(&format!(
-            "white-ink circulation on: {work_s} s every {interval_s} s (4078..7B as I/W)"
+            "white stir: {} s every {} min (40C3..C6)",
+            t.stir_for_s, t.stir_every_min
         ));
-        m.wr(&regs)?;
+        m.wr(&stir)?;
+        m.say(&format!(
+            "white circulation on: {} s every {} min (4A0F=20, 4078..7B)",
+            t.loop_for_s, t.loop_every_min
+        ));
+        m.wr(&on)?;
         m.idle_stopped = false;
         Ok(())
     })
@@ -1098,14 +1124,17 @@ impl Printer {
         r
     }
 
-    /// Set the white-ink circulation timing (see [`white_loop_set`]).
-    pub fn white_loop_set(
+    /// Set the white-ink timing (see [`white_timing_set`]).
+    pub fn white_timing_set(
         &mut self,
-        interval_s: u16,
-        work_s: u16,
+        t: WhiteTiming,
         log: &mut dyn FnMut(&str),
     ) -> Result<(), MaintError> {
-        let r = white_loop_set(self, interval_s, work_s, log);
+        let r = white_timing_set(self, t, log);
+        if r.is_ok() {
+            // Later restores (after a clean, a job) keep this timing.
+            self.set_white_ink(t);
+        }
         let _ = self.pump_off();
         r
     }

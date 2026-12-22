@@ -100,6 +100,8 @@ pub struct Sim {
     pub dead_from: Option<usize>,
     /// The tray motor does nothing (stuck).
     pub tray_stuck: bool,
+    /// The white-ink timing the driver was given ([`MaintIo::loop_on_writes`]).
+    pub white_ink: super::WhiteTiming,
     /// Fail the transfer carrying the `n`th (0-based) write of `(addr, val)`
     /// once, without applying it.
     pub fail_write: Option<(u16, u8, usize)>,
@@ -214,6 +216,7 @@ impl Sim {
             ops: 0,
             dead_from: None,
             tray_stuck: false,
+            white_ink: super::WhiteTiming::default(),
             fail_write: None,
             home_overshoot: -9.0,
             print_mode: false,
@@ -960,6 +963,9 @@ impl Sim {
 }
 
 impl MaintIo for Sim {
+    fn loop_on_writes(&self) -> [(u16, u8); 5] {
+        self.white_ink.loop_on()
+    }
     fn rd(&mut self, addr: u16) -> Result<u8, PrinterError> {
         self.op()?;
         if let Some(v) = self.print_read(addr) {
