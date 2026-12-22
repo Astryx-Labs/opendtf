@@ -391,6 +391,12 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
         .id("printer-load-ink")
         .menu("Printer")
         .enabled(native || idle),
+        MenuItem::new("Print LPI test sheet…", |s: &mut State, _: &mut Tx| {
+            s.open_lpi_test()
+        })
+        .id("printer-lpi-test")
+        .menu("Printer")
+        .enabled(native || idle),
         MenuItem::separator().menu("Printer"),
         MenuItem::new("Carriage & film…", |s: &mut State, _: &mut Tx| {
             s.jog_open = true

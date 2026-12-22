@@ -755,95 +755,6 @@ fn text_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     out
 }
 
-fn halftone_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
-    let h = s.halftone_shown();
-    // Dots from follows the shirt until it's picked by hand.
-    let auto = if s.dots_auto() {
-        " · auto: follows the shirt until you pick one"
-    } else {
-        ""
-    };
-    let on = s.item().is_some_and(|it| it.halftone.is_some());
-    let mut body = view_kit::rows().child(view_kit::switch_row(
-        k,
-        "ht-on",
-        "Halftone",
-        Some(if s.item().is_none() {
-            "Select an artwork first"
-        } else {
-            "Turn the artwork into a dot screen; every change shows live"
-        }),
-        on,
-        |s: &mut State| {
-            let on = s.item().is_some_and(|it| it.halftone.is_some());
-            s.set_halftone(!on)
-        },
-    ));
-    body = body
-        .child(view_kit::segmented_row(
-            "Pattern",
-            view_kit::Segmented::new(
-                "ht-pattern",
-                &["Dots", "Lines", "Cross", "Grid"],
-                Some(h.pattern),
-                |s: &mut State, i| s.halftone_live(true, |h| h.pattern = i),
-            ),
-        ))
-        .child(
-            SliderRow::new(
-                "lpi",
-                "Frequency",
-                h.lpi,
-                10.0..=65.0,
-                |s: &mut State, v, done| s.halftone_live(done, |h| h.lpi = v),
-            )
-            .step(1.0)
-            .unit("lpi")
-            .default(crate::Halftone::default().lpi)
-            .help("Lines per inch")
-            .build(s, k),
-        )
-        .child(
-            SliderRow::new(
-                "angle",
-                "Angle",
-                h.angle,
-                0.0..=90.0,
-                |s: &mut State, v, done| s.halftone_live(done, |h| h.angle = v),
-            )
-            .step(1.0)
-            .unit("°")
-            .default(crate::Halftone::default().angle)
-            .build(s, k),
-        )
-        .child(view_kit::segmented_row(
-            "Dots from",
-            view_kit::Segmented::new(
-                "ht-from",
-                &["Dark areas", "Light areas"],
-                Some(h.from_light as usize),
-                |s: &mut State, i| s.set_dots_from(i == 1),
-            )
-            .help(0, format!("Big dots where the art is dark: for white and light shirts{auto}"))
-            .help(
-                1,
-                format!("Big dots where the art is light: for dark shirts with Knock out, so the shirt fills the shadows{auto}"),
-            ),
-        ))
-        .child(view_kit::switch_row(
-            k,
-            "ht-knockout",
-            "Knock out",
-            Some("The shirt shows between the dots"),
-            h.knockout,
-            |s: &mut State| s.halftone_live(true, |h| h.knockout = !h.knockout),
-        ));
-    vec![
-        crate::view_knockout::knockout_group(s, k, layer),
-        group(s, "Halftone", on.then(|| "on".to_string()), body),
-    ]
-}
-
 /// The right panel while an editing tool is active: the tool's controls in
 /// collapsible groups (the tool, Reset and Done are in the tool bar).
 pub fn edit_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -854,7 +765,7 @@ pub fn edit_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         Tool::Wand => bg_panel(s, k, true),
         Tool::Eyedropper => eyedropper_panel(s, k),
         Tool::Text => text_panel(s, k, layer),
-        Tool::Halftone => halftone_panel(s, k, layer),
+        Tool::Halftone => crate::view_halftone::halftone_panel(s, k, layer),
         Tool::Select | Tool::Pan => Vec::new(),
     };
     // Text and halftone don't need a selection to show their controls.

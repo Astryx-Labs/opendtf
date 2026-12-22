@@ -1941,7 +1941,7 @@ fn canvas(s: &State, k: &Kit) -> El {
     // Before / Split (the tool bar's compare): view only.
     sheet = sheet.children(view_edit::compare_overlay(s));
     // The knockout's pink highlight (Halftone tool, Tune): view only.
-    sheet = sheet.children(crate::view_knockout::highlight_overlay(s));
+    sheet = sheet.children(crate::view_halftone::highlight_overlay(s));
     sheet = sheet
         .children(group_box(s))
         .children(marquee_box(s))
@@ -3394,6 +3394,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     crate::view_project::dialogs(s, &k, &mut layer);
     crate::view_prefs::dialog(s, &k, &mut layer);
     crate::view_gang::dialogs(s, &k, &mut layer);
+    crate::view_lpi::dialog(s, &k, &mut layer);
     crate::view_queue::dialogs(s, &k, &mut layer);
     // Key releases reach the root wherever focus is (Space ends the hand).
     rune_kit::root(body, layer)

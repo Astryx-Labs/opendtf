@@ -195,14 +195,20 @@ impl State {
         let Some(dpi) = self.item().map(|it| it.edit_dpi()) else {
             return;
         };
+        // The fade uses the panel's shared screen.
+        let sc = self.halftone_shown();
         self.edit(|e| {
-            e.knockout = garment.map(|g| match e.knockout {
-                Some(k) => Knockout {
-                    garment: g,
-                    px_per_inch: dpi,
-                    ..k
-                },
-                None => Knockout::for_garment(g, dpi),
+            e.knockout = garment.map(|g| {
+                let mut k = match e.knockout {
+                    Some(k) => Knockout {
+                        garment: g,
+                        px_per_inch: dpi,
+                        ..k
+                    },
+                    None => Knockout::for_garment(g, dpi),
+                };
+                sc.set_knockout(&mut k);
+                k
             });
         });
         self.auto_dots();
@@ -225,8 +231,10 @@ impl State {
         }
     }
 
-    /// A click on item `i` at `(u, v)` while picking the garment color:
-    /// sample the artwork without the knockout itself.
+    /// A click on item `i` at `(u, v)` while picking the shirt color (the
+    /// Halftone & knockout panel's eyedropper): sample the artwork without
+    /// the knockout itself; the color becomes the shirt (the knockout's
+    /// garment and the garment preview).
     pub fn pick_garment(&mut self, i: usize, u: f32, v: f32) {
         let Some(it) = self.items.get(i) else { return };
         let e = opendtf_rip::edit::Edits {
@@ -237,15 +245,12 @@ impl State {
         let Some(c) = edit::sample(&img, u, v) else {
             return;
         };
-        // The Knockout panel's Color step: the pick is a draft.
-        if self.ko_pick_draft(i, c) {
-            return;
-        }
         self.tools.pick = Pick::None;
-        self.set_knockout(Some(c));
+        self.select(Some(i));
+        self.set_shirt(Some(c));
         self.message = Some(format!(
-            "Knocking out the garment color #{:02X}{:02X}{:02X}.",
-            c[0], c[1], c[2]
+            "Shirt color {}: the knockout drops it and the sheet previews on it.",
+            crate::colorpick::to_hex(c)
         ));
     }
 

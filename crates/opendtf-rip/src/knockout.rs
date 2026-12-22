@@ -31,7 +31,7 @@
 
 use image::{Rgba, RgbaImage};
 
-use crate::art_halftone::Pattern;
+use crate::art_halftone::{FadeCurve, Pattern};
 
 /// How the soft keep amount becomes on/off pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -95,6 +95,9 @@ pub struct Knockout {
     /// size. Set from the item when the knockout is set; scaled for
     /// display proxies ([`Self::scaled`]).
     pub px_per_inch: f32,
+    /// The keep amount → dot size before the fade is screened (the same
+    /// curve as the halftone's: the panel sets one screen for both).
+    pub curve: FadeCurve,
 }
 
 impl Default for Knockout {
@@ -105,6 +108,7 @@ impl Default for Knockout {
             end: DEFAULT_END,
             screen: Screen::default(),
             px_per_inch: 300.0,
+            curve: FadeCurve::LINEAR,
         }
     }
 }
@@ -165,7 +169,7 @@ impl Knockout {
 /// transparent.
 pub fn apply(img: &mut RgbaImage, k: &Knockout) {
     let (w, h) = (img.width() as usize, img.height() as usize);
-    let keep: Vec<f32> = img.pixels().map(|p| k.keep(p)).collect();
+    let keep: Vec<f32> = img.pixels().map(|p| k.curve.apply(k.keep(p))).collect();
     let on: Vec<bool> = match k.screen {
         Screen::Halftone {
             pattern,
@@ -357,6 +361,50 @@ mod tests {
         }
         // The proxy pipeline uses the same dots per inch.
         assert_eq!(e.scaled(0.25).knockout.unwrap().px_per_inch, 75.0);
+    }
+
+    #[test]
+    fn the_fade_curve_shapes_the_fade_before_the_screen() {
+        // A 50 % keep everywhere (start 0, end 100 %, mid gray on black).
+        let base = Knockout {
+            start: 0.0,
+            end: 1.0,
+            ..Default::default()
+        };
+        let cov = |k: &Knockout| {
+            let mut img = RgbaImage::from_pixel(300, 300, Rgba([128, 128, 128, 255]));
+            apply(&mut img, k);
+            img.pixels().filter(|p| p.0[3] == 255).count() as f32 / 90_000.0
+        };
+        let linear = cov(&base);
+        assert!((linear - 0.5).abs() < 0.05, "{linear}");
+        let shrunk = cov(&Knockout {
+            curve: FadeCurve {
+                gamma: 2.0,
+                ..FadeCurve::LINEAR
+            },
+            ..base
+        });
+        assert!((shrunk - 0.25).abs() < 0.05, "{shrunk}");
+        // The black point drops the whole fade, the white point fills it.
+        for (curve, want) in [
+            (
+                FadeCurve {
+                    black: 0.6,
+                    ..FadeCurve::LINEAR
+                },
+                0.0,
+            ),
+            (
+                FadeCurve {
+                    white: 0.4,
+                    ..FadeCurve::LINEAR
+                },
+                1.0,
+            ),
+        ] {
+            assert_eq!(cov(&Knockout { curve, ..base }), want);
+        }
     }
 
     #[test]

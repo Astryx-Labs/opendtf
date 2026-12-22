@@ -151,14 +151,7 @@ impl State {
         match target {
             ColorTarget::TextFill => self.text.color,
             ColorTarget::TextStroke => self.text.stroke_color,
-            // While the Knockout panel's shirt is a draft: the draft color.
-            ColorTarget::Knockout if self.ko_drafting() => {
-                self.ko.color.unwrap_or(opendtf_rip::knockout::BLACK)
-            }
-            ColorTarget::Knockout => self
-                .item()
-                .and_then(|it| it.edits.knockout)
-                .map_or(opendtf_rip::knockout::BLACK, |k| k.garment),
+            ColorTarget::Knockout => self.shirt().unwrap_or(opendtf_rip::knockout::BLACK),
             ColorTarget::Garment => self.print.garment.unwrap_or([0, 0, 0]),
             ColorTarget::ReplaceTo => self
                 .item()
@@ -284,14 +277,7 @@ impl State {
                 self.text.stroke_color = rgb;
                 self.text_live("stroke-color", done);
             }
-            ColorTarget::Knockout if self.ko_drafting() => self.ko_set_color(rgb),
-            ColorTarget::Knockout => {
-                if self.item().and_then(|it| it.edits.knockout).is_some() {
-                    self.edit_knockout(done, |k| k.garment = rgb);
-                } else {
-                    self.set_knockout(Some(rgb));
-                }
-            }
+            ColorTarget::Knockout => self.set_shirt_live(Some(rgb), done),
             ColorTarget::Garment => self.set_garment(Some(rgb)),
             ColorTarget::ReplaceTo => self.edit_live(done, |e| {
                 if let Some(r) = &mut e.color_replace {

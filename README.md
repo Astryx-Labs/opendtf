@@ -70,6 +70,9 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Undo for print settings (white, ink, speed, media…) | ? | ? | ✓ |
 | Help › Export support bundle (logs, no personal data) | ? | ? | ✓ |
 | Live halftones (dots, lines, cross, grid) | — | ✓ | ✓ |
+| Elliptical, diamond and FM halftone dots | — | ? | ✓ |
+| Halftone fade curve (black point, gamma, white point) | — | ? | ✓ |
+| LPI test sheet (finds the finest screen your film holds) | — | ? | ✓ |
 | Black, white and color knockouts to the garment | — | ✓ (black) | ✓ |
 | Halftoned white underbase (lighter, softer large prints) | — | ? | ✓ |
 | Live preview on the garment color (thin white shows the shirt through) | — | ? (light or dark background preview) | ✓ |
@@ -99,8 +102,11 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 - One-click ghost pixel removal, so soft shadows and glows don't print as a speckled white halo.
 
 **Halftones and knockouts**
-- Black, white and color knockouts: the parts of the design that match the shirt are removed and fade out through halftone dots (round, line, square or FM), so the shirt shows through and the white underbase follows the dots. Pick the shirt color on the artwork.
-- Artistic halftones: dot, line, cross and square screens, with lines per inch and angle.
+- One Halftone & knockout panel: pick the shirt (it is also the garment preview), then Solid, Halftone, Knockout or Both, with one screen shared by the halftone and the knockout's fade.
+- Black, white and color knockouts: the parts of the design that match the shirt are removed and fade out through halftone dots, so the shirt shows through and the white underbase follows the dots. Pick the shirt color on the artwork.
+- Artistic halftones in eight dot shapes: round, ellipse, diamond, square, line, cross, grid and FM, with lines per inch and angle.
+- Fade curve: black point, gamma and white point map the artwork's tone to dot size before screening, with Soft fade, Linear, Punchy and Vintage presets.
+- LPI test sheet (Printer › Print LPI test sheet…): an 11 × 4 in strip of 15–65 lpi patches to find the finest screen your film and press hold; OpenDTF remembers it and warns when a design's screen is finer.
 - Live and non-destructive: every setting updates as you drag, and Reset brings the artwork back.
 - Halftoned white underbase: under solid color only part of the area gets white, as dots (coverage, screen, frequency and angle, with a solid rim so outlines stay crisp), for lighter, softer large prints that use less white ink. The ink and cost estimates follow.
 - Preview on the garment: see the sheet on a black, white, heather gray, navy or red shirt.

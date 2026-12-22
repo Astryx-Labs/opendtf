@@ -13,6 +13,7 @@ pub mod halftone;
 pub mod histogram;
 pub mod job;
 pub mod knockout;
+pub mod lpi_sheet;
 pub mod par;
 pub mod resample;
 pub mod separation;

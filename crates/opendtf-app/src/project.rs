@@ -601,6 +601,8 @@ impl ItemFile {
         }
         it.edits = self.edits;
         it.halftone = self.halftone;
+        // Saved before the halftone and the knockout shared one screen.
+        crate::look::unify_screens(&mut it);
         it.dots_pinned = self.dots_pinned;
         it.text = self.text.clone();
         it
@@ -1821,5 +1823,57 @@ pub mod tests {
         let r = |a: &str, b: &str| relative_path(Path::new(a), Path::new(b));
         assert_eq!(r("/a/b", "/a/b/c/d.png").as_deref(), Some("c/d.png"));
         assert_eq!(r("/a/b", "/a/x/d.png").as_deref(), Some("../x/d.png"));
+    }
+
+    /// A project saved when the halftone and the knockout had a screen each
+    /// (and "grid" meant square dots) opens with one screen: the halftone's.
+    #[test]
+    fn an_old_project_with_two_screens_opens_with_one() {
+        use opendtf_rip::art_halftone::Pattern;
+        use opendtf_rip::knockout::Screen;
+        let png = png_b64(&RgbaImage::from_pixel(
+            40,
+            20,
+            image::Rgba([90, 90, 90, 255]),
+        ))
+        .unwrap();
+        let text = format!(
+            r#"{{"format": "opendtf-project", "version": 1, "items": [{{
+                "name": "old.png", "size_px": [40, 20], "x_mm": 0, "y_mm": 0, "w_mm": 40,
+                "embedded": {{"png": "{png}"}},
+                "edits": {{"knockout": {{"garment": [0, 0, 0], "start": 0.1, "end": 0.4,
+                    "screen": {{"kind": "halftone", "pattern": "grid", "lpi": 25.0, "angle_deg": 45.0}},
+                    "px_per_inch": 25.4}}}},
+                "halftone": {{"pattern": "lines", "lpi": 40.0, "angle_deg": 10.0,
+                    "knockout": true, "px_per_inch": 25.4, "from_light": true}}
+            }}, {{
+                "name": "ko.png", "size_px": [40, 20], "x_mm": 0, "y_mm": 30, "w_mm": 40,
+                "embedded": {{"png": "{png}"}},
+                "edits": {{"knockout": {{"garment": [255, 255, 255],
+                    "screen": {{"kind": "halftone", "pattern": "grid", "lpi": 25.0, "angle_deg": 45.0}}}}}}
+            }}]}}"#
+        );
+        let t = scratch_state(parse(&text).unwrap()).unwrap();
+        let both = &t.items[0];
+        assert_eq!(crate::look::Look::of(both), crate::look::Look::Both);
+        assert_eq!(
+            both.edits.knockout.unwrap().screen,
+            Screen::Halftone {
+                pattern: Pattern::Lines,
+                lpi: 40.0,
+                angle_deg: 10.0
+            }
+        );
+        let h = both.halftone.unwrap();
+        assert!(!h.fm && h.curve.is_linear());
+        // Knockout only keeps its own fade; the old "grid" is square dots.
+        assert_eq!(
+            t.items[1].edits.knockout.unwrap().screen,
+            Screen::Halftone {
+                pattern: Pattern::Square,
+                lpi: 25.0,
+                angle_deg: 45.0
+            }
+        );
     }
 }

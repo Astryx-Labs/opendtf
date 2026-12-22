@@ -761,7 +761,8 @@ pub fn screen_white(white: &mut Plane, ws: &WhiteScreen, dpi_x: u32, dpi_y: u32)
         shape => {
             let pattern = match shape {
                 WhiteShape::Lines => crate::art_halftone::Pattern::Lines,
-                WhiteShape::Grid => crate::art_halftone::Pattern::Grid,
+                // Square dots (the white screen's "Grid").
+                WhiteShape::Grid => crate::art_halftone::Pattern::Square,
                 _ => crate::art_halftone::Pattern::Dots,
             };
             let (sin, cos) = ws.angle_deg.to_radians().sin_cos();

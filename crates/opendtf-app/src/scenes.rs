@@ -446,9 +446,9 @@ fn scene_review_knockout_black(s: &mut State) {
     render_all_now(s);
 }
 
-/// The Knockout panel: the tiger of the order sheet with the Halftone tool
-/// (the procedural sheet without the scene art), the Preview panel and the
-/// Halftone group folded so the whole flow shows.
+/// The Halftone & knockout panel: the tiger of the order sheet with the
+/// Halftone tool (the procedural sheet without the scene art), the Preview
+/// panel folded so the whole panel shows.
 fn knockout_on(s: &mut State, garment: Option<[u8; 3]>) {
     if !review_on(s, "white", garment) {
         scene_sheet(s);
@@ -456,7 +456,6 @@ fn knockout_on(s: &mut State, garment: Option<[u8; 3]>) {
     }
     s.set_tool(Tool::Halftone);
     s.preview_folded = true;
-    s.folded.push("Halftone");
     s.prefs.prefs.recent_shirts = vec![
         [0x1d, 0x2b, 0x4a],
         [0x7a, 0x1f, 0x2b],
@@ -465,49 +464,102 @@ fn knockout_on(s: &mut State, garment: Option<[u8; 3]>) {
     ];
 }
 
-/// Knockout, step 1: nothing selected.
+/// The panel with nothing selected.
 fn scene_knockout_empty(s: &mut State) {
     knockout_on(s, None);
     s.select(None);
     render_all_now(s);
 }
 
-/// Knockout, step 2: the tiger selected, Black chosen.
+/// The tiger selected, a black shirt picked, still Solid.
 fn scene_knockout_shirt(s: &mut State) {
     knockout_on(s, None);
-    s.ko_choose(crate::knockout_ui::Choice::Black);
+    s.set_shirt(Some(opendtf_rip::knockout::BLACK));
     render_all_now(s);
 }
 
-/// Knockout, Color…: the eyedropper armed, a navy picked before.
+/// The shirt eyedropper armed, a slate shirt picked before.
 fn scene_knockout_color_picking(s: &mut State) {
     knockout_on(s, None);
-    s.ko_choose(crate::knockout_ui::Choice::Color);
-    s.ko_set_color([0x2e, 0x4a, 0x6b]);
+    s.set_shirt(Some([0x2e, 0x4a, 0x6b]));
+    s.set_look(crate::look::Look::Knockout);
     s.tools.pick = crate::tools::Pick::Garment;
     render_all_now(s);
 }
 
-/// Knockout, step 3: the tiger on a navy shirt, tuned, the pink highlight
-/// on the sheet, previewed on the shirt.
+/// Knockout: the tiger on a navy shirt, the pink highlight on the sheet,
+/// previewed on the shirt.
 fn scene_knockout_tune(s: &mut State) {
     const NAVY: [u8; 3] = [0x1f, 0x2a, 0x44];
     knockout_on(s, Some(NAVY));
-    s.ko_choose(crate::knockout_ui::Choice::Color);
-    s.ko_set_color(NAVY);
-    s.ko_next();
+    s.set_shirt(Some(NAVY));
+    s.set_look(crate::look::Look::Knockout);
     render_all_now(s);
 }
 
-/// Knockout, step 3 on a black shirt with the highlight off: the finished
-/// look (a cleaner hero shot than the navy one).
+/// Knockout on a black shirt with the highlight off: the finished look (a
+/// cleaner hero shot than the navy one).
 fn scene_knockout_tune_black(s: &mut State) {
     const BLACK: [u8; 3] = [0, 0, 0];
     knockout_on(s, Some(BLACK));
-    s.ko_choose(crate::knockout_ui::Choice::Black);
-    s.ko_next();
+    s.set_shirt(Some(BLACK));
+    s.set_look(crate::look::Look::Knockout);
     s.ko.no_highlight = true;
     render_all_now(s);
+}
+
+/// Both on a black shirt: the shirt drops out and the rest prints as
+/// elliptical dots, the screen finer than the tested 45 lpi (the warning).
+fn scene_halftone_both_dark(s: &mut State) {
+    const BLACK: [u8; 3] = [0, 0, 0];
+    knockout_on(s, Some(BLACK));
+    s.set_shirt(Some(BLACK));
+    s.prefs.prefs.lpi_held = Some(45.0);
+    s.halftone_live(true, |h| {
+        h.pattern = 1;
+        h.lpi = 55.0;
+        h.angle = 22.5;
+    });
+    s.set_look(crate::look::Look::Both);
+    s.ko.no_highlight = true;
+    render_all_now(s);
+}
+
+/// Halftone on a white shirt with the Fade curve open (Soft fade).
+fn scene_halftone_white_curve(s: &mut State) {
+    const WHITE: [u8; 3] = [255, 255, 255];
+    knockout_on(s, Some(WHITE));
+    s.set_shirt(Some(WHITE));
+    s.halftone_live(true, |h| {
+        h.pattern = 2;
+        h.lpi = 30.0;
+        h.angle = 45.0;
+    });
+    s.set_look(crate::look::Look::Halftone);
+    s.set_curve_preset(0);
+    s.ko.curve_open = true;
+    render_all_now(s);
+}
+
+/// The same in the light theme.
+fn scene_halftone_white_curve_light(s: &mut State) {
+    scene_halftone_white_curve(s);
+    light(s);
+}
+
+/// Printer › Print LPI test sheet…: round dots, black on a white
+/// underbase, 45 lpi noted as the finest that held.
+fn scene_lpi_test(s: &mut State) {
+    knockout_on(s, Some([0, 0, 0]));
+    s.prefs.prefs.lpi_held = Some(45.0);
+    render_all_now(s);
+    s.open_lpi_test();
+}
+
+/// The same in the light theme.
+fn scene_lpi_test_light(s: &mut State) {
+    scene_lpi_test(s);
+    light(s);
 }
 
 /// The same in the light theme.
@@ -1335,9 +1387,8 @@ fn scene_auto_dots_dark(s: &mut State) {
     });
     s.set_halftone(true);
     s.zoom_fit_selection();
-    // Room for the Halftone group's Dots from.
+    // Room for the panel's Dots from.
     s.preview_folded = true;
-    s.folded.push("Knockout");
     render_all_now(s);
 }
 
@@ -1424,6 +1475,14 @@ pub const SCENES: &[Scene] = &[
     ("knockout-tune", scene_knockout_tune),
     ("knockout-tune-light", scene_knockout_tune_light),
     ("knockout-tune-black", scene_knockout_tune_black),
+    ("halftone-both-dark", scene_halftone_both_dark),
+    ("halftone-white-curve", scene_halftone_white_curve),
+    (
+        "halftone-white-curve-light",
+        scene_halftone_white_curve_light,
+    ),
+    ("lpi-test", scene_lpi_test),
+    ("lpi-test-light", scene_lpi_test_light),
     ("review-white-screen", scene_review_white_screen),
     ("photo-old", scene_photo_old),
     ("photo-original", scene_photo_original),
@@ -1583,6 +1642,29 @@ pub const SCENES: &[Scene] = &[
         scene_queue_history(s);
         light(s);
     }),
+    ("scroll-sep-image", |s| scroll_sep(s, 0)),
+    ("scroll-sep-print", |s| scroll_sep(s, 1)),
+    ("scroll-sep-w", |s| scroll_sep(s, 2)),
+    ("scroll-sep-k", |s| scroll_sep(s, 3)),
+    ("scroll-sep-c", |s| scroll_sep(s, 4)),
+    ("scroll-sep-m", |s| scroll_sep(s, 5)),
+    ("scroll-sep-y", |s| scroll_sep(s, 6)),
+    ("scroll-underbase-under-color", |s| scroll_underbase(s, 0)),
+    ("scroll-underbase-fill", |s| scroll_underbase(s, 1)),
+    ("scroll-underbase-gradient", |s| scroll_underbase(s, 2)),
+    ("scroll-knockout-black", |s| {
+        scroll_knockout(s, crate::tools::GARMENTS[0].1)
+    }),
+    ("scroll-knockout-red", |s| {
+        scroll_knockout(s, crate::tools::GARMENTS[4].1)
+    }),
+    ("scroll-knockout-white", |s| {
+        scroll_knockout(s, crate::tools::GARMENTS[1].1)
+    }),
+    ("scroll-queue-printing", scene_scroll_queue_printing),
+    ("scroll-queue-waiting", scene_scroll_queue_waiting),
+    ("scroll-nest-before", scene_scroll_nest_before),
+    ("scroll-nest-after", scene_scroll_nest_after),
 ];
 
 // ── the job queue ─────────────────────────────────────────────────────
@@ -2279,4 +2361,257 @@ fn scene_color_builtin(s: &mut State) {
 fn scene_photo_profile(s: &mut State) {
     s.color.load_printer(&scene_pmm());
     scene_photo(s);
+}
+
+// ── scroll story (opendtf.dev): sets of frames with identical framing ──
+
+/// The tiger of the real order sheet framed alone (nothing selected), so
+/// every frame of a set shows the same view. False without the scene art.
+fn scroll_tiger(s: &mut State) -> bool {
+    if !order_sheet(s, true) {
+        return false;
+    }
+    // The canvas between the sheet list and the panels at 1440 × 900.
+    s.view_size = [683.0, 620.0];
+    // The nest note carries its run time: keep the frames identical.
+    s.message = None;
+    if let Some(stem) = scene_art("white")
+        .first()
+        .and_then(|p| p.file_stem())
+        .and_then(|x| x.to_str())
+        .map(str::to_string)
+    {
+        select_named(s, &stem);
+        s.zoom_fit_selection();
+        s.select(None);
+    }
+    s.preview_folded = false;
+    true
+}
+
+/// Print the numbers a scroll scene shows (`OPENDTF_SCENE_DEBUG`).
+fn scroll_report(s: &State, what: &str) {
+    if std::env::var_os("OPENDTF_SCENE_DEBUG").is_none() {
+        return;
+    }
+    let e = s.sheet_estimate();
+    let tiger = s.items.iter().find(|it| it.name.contains("tiger"));
+    eprintln!(
+        "{what}: status “{}” · estimate ≈ {} (K C M Y W ml {:?}) · {:.2} m film · sheet {} · tiger ink {:?}",
+        s.message.as_deref().unwrap_or("Ready"),
+        crate::cost::fmt_ml(e.ink_total_ml()),
+        e.ink_ml.map(|v| (v * 1000.0).round() / 1000.0),
+        e.film_mm / 1000.0,
+        s.fmt_len(s.length_mm()),
+        tiger.and_then(|t| t.preview.as_ref()).map(|p| p.ink),
+    );
+}
+
+/// Render-only: the tiger's real print job (the app's settings, 720 × 1440
+/// dpi, halftoned) decoded per channel and averaged down to `out_h` rows of
+/// ink coverage, written as `k c m y w .png` (ink dark on white) plus the
+/// app's film-look composite of the same coverage, into `dir`.
+fn dump_tiger_planes(s: &State, dir: &Path, out_h: u32) {
+    let Some(it) = s.items.iter().find(|it| it.name.contains("tiger")) else {
+        return;
+    };
+    let st = s.settings_for(it);
+    let opt = render::job_options(&st, 720, 1440);
+    let bytes = opendtf_rip::job::build_job(&it.image, &opt);
+    let job = opendtf_protocol::job::Job::parse(&bytes).expect("the job parses");
+    let (jw, rows) = (job.header.width_px, job.header.rows);
+    // 720 × 1440 dpi: a device row is half as tall as a column is wide.
+    let out_w = ((2 * jw as u64 * out_h as u64) / rows as u64).max(1) as u32;
+    let n = (out_w * out_h) as usize;
+    let mut sum = vec![[0f32; 5]; n];
+    let mut count = vec![0u32; n];
+    for y in 0..rows {
+        let oy = (y as u64 * out_h as u64 / rows as u64) as usize;
+        for x in 0..jw {
+            let ox = (x as u64 * out_w as u64 / jw as u64) as usize;
+            count[oy * out_w as usize + ox] += 1;
+        }
+        for c in 0..5 {
+            let row = job.row(c, y);
+            if row.iter().all(|&b| b == 0) {
+                continue;
+            }
+            for x in 0..jw {
+                let d = render::drop_weight(opendtf_protocol::job::pixel(row, x, 2));
+                if d > 0.0 {
+                    let ox = (x as u64 * out_w as u64 / jw as u64) as usize;
+                    sum[oy * out_w as usize + ox][c as usize] += d;
+                }
+            }
+        }
+    }
+    let cov: Vec<[f32; 5]> = sum
+        .iter()
+        .zip(&count)
+        .map(|(s, &c)| s.map(|v| v / c.max(1) as f32))
+        .collect();
+    std::fs::create_dir_all(dir).expect("the planes folder");
+    for (c, name) in ["k", "c", "m", "y", "w"].iter().enumerate() {
+        let img = image::GrayImage::from_fn(out_w, out_h, |x, y| {
+            let v = cov[(y * out_w + x) as usize][c].min(1.0);
+            image::Luma([(255.0 * (1.0 - v)).round() as u8])
+        });
+        img.save(dir.join(format!("{name}.png")))
+            .expect("save a plane");
+    }
+    let cells = render::ProofCells {
+        w: out_w,
+        h: out_h,
+        cells: cov
+            .iter()
+            .map(|p| p.map(|v| 1.0 - (1.0 - v.min(1.0)).powf(render::DOT_GAIN)))
+            .collect(),
+        proof: None,
+    };
+    let film = render::composite(&cells, None);
+    let flat = image::RgbImage::from_fn(out_w, out_h, |x, y| {
+        let i = (y * out_w + x) as usize * 4;
+        let a = film.data[i + 3] as f32 / 255.0;
+        let bg = [38.0, 40.0, 48.0];
+        image::Rgb(std::array::from_fn(|k| {
+            (film.data[i + k] as f32 * a + bg[k] * (1.0 - a)).round() as u8
+        }))
+    });
+    flat.save(dir.join("composite.png"))
+        .expect("save the composite");
+    let on_white = image::RgbImage::from_fn(out_w, out_h, |x, y| {
+        let i = (y * out_w + x) as usize * 4;
+        let a = film.data[i + 3] as f32 / 255.0;
+        image::Rgb(std::array::from_fn(|k| {
+            (film.data[i + k] as f32 * a + 255.0 * (1.0 - a)).round() as u8
+        }))
+    });
+    on_white.save(dir.join("composite-on-white.png")).ok();
+    if std::env::var_os("OPENDTF_SCENE_DEBUG").is_some() {
+        let mean: Vec<f32> = (0..5)
+            .map(|c| cov.iter().map(|p| p[c]).sum::<f32>() / n as f32 * 100.0)
+            .collect();
+        eprintln!(
+            "planes: job {jw} × {rows} px at 720 × 1440 dpi, out {out_w} × {out_h}, white mode {:?}, mean coverage K C M Y W {mean:?} %",
+            st.white_mode
+        );
+    }
+}
+
+/// The tiger in one Preview view (`PREVIEWS` index); with
+/// `OPENDTF_PLANES_DIR` set, also its real job planes.
+fn scroll_sep(s: &mut State, view: usize) {
+    if !scroll_tiger(s) {
+        return;
+    }
+    s.set_preview(view);
+    render_all_now(s);
+    if let Some(dir) = std::env::var_os("OPENDTF_PLANES_DIR") {
+        dump_tiger_planes(s, Path::new(&dir), 1200);
+    }
+    scroll_report(s, "separations");
+}
+
+/// The tiger's white channel in white mode `mode` (`WHITE_MODES` index),
+/// the White panel open.
+fn scroll_underbase(s: &mut State, mode: usize) {
+    s.print.white_mode = mode;
+    if !scroll_tiger(s) {
+        return;
+    }
+    s.collapsed = [true, true, false, true, true, true];
+    s.set_preview(2);
+    render_all_now(s);
+    scroll_report(s, crate::WHITE_MODES[mode]);
+}
+
+/// The tiger knocked out for `shirt` and previewed on it (highlight off):
+/// the same settings on every shirt.
+fn scroll_knockout(s: &mut State, shirt: [u8; 3]) {
+    knockout_on(s, Some(shirt));
+    s.set_shirt(Some(shirt));
+    s.set_look(crate::look::Look::Knockout);
+    s.ko.no_highlight = true;
+    s.message = None;
+    render_all_now(s);
+    scroll_report(s, "knockout");
+}
+
+/// The queue with Pause before each job on: the three jobs of the order,
+/// the printer ready, 42 m of film left.
+fn scroll_queue(s: &mut State) -> Vec<crate::queue::JobId> {
+    let jobs = queue_jobs(s);
+    s.message = None;
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
+    let ids = jobs.iter().map(|j| j.info.id).collect();
+    for j in jobs {
+        s.jobs.push(j);
+    }
+    s.jobs.pause_each = true;
+    s.jobs.set_film_left(Some(42.0));
+    s.jobs.ui.film_field.set_value(Some(42.0));
+    s.jobs.ui.open = true;
+    // "Start queue" releases the first job.
+    s.jobs.start();
+    ids
+}
+
+/// Job 1 printing (pass 34 of 120), Pause before each job on.
+fn scene_scroll_queue_printing(s: &mut State) {
+    let ids = scroll_queue(s);
+    s.jobs.begin(ids[0], false);
+    if let Some(a) = s.jobs.active.as_mut() {
+        a.printing = true;
+    }
+    let (done, total) = (34, 120);
+    let mut plan = print::Plan::example(total);
+    plan.est_secs = s.jobs.jobs[0].info.est.secs;
+    s.print_flow = PrintFlow::Printing {
+        progress: print::Progress {
+            done,
+            total,
+            last: format!("pass {done}/{total}: -> 2944 cols"),
+            finished: None,
+            ..Default::default()
+        },
+        plan,
+    };
+}
+
+/// Job 1 printed; job 2 waits for "Start job" (Pause before each job).
+fn scene_scroll_queue_waiting(s: &mut State) {
+    let ids = scroll_queue(s);
+    s.jobs.begin(ids[0], false);
+    let (secs, film_mm) = (
+        s.jobs.jobs[0].info.est.secs,
+        s.jobs.jobs[0].info.film_m() * 1000.0,
+    );
+    s.jobs
+        .end(crate::queue::Outcome::Printed, secs, film_mm, "");
+    // The film job 1 used comes off the roll.
+    s.jobs.ui.film_field.set_value(s.jobs.film_left_m);
+}
+
+/// Shelf packing ("before Auto-nest"), the sheet fitted.
+fn scene_scroll_nest_before(s: &mut State) {
+    crate::gang::scene_nest_before(s);
+    scroll_report(s, "nest before");
+}
+
+/// The same sheet shape-nested, at the before frame's zoom and pan.
+fn scene_scroll_nest_after(s: &mut State) {
+    crate::gang::scene_nest_before(s);
+    let (zoom, pan) = (s.zoom, s.pan);
+    s.message = None;
+    s.gang.mode = crate::gang::Mode::Shapes;
+    s.gang.turns = if scene_art("gang-sheet").is_empty() {
+        crate::gang::Turns::Any
+    } else {
+        crate::gang::Turns::None
+    };
+    s.nest_now();
+    render_all_now(s);
+    (s.zoom, s.pan) = (zoom, pan);
+    scroll_report(s, "nest after");
 }

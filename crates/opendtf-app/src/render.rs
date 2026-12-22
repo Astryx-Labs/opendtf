@@ -14,7 +14,7 @@ const PREVIEW_PX: f32 = 640.0;
 /// dots blend into the tone the eye sees on fabric.
 const SUPERSAMPLE: u32 = 2;
 /// Visual dot-gain exponent for the garment preview (1.0 = none).
-const DOT_GAIN: f32 = 2.5;
+pub(crate) const DOT_GAIN: f32 = 2.5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
@@ -172,7 +172,7 @@ pub fn composite(c: &ProofCells, garment: Option<[u8; 3]>) -> Rgba {
 const MAX_PATCH: u32 = 4;
 
 /// Wire value → relative drop volume (0, 5 pl, 7.5 pl).
-fn drop_weight(v: u8) -> f32 {
+pub(crate) fn drop_weight(v: u8) -> f32 {
     match v {
         2 => 0.667,
         3 => 1.0,

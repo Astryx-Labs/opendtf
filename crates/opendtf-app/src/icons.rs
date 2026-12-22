@@ -338,16 +338,6 @@ icon!(
     r#"<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M12 11v6M12 7.5v.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#
 );
 icon!(
-    PALETTE,
-    "odtf-palette",
-    r#"<circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.8" fill="none"/><circle cx="9" cy="10" r="1.4" fill="currentColor"/><circle cx="14" cy="8.5" r="1.4" fill="currentColor"/><circle cx="15.5" cy="13" r="1.4" fill="currentColor"/>"#
-);
-icon!(
-    EYE,
-    "odtf-eye",
-    r#"<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" stroke="currentColor" stroke-width="1.8" fill="none"/><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.8" fill="none"/>"#
-);
-icon!(
     HIGHLIGHT,
     "odtf-highlight",
     r#"<path d="M3 3h3M9 3h3M15 3h3M21 3v3M21 9v3M21 15v3M21 21h-3M15 21h-3M9 21h-3M3 21v-3M3 15v-3M3 9v-3" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/>"#
@@ -355,7 +345,7 @@ icon!(
 icon!(
     PAT_DOTS,
     "odtf-pat-dots",
-    r#"<circle cx="4.3" cy="4.3" r="2.2" fill="currentColor"/><circle cx="12" cy="4.3" r="1.7" fill="currentColor"/><circle cx="19.7" cy="4.3" r="1.2" fill="currentColor"/><circle cx="4.3" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="19.7" cy="12" r=".8" fill="currentColor"/><circle cx="4.3" cy="19.7" r="1.2" fill="currentColor"/><circle cx="12" cy="19.7" r=".8" fill="currentColor"/><circle cx="19.7" cy="19.7" r=".5" fill="currentColor"/>"#
+    r#"<circle cx="6.5" cy="6.5" r="4.5" fill="currentColor"/><circle cx="17.5" cy="6.5" r="3.5" fill="currentColor"/><circle cx="6.5" cy="17.5" r="3.5" fill="currentColor"/><circle cx="17.5" cy="17.5" r="2.4" fill="currentColor"/>"#
 );
 icon!(
     PAT_LINES,
@@ -366,6 +356,26 @@ icon!(
     PAT_GRID,
     "odtf-pat-grid",
     r#"<path d="M3 6h18M3 12h18M3 18h18M6 3v18M12 3v18M18 3v18" stroke="currentColor" stroke-width="1.4" fill="none"/>"#
+);
+icon!(
+    PAT_ELLIPSE,
+    "odtf-pat-ellipse",
+    r#"<ellipse cx="6.5" cy="6.5" rx="5.5" ry="3.6" fill="currentColor"/><ellipse cx="17.5" cy="6.5" rx="4.4" ry="2.9" fill="currentColor"/><ellipse cx="6.5" cy="17.5" rx="4.4" ry="2.9" fill="currentColor"/><ellipse cx="17.5" cy="17.5" rx="3.2" ry="2.1" fill="currentColor"/>"#
+);
+icon!(
+    PAT_DIAMOND,
+    "odtf-pat-diamond",
+    r#"<path d="M6.5 1l5.5 5.5-5.5 5.5L1 6.5zM17.5 2.4l4.1 4.1-4.1 4.1-4.1-4.1zM6.5 13.4l4.1 4.1-4.1 4.1-4.1-4.1zM17.5 14.6l2.9 2.9-2.9 2.9-2.9-2.9z" fill="currentColor"/>"#
+);
+icon!(
+    PAT_SQUARE,
+    "odtf-pat-square",
+    r#"<path d="M2.5 2.5h8v8h-8zM14.2 3.2h6.6v6.6h-6.6zM3.2 14.2h6.6v6.6H3.2zM15 15h5v5h-5z" fill="currentColor"/>"#
+);
+icon!(
+    PAT_CROSS,
+    "odtf-pat-cross",
+    r#"<path d="M6.5 1.5v10M1.5 6.5h10M17.5 2.5v8M13.5 6.5h8M6.5 13.5v8M2.5 17.5h8M17.5 14.5v6M14.5 17.5h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#
 );
 icon!(
     PAT_FM,

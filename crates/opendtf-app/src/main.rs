@@ -30,12 +30,16 @@ mod driver;
 mod edit;
 mod fontpick;
 mod gang;
+#[cfg(test)]
+mod halftone_sim_tests;
 mod hotfolder;
 mod icons;
 mod import;
 mod importer;
 mod keys;
 mod knockout_ui;
+mod look;
+mod lpi;
 mod media;
 mod menus;
 mod overlap;
@@ -65,8 +69,9 @@ mod update;
 mod view;
 mod view_edit;
 mod view_gang;
+mod view_halftone;
 mod view_kit;
-mod view_knockout;
+mod view_lpi;
 mod view_options;
 mod view_prefs;
 mod view_preview;
@@ -510,12 +515,9 @@ impl Item {
         self.src_semi = fresh.src_semi;
         // A NaN halftone never equals anything, so the item is stale until re-made.
         let never = Some(ArtHalftone {
-            pattern: Pattern::from_index(0),
             lpi: f32::NAN,
-            angle_deg: 0.0,
-            knockout: false,
             px_per_inch: f32::NAN,
-            from_light: false,
+            ..Default::default()
         });
         self.made.1 = never;
         self.live_made.1 = never;
@@ -589,12 +591,12 @@ fn live_process(j: LiveJob) -> LiveDone {
     let art = if j.edits.is_identity() && j.halftone.is_none() {
         (*j.proxy).clone()
     } else {
-        let img = edit::apply_scaled(&j.proxy, &j.edits, j.scale);
+        let img = edit::apply_scaled(&j.proxy, &screened_edits(j.edits, j.halftone), j.scale);
         match j.halftone {
             Some(mut o) => {
                 // Same dots per inch as the full-resolution result.
                 o.px_per_inch *= edit::proxy_factor(&j.proxy, &j.edits, j.scale);
-                art_halftone::apply(&img, &o)
+                art_halftone::apply_with(&img, &o, j.edits.knockout.as_ref())
             }
             None => img,
         }
@@ -656,6 +658,20 @@ pub struct Processed {
     semi_px: u64,
 }
 
+/// The edits the edit stack runs before the halftone: with a halftone, a
+/// knockout shares its one screen (the halftone drops the shirt color and
+/// screens the fade with the rest), so the stack leaves it out.
+pub fn screened_edits(edits: Edits, halftone: Option<ArtHalftone>) -> Edits {
+    if halftone.is_some() && edits.knockout.is_some() {
+        Edits {
+            knockout: None,
+            ..edits
+        }
+    } else {
+        edits
+    }
+}
+
 /// `source` → edits → halftone (full resolution: what prints).
 fn process(source: Arc<RgbaImage>, edits: Edits, halftone: Option<ArtHalftone>) -> Processed {
     process_until(source, edits, halftone, &|| false).expect("never canceled")
@@ -672,14 +688,14 @@ fn process_until(
     let (out, edited_w) = if edits.is_identity() && halftone.is_none() {
         (source.clone(), source.width())
     } else {
-        let img = edit::apply(&source, &edits);
+        let img = edit::apply(&source, &screened_edits(edits, halftone));
         if canceled() {
             return None;
         }
         let w = img.width();
         (
             Arc::new(match &halftone {
-                Some(o) => art_halftone::apply(&img, o),
+                Some(o) => art_halftone::apply_with(&img, o, edits.knockout.as_ref()),
                 None => img,
             }),
             w,
@@ -857,41 +873,95 @@ impl Tool {
     }
 }
 
-/// Artistic halftone settings (tool options bar).
+/// The screen the Halftone & knockout panel sets once for both the
+/// halftone and the knockout's fade: shape, frequency, angle, the fade
+/// curve, and the halftone's own Dots from and what shows between the dots.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Halftone {
+    /// Index into [`SHAPES`]: the AM shapes of [`Pattern::ALL`], then FM.
     pub pattern: usize,
     pub lpi: f32,
     pub angle: f32,
+    /// Off areas are clear (the shirt shows between the dots), not white.
     pub knockout: bool,
     /// Dots from the light areas (dark shirts) instead of the dark ones.
     pub from_light: bool,
+    /// Tone → dot size, before screening.
+    pub curve: art_halftone::FadeCurve,
 }
+
+/// The panel's dot shapes: the AM patterns, then FM (error diffusion).
+pub const SHAPES: [&str; 8] = [
+    "Round", "Ellipse", "Diamond", "Square", "Line", "Cross", "Grid", "FM",
+];
+/// [`SHAPES`] index of FM.
+pub const FM: usize = 7;
 
 impl Halftone {
     /// The panel settings of an item's halftone.
     pub fn of(h: &ArtHalftone) -> Self {
         Self {
-            pattern: Pattern::ALL
-                .iter()
-                .position(|p| *p == h.pattern)
-                .unwrap_or(0),
+            pattern: if h.fm { FM } else { h.pattern.index() },
             lpi: h.lpi,
             angle: h.angle_deg,
             knockout: h.knockout,
             from_light: h.from_light,
+            curve: h.curve,
         }
+    }
+
+    /// These settings with the screen of knockout `k` (its fade's shape,
+    /// frequency, angle and curve); the halftone-only parts stay.
+    pub fn with_knockout(self, k: &opendtf_rip::knockout::Knockout) -> Self {
+        use opendtf_rip::knockout::Screen;
+        let (pattern, lpi, angle) = match k.screen {
+            Screen::Halftone {
+                pattern,
+                lpi,
+                angle_deg,
+            } => (pattern.index(), lpi, angle_deg),
+            Screen::Diffusion => (FM, self.lpi, self.angle),
+        };
+        Self {
+            pattern,
+            lpi,
+            angle,
+            curve: k.curve,
+            ..self
+        }
+    }
+
+    /// The knockout fade's screen for these settings.
+    pub fn knockout_screen(&self) -> opendtf_rip::knockout::Screen {
+        use opendtf_rip::knockout::Screen;
+        if self.pattern == FM {
+            Screen::Diffusion
+        } else {
+            Screen::Halftone {
+                pattern: Pattern::from_index(self.pattern),
+                lpi: self.lpi,
+                angle_deg: self.angle,
+            }
+        }
+    }
+
+    /// Write the shared screen into knockout `k`.
+    pub fn set_knockout(&self, k: &mut opendtf_rip::knockout::Knockout) {
+        k.screen = self.knockout_screen();
+        k.curve = self.curve;
     }
 
     /// Engine options for an item whose source is `px_per_inch`.
     pub fn options(&self, px_per_inch: f32) -> ArtHalftone {
         ArtHalftone {
-            pattern: Pattern::from_index(self.pattern),
+            pattern: Pattern::from_index(self.pattern.min(FM - 1)),
             lpi: self.lpi,
             angle_deg: self.angle,
             knockout: self.knockout,
             px_per_inch,
             from_light: self.from_light,
+            fm: self.pattern == FM,
+            curve: self.curve,
         }
     }
 }
@@ -900,10 +970,11 @@ impl Default for Halftone {
     fn default() -> Self {
         Self {
             pattern: 0,
-            lpi: 35.0,
-            angle: 22.0,
+            lpi: opendtf_rip::knockout::DEFAULT_LPI,
+            angle: opendtf_rip::knockout::DEFAULT_ANGLE,
             knockout: true,
             from_light: false,
+            curve: art_halftone::FadeCurve::LINEAR,
         }
     }
 }
@@ -1422,6 +1493,8 @@ pub struct State {
     pub tools: tools::ToolState,
     /// The Knockout panel's steps, draft shirt color and highlight.
     pub ko: knockout_ui::KoUi,
+    /// Printer › Print LPI test sheet… dialog.
+    pub lpi: lpi::LpiUi,
     prepare_job: Latest<Result<print::Prepared, String>>,
     /// Start-up's search for printer profile packages.
     printer_scan: Latest<Vec<PathBuf>>,
@@ -1593,6 +1666,7 @@ impl Default for State {
             feed_step: 1,
             tools: tools::ToolState::default(),
             ko: knockout_ui::KoUi::default(),
+            lpi: lpi::LpiUi::default(),
             prepare_job: Latest::default(),
             printer_scan: Latest::default(),
             imports: Default::default(),
@@ -1737,6 +1811,7 @@ impl State {
             || self.jog_open
             || self.prefs.open
             || self.gang.dialog_open()
+            || self.lpi.open
     }
 
     /// "Start printer": run the saved start-up script, or (with `capture`)
@@ -4774,18 +4849,17 @@ impl State {
         ));
     }
 
-    /// Turn the selected item's halftone on (with the panel's settings) or
-    /// off. Non-destructive; one undo step. A new halftone's Dots from
-    /// follows the shirt.
+    /// Turn the selected item's halftone on (with the panel's screen) or
+    /// off, keeping its knockout: the Look's Halftone part. Non-destructive;
+    /// one undo step. A new halftone's Dots from follows the shirt.
     pub fn set_halftone(&mut self, on: bool) {
-        let Some(i) = self.primary() else { return };
-        let opts = self.halftone.options(self.items[i].edit_dpi());
-        self.checkpoint();
-        self.items[i].halftone = on.then_some(opts);
-        self.items[i].dots_pinned = false;
-        self.message = None;
-        self.auto_dots();
-        self.pump_proc();
+        let ko = self.look().knockout();
+        self.set_look(match (on, ko) {
+            (true, true) => look::Look::Both,
+            (true, false) => look::Look::Halftone,
+            (false, true) => look::Look::Knockout,
+            (false, false) => look::Look::Solid,
+        });
     }
 
     /// Dots from, chosen by hand for the selected item: it stays put when
@@ -4844,20 +4918,30 @@ impl State {
         self.set_halftone(true);
     }
 
-    /// Change a halftone setting: kept for the next item, and applied live
-    /// to the selected item's halftone when it has one, like any other
-    /// slider (the proxy follows each step; full resolution on release or a
-    /// pause; one undo step per drag).
+    /// Change the shared screen (shape, frequency, angle, fade curve, Dots
+    /// from): kept for the next design, and applied live to the selected
+    /// design's halftone and knockout fade alike, like any other slider (the
+    /// proxy follows each step; full resolution on release or a pause; one
+    /// undo step per drag).
     pub fn halftone_live(&mut self, done: bool, f: impl FnOnce(&mut Halftone)) {
-        if let Some(h) = self.item().and_then(|it| it.halftone) {
-            self.halftone = Halftone::of(&h);
-        }
+        self.halftone = self.halftone_shown();
         f(&mut self.halftone);
-        let Some(i) = self.primary().filter(|&i| self.items[i].halftone.is_some()) else {
+        let Some(i) = self.primary().filter(|&i| {
+            self.items[i].halftone.is_some() || self.items[i].edits.knockout.is_some()
+        }) else {
             return;
         };
         self.slide(done);
-        self.items[i].halftone = Some(self.halftone.options(self.items[i].edit_dpi()));
+        let dpi = self.items[i].edit_dpi();
+        let h = self.halftone;
+        let it = &mut self.items[i];
+        if it.halftone.is_some() {
+            it.halftone = Some(h.options(dpi));
+        }
+        if let Some(k) = &mut it.edits.knockout {
+            h.set_knockout(k);
+            k.px_per_inch = dpi;
+        }
         self.pump_live();
         if done {
             self.settle.cancel();
@@ -4868,12 +4952,14 @@ impl State {
         }
     }
 
-    /// The halftone settings the panel shows: the selected item's own, or
-    /// the ones a new halftone starts with.
+    /// The screen the panel shows: the selected design's halftone, else its
+    /// knockout's fade, else the one a new halftone or knockout starts with.
     pub fn halftone_shown(&self) -> Halftone {
-        self.item()
-            .and_then(|it| it.halftone)
-            .map_or(self.halftone, |h| Halftone::of(&h))
+        match self.item().map(|it| (it.halftone, it.edits.knockout)) {
+            Some((Some(h), _)) => Halftone::of(&h),
+            Some((None, Some(k))) => self.halftone.with_knockout(&k),
+            _ => self.halftone,
+        }
     }
 
     /// Put the selected item's un-halftoned artwork back.
