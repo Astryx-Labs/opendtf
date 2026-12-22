@@ -104,6 +104,8 @@ To see which driver the printer uses now, open **OpenDTF → Preferences → Pri
 
 ## Switching between OpenDTF and Colorbox
 
+**Do you need this?** Only on a Windows PC that also runs Colorbox, which is usually the Lancelot laptop that ships with the printer. On a Windows PC without Colorbox, on a Mac and on Linux, OpenDTF's installer sets up the printer once and you never switch.
+
 You can switch either way at any time, and nothing is uninstalled.
 
 **Close Colorbox before you switch.** While Colorbox holds the printer, Windows can't change the driver right away and asks you to restart the PC to finish. OpenDTF lets go of the printer itself when you switch.
