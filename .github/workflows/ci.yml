@@ -10,7 +10,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS runs the core crates in its own job below (one Mac runner
+        # per CI run instead of two).
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -23,13 +25,36 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
 
+  # Apple silicon first. GitHub's free Apple silicon runners are often out
+  # of capacity (community discussion #211885): a job not picked up within
+  # GitHub's queue limit is cancelled before any step runs. Then the Intel
+  # job below runs the same checks instead.
   app:
-    name: app (macOS)
+    name: macOS (core + app, Apple silicon runner)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.99.1
         with: { components: clippy }
       - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy -p opendtf-app --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo test -p opendtf-app
+
+  app-intel:
+    name: macOS (core + app, Intel runner fallback)
+    needs: [app]
+    # Only when the Apple silicon job was cancelled (no runner), never when
+    # it failed (a real error) or the whole run was cancelled.
+    if: ${{ !cancelled() && needs.app.result == 'cancelled' }}
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with: { components: clippy }
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy -p opendtf-app --all-targets -- -D warnings
+      - run: cargo test
       - run: cargo test -p opendtf-app
