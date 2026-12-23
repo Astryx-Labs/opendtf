@@ -27,6 +27,8 @@ pub enum ColorTarget {
     Knockout,
     /// The preview's garment (the sheet shown on a shirt color).
     Garment,
+    /// The customer proof's shirt.
+    Proof,
     /// The color a color replace turns the picked color into.
     ReplaceTo,
 }
@@ -38,6 +40,7 @@ impl ColorTarget {
             ColorTarget::TextStroke => "Outline color",
             ColorTarget::Knockout => "Shirt color",
             ColorTarget::Garment => "Garment color",
+            ColorTarget::Proof => "Shirt color",
             ColorTarget::ReplaceTo => "Replace with",
         }
     }
@@ -153,6 +156,7 @@ impl State {
             ColorTarget::TextStroke => self.text.stroke_color,
             ColorTarget::Knockout => self.shirt().unwrap_or(opendtf_rip::knockout::BLACK),
             ColorTarget::Garment => self.print.garment.unwrap_or([0, 0, 0]),
+            ColorTarget::Proof => self.proof.shirt,
             ColorTarget::ReplaceTo => self
                 .item()
                 .and_then(|it| it.edits.color_replace)
@@ -278,7 +282,13 @@ impl State {
                 self.text_live("stroke-color", done);
             }
             ColorTarget::Knockout => self.set_shirt_live(Some(rgb), done),
-            ColorTarget::Garment => self.set_garment(Some(rgb)),
+            ColorTarget::Garment => {
+                self.set_garment(Some(rgb));
+                if done {
+                    self.remember_shirt(rgb);
+                }
+            }
+            ColorTarget::Proof => self.set_proof_shirt(rgb, done),
             ColorTarget::ReplaceTo => self.edit_live(done, |e| {
                 if let Some(r) = &mut e.color_replace {
                     r.to = Some(rgb);
@@ -641,16 +651,8 @@ fn picker_body(s: &State, k: &Kit, p: &Picker) -> El {
 /// A color swatch that opens the picker for `target` (`size` points).
 pub fn color_well(s: &State, k: &Kit, layer: &mut Vec<El>, target: ColorTarget, size: f32) -> El {
     let rgb = s.target_color(target);
-    let key = match target {
-        ColorTarget::TextFill => "well-text-fill",
-        ColorTarget::TextStroke => "well-text-stroke",
-        ColorTarget::Knockout => "well-knockout",
-        ColorTarget::Garment => "well-garment",
-        ColorTarget::ReplaceTo => "well-replace-to",
-    };
-    let open = s.picker.as_ref().filter(|p| p.target == target);
     let trigger = sw(rgb, size)
-        .key(format!("{key}-open"))
+        .key(format!("{}-open", well_key(target)))
         .role("button")
         .label(format!("{}: {}", target.name(), to_hex(rgb)))
         .focusable(true)
@@ -659,11 +661,35 @@ pub fn color_well(s: &State, k: &Kit, layer: &mut Vec<El>, target: ColorTarget, 
         .help(format!("{} {}", target.name(), to_hex(rgb)))
         .help_delay(QUICK_TIP)
         .on_press(move |s: &mut State| s.toggle_picker(target));
+    color_popover(s, k, layer, target, trigger)
+}
+
+fn well_key(target: ColorTarget) -> &'static str {
+    match target {
+        ColorTarget::TextFill => "well-text-fill",
+        ColorTarget::TextStroke => "well-text-stroke",
+        ColorTarget::Knockout => "well-knockout",
+        ColorTarget::Garment => "well-garment",
+        ColorTarget::Proof => "well-proof",
+        ColorTarget::ReplaceTo => "well-replace-to",
+    }
+}
+
+/// The picker for `target` as a popover on `trigger` (which opens it with
+/// [`State::toggle_picker`]).
+pub fn color_popover(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    target: ColorTarget,
+    trigger: El,
+) -> El {
+    let open = s.picker.as_ref().filter(|p| p.target == target);
     let body = match open {
         Some(p) => picker_body(s, k, p),
         None => el(),
     };
-    Popover::new(key)
+    Popover::new(well_key(target))
         .trigger(trigger)
         .placement(Placement::BottomStart)
         .width(SQ_W + STRIP_W + 8.0 + 24.0)

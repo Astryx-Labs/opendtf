@@ -74,20 +74,50 @@ impl Look {
     }
 }
 
-/// The shirt swatches: name and color (`None` = film, no shirt).
+/// The shirt swatches of the shared garment control
+/// ([`crate::garment_ui`]): name and color (`None` = film, no shirt). Any
+/// other color is a custom one (the rainbow button's picker).
 pub const SHIRTS: [(&str, Option<[u8; 3]>); 5] = [
     ("None (film)", None),
     ("Black", Some(knockout::BLACK)),
     ("White", Some(knockout::WHITE)),
+    ("Gray", Some(crate::tools::GARMENTS[2].1)),
     ("Navy", Some(crate::tools::GARMENTS[3].1)),
-    ("Red", Some(crate::tools::GARMENTS[4].1)),
 ];
 
-/// A shirt's name: a swatch's, else its hex value.
+/// Colors closer than this (CIE76 ΔE) to a swatch count as that swatch.
+pub const SAME_SHIRT_DE: f32 = 6.0;
+
+/// The swatch `g` is (or is too close to tell apart from).
+pub fn preset_near(g: [u8; 3]) -> Option<[u8; 3]> {
+    let lab = opendtf_rip::filters::lab(g);
+    SHIRTS
+        .iter()
+        .filter_map(|(_, c)| *c)
+        .map(|c| {
+            let l = opendtf_rip::filters::lab(c);
+            let d = ((lab[0] - l[0]).powi(2) + (lab[1] - l[1]).powi(2) + (lab[2] - l[2]).powi(2))
+                .sqrt();
+            (c, d)
+        })
+        .filter(|(_, d)| *d < SAME_SHIRT_DE)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(c, _)| c)
+}
+
+/// A shirt's name: a swatch's, else a named garment's (Red), else its hex
+/// value.
 pub fn shirt_name(g: Option<[u8; 3]>) -> String {
-    match SHIRTS.iter().find(|(_, c)| *c == g) {
-        Some((n, _)) => n.to_string(),
-        None => g.map(crate::colorpick::to_hex).unwrap_or_default(),
+    if let Some((n, _)) = SHIRTS.iter().find(|(_, c)| *c == g) {
+        return n.to_string();
+    }
+    match g {
+        Some(g) => crate::tools::GARMENTS
+            .iter()
+            .find(|(_, c)| *c == g)
+            .map(|(n, _)| n.to_string())
+            .unwrap_or_else(|| crate::colorpick::to_hex(g)),
+        None => String::new(),
     }
 }
 
@@ -196,9 +226,8 @@ impl State {
         };
         if let Some(g) = g
             && done
-            && SHIRTS.iter().all(|(_, c)| *c != Some(g))
         {
-            self.ko_remember(g);
+            self.remember_shirt(g);
         }
         if self.print.garment == g && !item_changes {
             if done {
@@ -347,7 +376,7 @@ mod tests {
         s.set_look(Look::Knockout);
         assert_eq!(s.items[0].edits.knockout.unwrap().garment, knockout::WHITE);
         let steps = s.undo.len();
-        let navy = SHIRTS[3].1;
+        let navy = SHIRTS[4].1;
         s.set_shirt(navy);
         assert_eq!(s.undo.len(), steps + 1, "one step");
         assert_eq!(s.undo_title(), "Undo Shirt");
@@ -383,14 +412,18 @@ mod tests {
     #[test]
     fn the_eyedropper_picks_the_shirt_from_the_sheet() {
         let mut s = state();
-        s.tools.pick = crate::tools::Pick::Garment;
-        s.pick_garment(0, 0.995, 0.5);
+        let pick = |s: &mut State, u: f32| {
+            s.close_picker();
+            s.toggle_picker(crate::colorpick::ColorTarget::Knockout);
+            s.toggle_picker_dropper();
+            s.picker_sample(0, u, 0.5);
+        };
+        pick(&mut s, 0.995);
         assert_eq!(s.tools.pick, crate::tools::Pick::None);
         let g = s.print.garment.expect("picked");
         assert!(g[0] > 240, "{g:?}");
         s.set_look(Look::Knockout);
-        s.tools.pick = crate::tools::Pick::Garment;
-        s.pick_garment(0, 0.002, 0.5);
+        pick(&mut s, 0.002);
         let k = s.items[0].edits.knockout.unwrap();
         assert!(k.garment[0] < 10, "{:?}", k.garment);
         assert_eq!(s.print.garment, Some(k.garment));

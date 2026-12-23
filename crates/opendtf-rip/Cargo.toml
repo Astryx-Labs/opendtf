@@ -19,6 +19,10 @@ roxmltree = "0.21"
 miniz_oxide = "0.8"
 # Reads TIFF extra samples (spot white channels) that `image` drops.
 tiff = "0.11"
+# Streams exported artwork (pHYs, sRGB); the same version `image` uses.
+png = "0.18"
+# LZW for exported TIFFs; the same version `tiff` uses.
+weezl = "0.1"
 serde = { workspace = true, optional = true }
 # SVG import (pure Rust; Apache-2.0 OR MIT). Text in SVGs uses system fonts.
 resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images", "svgz"] }

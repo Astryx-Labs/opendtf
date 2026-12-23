@@ -16,6 +16,8 @@ pub enum Action {
     Print,
     /// ⇧⌘P: add the sheet to the job queue.
     AddToQueue,
+    /// ⌘E: File › Export… (files for other printers and vendors).
+    Export,
     Undo,
     Redo,
     Duplicate,
@@ -55,7 +57,7 @@ pub enum Action {
 
 /// The shortcut sheet (Help → Keyboard shortcuts): keys as shown on macOS,
 /// what they do. Kept next to [`action`] so the two can't drift (see tests).
-pub const SHORTCUTS: [(&str, &str, &str); 43] = [
+pub const SHORTCUTS: [(&str, &str, &str); 44] = [
     ("File", "⌘N", "New project"),
     ("File", "⇧⌘O", "Open project"),
     ("File", "⌘S", "Save project"),
@@ -63,6 +65,7 @@ pub const SHORTCUTS: [(&str, &str, &str); 43] = [
     ("File", "⌘O", "Add artwork"),
     ("File", "⌘P", "Print sheet"),
     ("File", "⇧⌘P", "Add the sheet to the queue"),
+    ("File", "⌘E", "Export for other printers and vendors"),
     ("File", "⌘,", "Settings"),
     ("Edit", "⌘Z", "Undo"),
     ("Edit", "⇧⌘Z", "Redo"),
@@ -122,6 +125,7 @@ pub fn action(ev: &KeyEvent) -> Option<Action> {
             ('s', true) => Action::SaveAs,
             ('p', false) => Action::Print,
             ('p', true) => Action::AddToQueue,
+            ('e', false) => Action::Export,
             ('j', true) => Action::ShowQueue,
             ('h', true) => Action::ShowHistory,
             ('z', false) => Action::Undo,
@@ -261,6 +265,12 @@ pub fn run(s: &mut State, a: Action, tx: &mut Tx) -> bool {
         Action::SaveAs => crate::project::save_as_dialog(s, tx, None),
         Action::Print => s.request_print(),
         Action::AddToQueue => s.add_to_queue(),
+        Action::Export => {
+            if s.items.is_empty() {
+                return false;
+            }
+            s.open_export();
+        }
         Action::Undo => return s.undo(),
         Action::Redo => return s.redo(),
         Action::Duplicate => {

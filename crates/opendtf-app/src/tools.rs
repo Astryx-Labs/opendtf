@@ -19,8 +19,6 @@ pub enum Pick {
     ReplaceFrom,
     /// The color it becomes.
     ReplaceTo,
-    /// The garment color of a knockout (Halftone tool).
-    Garment,
     /// The color picker's eyedropper: a click anywhere on the artwork
     /// picks for this target, whatever the tool.
     Color(crate::colorpick::ColorTarget),
@@ -229,29 +227,6 @@ impl State {
         if done {
             self.auto_dots();
         }
-    }
-
-    /// A click on item `i` at `(u, v)` while picking the shirt color (the
-    /// Halftone & knockout panel's eyedropper): sample the artwork without
-    /// the knockout itself; the color becomes the shirt (the knockout's
-    /// garment and the garment preview).
-    pub fn pick_garment(&mut self, i: usize, u: f32, v: f32) {
-        let Some(it) = self.items.get(i) else { return };
-        let e = opendtf_rip::edit::Edits {
-            knockout: None,
-            ..it.edits
-        };
-        let img = edit::apply_scaled(&it.proxy, &e, it.proxy_scale());
-        let Some(c) = edit::sample(&img, u, v) else {
-            return;
-        };
-        self.tools.pick = Pick::None;
-        self.select(Some(i));
-        self.set_shirt(Some(c));
-        self.message = Some(format!(
-            "Shirt color {}: the knockout drops it and the sheet previews on it.",
-            crate::colorpick::to_hex(c)
-        ));
     }
 
     /// Change the color replace settings (live while a slider moves).
@@ -531,8 +506,9 @@ mod tests {
         assert_eq!(s.undo.len(), steps + 1);
         assert_eq!(s.items[0].edits.knockout.unwrap().end, 0.7);
         // Picking samples the artwork without the knockout.
-        s.toggle_pick(Pick::Garment);
-        s.pick_garment(0, 0.995, 0.5);
+        s.toggle_picker(crate::colorpick::ColorTarget::Knockout);
+        s.toggle_picker_dropper();
+        s.picker_sample(0, 0.995, 0.5);
         assert_eq!(s.tools.pick, Pick::None);
         assert!(s.items[0].edits.knockout.unwrap().garment[0] > 240);
         // The tool's Reset clears it with the halftone.

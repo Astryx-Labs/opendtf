@@ -271,13 +271,18 @@ pub fn cost_chip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let summary = if s.items.is_empty() {
         "No estimate".to_string()
     } else {
-        format!(
+        let mut t = format!(
             "≈ {} · {:.2} m · {} · {}",
             cost::fmt_ml(e.ink_total_ml()),
             e.film_mm / 1000.0,
             cost::fmt_secs(e.secs),
             s.prices.money(cost.total)
-        )
+        );
+        // Your price, once pricing is set up (Settings › Pricing).
+        if s.shows_prices() {
+            t += &format!(" · {}", s.money(s.sheet_quote().total()));
+        }
+        t
     };
     let trigger = row()
         .key("cost-chip")
@@ -302,7 +307,11 @@ pub fn cost_chip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .trigger(trigger)
         .placement(Placement::TopEnd)
         .width(320.0)
-        .child(cost_body(s, k, &e))
+        .child(if s.shows_prices() && !s.items.is_empty() {
+            crate::view_pricing::popover_body(s, k)
+        } else {
+            cost_body(s, k, &e)
+        })
         .open(s.cost_open)
         .on_close(|s: &mut State| s.cost_open = false)
         .build(k, layer)

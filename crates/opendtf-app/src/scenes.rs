@@ -18,6 +18,11 @@ fn scene_pmm() -> std::path::PathBuf {
 }
 
 /// Headless scene: two artworks placed on the sheet, rendered synchronously.
+/// The test sheet (for other modules' scenes).
+pub fn scene_sheet_pub(s: &mut State) {
+    scene_sheet(s);
+}
+
 fn scene_sheet(s: &mut State) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-images");
     s.add(&[
@@ -457,8 +462,8 @@ fn knockout_on(s: &mut State, garment: Option<[u8; 3]>) {
     s.set_tool(Tool::Halftone);
     s.preview_folded = true;
     s.prefs.prefs.recent_shirts = vec![
-        [0x1d, 0x2b, 0x4a],
         [0x7a, 0x1f, 0x2b],
+        [0x1d, 0x2b, 0x4a],
         [0x8a, 0x8f, 0x96],
         [0x2f, 0x5d, 0x3a],
     ];
@@ -478,12 +483,14 @@ fn scene_knockout_shirt(s: &mut State) {
     render_all_now(s);
 }
 
-/// The shirt eyedropper armed, a slate shirt picked before.
+/// The shirt picker open from the rainbow button, its eyedropper armed, a
+/// slate shirt picked before.
 fn scene_knockout_color_picking(s: &mut State) {
     knockout_on(s, None);
     s.set_shirt(Some([0x2e, 0x4a, 0x6b]));
     s.set_look(crate::look::Look::Knockout);
-    s.tools.pick = crate::tools::Pick::Garment;
+    s.toggle_picker(crate::colorpick::ColorTarget::Knockout);
+    s.toggle_picker_dropper();
     render_all_now(s);
 }
 
@@ -1575,6 +1582,9 @@ pub const SCENES: &[Scene] = &[
     ("update-available", scene_update_available),
     ("prefs-behavior", scene_prefs_behavior),
     ("prefs-costs", scene_prefs_costs),
+    ("pricing-settings", crate::pricing::scene_settings),
+    ("pricing-popover", crate::pricing::scene_popover),
+    ("proof-dialog", crate::proof::scene_dialog),
     ("prefs-general", scene_prefs),
     ("prefs-appearance", |s| {
         prefs_page(s, crate::prefs::Page::Appearance)
@@ -1626,6 +1636,10 @@ pub const SCENES: &[Scene] = &[
     ("nest-shapes", crate::gang::scene_nest_shapes),
     ("nest-boxes", crate::gang::scene_nest_boxes),
     ("nest-dialog", crate::gang::scene_nest_dialog),
+    ("export-gang", crate::export::scene_gang),
+    ("export-gang-light", crate::export::scene_gang_light),
+    ("export-design-warning", crate::export::scene_design_warning),
+    ("export-low-dpi", crate::export::scene_low_dpi),
     ("queue-printing", scene_queue_printing),
     ("queue-add-menu", scene_queue_add_menu),
     ("queue-history", scene_queue_history),

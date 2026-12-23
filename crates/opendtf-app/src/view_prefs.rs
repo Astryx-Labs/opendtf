@@ -271,6 +271,7 @@ fn page_key(p: Page) -> &'static str {
         Page::WhiteInk => "white-ink",
         Page::Panel => "panel",
         Page::Costs => "costs",
+        Page::Pricing => "pricing",
     }
 }
 
@@ -312,13 +313,14 @@ fn page_body(s: &State, k: &Kit, layer: &mut Vec<El>, p: Page) -> Vec<El> {
         Page::WhiteInk => white_ink(s, k),
         Page::Panel => panel_page(s, k),
         Page::Costs => costs(s, k),
+        Page::Pricing => crate::view_pricing::page(s, k),
     }
 }
 
 // ── building blocks ───────────────────────────────────────────────────
 
 /// A card: an optional title bar, then rows split by hairlines.
-fn card(title: Option<El>, rows: Vec<El>) -> El {
+pub(crate) fn card(title: Option<El>, rows: Vec<El>) -> El {
     let mut c_ = col()
         .w_full()
         .fill(card_fill())
@@ -338,7 +340,7 @@ fn card(title: Option<El>, rows: Vec<El>) -> El {
     c_
 }
 
-fn card_title(t: &str) -> El {
+pub(crate) fn card_title(t: &str) -> El {
     text(t.to_string())
         .font(type_::LABEL)
         .color(txt())
@@ -347,7 +349,7 @@ fn card_title(t: &str) -> El {
 
 /// A setting row: the name and a short help line on the left, the control
 /// on the right.
-fn setting(name: &str, help: &str, control: El) -> El {
+pub(crate) fn setting(name: &str, help: &str, control: El) -> El {
     row()
         .w_full()
         .px(18.0)
@@ -373,7 +375,7 @@ fn setting(name: &str, help: &str, control: El) -> El {
 }
 
 /// A muted paragraph inside a card.
-fn card_note(t: impl Into<String>) -> El {
+pub(crate) fn card_note(t: impl Into<String>) -> El {
     row()
         .w_full()
         .px(18.0)
@@ -385,7 +387,13 @@ fn value_text(t: impl Into<String>) -> El {
     text(t.into()).font(crate::view_kit::NUM).color(txt())
 }
 
-fn switch(k: &Kit, key: &str, name: &str, on: bool, f: impl Fn(&mut State) + 'static) -> El {
+pub(crate) fn switch(
+    k: &Kit,
+    key: &str,
+    name: &str,
+    on: bool,
+    f: impl Fn(&mut State) + 'static,
+) -> El {
     Switch::new(on)
         .label(name.to_string())
         .hide_label()
@@ -1706,7 +1714,8 @@ mod tests {
         let all = Page::ALL.to_vec();
         assert_eq!(Page::General.step(&all, 1), Page::Appearance);
         assert_eq!(Page::General.step(&all, -1), Page::General);
-        assert_eq!(Page::Costs.step(&all, 1), Page::Costs);
+        assert_eq!(Page::Costs.step(&all, 1), Page::Pricing);
+        assert_eq!(Page::Pricing.step(&all, 1), Page::Pricing);
         let some = vec![Page::Connection, Page::Maintenance];
         assert_eq!(Page::Connection.step(&some, 1), Page::Maintenance);
         assert_eq!(Page::General.step(&some, 1), Page::Connection);

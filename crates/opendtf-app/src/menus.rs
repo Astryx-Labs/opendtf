@@ -106,6 +106,21 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
             .enabled(native || !s.items.is_empty()),
             "mod+shift+p",
         ),
+        keyed(
+            MenuItem::new("Export…", |s: &mut State, tx: &mut Tx| {
+                act(s, tx, Action::Export)
+            })
+            .id("file-export")
+            .menu("File")
+            .enabled(native || !s.items.is_empty()),
+            "mod+e",
+        ),
+        MenuItem::new("Customer proof…", |s: &mut State, _: &mut Tx| {
+            s.open_proof()
+        })
+        .id("file-proof")
+        .menu("File")
+        .enabled(native || !s.items.is_empty()),
         MenuItem::separator().menu("File"),
         keyed(
             // Through `on_quit_request`: unsaved changes are asked about.

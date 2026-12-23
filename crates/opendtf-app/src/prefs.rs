@@ -44,11 +44,12 @@ pub enum Page {
     WhiteInk,
     Panel,
     Costs,
+    Pricing,
 }
 
 impl Page {
     /// Sidebar order.
-    pub const ALL: [Page; 12] = [
+    pub const ALL: [Page; 13] = [
         Page::General,
         Page::Appearance,
         Page::Updates,
@@ -61,6 +62,7 @@ impl Page {
         Page::WhiteInk,
         Page::Panel,
         Page::Costs,
+        Page::Pricing,
     ];
     /// Sidebar groups, in order.
     pub const GROUPS: [&'static str; 4] = ["App", "New sheets", "Printer", "Business"];
@@ -74,7 +76,7 @@ impl Page {
             | Page::Maintenance
             | Page::WhiteInk
             | Page::Panel => "Printer",
-            Page::Costs => "Business",
+            Page::Costs | Page::Pricing => "Business",
         }
     }
 
@@ -92,6 +94,7 @@ impl Page {
             Page::WhiteInk => "White ink",
             Page::Panel => "Panel & cutter",
             Page::Costs => "Costs",
+            Page::Pricing => "Pricing",
         }
     }
 
@@ -115,6 +118,7 @@ impl Page {
             }
             Page::Panel => "The printer's front panel and its Film Cutting Switch.",
             Page::Costs => "Prices for the ink, film and cost estimates.",
+            Page::Pricing => "Your prices: what you charge for transfers and finished shirts.",
         }
     }
 
@@ -218,6 +222,21 @@ impl Page {
                 "cut",
             ],
             Page::Costs => &["prices", "ink", "film", "cost", "currency", "estimate"],
+            Page::Pricing => &[
+                "your prices",
+                "selling price",
+                "price per square inch",
+                "markup",
+                "per inch of film",
+                "minimum",
+                "round up",
+                "quantity discounts",
+                "blank shirt",
+                "pressing",
+                "quote",
+                "customer proof",
+                "profit",
+            ],
         }
     }
 
@@ -328,6 +347,12 @@ pub struct Prefs {
     /// Settings → Printer → White ink: how long and how often the printer
     /// stirs and circulates its white ink (Lancelot defaults).
     pub white_ink: WhiteInk,
+    /// File › Export…: the last-used settings.
+    pub export: crate::export::ExportPrefs,
+    /// Settings › Pricing: the shop's selling prices.
+    pub pricing: crate::pricing::Pricing,
+    /// File › Customer proof…: the last-used settings.
+    pub proof: crate::proof::ProofPrefs,
 }
 
 /// The white-ink timing the user set: run times in seconds, intervals in
@@ -474,6 +499,9 @@ impl Default for Prefs {
             snap: crate::snap::SnapPrefs::default(),
             hot_folder: crate::hotfolder::HotFolder::default(),
             white_ink: WhiteInk::default(),
+            export: crate::export::ExportPrefs::default(),
+            pricing: crate::pricing::Pricing::default(),
+            proof: crate::proof::ProofPrefs::default(),
         }
     }
 }
@@ -640,6 +668,9 @@ impl State {
     pub fn prefs_open_page(&mut self, page: Page) {
         self.prefs.page = page;
         self.prefs.select = None;
+        if page == Page::Pricing {
+            self.pricing_seen();
+        }
     }
 
     /// ↑ / ↓ in the sidebar: the previous or next page the search shows.
@@ -973,6 +1004,26 @@ mod tests {
                 stir_every_min: 20,
                 circulate_for_s: 90,
                 circulate_every_min: 720,
+            },
+            export: crate::export::ExportPrefs {
+                mode: crate::export::Mode::Gang,
+                format: opendtf_rip::export::Format::Tiff,
+                dpi: 600,
+                each_file: true,
+                sheet: crate::export::Sheet::Custom,
+                custom_mm: 400.0,
+                gap_mm: 3.175,
+            },
+            pricing: crate::pricing::Pricing {
+                mode: crate::pricing::Mode::Markup,
+                show_in_status: true,
+                seen: true,
+                ..Default::default()
+            },
+            proof: crate::proof::ProofPrefs {
+                shop: "Sample Shop".into(),
+                placement: crate::proof::Placement::LeftChest,
+                ..Default::default()
             },
         }
     }

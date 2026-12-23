@@ -1147,6 +1147,13 @@ fn layer_row(i: usize, it: &Item, s: &State) -> El {
         )
         // ⌘ (Ctrl) toggles, ⇧ selects the range from the primary item.
         .on_press(move |s: &mut State, tx: &mut Tx| s.click_item(i, tx.mods(), true))
+        // Right-click: Export…, Duplicate, Delete for this design.
+        .on_secondary_press(move |s: &mut State, at: rune::PointerPress, _: &mut Tx| {
+            if !s.is_selected(i) {
+                s.select(Some(i));
+            }
+            s.export.menu = Some((i, at));
+        })
 }
 
 /// The Preflight findings as rows with their fixes, `only_issues` leaving
@@ -1571,7 +1578,6 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
     };
     let picking = matches!(s.tool, Tool::Eyedropper | Tool::RemoveBg | Tool::Wand)
         || (s.tool == Tool::Adjust && s.tools.pick != crate::tools::Pick::None)
-        || (s.tool == Tool::Halftone && s.tools.pick == crate::tools::Pick::Garment)
         || matches!(s.tools.pick, crate::tools::Pick::Color(_));
     let mut body = el()
         .key(format!("placed-{i}"))
@@ -1605,9 +1611,6 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
             (Tool::Eyedropper, Phase::Down) => s.pick_color(i, u, v),
             (Tool::Adjust, Phase::Down) if s.tools.pick != crate::tools::Pick::None => {
                 s.pick_replace(i, u, v)
-            }
-            (Tool::Halftone, Phase::Down) if s.tools.pick == crate::tools::Pick::Garment => {
-                s.pick_garment(i, u, v)
             }
             (Tool::RemoveBg, Phase::Down) => s.remove_bg_at(i, u, v, false),
             (Tool::Wand, Phase::Down) => s.remove_bg_at(i, u, v, true),
@@ -3395,6 +3398,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     crate::view_prefs::dialog(s, &k, &mut layer);
     crate::view_gang::dialogs(s, &k, &mut layer);
     crate::view_lpi::dialog(s, &k, &mut layer);
+    crate::view_export::dialog(s, &k, &mut layer);
+    crate::view_proof::dialog(s, &k, &mut layer);
+    crate::view_export::item_menu(s, &k, &mut layer);
     crate::view_queue::dialogs(s, &k, &mut layer);
     // Key releases reach the root wherever focus is (Space ends the hand).
     rune_kit::root(body, layer)

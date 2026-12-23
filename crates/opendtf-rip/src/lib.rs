@@ -8,6 +8,7 @@ pub mod art_halftone;
 pub mod builtin_m1630;
 pub mod color;
 pub mod edit;
+pub mod export;
 pub mod filters;
 pub mod halftone;
 pub mod histogram;

@@ -25,6 +25,10 @@ image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 base64.workspace = true
+# The customer proof's PDF images (Flate); the same version the RIP uses.
+miniz_oxide = "0.8"
+# Proof PNGs with their resolution (pHYs); the same version the RIP uses.
+png = "0.18"
 
 [features]
 # Live hot-patching of src/view.rs under `rune dev`.
@@ -37,7 +41,7 @@ name = "opendtf"
 maintainer = "OpenDTF contributors"
 section = "graphics"
 priority = "optional"
-extended-description = "Open-source driver and RIP for DTF printers: lay out artwork, RIP it (white underbase, halftoning) and print over USB."
+extended-description = "DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro. Knock out, halftone and nest designs, then export print-ready files and gang sheets for any DTF printer or transfer vendor, or print directly to a Lancelot M1630 Pro over USB."
 depends = "$auto"
 assets = [
     ["target/release/opendtf-app", "usr/bin/", "755"],
@@ -58,3 +62,5 @@ assets = [
 
 [dev-dependencies]
 opendtf-rip = { workspace = true, features = ["serde", "test-support"] }
+# Reading exported files back in the export tests.
+tiff = "0.11"

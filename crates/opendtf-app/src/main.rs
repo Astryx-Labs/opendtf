@@ -28,8 +28,10 @@ mod cost;
 mod device;
 mod driver;
 mod edit;
+mod export;
 mod fontpick;
 mod gang;
+mod garment_ui;
 #[cfg(test)]
 mod halftone_sim_tests;
 mod hotfolder;
@@ -45,12 +47,15 @@ mod menus;
 mod overlap;
 mod pan;
 mod panel;
+mod pdf;
 #[cfg(test)]
 mod perf_tests;
 mod prefs;
 mod presets;
+mod pricing;
 mod print;
 mod project;
+mod proof;
 mod queue;
 mod render;
 mod safety;
@@ -68,6 +73,7 @@ mod undo_tests;
 mod update;
 mod view;
 mod view_edit;
+mod view_export;
 mod view_gang;
 mod view_halftone;
 mod view_kit;
@@ -75,7 +81,9 @@ mod view_lpi;
 mod view_options;
 mod view_prefs;
 mod view_preview;
+mod view_pricing;
 mod view_project;
+mod view_proof;
 mod view_queue;
 mod view_tools;
 mod view_update;
@@ -1495,6 +1503,12 @@ pub struct State {
     pub ko: knockout_ui::KoUi,
     /// Printer › Print LPI test sheet… dialog.
     pub lpi: lpi::LpiUi,
+    /// File › Export… (`export.rs`).
+    pub export: export::ExportUi,
+    /// File › Customer proof… (`proof.rs`).
+    pub proof: proof::ProofUi,
+    /// Settings › Pricing's fields (`pricing.rs`).
+    pub pricing_fields: pricing::Fields,
     prepare_job: Latest<Result<print::Prepared, String>>,
     /// Start-up's search for printer profile packages.
     printer_scan: Latest<Vec<PathBuf>>,
@@ -1667,6 +1681,9 @@ impl Default for State {
             tools: tools::ToolState::default(),
             ko: knockout_ui::KoUi::default(),
             lpi: lpi::LpiUi::default(),
+            export: export::ExportUi::default(),
+            proof: proof::ProofUi::default(),
+            pricing_fields: pricing::Fields::default(),
             prepare_job: Latest::default(),
             printer_scan: Latest::default(),
             imports: Default::default(),
@@ -1812,6 +1829,8 @@ impl State {
             || self.prefs.open
             || self.gang.dialog_open()
             || self.lpi.open
+            || self.export.open
+            || self.proof.open
     }
 
     /// "Start printer": run the saved start-up script, or (with `capture`)
@@ -2657,6 +2676,7 @@ impl State {
             // A text item's settings fill the Text tool, so its controls
             // edit it live.
             self.pick_text_item();
+            self.follow_knockout_shirt();
         }
         self.sync_fields();
     }
@@ -4645,8 +4665,20 @@ impl State {
     /// Preflight's fix for semi-transparent pixels: solid edges (at the
     /// default cutoff) on every item that has any, in one undo step.
     pub fn make_edges_solid(&mut self) {
-        let hit: Vec<usize> = (0..self.items.len())
-            .filter(|&i| self.items[i].semi_px > 0 && self.items[i].edits.solid_edges.is_none())
+        let all: Vec<usize> = (0..self.items.len()).collect();
+        self.make_edges_solid_on(&all);
+    }
+
+    /// [`Self::make_edges_solid`] on these items only (the export's fix).
+    pub fn make_edges_solid_on(&mut self, items: &[usize]) {
+        let hit: Vec<usize> = items
+            .iter()
+            .copied()
+            .filter(|&i| {
+                i < self.items.len()
+                    && self.items[i].semi_px > 0
+                    && self.items[i].edits.solid_edges.is_none()
+            })
             .collect();
         if hit.is_empty() {
             return;
@@ -5123,6 +5155,8 @@ impl State {
             changed = true;
         }
         changed |= self.poll_nest();
+        changed |= self.poll_export();
+        changed |= self.poll_proof();
         changed
     }
 
@@ -5973,6 +6007,8 @@ fn main() {
             s.printer_scan.set_waker(waker.clone());
             s.queue_prep.set_waker(waker.clone());
             s.gang.job.set_waker(waker.clone());
+            s.export.set_waker(waker.clone());
+            s.proof.set_waker(waker.clone());
             s.waker = Some(waker.clone());
             if !headless() {
                 if let Ok(mut d) = s.device.lock() {

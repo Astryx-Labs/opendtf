@@ -1308,7 +1308,7 @@ impl State {
 }
 
 /// Everything a nest needs, owned (it runs on a worker).
-struct NestInput {
+pub(crate) struct NestInput {
     sizes: Vec<[f32; 2]>,
     width: f32,
     gap: f32,
@@ -1320,7 +1320,23 @@ struct NestInput {
 }
 
 impl NestInput {
-    fn run(self, progress: &dyn Fn(f32) -> bool) -> Option<Nested> {
+    /// The export's gang sheet: every item shape-nested on a sheet `width`
+    /// wide, `gap` apart (the items themselves are not moved).
+    pub(crate) fn for_export(items: &[Item], width: f32, gap: f32, turns: Turns) -> NestInput {
+        let (srcs, of) = shape_sources_of(items);
+        NestInput {
+            sizes: items.iter().map(|it| [it.w_mm, it.h_mm()]).collect(),
+            width,
+            gap,
+            mode: Mode::Shapes,
+            turns,
+            order: Order::Best,
+            srcs,
+            of,
+        }
+    }
+
+    pub(crate) fn run(self, progress: &dyn Fn(f32) -> bool) -> Option<Nested> {
         let t = Instant::now();
         let shelf_len = shelf(&self.sizes, self.width, self.gap).length;
         let boxes = nest_boxes(&self.sizes, self.width, self.gap, self.turns, self.order);

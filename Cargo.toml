@@ -12,7 +12,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/Astryx-Labs/opendtf"
@@ -78,4 +78,20 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.image]
+opt-level = 3
+
+# Export encoders (PNG deflate, TIFF LZW): also slow unoptimised.
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.weezl]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
 opt-level = 3

@@ -1009,11 +1009,138 @@ impl SliderRow {
     }
 }
 
+// ── money fields ──────────────────────────────────────────────────────
+
+/// A money amount as a money field shows it: the symbol right before the
+/// number, at least two decimals ("$3.00", "$0.06"), up to `max_dec` when
+/// the amount needs them ("$0.065").
+pub fn money_text(cur: &str, v: f64, max_dec: u8) -> String {
+    let max_dec = max_dec.max(2) as usize;
+    let mut t = format!("{v:.max_dec$}");
+    while t.contains('.') && t.len() > t.find('.').unwrap_or(0) + 3 && t.ends_with('0') {
+        t.pop();
+    }
+    format!("{cur}{t}")
+}
+
+/// The number in a money field's text (the symbol, spaces and thousands
+/// commas ignored).
+pub fn money_parse(cur: &str, text: &str) -> Option<f64> {
+    let t = text.trim();
+    let t = t.strip_prefix(cur).unwrap_or(t).trim().replace(',', "");
+    let t = t.strip_prefix('$').unwrap_or(&t).trim();
+    if t.is_empty() {
+        return None;
+    }
+    t.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// The number field codec of a money field ([`money_text`]): typing "3"
+/// commits as "$3.00".
+#[derive(Debug, Clone)]
+pub struct MoneyCodec {
+    pub cur: String,
+    pub max_dec: u8,
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+}
+
+impl MoneyCodec {
+    fn fmt(&self, v: f64) -> String {
+        let k = 10f64.powi(self.max_dec as i32);
+        money_text(
+            &self.cur,
+            (v.clamp(self.min, self.max) * k).round() / k,
+            self.max_dec,
+        )
+    }
+}
+
+impl rune_kit::NumberFieldCodec for MoneyCodec {
+    fn parse_draft(&self, text: &str) -> rune_kit::CodecDraft {
+        let t = text.trim();
+        let bare = t.strip_prefix(self.cur.as_str()).unwrap_or(t).trim();
+        if bare.is_empty() {
+            return rune_kit::CodecDraft::Empty;
+        }
+        if bare == "."
+            || bare.ends_with('.') && money_parse(&self.cur, bare.trim_end_matches('.')).is_some()
+        {
+            return rune_kit::CodecDraft::Intermediate;
+        }
+        match money_parse(&self.cur, t) {
+            Some(v) if (self.min..=self.max).contains(&v) => {
+                rune_kit::CodecDraft::Valid(self.fmt(v))
+            }
+            _ => rune_kit::CodecDraft::Invalid,
+        }
+    }
+
+    fn commit(&self, text: &str, previous: Option<&str>) -> Option<String> {
+        match money_parse(&self.cur, text) {
+            Some(v) => Some(self.fmt(v)),
+            None => previous.map(str::to_string),
+        }
+    }
+
+    fn step(&self, current: Option<&str>, steps: i64) -> Option<String> {
+        let v = current
+            .and_then(|t| money_parse(&self.cur, t))
+            .unwrap_or(0.0);
+        Some(self.fmt(v + steps as f64 * self.step))
+    }
+
+    fn allow_empty(&self) -> bool {
+        false
+    }
+
+    fn to_f64(&self, text: &str) -> Option<f64> {
+        money_parse(&self.cur, text)
+    }
+
+    fn from_f64(&self, value: f64) -> Option<String> {
+        Some(self.fmt(value))
+    }
+}
+
+/// Show `v` in a money field (unless it's being typed in).
+pub fn set_money(f: &mut rune_kit::NumberFieldState, cur: &str, v: f64, max_dec: u8) {
+    if !f.is_focused() {
+        f.set_value_formatted(Some(v), money_text(cur, v, max_dec));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
     use crate::{State, view};
+
+    #[test]
+    fn money_fields_show_cents_right_after_the_symbol() {
+        use super::{MoneyCodec, money_text};
+        use rune_kit::NumberFieldCodec;
+        assert_eq!(money_text("$", 3.0, 2), "$3.00");
+        assert_eq!(money_text("$", 0.06, 4), "$0.06");
+        assert_eq!(money_text("$", 0.065, 4), "$0.065");
+        assert_eq!(money_text("€", 2.75, 2), "€2.75");
+        let c = MoneyCodec {
+            cur: "$".into(),
+            max_dec: 2,
+            min: 0.0,
+            max: 1000.0,
+            step: 0.25,
+        };
+        assert_eq!(c.commit("3", None).as_deref(), Some("$3.00"), "typing 3");
+        assert_eq!(c.commit("$2.75", None).as_deref(), Some("$2.75"));
+        assert_eq!(c.commit(" $ 6 ", None).as_deref(), Some("$6.00"));
+        assert_eq!(c.commit("abc", Some("$3.00")).as_deref(), Some("$3.00"));
+        assert_eq!(c.step(Some("$3.00"), 1).as_deref(), Some("$3.25"));
+        assert_eq!(c.to_f64("$1,234.50"), Some(1234.5));
+        assert_eq!(c.parse_draft("3."), rune_kit::CodecDraft::Intermediate);
+        assert_eq!(c.parse_draft("x"), rune_kit::CodecDraft::Invalid);
+    }
 
     /// The print panel with Ink volume open.
     fn app(ink: [i32; 4]) -> Runtime<State> {

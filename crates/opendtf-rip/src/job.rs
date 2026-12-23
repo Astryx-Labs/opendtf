@@ -114,6 +114,45 @@ struct Band {
     kcmy: [Vec<u8>; 4],
 }
 
+/// The artwork stage of the RIP: the artwork resampled onto an output grid,
+/// with every pixel at or below the alpha threshold dropped. What it keeps
+/// is inked in full (color and white on exactly the same pixels, as the
+/// vendor does, capture 003): the separation and the white layer ignore
+/// alpha above the threshold. [`build_job`] runs it on the device grid; the
+/// artwork export ([`crate::export`]) on the export's grid.
+pub struct ArtworkStage<'a> {
+    art: resample::Resampler<'a, 4>,
+    threshold: u8,
+}
+
+impl<'a> ArtworkStage<'a> {
+    /// `img` resampled to `width × height`, optionally mirrored, dropping
+    /// alpha at or below `threshold`.
+    pub fn new(img: &'a RgbaImage, width: u32, height: u32, mirror: bool, threshold: u8) -> Self {
+        let art = resample::Resampler::<4>::new(
+            img.as_raw(),
+            img.width(),
+            img.height(),
+            width,
+            height,
+            mirror,
+        );
+        Self { art, threshold }
+    }
+
+    /// Output rows from `y0` (RGBA, whole rows) into `out`. Resampling
+    /// leaves faint, partly transparent edge pixels: anything at or below
+    /// the threshold becomes fully transparent.
+    pub fn rows(&self, y0: usize, out: &mut [u8]) {
+        self.art.rows(y0, out);
+        for p in out.as_chunks_mut::<4>().0 {
+            if p[3] <= self.threshold {
+                p[3] = 0;
+            }
+        }
+    }
+}
+
 /// Render `img` into a complete job (header + data), ready to send to :9100.
 ///
 /// Streamed and on all cores, byte-identical to doing each stage over the
@@ -129,27 +168,9 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
     let height_in = opt.width_mm / 25.4 * img.height() as f32 / img.width() as f32;
     let rows = (height_in * opt.dpi_y as f32).round().max(1.0) as u32;
     let (w, h) = (width_px as usize, rows as usize);
-    let art = resample::Resampler::<4>::new(
-        img.as_raw(),
-        img.width(),
-        img.height(),
-        width_px,
-        rows,
-        opt.mirror,
-    );
     let threshold = opt.underbase.alpha_threshold;
-    // Device rows from `y0` (RGBA). Resampling leaves faint, partly
-    // transparent edge pixels. The vendor inks color and white on exactly
-    // the same pixels (capture 003), so drop anything at or below the
-    // underbase alpha threshold for every channel.
-    let device_rows = |y0: usize, out: &mut [u8]| {
-        art.rows(y0, out);
-        for p in out.as_chunks_mut::<4>().0 {
-            if p[3] <= threshold {
-                p[3] = 0;
-            }
-        }
-    };
+    let art = ArtworkStage::new(img, width_px, rows, opt.mirror, threshold);
+    let device_rows = |y0: usize, out: &mut [u8]| art.rows(y0, out);
 
     // White. Spot and inverse white come from a mask at the artwork's
     // resolution, resampled onto the device grid like the artwork itself.

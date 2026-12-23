@@ -412,7 +412,22 @@ pub fn read(path: &Path) -> Result<ProjectFile, String> {
 
 /// Write via a temporary file and a rename, so a crash never leaves half a file.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
+    write_atomic_with(path, |w| {
+        use std::io::Write;
+        w.write_all(bytes)
+    })
+}
+
+/// [`write_atomic`] for data written as it is made (`write` gets a buffered
+/// file). On an error (or a cancel) the temporary file is removed and the
+/// destination is left as it was.
+pub fn write_atomic_with(
+    path: &Path,
+    write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()>,
+) -> Result<(), String> {
+    if let Some(dir) = path.parent()
+        && !dir.as_os_str().is_empty()
+    {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let tmp = path.with_file_name(format!(".{}.tmp", file_name(path)));
@@ -421,8 +436,10 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     // power cut leaves the old file or the new one, never an empty one.
     let written = (|| {
         use std::io::Write;
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
+        let mut w = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
+        write(&mut w)?;
+        w.flush()?;
+        let f = w.into_inner().map_err(|e| e.into_error())?;
         f.sync_all()
     })();
     if let Err(e) = written {

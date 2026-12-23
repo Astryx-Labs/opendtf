@@ -65,48 +65,21 @@ pub fn preview_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 }
 
 /// "On garment": preview the artwork on a shirt color (Image view, and the
-/// Print view's soft proof).
+/// Print view's soft proof), with the shared garment control.
 fn garment_control(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let cur = s.print.garment;
-    let mut chips = row().gap(6.0).center_y().child(chip(
-        "garment-off",
-        "Film",
-        44.0,
-        cur.is_none(),
-        "No garment: the artwork on the film".into(),
-        |s| s.set_garment(None),
-    ));
-    for (n, (name, rgb)) in crate::tools::GARMENTS.into_iter().enumerate() {
-        let on = cur == Some(rgb);
-        chips = chips.child(
-            crate::view_edit::swatch(rgb, 20.0)
-                .key(format!("garment-{n}"))
-                .role("button")
-                .label(format!("Preview on {name}"))
-                .focusable(true)
-                .border(
-                    if on { 2.0 } else { 1.0 },
-                    if on { select_col() } else { c(0x4a505c) },
-                )
-                .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut State| s.set_garment(Some(rgb))),
-        );
-    }
-    // Any other shirt color: the picker (its swatch shows the custom color).
-    let custom = cur.filter(|g| !crate::tools::GARMENTS.iter().any(|(_, c)| c == g));
-    let well =
-        crate::colorpick::color_well(s, k, layer, crate::colorpick::ColorTarget::Garment, 20.0);
-    chips = chips.child(match custom {
-        Some(_) => well.border(2.0, select_col()),
-        None => well,
-    });
     row()
         .w_full()
         .gap(10.0)
         .center_y()
         .child(label("On garment").max_lines(1))
         .child(el().grow(1.0))
-        .child(chips)
+        .child(crate::garment_ui::control(
+            s,
+            k,
+            layer,
+            crate::garment_ui::Where::Preview,
+            18.0,
+        ))
 }
 
 /// Image / Print / White / K C M Y (none while editing: the canvas shows

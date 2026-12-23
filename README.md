@@ -9,9 +9,11 @@
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange?logo=rust)
 [![Last commit](https://img.shields.io/github/last-commit/Astryx-Labs/opendtf)](https://github.com/Astryx-Labs/opendtf/commits/main)
 
-**Your DTF printer, on any computer.**
+**DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro.**
 
-OpenDTF is a free, open-source driver and RIP for the **Lancelot M1630 Pro** DTF printer: an independent re-implementation of the driver and RIP software that ships with it, reverse-engineered for interoperability. It runs natively on **macOS, Windows and Linux**, so your print shop isn't tied to a Windows PC. Lay out your designs, fix them up, and print, all in one modern app built in Rust.
+Free and open source on macOS, Windows and Linux. Knock out, halftone and nest your designs, then export print-ready files and gang sheets for any DTF printer or transfer vendor, or print directly to a Lancelot M1630 Pro.
+
+OpenDTF is an independent project, not affiliated with Lancelot or Colorbox. The printer support is an independent implementation, reverse-engineered for interoperability, with no vendor code or files ([how](docs/CLEAN_ROOM.md)).
 
 **[Download for macOS](https://github.com/Astryx-Labs/opendtf/releases/latest)** · **[Download for Windows](https://github.com/Astryx-Labs/opendtf/releases/latest)** · **[Download for Linux](https://github.com/Astryx-Labs/opendtf/releases/latest)** · **[User guide (PDF)](docs/OpenDTF-User-Guide.pdf)**
 
@@ -24,6 +26,8 @@ OpenDTF is a free, open-source driver and RIP for the **Lancelot M1630 Pro** DTF
 - **Prints straight from your Mac or Linux PC.** OpenDTF has its own USB driver for the M1630 Pro, so no Windows PC and no vendor software are needed. Other RIPs for the M1630 Pro still hand the job to the printer's Windows software.
 - **No length limits.** Print a gang sheet as long as your roll. OpenDTF streams each print to the printer as it goes, so there's no job file to fill your disk and no size cap.
 - **One app instead of two.** Colorbox splits the work between a RIP and a separate driver program. OpenDTF lays out, RIPs and drives the printer in one window, and streams each print straight to the printer without filling your disk with job files.
+- **Export for any DTF printer or transfer vendor.** File › Export… saves a design or a whole gang sheet as PNG or TIFF, RGB (sRGB) on a transparent background at 300 dpi (or 150 / 600), with halftones and knockouts baked in exactly as they print. Gang sheets are re-nested for the vendor's width (13, 22, 24 in or custom) without touching your print sheet, and a vendor check, general guidance drawn from common DTF vendor artwork requirements, flags low resolution, ghost pixels, white boxes, hairlines and spacing first. Editing, export, customer proofs and pricing work with no printer connected or set up, on macOS, Windows and Linux: OpenDTF drives only the Lancelot M1630 Pro directly, and other printers and vendors get a file.
+- **Customer proofs and quotes.** File › Customer proof… makes a one-page PDF, JPG or PNG to send for approval: the design on a shirt in the customer's color at its real size (full front, left chest or back), with its print size, your price and an approval line. Settings › Pricing holds your prices (per square inch, markup on cost or per inch of film, a minimum, rounding and quantity discounts), and the status bar's estimate then shows what the sheet sells for, the profit before labor, and a quote to copy.
 - **Halftones and knockouts for softer, lighter prints.** Turn solid areas into halftone dots, knock out the garment color, and halftone the white underbase under large designs, so prints feel softer, breathe better and use less ink. Preview it all live on the shirt color.
 - **A modern RIP.** Non-destructive image editing, background removal, gang sheets with shape-aware nesting, and a live preview of every ink channel, built in.
 - **Know your costs before you print.** Ink, film, time and cost for every print, plus preflight checks that catch low-resolution art and ghost pixels (semi-transparent edges that print as a speckled white halo).
@@ -63,6 +67,9 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Unlimited print length (streamed, no job files) | — (159 in max) | ? | ✓ |
 | Ink, film, time and cost per print | ? | ? | ✓ |
 | Ghost pixel check and one-click fix | ? | ? | ✓ |
+| Export designs and gang sheets for other printers and transfer vendors | — | ? | ✓ |
+| Customer proofs (the design on the shirt, with size, price and approval line) | — | ? | ✓ |
+| Selling prices and quotes from the cost estimate | — | ? | ✓ |
 | Job queue (reorder, pause before each job, stops safely on errors) | ? | — (Hoson only, not the M1630 Pro) | ✓ |
 | Print history with reprint | ? | ? | ✓ |
 | Hot folder (files saved into a folder join the queue) | ? | ✓ | ✓ |
@@ -84,6 +91,28 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Tells you when an update is out | ? | ? | ✓ (once a day, nothing else sent) |
 
 ✓ offered · — not offered · ? not listed by the vendor. NXRIP details are from [nxrip.com](https://nxrip.com/) (2.0 for Windows and 0.1.8 for Mac, public testing, checked December 21, 2026) and compare what it does for the M1630 Pro, which it supports through file output only; its direct printer controls are for Hoson printers; Colorbox details are from its manual and settings. Corrections are welcome.
+
+## Artwork prep compared
+
+How OpenDTF's artwork tools compare with popular halftone and knockout software. Each column comes from the product's own pages, as of December 2026. "?" means the product's pages don't say.
+
+| Feature | [ActionSeps DTX](https://actionseps.com/actionseps-dtx-live-web-app-separation-software-and-photoshop-plugin-dtf-dtg-halftones/) | [DTPrep Web](https://dtprep.com/) | [Fiery Digital Factory DTF](https://www.fiery.com/products/digital-factory-dtf/) | OpenDTF |
+|---|---|---|---|---|
+| Halftone dot shapes | 5 (circle, ellipse, diamond, square, line) | 2 (round, line) | Per-ink shape (list not published) | 8 (round, ellipse, diamond, square, line, cross, grid, FM) |
+| Halftone frequency | 15–55 lpi | ? | Per ink (range not published) | 15–65 lpi |
+| Halftone angle | ✓ | ? | ✓ (per ink) | ✓ |
+| Fade / tone control | Levels, histogram, gamma | Shadow color boost | Separation and underbase curves | Fade curve (black point, gamma, white point) and presets |
+| Knock out the shirt color | ✓ (white, color or black shirt) | ✓ (any color) | ✓ (black, white or colored shirt; click a color) | ✓ (any color; pick it from the sheet) |
+| Preview on the shirt color | ✓ | ? | ✓ (background image) | ✓ |
+| White underbase choke | ✓ (0–2 px) | ? | ✓ | ✓ (choke and spread) |
+| Halftoned white underbase | ? | ? | ? | ✓ |
+| Halftone test sheet | Downloadable LPI sheet | ? | Choke and ink charts, no LPI sheet | Built-in LPI test sheet |
+| Export for other printers or vendors | ✓ (PNG; white as a separate layer or channel) | ✓ (PNG, no semi-transparent pixels) | ✓ (PDF) | ✓ (PNG or TIFF, 300 dpi, vendor check) |
+| Gang sheets | ✓ | ? | ✓ | ✓ |
+| Prints directly to a DTF printer | — | — | ✓ (many models, licensed per printer) | ✓ (Lancelot M1630 Pro) |
+| Runs on | Browser; Photoshop on Mac and Windows | Browser | Windows only | macOS, Windows, Linux |
+| Needs Photoshop | No (plugin optional) | No (plugin optional) | No | No |
+| Price | $7.48/month or $48/year | $50/year (web) | From $445 | Free, open source |
 
 ## Everything else in OpenDTF
 
@@ -109,12 +138,24 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 - LPI test sheet (Printer › Print LPI test sheet…): an 11 × 4 in strip of 15–65 lpi patches to find the finest screen your film and press hold; OpenDTF remembers it and warns when a design's screen is finer.
 - Live and non-destructive: every setting updates as you drag, and Reset brings the artwork back.
 - Halftoned white underbase: under solid color only part of the area gets white, as dots (coverage, screen, frequency and angle, with a solid rim so outlines stay crisp), for lighter, softer large prints that use less white ink. The ink and cost estimates follow.
-- Preview on the garment: see the sheet on a black, white, heather gray, navy or red shirt.
+- Preview on the garment: one garment-color control (film, black, white, gray, navy, any color from the picker or the sheet, and your last custom color) shared by the preview, the knockout and customer proofs.
 
 **Gang sheets**
 - Batch import: folders, ZIP files and multipage PDFs, with quantities read from file names like 'Logo 6 copies.png'. The new items land laid out below the sheet, ready to print.
 - Multi-select, align and distribute, copies, and step and repeat.
 - Auto-nest by bounding box or by the artwork's actual shape, with rotation, to save film.
+
+**Export for other printers and vendors**
+- File › Export… (⌘E, or right-click a design): the selected design at its size, every selected design as its own file, or the whole sheet as one gang sheet.
+- PNG or TIFF (LZW), RGB (sRGB) on a transparent background, 300, 150 or 600 dpi embedded in the file; every pixel solid or clear, halftones and knockouts baked in as OpenDTF prints them. The receiving RIP adds the white underbase.
+- Gang sheets nested for 13, 22 or 24 in or a custom width with ⅛, ¼ or ½ in spacing, using the shape-aware nesting; the print sheet and its undo history stay as they are.
+- A vendor check before you export, drawn from common DTF vendor artwork requirements (not any one vendor's rules): 300 dpi at print size, semi-transparent pixels, white boxes behind designs, hairlines under 0.3 mm, spacing, with one-click fixes.
+- Written in the background a strip at a time (big sheets stay light on memory), and saved only once complete.
+
+**Customer proofs and pricing**
+- File › Customer proof… (or right-click a design): a one-page PDF (Letter or A4, sharp text), JPG or PNG with your shop name, the date, the design on our own shirt drawing in the customer's color at its real size for a full front, left chest or back, its print size, price and shirt, a note, an approval line, and optionally the halftone dots up close.
+- Settings › Pricing: per square inch, markup on cost or per inch of film; a minimum, rounding up to $0.05 / $0.25 / $1.00, three quantity tiers, and the blank and pressing for a finished shirt, with a worked example. Money is counted in whole cents.
+- The status bar's estimate adds the sheet's price; click it for the cost, your price, the profit before labor, each design's price, and Copy quote.
 
 **Color and white**
 - ICC color management (LittleCMS) with your printer's profile package; finds the ISO Coated v2 reference on its own.

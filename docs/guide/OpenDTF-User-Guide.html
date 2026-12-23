@@ -10,7 +10,7 @@
 <section class="cover">
   <div class="mark">OpenDTF</div>
   <h1>User Guide</h1>
-  <div class="sub">Lay out, edit and print DTF transfers on the Lancelot M1630 Pro, from macOS, Windows or Linux.</div>
+  <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
   <div class="meta"><span>Version 1.0.0-rc.21</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
 </section>
@@ -26,16 +26,17 @@
     <li><span class="n">4</span><a href="#artwork">Adding artwork</a>
       <ol><li><a href="#batch">Batch import</a></li><li><a href="#resolution">Resolution and upscaling</a></li><li><a href="#preflight">Preflight</a></li></ol></li>
     <li><span class="n">5</span><a href="#layout">Layout and gang sheets</a>
-      <ol><li><a href="#snap">Snapping, smart guides and the grid</a></li></ol></li>
+      <ol><li><a href="#snap">Snapping, smart guides and the grid</a></li><li><a href="#export">Export for other printers and vendors</a></li><li><a href="#proof">Customer proofs</a></li></ol></li>
     <li><span class="n">6</span><a href="#editing">Editing artwork</a>
-      <ol><li><a href="#adjust">Adjust colors</a></li><li><a href="#bg">Remove background and magic wand</a></li><li><a href="#halftone">Halftones and knockouts</a></li><li><a href="#lpi-test">The LPI test sheet</a></li><li><a href="#text">Text</a></li><li><a href="#picker">The color picker</a></li></ol></li>
+      <ol><li><a href="#adjust">Adjust colors</a></li><li><a href="#bg">Remove background and magic wand</a></li><li><a href="#halftone">Halftones and knockouts</a></li><li><a href="#lpi-test">The LPI test sheet</a></li><li><a href="#garment">The garment color</a></li><li><a href="#text">Text</a></li><li><a href="#picker">The color picker</a></li></ol></li>
     <li><span class="n">7</span><a href="#white">White ink and color</a></li>
     <li><span class="n">8</span><a href="#printing">Printing</a>
       <ol><li><a href="#output">Output settings</a></li><li><a href="#print-dialog">The Print dialog</a></li><li><a href="#during">During a print</a></li><li><a href="#queue">The job queue</a></li><li><a href="#history">Print history</a></li><li><a href="#hotfolder">The hot folder</a></li></ol></li>
     <li><span class="n">9</span><a href="#maintenance">Maintenance</a>
       <ol><li><a href="#moving">Moving the film and carriage</a></li><li><a href="#long-prints">Head cleaning during long prints</a></li><li><a href="#white-ink-timing">White ink stirring and circulation</a></li><li><a href="#alignment">Two-way alignment</a></li></ol></li>
     <li><span class="n">10</span><a href="#settings">Settings reference</a></li>
-    <li><span class="n">11</span><a href="#costs">Costs and estimates</a></li>
+    <li><span class="n">11</span><a href="#costs">Costs and estimates</a>
+      <ol><li><a href="#pricing">Pricing</a></li></ol></li>
     <li><span class="n">12</span><a href="#files">Projects, updates and shortcuts</a></li>
     <li><span class="n">13</span><a href="#trouble">Troubleshooting and help</a>
       <ol><li><a href="#help">Getting help</a></li></ol></li>
@@ -66,7 +67,8 @@
 
 <!-- ───────────────────────────────── 2 ───────────────────────────────── -->
 <h1 class="chapter" id="start"><span class="num">2</span>Getting started</h1>
-<p class="lede">OpenDTF is a free, open-source driver and RIP for the <b>Lancelot M1630 Pro</b> (a 13-inch roll printer with one Epson XP600 head). It runs natively on macOS, Windows and Linux, and prints straight to the printer over USB.</p>
+<p class="lede">OpenDTF is DTF artwork prep for any printer, and a complete RIP for the <b>Lancelot M1630 Pro</b> (a 13-inch roll printer with one Epson XP600 head). It is free and open source, and runs natively on macOS, Windows and Linux. Knock out, halftone and nest your designs, then export print-ready files and gang sheets for any DTF printer or transfer vendor (<a href="#export">Export for other printers and vendors</a>), or print directly to a Lancelot M1630 Pro over USB.</p>
+<p>Editing and export work with no printer connected or set up. OpenDTF drives only the Lancelot M1630 Pro directly; other printers and vendors get a file.</p>
 
 <h2 id="install">Install</h2>
 <p>Every release is on the <a href="https://github.com/Astryx-Labs/opendtf/releases/latest">Releases page</a>.</p>
@@ -222,6 +224,35 @@
 </ul>
 <figure><img src="img/snap-guides.jpg" alt="Smart guides"><figcaption>A smart guide: the item lines up with the leaf above it, and the distance to its neighbor is shown.</figcaption></figure>
 
+<h2 id="export">Export for other printers and vendors</h2>
+<p>Use OpenDTF's editing (knockouts, halftones, background removal, upscaling, text, nesting) and send the result to another DTF printer, another RIP or a transfer vendor. Choose <b>File → Export…</b> (<kbd>⌘E</kbd>), or right-click a design in the Layers panel and choose <span class="ui">Export…</span>. Export needs no printer: it works with none connected or set up.</p>
+<p>The receiving RIP does the printer-specific work (the white underbase and its color profile), so OpenDTF exports what vendors usually ask for: <b>RGB (sRGB) on a transparent background</b>, every pixel fully opaque or fully clear, with <b>halftones and knockouts baked in</b> exactly as OpenDTF would print them. Halftone and knockout dots are cut at half coverage at the export resolution, so a 50 % tone exports as 50 % ink at 300 or 600 dpi. The file carries its resolution (and, for PNG, an sRGB tag), so it opens at the right size.</p>
+<ul>
+  <li><b>Selected design</b> exports the selected design with its edits at its sheet size (the caption names the design, its edits and its size). With several selected, they go into one file as they sit on the sheet, or tick <span class="ui">Every selected design as its own file</span> to save each into a folder you choose, named after the design (for example <code>tiger-knockout-black.png</code>; a name that's taken gets <code>-2</code>, <code>-3</code>…).</li>
+  <li><b>Gang sheet</b> puts every design on the sheet into one file. Pick the vendor's <b>sheet width</b> (13 in, 22 in, 24 in or Custom) and the <b>spacing</b> between designs (⅛, ¼ or ½ in). OpenDTF nests the designs for that width with its shape-aware nesting. Your own print sheet, and its undo history, stay exactly as they are. The preview shows the layout on a checkerboard with the size in inches and pixels.</li>
+  <li><b>Format:</b> PNG (what most vendors ask for) or TIFF (LZW, with an alpha channel). <b>Resolution:</b> 300 dpi (the usual DTF standard), 150 or 600 dpi.</li>
+</ul>
+<p>The <b>Vendor check</b> beside the preview looks at what you're about to send. It is general guidance drawn from common DTF vendor artwork requirements, not any one vendor's rules, so check your vendor's own requirements too. Each line is a ✓ or a ⚠ with a one-line fix:</p>
+<ul>
+  <li><b>300 dpi at the print size.</b> A design below it shows its resolution and the size it would have at 300 dpi; <span class="ui">Upscale…</span> opens the upscale tool for it.</li>
+  <li><b>No semi-transparent pixels.</b> Soft shadows and glows export (and print) as solid ink. <span class="ui">Remove ghost pixels</span> makes each pixel solid or clear, in one undo step.</li>
+  <li><b>No white box behind a design.</b> Art saved on a white background would print as a white rectangle; <span class="ui">Remove background…</span> opens the tool for it.</li>
+  <li><b>Nothing thinner than 0.3 mm.</b> Hairlines at least 3 mm long, or tiny text whose strokes are mostly that thin, may not transfer or last in the wash (a warning only). Short wisps such as fur, spines and soft edges don't count, and halftone dots are left to the LPI test sheet.</li>
+  <li><b>Spacing</b> (gang sheet): the designs are at least the chosen gap apart, and none is wider than the sheet.</li>
+</ul>
+<p>With anything to look at, the button reads <span class="ui">Export anyway</span>; when all is clear, <span class="ui">Export…</span>. The footer shows the file name and about how big it will be. The file is written in the background, a strip at a time (a 22 × 40 in sheet at 300 dpi is 6,600 × 12,000 pixels), and appears only once it's complete; <span class="ui">Show in Finder</span> (Explorer on Windows) opens its folder. OpenDTF remembers your export settings for next time.</p>
+
+<h2 id="proof">Customer proofs</h2>
+<p>Send your customer a page to approve before you print. Choose <b>File → Customer proof…</b>, right-click a design in the Layers panel and choose <span class="ui">Customer proof…</span>, or click <span class="ui">Customer proof…</span> in the estimate's popover. Like export, it needs no printer.</p>
+<ul>
+  <li><b>Shirt:</b> the <a href="#garment">garment control</a>, starting from the design's knockout shirt.</li>
+  <li><b>Placement:</b> <span class="ui">Full front</span> (a print area about 12 in wide), <span class="ui">Left chest</span> (about 4 in, on the wearer's left) or <span class="ui">Back</span> (about 12 in, below the collar). The design is drawn at its real print size on an adult shirt about 22 in across, so the customer sees how big it will be; a design much wider than the placement's usual size gets a note in the dialog.</li>
+  <li><b>On the page:</b> <span class="ui">Print size</span>, <span class="ui">Price</span> (one finished shirt from <a href="#pricing">your pricing</a>: the transfer, the blank and the pressing), <span class="ui">Approval line</span> and <span class="ui">Halftone dots up close</span> (off by default: a round close-up of the middle of the design at about 3× actual size), plus your <b>shop name</b> and a <b>note to the customer</b> (by default, <span class="ui">Colors on screen may differ slightly from the print.</span>).</li>
+</ul>
+<p>The preview on the right is the page as it will be saved: your shop name and the date, the design on our own simple shirt drawing (front or back) in the chosen color, then the design's name, print size, shirt and price, the note, and <span class="ui">Approved by ____ Date ____</span>. The design is shown as it prints, with its knockout and halftone: the shirt shows between the dots and where the design is clear.</p>
+<p><b>Format:</b> <span class="ui">PDF</span> (one Letter page, A4 when the units are millimeters, with sharp text), <span class="ui">JPG</span> or <span class="ui">PNG</span> (the same page at 200 dpi). <span class="ui">Save proof…</span> asks where. OpenDTF remembers the shop name, note, placement, format and options for next time.</p>
+<figure><img src="img/proof-dialog.jpg" alt="The Customer proof dialog"><figcaption>A proof for the tiger on a black shirt, full front, with its price.</figcaption></figure>
+
 <!-- ───────────────────────────────── 6 ───────────────────────────────── -->
 <h1 class="chapter" id="editing"><span class="num">6</span>Editing artwork</h1>
 <p class="lede">Every edit is non-destructive: you can change it, reset it or undo it later. The original file is never changed.</p>
@@ -237,7 +268,7 @@
 <h2 id="halftone">Halftones and knockouts</h2>
 <p>The <b>Halftone</b> tool (<kbd>⌘K</kbd>) has one panel, <b>Halftone &amp; knockout</b>. Select a design on the sheet, then work down the panel:</p>
 <ol class="steps">
-  <li><b>Shirt:</b> <span class="ui">None (film)</span>, black, white, navy or red, or pick the shirt color from the sheet with the eyedropper (<kbd>Esc</kbd> stops picking) or the color well. The shirt is both what a knockout drops and the garment preview of the sheet (the caption says so, for example <span class="ui">Black shirt · also the garment preview</span>).</li>
+  <li><b>Shirt:</b> the shared garment control (see <a href="#garment">The garment color</a>): <span class="ui">None (film)</span>, black, white, gray or navy, or the rainbow button for any color. The shirt is both what a knockout drops and the garment preview of the sheet (the caption says so, for example <span class="ui">Black shirt · also the garment preview</span>).</li>
   <li><b>Look:</b> <span class="ui">Solid</span> (as it is), <span class="ui">Halftone</span> (the whole design prints as dots, nothing drops out), <span class="ui">Knockout</span> (the shirt color drops out and fades through dots, the rest prints solid) or <span class="ui">Both</span> (the shirt drops out and the rest prints as dots). Knockout and Both need a shirt. With a halftone, <span class="ui">Between dots</span> chooses whether the shirt shows between the dots or white ink fills them.</li>
   <li><b>Screen:</b> set once for the halftone and the knockout's fade together. Eight dot shapes: <span class="ui">Round</span>, <span class="ui">Ellipse</span> (dots that join into chains in the midtones), <span class="ui">Diamond</span> (they meet corner to corner at 50 %), <span class="ui">Square</span>, <span class="ui">Line</span>, <span class="ui">Cross</span>, <span class="ui">Grid</span> (a grid of lines with square holes) and <span class="ui">FM</span> (fine scattered dots, no frequency or angle). <b>Frequency</b> (15–65 lpi) and <b>Angle</b>. <b>Dots from:</b> <span class="ui">Dark areas</span> puts the big dots where the art is dark, for white and light shirts; <span class="ui">Light areas</span> puts them where the art is light, for dark shirts, so the shirt fills the shadows. Until you pick one by hand, it follows the shirt (<span class="ui">Auto</span>). If you noted the finest frequency your LPI test sheet held, a finer screen shows a warning, for example <span class="ui">Finer than your tested 45 lpi</span>.</li>
   <li><b>Tone:</b> with a knockout, <span class="ui">Subtle</span>, <span class="ui">Balanced</span> or <span class="ui">Strong</span> sets how much drops out. On the color ramp, drag the left handle (<b>Shirt shows</b>: colors this close to the shirt are left off) and the right one (<b>Solid from</b>: colors this different print solid; in between they fade into dots). <b>Fade curve</b> maps the artwork's tone to dot size before screening: <span class="ui">Edit</span> opens the curve with its <b>black point</b> (tones at or below it get no dot, since tiny dots don't hold on film), <b>gamma</b> (above 1 the mid dots shrink, below 1 they grow) and <b>white point</b> (tones at or above it print solid), and the presets <span class="ui">Soft fade</span>, <span class="ui">Linear</span>, <span class="ui">Punchy</span> and <span class="ui">Vintage</span>. Double-click the curve to go back to Linear.</li>
@@ -255,6 +286,16 @@
 <p>Every change shows live. To see the result on a shirt, choose a color under <span class="ui">On garment</span> in the Preview panel. In the <span class="ui">Image</span> view, the shirt shows through the artwork; in the <span class="ui">Print</span> view, you see a proof of the print on that shirt.</p>
 <div class="callout tip"><b>Tip</b>Every film and press behaves a little differently. Before a big run, print one design with your halftone or knockout settings and press it.</div>
 <figure><img src="img/knockout.jpg" alt="The Halftone and knockout panel"><figcaption>The Halftone &amp; knockout panel: a black shirt, Both, elliptical dots, the color ramp and the fade curve.</figcaption></figure>
+
+<h2 id="garment">The garment color</h2>
+<p>One control sets the shirt color everywhere it matters: <span class="ui">On garment</span> in the Preview panel, <span class="ui">Shirt</span> in the Halftone &amp; knockout panel, and the shirt of a <a href="#proof">customer proof</a>. It has <span class="ui">Film</span> (no shirt; not on a proof), black, white, gray and navy, then a <b>rainbow</b> button that opens the <a href="#picker">color picker</a> for any other color, with its eyedropper to pick the shirt color from a design on the sheet (<kbd>Esc</kbd> stops) and a hex field. The last custom color you picked stays as one more swatch after the rainbow, so a red or heather shirt you use often is one click away. Every swatch has a name for screen readers and a tooltip.</p>
+<ul>
+  <li>Picking in <b>Halftone &amp; knockout</b> sets the selected design's knockout shirt (what it drops, saved with the design) and the sheet's garment preview, as one undo step.</li>
+  <li>Picking in <b>Preview</b> sets the garment preview only, so you can see a design on another shirt without changing its knockout.</li>
+  <li>Selecting a design with a knockout switches the preview to its shirt, so the preview and the panel agree.</li>
+  <li>Picking on a <b>proof</b> sets the proof's shirt and the preview with it.</li>
+</ul>
+<p>Projects from earlier versions open unchanged: a red shirt, which had its own swatch before, shows as the custom swatch.</p>
 
 <h2 id="text">Text</h2>
 <ol class="steps">
@@ -462,6 +503,7 @@
   <tr><td>Panel &amp; cutter</td><td>Keep the printer's panel on the ready screen, so its front-panel keys work while OpenDTF runs · Manual cutter (the printer's Film Cutting Switch)</td></tr>
   <tr><td colspan="2"><b>Business</b></td></tr>
   <tr><td>Costs</td><td>Ink and film prices for the cost estimates (chapter 11)</td></tr>
+  <tr><td>Pricing</td><td>Your selling prices: transfers, quantity discounts and finished shirts (chapter 11)</td></tr>
 </table>
 <figure><img src="img/prefs-general.jpg" alt="Settings, General"><figcaption>Settings → App → General.</figcaption></figure>
 
@@ -474,6 +516,18 @@
 </ul>
 <p>The Print dialog shows the cost of the print, split into ink and film.</p>
 <figure class="half"><img src="img/cost-popover.jpg" alt="Cost estimate"><figcaption>The estimate and prices.</figcaption></figure>
+
+<h2 id="pricing">Pricing</h2>
+<p><b>Settings → Business → Pricing</b> holds what you charge, in the currency of your cost settings:</p>
+<ul>
+  <li><b>Priced by:</b> <span class="ui">Per sq in</span> (the design's printed size, W × H, times a rate; $0.06 to start), <span class="ui">Markup on cost</span> (the design's share of the sheet's ink and film cost, by area, plus a markup; 300 % to start, which sells at 4 × cost) or <span class="ui">Per inch of film</span> (the sheet's length times a rate, $0.50 to start, shared by its designs by area).</li>
+  <li><b>Minimum</b> per transfer ($3.00) and <b>Round up to</b> $0.05, $0.25 or $1.00.</li>
+  <li><b>Quantity discounts</b> by the copies of a design on the sheet: 1–11 full price, 12–49 10 % off and 50 or more 20 % off to start; the starts and the discounts are yours to change.</li>
+  <li><b>Finished shirts (for proofs):</b> the blank shirt ($6.00) and the pressing ($2.75).</li>
+</ul>
+<p>Under the fields, a worked example uses the selected design, for example <span class="ui">tiger at 6.00 × 8.59 in = 51.5 sq in × $0.06 = $3.09, rounded up to $3.25. On a shirt: $3.25 + $6.00 + $2.75 = $12.00</span>. All money is counted in whole cents and always rounds up.</p>
+<p>The first time you open the page, the status bar's estimate gains the sheet's price, for example <span class="ui">≈ 6.78 ml · 1.04 m · 8 min 50 s · $1.45 · $66.25</span>; <span class="ui">Show prices in the status bar</span> turns it off again. With prices on, clicking the estimate shows <span class="ui">This sheet</span>: the ink and film cost, <span class="ui">Your price</span> for its transfers, <span class="ui">Profit before labor</span>, and each design's price with its copies (and <span class="ui">each (minimum)</span> where the minimum set it). <span class="ui">Copy quote</span> copies a plain-text quote (your shop name, the date, each design and the total), <span class="ui">Customer proof…</span> makes a proof for the selected design, and <span class="ui">Edit prices</span> opens this page.</p>
+<figure class="half"><img src="img/pricing-popover.jpg" alt="The estimate with prices"><figcaption>The sheet's cost, price and profit, design by design.</figcaption></figure>
 
 <!-- ───────────────────────────────── 12 ───────────────────────────────── -->
 <h1 class="chapter" id="files"><span class="num">12</span>Projects, updates and shortcuts</h1>
@@ -498,6 +552,7 @@
   <tr><td>⌘O</td><td>Add artwork</td></tr>
   <tr><td>⌘P</td><td>Print sheet</td></tr>
   <tr><td>⇧⌘P</td><td>Add the sheet to the queue</td></tr>
+  <tr><td>⌘E</td><td>Export for other printers and vendors</td></tr>
   <tr><td>⌘,</td><td>Settings</td></tr>
   <tr><td>⌘Z / ⇧⌘Z</td><td>Undo / Redo</td></tr>
   <tr><td>⌘D</td><td>Duplicate</td></tr>

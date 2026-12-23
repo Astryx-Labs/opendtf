@@ -13,12 +13,11 @@ use rune::{
 };
 use rune_kit::{ControlSize, Kit, NumberField, NumberFieldState, Switch};
 
-use crate::colorpick::{ColorTarget, color_well, to_hex};
+use crate::colorpick::ColorTarget;
 use crate::knockout_ui::Preset;
-use crate::look::{Look, SHIRTS, shirt_caption};
+use crate::look::{Look, shirt_caption};
 use crate::tools::Pick;
 use crate::view::{QUICK_TIP, c, muted, txt};
-use crate::view_edit::rgb_color;
 use crate::view_kit::{self, SliderRow};
 use crate::{FM, SHAPES, State, icons};
 
@@ -152,56 +151,8 @@ fn footer(s: &State, look: Look) -> El {
 
 fn shirt_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let shirt = s.shirt();
-    let armed = s.tools.pick == Pick::Garment;
-    let mut swatches = row()
-        .key("ht-shirt")
-        .role("radiogroup")
-        .label("Shirt")
-        .w_full()
-        .gap(7.0)
-        .center_y();
-    for (i, (name, rgb)) in SHIRTS.iter().copied().enumerate() {
-        let on = shirt == rgb;
-        swatches = swatches.child(shirt_swatch(
-            format!("ht-shirt-{i}"),
-            rgb,
-            on,
-            format!(
-                "{name}{}",
-                if rgb.is_none() {
-                    ": no shirt, the film look"
-                } else {
-                    " shirt"
-                }
-            ),
-            move |s: &mut State| s.set_shirt(rgb),
-        ));
-    }
-    // A picked color of its own (not one of the swatches).
-    if let Some(g) = shirt.filter(|g| SHIRTS.iter().all(|(_, c)| *c != Some(*g))) {
-        swatches = swatches.child(shirt_swatch(
-            "ht-shirt-custom".to_string(),
-            Some(g),
-            true,
-            format!("Shirt {}", to_hex(g)),
-            move |s: &mut State| s.set_shirt(Some(g)),
-        ));
-    }
-    swatches = swatches
-        .child(el().grow(1.0))
-        .child(square(
-            "ht-dropper",
-            &icons::DROPPER,
-            armed,
-            if armed {
-                "Click the shirt color on the sheet (Esc stops)"
-            } else {
-                "Pick the shirt color from the sheet"
-            },
-            |s: &mut State| s.toggle_pick(Pick::Garment),
-        ))
-        .child(color_well(s, k, layer, ColorTarget::Knockout, 26.0));
-    let caption = if armed {
+    let picking = matches!(s.tools.pick, Pick::Color(ColorTarget::Knockout));
+    let caption = if picking {
         "The eyedropper is on: click the shirt color in a design. Esc stops.".to_string()
     } else {
         shirt_caption(shirt)
@@ -210,60 +161,21 @@ fn shirt_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .w_full()
         .gap(view_kit::ROW_GAP)
         .child(view_kit::group_label("Shirt"))
-        .child(swatches)
+        .child(crate::garment_ui::control(
+            s,
+            k,
+            layer,
+            crate::garment_ui::Where::Shirt,
+            24.0,
+        ))
         .child(
             text(caption)
                 .font(view_kit::CAPTION)
-                .color(if armed { c(0xb4d0ff) } else { muted() })
+                .color(if picking { c(0xb4d0ff) } else { muted() })
                 .w_full()
                 .wrap()
                 .key("ht-shirt-caption"),
         )
-}
-
-/// A round shirt swatch (`None`: film, drawn as clear with a slash).
-fn shirt_swatch(
-    key: String,
-    rgb: Option<[u8; 3]>,
-    on: bool,
-    label: String,
-    f: impl Fn(&mut State) + 'static,
-) -> El {
-    let d = 24.0;
-    let inner = match rgb {
-        Some(rgb) => el()
-            .size(d, d)
-            .radius(d / 2.0)
-            .fill(rgb_color(rgb))
-            .border(1.0, c(0x4a505c)),
-        None => canvas_with(move |[w, h], _| {
-            let mut sh = Shape::new();
-            let r = w.min(h) / 2.0;
-            let (cx, cy) = (w / 2.0, h / 2.0);
-            let a = std::f32::consts::FRAC_1_SQRT_2 * (r - 2.0);
-            sh = sh.stroke(vec![[cx - a, cy + a], [cx + a, cy - a]], 1.6, c(0xe05a5a));
-            sh
-        })
-        .size(d, d)
-        .radius(d / 2.0)
-        .fill(c(0x2a2d34))
-        .border(1.0, c(0x4a505c)),
-    };
-    press(
-        row()
-            .size(d + 6.0, d + 6.0)
-            .radius((d + 6.0) / 2.0)
-            .center()
-            .border(2.0, if on { accent() } else { c(0x000000).alpha(0.0) })
-            .hover(c(0x23272f)),
-        key,
-        label.clone(),
-    )
-    .role("radio")
-    .a11y_selected(on)
-    .help(label)
-    .child(inner)
-    .on_press(f)
 }
 
 // ── 2. look ───────────────────────────────────────────────────────────
@@ -903,24 +815,6 @@ fn press(e: El, key: impl Into<String>, label: impl Into<String>) -> El {
         .focusable(true)
         .cursor(Cursor::Pointer)
         .help_delay(QUICK_TIP)
-}
-
-/// A square icon toggle (the eyedropper).
-fn square(key: &str, ic: &'static Icon, on: bool, help: &str, f: fn(&mut State)) -> El {
-    press(
-        row()
-            .size(28.0, 28.0)
-            .radius(7.0)
-            .center()
-            .fill(if on { accent() } else { c(0x262b35) })
-            .hover_fill(if on { c(0x7fa8ff) } else { c(0x2f3540) }),
-        key,
-        help,
-    )
-    .a11y_selected(on)
-    .help(help.to_string())
-    .child(icon(ic, 15.0).color(if on { c(0x111317) } else { secondary() }))
-    .on_press(f)
 }
 
 /// How a footer button looks.
