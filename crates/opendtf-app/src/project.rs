@@ -639,6 +639,9 @@ pub enum After {
     OpenJob(crate::queue::JobId),
     Close,
     Quit,
+    /// Settings › Updates or the update chip's Restart to install: quit,
+    /// install the downloaded update and open OpenDTF again.
+    RestartToUpdate,
 }
 
 /// An item whose image couldn't be found when the project opened.
@@ -1310,6 +1313,11 @@ pub fn proceed(s: &mut State, tx: &mut Tx, after: After) {
             s.project.discarding = true;
             tx.quit();
         }
+        After::RestartToUpdate => {
+            s.update_restart = true;
+            s.project.discarding = true;
+            tx.quit();
+        }
     }
 }
 
@@ -1450,6 +1458,9 @@ pub fn on_quit(s: &mut State, _: &mut Tx) {
     s.project.clear_recovery();
     // The queue's last writes reach the disk before the app goes.
     s.jobs.flush();
+    // A downloaded, verified update installs now (never while the printer
+    // or the queue is busy): its helper waits for the app to end.
+    s.install_update_on_quit();
 }
 
 #[cfg(test)]

@@ -29,7 +29,41 @@ Releases are built by GitHub Actions (`.github/workflows/release.yml`) when a [S
       | macOS | A universal `.dmg` and `.zip` (Apple silicon and Intel) |
       | Windows | An Inno Setup installer (`-setup.exe`: Start menu entries, uninstaller, a license page with the disclaimer that must be accepted, and the printer's WinUSB driver through `wdi-simple` from [libwdi](https://github.com/pbatard/libwdi) 1.5.1, built in the workflow) a one-line PowerShell installer (`install.ps1`: `irm …/install.ps1 | iex` downloads that release's zip, checks it against `SHA256SUMS.txt`, installs per user with Start menu entries and a Settings → Apps uninstaller, and offers the driver step; the workflow tests an install and uninstall), and a portable `.zip`, each holding `OpenDTF.exe`, `cli\opendtf.exe`, the disclaimer and a WinUSB driver note |
       | Linux | An `.AppImage`, a `.deb` and a `.tar.gz`, each for x86_64 and aarch64 |
-   4. It publishes a GitHub release with all of them, a `SHA256SUMS.txt`, and notes generated from the merged pull requests.
+   4. It signs `SHA256SUMS.txt` for automatic updates (`SHA256SUMS.txt.sig`, see below). Without the signing key a stable tag fails here; a pre-release only warns.
+   5. It publishes a GitHub release with all of them, `SHA256SUMS.txt` and its signature, and notes generated from the merged pull requests.
+
+## Update signing key (one-time setup)
+
+OpenDTF 1.4 and later install updates by themselves, but only a release whose `SHA256SUMS.txt` carries a valid [minisign](https://jedisct1.github.io/minisign/) signature (Ed25519) from the project's key, with `opendtf-release <tag> SHA256SUMS.txt` as its trusted comment. The app embeds the public key from `crates/opendtf-app/update-key.pub`: the OpenDTF release signing key, Ed25519, key ID `E997351CAA947066` (installed for 1.4). A build without a key there never downloads or installs anything (it only says a release is out), and stable tags can't be released.
+
+The steps below are how that key was set up, and how to replace it.
+
+1. On a trusted machine (not in the repository folder), install minisign (`brew install minisign`, `apt install minisign` or [its releases](https://github.com/jedisct1/minisign/releases)) and make the key pair, with a strong password:
+
+   ```sh
+   minisign -G -E -p opendtf-update.pub -s opendtf-update.key -c "OpenDTF update signing key"
+   ```
+
+   `-E` makes an Ed25519 key. minisign 2 makes post-quantum (SLH-DSA) keys by default, which the app's verifier and the release workflow's signer (Ubuntu's minisign 0.11) don't read. A minisign 0.11 has no `-E` and always makes Ed25519 keys. The public key line starts with `RW`.
+
+2. Put the public key in the app: replace the whole of `crates/opendtf-app/update-key.pub` with `opendtf-update.pub` (two lines: `untrusted comment: …` and the key). Update `RELEASE_KEY_ID` in `update_verify.rs` (the test `the_embedded_key_is_the_release_ed25519_key` checks the key is Ed25519 with that ID), and commit.
+3. Add two repository secrets (Settings → Secrets and variables → Actions):
+
+   | Secret | Value |
+   |---|---|
+   | `OPENDTF_UPDATE_SIGNING_KEY` | The whole of `opendtf-update.key` (`pbcopy < opendtf-update.key`) |
+   | `OPENDTF_UPDATE_SIGNING_PASSWORD` | Its password |
+
+4. Keep `opendtf-update.key` and its password offline (a password manager or an encrypted backup), and delete other copies. **Never commit the secret key.** Anyone with it and the password can make updates every OpenDTF installs.
+
+The workflow writes the key to a private temp file, signs with `minisign -S -s KEY -m dist/SHA256SUMS.txt -x dist/SHA256SUMS.txt.sig -t "opendtf-release $TAG SHA256SUMS.txt"`, removes the key, and checks the signature with the committed `update-key.pub`, so a release the app wouldn't accept fails before it is published. To check a release by hand:
+
+```sh
+minisign -V -p crates/opendtf-app/update-key.pub -m SHA256SUMS.txt -x SHA256SUMS.txt.sig
+sha256sum -c --ignore-missing SHA256SUMS.txt
+```
+
+**Changing the key** (lost or leaked): make a new pair, release a version whose `update-key.pub` holds the new key, signed with the old key while it is still trusted. Installs older than that release only accept the old key; with a leaked key, tell users to update by hand.
 
 ## macOS signing and notarization (one-time setup)
 

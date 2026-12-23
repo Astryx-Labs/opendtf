@@ -662,7 +662,12 @@ impl LayoutKey {
 /// The last few layouts' coverage (newest first).
 static COVERAGE: std::sync::Mutex<Vec<(LayoutKey, std::sync::Arc<Coverage>)>> =
     std::sync::Mutex::new(Vec::new());
+#[cfg(not(test))]
 const COVERAGE_KEEP: usize = 4;
+/// Tests render text on many threads at once: room for all of them, so one
+/// test's layout isn't pushed out between its two renders (the recolor test).
+#[cfg(test)]
+const COVERAGE_KEEP: usize = 256;
 
 fn cached_coverage(key: &LayoutKey) -> Option<std::sync::Arc<Coverage>> {
     let mut c = COVERAGE.lock().unwrap_or_else(|p| p.into_inner());

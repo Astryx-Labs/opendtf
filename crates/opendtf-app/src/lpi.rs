@@ -49,6 +49,9 @@ pub fn image(t: &LpiTest, dpi: f32) -> RgbaImage {
 impl State {
     /// Open the dialog; from the panel it starts on the design's dot shape.
     pub fn open_lpi_test(&mut self) {
+        if self.refuse_printer_off() {
+            return;
+        }
         let h = self.halftone_shown();
         if h.pattern < crate::FM {
             self.lpi.test.pattern = opendtf_rip::art_halftone::Pattern::from_index(h.pattern);

@@ -122,7 +122,8 @@ fn footer(s: &State, look: Look) -> El {
         .gap(8.0)
         .center_y()
         .border_sides([1.0, 0.0, 0.0, 0.0], view_kit::line())
-        .child(
+        // Design only: no LPI test print (Remove keeps its place).
+        .children(s.printer_tools().then(|| {
             button(
                 "ht-lpi-test",
                 "Print LPI test sheet…",
@@ -134,8 +135,9 @@ fn footer(s: &State, look: Look) -> El {
             )
             .grow(1.0)
             .shrink()
-            .min_w(0.0),
-        )
+            .min_w(0.0)
+        }))
+        .children((!s.printer_tools()).then(|| el().grow(1.0)))
         .child(button(
             "ht-remove",
             "Remove",
@@ -675,7 +677,9 @@ fn check_section(s: &State, k: &Kit, look: Look) -> El {
     } else {
         "solid"
     };
-    c_.child(
+    // Design only: the white underbase is the printer's (its section is
+    // hidden), so no note about it.
+    c_.children(s.printer_tools().then(|| {
         row()
             .key("ht-white-info")
             .w_full()
@@ -709,8 +713,8 @@ fn check_section(s: &State, k: &Kit, look: Look) -> El {
                             )
                             .on_press(State::open_white_settings),
                     ),
-            ),
-    )
+            )
+    }))
     .child(view_kit::note("Compare with \\ or the tool bar.").key("ht-compare-hint"))
 }
 

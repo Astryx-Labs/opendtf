@@ -1936,11 +1936,12 @@ pub(crate) mod tests {
             ("printer.icc", &generic_cmyk_icc()),
             ("link.icc", link),
         ]);
-        let path = std::env::temp_dir().join(format!(
-            "opendtf-link-{}-{}.pmm",
-            std::process::id(),
-            normalization.len()
-        ));
+        // A counter, not the input, names the file: tests run in parallel and
+        // two with same-length names would otherwise share it.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("opendtf-link-{}-{n}.pmm", std::process::id()));
         std::fs::write(&path, zip).unwrap();
         let p = PrinterProfile::load(&path);
         std::fs::remove_file(&path).ok();

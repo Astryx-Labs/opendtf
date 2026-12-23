@@ -54,7 +54,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        os: [ubuntu-22.04, macos-15, windows-latest]
+        os: [ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -63,16 +63,18 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libudev-dev libxkbcommon-dev libwayland-dev
       - uses: Swatinem/rust-cache@v2
-      # The core crates on every OS. The app's tests render text and images,
-      # and run on macOS.
+      # The core crates on Linux and Windows. macOS runs them, and the app's
+      # tests (they render text and images), in its own build job below.
       - run: cargo +${{ env.OPENDTF_TOOLCHAIN }} test --release
-      - if: runner.os == 'macOS'
-        run: cargo +${{ env.OPENDTF_TOOLCHAIN }} test --release -p opendtf-app
 
+  # Apple silicon first. GitHub's free Apple silicon runners are often out
+  # of capacity (community discussion #211885): a job not picked up within
+  # GitHub's queue limit is cancelled before any step runs. Then the Intel
+  # job below builds the same universal app instead, in the same run.
   macos:
-    name: macOS (universal)
+    name: macOS (universal, Apple silicon runner)
     needs: [version, test]
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       # Developer ID signing and notarization run only when these secrets are
       # set (see docs/RELEASING.md); otherwise the app is signed ad hoc.
@@ -83,6 +85,9 @@ jobs:
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+      # The tests, here so a release waits for one Mac runner, not two.
+      - run: cargo +${{ env.OPENDTF_TOOLCHAIN }} test --release
+      - run: cargo +${{ env.OPENDTF_TOOLCHAIN }} test --release -p opendtf-app
       - name: import the Developer ID certificate
         if: env.SIGNING == 'true'
         env:
@@ -122,7 +127,68 @@ jobs:
           cp "target/release/bundle/OpenDTF-$v.dmg" "dist/OpenDTF-$v-macos-universal.dmg"
           ( cd target/release/bundle && ditto -c -k --keepParent OpenDTF.app "$GITHUB_WORKSPACE/dist/OpenDTF-$v-macos-universal.zip" )
       - uses: actions/upload-artifact@v4
-        with: { name: macos, path: dist/*, if-no-files-found: error }
+        with: { name: macos-arm64-runner, path: dist/*, if-no-files-found: error }
+
+  macos-intel:
+    name: macOS (universal, Intel runner fallback)
+    needs: [version, test, macos]
+    # Only when the Apple silicon job was cancelled (no runner), never when
+    # it failed (a real error) or the whole run was cancelled.
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.test.result == 'success' && needs.macos.result == 'cancelled' }}
+    runs-on: macos-26-intel
+    env:
+      # Developer ID signing and notarization run only when these secrets are
+      # set (see docs/RELEASING.md); otherwise the app is signed ad hoc.
+      SIGNING: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.APPLE_API_KEY_P8 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      # The tests, here so a release waits for one Mac runner, not two.
+      - run: cargo +${{ env.OPENDTF_TOOLCHAIN }} test --release
+      - run: cargo +${{ env.OPENDTF_TOOLCHAIN }} test --release -p opendtf-app
+      - name: import the Developer ID certificate
+        if: env.SIGNING == 'true'
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          kc_pw="$(openssl rand -base64 24)"
+          echo "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$kc_pw" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$kc_pw" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERTIFICATE_PASSWORD" \
+            -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$kc_pw" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          echo "$APPLE_API_KEY_P8" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+          echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+      - name: build (and sign + notarize when configured)
+        env:
+          UNIVERSAL: "1"
+          MACOS_SIGN_IDENTITY: ${{ env.SIGNING == 'true' && secrets.MACOS_SIGN_IDENTITY || '' }}
+          NOTARIZE: ${{ env.SIGNING == 'true' && '1' || '' }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: packaging/macos/build.sh
+      - name: remove the signing keychain and key
+        if: always() && env.SIGNING == 'true'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+      - run: |
+          v="${{ needs.version.outputs.version }}"
+          mkdir -p dist
+          cp "target/release/bundle/OpenDTF-$v.dmg" "dist/OpenDTF-$v-macos-universal.dmg"
+          ( cd target/release/bundle && ditto -c -k --keepParent OpenDTF.app "$GITHUB_WORKSPACE/dist/OpenDTF-$v-macos-universal.zip" )
+      - uses: actions/upload-artifact@v4
+        with: { name: macos-intel-runner, path: dist/*, if-no-files-found: error }
 
   linux:
     name: Linux (${{ matrix.arch }})
@@ -150,13 +216,23 @@ jobs:
           chmod +x /usr/local/bin/appimagetool
       - run: packaging/linux/build.sh
       - run: cargo install cargo-deb --locked
-      - run: cargo +${{ env.OPENDTF_TOOLCHAIN }} deb -p opendtf-app --no-build
+      # A pre-release's .deb gets a Debian version that sorts below the
+      # stable one (1.4.0~rc.1-1 < 1.4.0-1), so apt upgrades rc users to
+      # the stable release. The file name keeps the Cargo version.
+      - run: |
+          tag="${{ github.ref_name }}"; v="${{ needs.version.outputs.version }}"
+          args=()
+          if [[ "$tag" == *-* ]]; then args=(--deb-version "${v}~${tag#*-}-1"); fi
+          cargo +${{ env.OPENDTF_TOOLCHAIN }} deb -p opendtf-app --no-build "${args[@]}"
       - run: |
           v="${{ needs.version.outputs.version }}"
           mkdir -p dist
           cp target/release/linux/opendtf-$v-linux-${{ matrix.arch }}.tar.gz dist/
           cp target/release/linux/OpenDTF-$v-${{ matrix.arch }}.AppImage dist/
-          cp target/debian/*.deb dist/
+          # GitHub turns "~" in asset names into ".", which would break
+          # SHA256SUMS.txt: give pre-release .debs a plain file name (the
+          # version inside the package keeps its "~").
+          for f in target/debian/*.deb; do cp "$f" "dist/$(basename "$f" | tr '~' '.')"; done
       - uses: actions/upload-artifact@v4
         with: { name: "linux-${{ matrix.arch }}", path: dist/*, if-no-files-found: error }
 
@@ -230,7 +306,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($f in 'target\release\windows\install.ps1', 'packaging\windows\install-driver.ps1') {
+          foreach ($f in 'target\release\windows\install.ps1', 'packaging\windows\install-driver.ps1', 'packaging\windows\restore-vendor-driver.ps1') {
             $errs = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errs) | Out-Null
             if ($errs) { throw "${f}: $($errs -join '; ')" }
@@ -245,7 +321,36 @@ jobs:
             if (-not (Test-Path $p)) { throw "missing after install: $p" }
           }
           if ((Get-ItemProperty $key).DisplayVersion -ne '${{ needs.version.outputs.tag }}') { throw 'wrong DisplayVersion' }
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'uninstall.ps1')
+          # The printer question's first-run file (the app reads it once):
+          # none with -NoDriver, false with -DesignOnly (no byte order
+          # mark), and never over existing preferences.
+          $settings = Join-Path $env:APPDATA 'OpenDTF'
+          $first = Join-Path $settings 'first-run.json'
+          $prefs = Join-Path $settings 'preferences.json'
+          if (Test-Path $prefs) { throw "the runner already has $prefs" }
+          if (Test-Path $first) { throw '-NoDriver wrote first-run.json' }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File target\release\windows\install.ps1 -AcceptDisclaimer -DesignOnly -NoLaunch -ZipPath $zip.FullName -InstallDir $dir
+          if ($LASTEXITCODE) { throw "install.ps1 -DesignOnly exited $LASTEXITCODE" }
+          $bytes = [IO.File]::ReadAllBytes($first)
+          if ($bytes[0] -eq 0xEF) { throw 'first-run.json has a byte order mark' }
+          if ([Text.Encoding]::UTF8.GetString($bytes) -ne '{"printer_tools": false}') { throw "first-run.json: $([Text.Encoding]::UTF8.GetString($bytes))" }
+          Remove-Item $first
+          Set-Content -Path $prefs -Value '{"version":1}'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File target\release\windows\install.ps1 -AcceptDisclaimer -DesignOnly -NoLaunch -ZipPath $zip.FullName -InstallDir $dir
+          if ($LASTEXITCODE) { throw "install.ps1 (upgrade) exited $LASTEXITCODE" }
+          if (Test-Path $first) { throw 'an upgrade wrote first-run.json over existing preferences' }
+          Remove-Item -Recurse -Force $settings
+          # The uninstaller install.ps1 writes parses, and with no OpenDTF
+          # driver on the runner (-NoDriver) it skips the switch back cleanly
+          # (restore-vendor-driver.ps1 -Check: nothing to switch back).
+          $errs = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $dir 'uninstall.ps1'), [ref]$null, [ref]$errs) | Out-Null
+          if ($errs) { throw "uninstall.ps1: $($errs -join '; ')" }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'driver\restore-vendor-driver.ps1') -Check
+          if ($LASTEXITCODE -ne 0) { throw "restore-vendor-driver.ps1 -Check exited $LASTEXITCODE on a runner without OpenDTF's driver" }
+          $out = powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'uninstall.ps1') -Quiet | Out-String
+          Write-Host $out
+          if ($out -notmatch 'The printer driver was not changed') { throw 'uninstall.ps1 tried to change the printer driver' }
           Start-Sleep -Seconds 5
           foreach ($p in $dir, $menu, $key) { if (Test-Path $p) { throw "left after uninstall: $p" } }
           Write-Host 'install.ps1: install and uninstall OK'
@@ -258,7 +363,10 @@ jobs:
 
   publish:
     name: publish release
-    needs: [version, macos, linux, windows]
+    needs: [version, macos, macos-intel, linux, windows]
+    # One of the two macOS jobs built the app (the other was cancelled or
+    # skipped); everything else must have passed.
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success' && (needs.macos.result == 'success' || needs.macos-intel.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -266,6 +374,50 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: dist, merge-multiple: true }
       - run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      # The app's public key (update-key.pub), to check the signature below.
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: crates/opendtf-app/update-key.pub
+          sparse-checkout-cone-mode: false
+      # Automatic updates (1.4+) install only a release whose SHA256SUMS.txt
+      # carries a minisign signature from the project's key, with the tag in
+      # its trusted comment (crates/opendtf-app/src/update_verify.rs). The
+      # secret key never leaves the secrets; see docs/RELEASING.md. Stable
+      # releases fail without it; pre-releases only warn (they then install
+      # by hand, and the app only announces them).
+      - name: sign SHA256SUMS.txt for automatic updates
+        env:
+          SIGNING_KEY: ${{ secrets.OPENDTF_UPDATE_SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.OPENDTF_UPDATE_SIGNING_PASSWORD }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          missing() {
+            if [ "$PRERELEASE" = "true" ]; then
+              echo "::warning::$1: this pre-release won't install automatically"; exit 0
+            fi
+            echo "::error::$1: stable releases must be signed (docs/RELEASING.md)"; exit 1
+          }
+          [ -n "$SIGNING_KEY" ] || missing "OPENDTF_UPDATE_SIGNING_KEY is not set"
+          pub=src/crates/opendtf-app/update-key.pub
+          if grep -q PLACEHOLDER "$pub"; then missing "update-key.pub still holds the placeholder"; fi
+          sudo apt-get update -q && sudo apt-get install -y -q minisign
+          # 0.10 or later: prehashed (ED) signatures, the password read from stdin.
+          minisign -v
+          key="$RUNNER_TEMP/opendtf-update.key"
+          ( umask 077; printf '%s\n' "$SIGNING_KEY" > "$key" )
+          trap 'rm -f "$key"' EXIT
+          comment="opendtf-release $TAG SHA256SUMS.txt"
+          if [ -n "$SIGNING_PASSWORD" ]; then
+            printf '%s\n' "$SIGNING_PASSWORD" | minisign -S -s "$key" -m dist/SHA256SUMS.txt -x dist/SHA256SUMS.txt.sig -t "$comment"
+          else
+            minisign -S -s "$key" -m dist/SHA256SUMS.txt -x dist/SHA256SUMS.txt.sig -t "$comment"
+          fi
+          # The app's own key must accept it, or no one gets this update.
+          minisign -V -p "$pub" -m dist/SHA256SUMS.txt -x dist/SHA256SUMS.txt.sig
+          cat dist/SHA256SUMS.txt.sig
       - uses: softprops/action-gh-release@v2
         with:
           name: OpenDTF ${{ needs.version.outputs.tag }}
@@ -278,7 +430,7 @@ jobs:
             - **Windows**: in PowerShell, `irm https://github.com/Astryx-Labs/opendtf/releases/download/${{ github.ref_name }}/install.ps1 | iex` (no SmartScreen prompt), or `OpenDTF-…-windows-x86_64-setup.exe` (installer; it also installs the printer's USB driver, so it asks for administrator rights), or the portable `OpenDTF-…-windows-x86_64.zip` (run `driver\install-driver.ps1` once). The installer isn't code-signed yet, so Windows SmartScreen may warn: click More info → Run anyway.
             - **Linux**: the `.AppImage`, the `.deb`, or the tarball. The `.deb` and the tarball's `install.sh` add the udev rule for USB access.
 
-            `SHA256SUMS.txt` lists the checksum of every file.
+            `SHA256SUMS.txt` lists the checksum of every file; `SHA256SUMS.txt.sig` is its minisign signature (the key OpenDTF's automatic updates check, `crates/opendtf-app/update-key.pub`).
 
             > **Experimental software, use at your own risk.** OpenDTF moves real hardware through a reverse-engineered protocol and can damage your printer, void its warranty or waste ink and media. It comes with no warranty, and the authors accept no liability for any damage or loss. Features and the UI may change at any time. Read the README's Disclaimer and Safety sections before you print.
       # GitHub's "latest" release skips pre-releases, so until a stable
@@ -302,6 +454,9 @@ jobs:
   install-from-release:
     name: install from the published release (Windows)
     needs: [publish]
+    # Explicit: one macOS job is always cancelled or skipped, which would
+    # otherwise skip this job too.
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: windows-latest
     steps:
       - name: irm install.ps1 | install, then uninstall

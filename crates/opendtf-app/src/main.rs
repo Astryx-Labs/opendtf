@@ -21,6 +21,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod bg_tests;
 mod color;
 mod colorpick;
 mod compare;
@@ -54,6 +56,7 @@ mod prefs;
 mod presets;
 mod pricing;
 mod print;
+mod printer_tools;
 mod project;
 mod proof;
 mod queue;
@@ -71,6 +74,9 @@ mod tools;
 #[cfg(test)]
 mod undo_tests;
 mod update;
+mod update_install;
+mod update_verify;
+mod updater;
 mod view;
 mod view_edit;
 mod view_export;
@@ -82,11 +88,13 @@ mod view_options;
 mod view_prefs;
 mod view_preview;
 mod view_pricing;
+mod view_printer_tools;
 mod view_project;
 mod view_proof;
 mod view_queue;
 mod view_tools;
 mod view_update;
+mod window_fit;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -98,7 +106,7 @@ use image::RgbaImage;
 use rune::{AppSpec, Latest, Pixels, TextEdit, Tx};
 use rune_kit::{MenubarState, NumberFieldState};
 
-use edit::{Edits, RemoveBg};
+use edit::{BgArea, Edits, RemoveBg};
 use media::{Media, MediaKind};
 use opendtf_protocol::pass::PrintSpeed;
 use opendtf_protocol::weave::{PrintDirection, WeaveParams, WeaveStep, WhiteVolume};
@@ -1016,6 +1024,12 @@ pub enum Gesture {
     Split {
         start: f32,
     },
+    /// Dragging a cleared area's pin (Remove background, Magic wand): the
+    /// area and its point at the press, normalized to the item.
+    BgPin {
+        area: usize,
+        start: [f32; 2],
+    },
 }
 
 /// A rubber-band selection on the canvas, in sheet mm.
@@ -1387,8 +1401,15 @@ pub struct State {
     pub crop: [f32; 4],
     /// Crop X, Y, W, H fields (display units, from the item's top-left).
     pub crop_fields: [NumberFieldState; 4],
-    /// Remove-background tool settings (applied to the selection).
-    pub bg: RemoveBg,
+    /// Remove-background tool settings: the eyedropper's color and the
+    /// tolerance and mode a new area starts with (the last ones set).
+    pub bg: BgArea,
+    /// Remove background: the selected area of the selected item (clamped
+    /// to its list; see [`State::bg_selected`]).
+    pub bg_area: usize,
+    /// "Add area" is armed: the next click on the artwork adds an area
+    /// (as a Shift-click does).
+    pub bg_adding: bool,
     /// Text tool settings and the text being typed.
     pub text: TextSpec,
     pub text_edit: TextEdit,
@@ -1482,6 +1503,8 @@ pub struct State {
     pub maint_open: bool,
     /// "Cancel printing?" is asked (the job keeps running meanwhile).
     pub cancel_confirm: bool,
+    /// "Close Colorbox?" (before the switch to OpenDTF's driver) is up.
+    pub driver_close_confirm: bool,
     /// The printer's panel asked "Cancel print?" (RETURN during a job).
     panel_cancel_asked: bool,
     /// The jog & feed panel (toolbar) is open.
@@ -1550,9 +1573,41 @@ pub struct State {
     /// "Print sheet": the sheet as it was when the dialog opened; it joins
     /// the queue as its active job when the print is confirmed.
     pub print_now: Option<queue::QueueJob>,
+    /// First launch of a new install: "Welcome to OpenDTF" asks whether
+    /// you print on the M1630 Pro; the choice made so far (Yes = true).
+    pub welcome: Option<bool>,
+    /// The welcome dialog's "Keep OpenDTF up to date automatically".
+    pub welcome_updates: bool,
+    /// The automatic update's download and its stage (`updater.rs`).
+    pub updater: updater::Updater,
+    /// The download generation this state has seen.
+    pub updater_seen: u64,
+    /// How this copy was installed (how it updates itself).
+    pub install_kind: update_install::Kind,
+    /// Restart to install: open OpenDTF again after installing.
+    pub update_restart: bool,
+    /// "What's new in OpenDTF X", after an update.
+    pub whats_new: Option<updater::WhatsNew>,
+    /// Scenes only: the version the update UI shows (never set otherwise;
+    /// real version reporting is unchanged).
+    pub scene_version: Option<&'static str>,
+    /// Tests: act as if this build had (`Some(true)`) or lacked
+    /// (`Some(false)`) an update signing key; `None` = the embedded one.
+    #[cfg(test)]
+    pub update_test_key: Option<bool>,
+    /// Tests: the update helpers that would have been started.
+    #[cfg(test)]
+    pub update_helpers: Vec<update_install::Plan>,
+    /// Tests: how many times the printer service thread was started (tests
+    /// never start the real one).
+    #[cfg(test)]
+    pub service_spawns: u32,
     /// Tests: print on this simulated printer instead of USB.
     #[cfg(test)]
     pub sim_printer: Option<Box<dyn FnMut() -> opendtf_usb::printer::Printer + Send>>,
+    /// Tests: the driver switch's fake (never PowerShell or UAC).
+    #[cfg(test)]
+    pub driver_fake: Option<driver::Fake>,
     /// Tests: pause each simulated job as it starts.
     #[cfg(test)]
     pub sim_pause_at_start: bool,
@@ -1612,7 +1667,9 @@ impl Default for State {
             link: device::Link::Absent,
             crop: FULL,
             crop_fields: std::array::from_fn(|_| NumberFieldState::new(None)),
-            bg: RemoveBg::default(),
+            bg: BgArea::default(),
+            bg_area: 0,
+            bg_adding: false,
             text_edit: TextEdit::new(&text.text),
             text_editing: None,
             caret_on: true,
@@ -1672,6 +1729,7 @@ impl Default for State {
             banner_title: "Print failed".into(),
             maint_open: false,
             cancel_confirm: false,
+            driver_close_confirm: false,
             panel_cancel_asked: false,
             jog_open: false,
             hold: None,
@@ -1705,8 +1763,24 @@ impl Default for State {
             queue_prep: Latest::default(),
             hot: None,
             print_now: None,
+            welcome: None,
+            welcome_updates: true,
+            updater: updater::Updater::default(),
+            updater_seen: 0,
+            install_kind: update_install::Kind::NoticeOnly(update_install::NOTICE_DEV),
+            update_restart: false,
+            whats_new: None,
+            scene_version: None,
+            #[cfg(test)]
+            update_test_key: None,
+            #[cfg(test)]
+            update_helpers: Vec::new(),
+            #[cfg(test)]
+            service_spawns: 0,
             #[cfg(test)]
             sim_printer: None,
+            #[cfg(test)]
+            driver_fake: None,
             #[cfg(test)]
             sim_pause_at_start: false,
         };
@@ -1736,6 +1810,8 @@ impl State {
                 s.prices = cost::Prices::load(&dir);
                 s.price_fields = cost::price_fields(&s.prices);
                 s.init_prefs(&dir);
+                s.install_kind = update_install::detect();
+                s.finish_previous_update();
                 s.jobs = queue::Queue::load(&dir.join(queue::DIR));
                 s.jobs.ui.film_field.set_value(s.jobs.film_left_m);
                 // Extracted ZIP archives are temporary.
@@ -1749,8 +1825,10 @@ impl State {
                 s.banner = Some(warnings.join("\n"));
             }
         }
-        // Headless renders never touch USB (not even listing devices).
-        if !headless() {
+        // Headless renders never touch USB (not even listing devices), and
+        // neither does design-only mode (Settings › Printer tools off) or a
+        // first launch that hasn't been answered yet.
+        if !headless() && s.printer_tools() && s.welcome.is_none() {
             s.scan_usb();
         }
         s.sync_media_fields();
@@ -1825,18 +1903,24 @@ impl State {
             || self.help.is_some()
             || self.maint_open
             || self.cancel_confirm
+            || self.driver_close_confirm
             || self.jog_open
             || self.prefs.open
             || self.gang.dialog_open()
             || self.lpi.open
             || self.export.open
             || self.proof.open
+            || self.welcome.is_some()
+            || self.whats_new.is_some()
     }
 
     /// "Start printer": run the saved start-up script, or (with `capture`)
     /// extract it from the user's capture, save it and run it. Runs on the
     /// printer service thread; refused there while a job prints.
     pub fn request_start(&mut self, capture: Option<PathBuf>) {
+        if self.refuse_printer_off() {
+            return;
+        }
         if let Ok(mut d) = self.device.lock() {
             d.request = Some(match capture {
                 Some(p) => device::Request::StartFrom(p),
@@ -1846,36 +1930,116 @@ impl State {
         self.message = Some("Starting the printer…".into());
     }
 
-    /// Windows: switch the printer's USB driver (Preferences → Printer → Connection). The
-    /// printer service lets go of the printer while the switch runs, then
-    /// looks at it again. Refused while a job prints.
+    /// Windows: switch the printer's USB driver (Settings › Connection, Settings ›
+    /// Printer tools). The printer service lets go of the printer while the
+    /// switch runs, then looks at it again. Refused while a job prints. To
+    /// OpenDTF's driver, it first checks that Colorbox isn't running (it
+    /// holds the printer) and then doesn't ask Windows for permission.
     pub fn switch_driver(&mut self, to: driver::Target) {
+        self.start_driver_switch(to, false);
+    }
+
+    /// "Close Colorbox and install driver…": ask first (never closed
+    /// without this confirmation).
+    pub fn ask_close_colorbox(&mut self) {
+        if self.driver_switch_refused().is_none() {
+            self.driver_close_confirm = true;
+        }
+    }
+
+    /// Confirmed: close Colorbox, then switch to OpenDTF's driver. If
+    /// Colorbox doesn't close, Windows isn't asked.
+    pub fn confirm_close_colorbox(&mut self) {
+        self.driver_close_confirm = false;
+        self.start_driver_switch(driver::Target::OpenDtf, true);
+    }
+
+    pub fn dismiss_close_colorbox(&mut self) {
+        self.driver_close_confirm = false;
+    }
+
+    /// Why the driver can't be switched now.
+    fn driver_switch_refused(&self) -> Option<&'static str> {
         if print::busy() {
-            self.message = Some("Switch the driver after the print job has finished.".into());
-            return;
+            return Some("Switch the driver after the print job has finished.");
         }
         if self.jobs.armed || self.jobs.active.is_some() {
-            self.message = Some(
+            return Some(
                 "The print queue is running. Pause the queue and let the current job finish, \
-                 then switch the driver."
-                    .into(),
+                 then switch the driver.",
             );
+        }
+        None
+    }
+
+    fn start_driver_switch(&mut self, to: driver::Target, close_first: bool) {
+        if let Some(why) = self.driver_switch_refused() {
+            self.message = Some(why.into());
             return;
         }
-        if !driver::can_switch() {
-            return;
-        }
+        let Some(ops) = self.driver_ops() else { return };
         if let Ok(mut d) = self.device.lock() {
             d.hands_off = true;
         }
         let dev = self.device.clone();
-        driver::switch(to, move || {
+        let started = driver::switch(to, close_first, ops, move || {
             if let Ok(mut d) = dev.lock() {
                 d.hands_off = false;
                 d.request = Some(device::Request::Recheck);
             }
         });
-        self.message = Some("Switching the printer driver (Windows asks for permission)…".into());
+        if !started {
+            if let Ok(mut d) = self.device.lock() {
+                d.hands_off = false;
+            }
+            return;
+        }
+        self.message = Some(
+            match (to, close_first) {
+                (driver::Target::OpenDtf, true) => {
+                    "Closing Colorbox, then switching the printer driver (Windows asks for \
+                     permission)…"
+                }
+                (driver::Target::OpenDtf, false) => {
+                    "Checking that Colorbox is closed, then switching the printer driver \
+                     (Windows asks for permission)…"
+                }
+                (driver::Target::Lancelot, _) => {
+                    "Switching the printer driver (Windows asks for permission)…"
+                }
+            }
+            .into(),
+        );
+    }
+
+    #[cfg(not(test))]
+    fn driver_ops(&self) -> Option<Box<dyn driver::Ops>> {
+        driver::RealOps::boxed()
+    }
+
+    /// Tests: a fake switch when one is set (never PowerShell).
+    #[cfg(test)]
+    fn driver_ops(&self) -> Option<Box<dyn driver::Ops>> {
+        self.driver_fake
+            .clone()
+            .map(|f| Box::new(f) as Box<dyn driver::Ops>)
+    }
+
+    /// Pick up a finished driver switch: its outcome in the status bar, and
+    /// whether OpenDTF's driver is staged (saved in the preferences).
+    fn poll_driver(&mut self) -> bool {
+        let mut changed = false;
+        if let Some(fin) = driver::take_finished() {
+            self.message = Some(fin.note);
+            changed = true;
+        }
+        if let Some(staged) = driver::take_staged_change()
+            && staged != self.prefs.prefs.driver_staged
+        {
+            self.set_prefs(|p| p.driver_staged = staged);
+            changed = true;
+        }
+        changed
     }
 
     /// The sheet as the print pipeline sees it, plus the edits still to
@@ -1920,7 +2084,7 @@ impl State {
     /// print always matches the edit stacks.
     pub fn request_print(&mut self) {
         self.jobs.ui.add_menu = false;
-        if !self.idle() {
+        if self.refuse_printer_off() || !self.idle() {
             return;
         }
         self.banner = None;
@@ -1966,7 +2130,7 @@ impl State {
     /// "Nozzle check": no preparation needed; open the confirmation.
     pub fn request_nozzle_check(&mut self) {
         self.maint_open = false;
-        if !self.idle() {
+        if self.refuse_printer_off() || !self.idle() {
             return;
         }
         self.banner = None;
@@ -1976,7 +2140,7 @@ impl State {
     /// Maintenance panel → an operation: open its confirmation.
     pub fn request_maint(&mut self, op: print::MaintOp) {
         self.maint_open = false;
-        if !self.idle() {
+        if self.refuse_printer_off() || !self.idle() {
             return;
         }
         // The cut moves the film and the carriage far out: only on a
@@ -1996,6 +2160,10 @@ impl State {
         let PrintFlow::MaintConfirm(op) = self.print_flow else {
             return;
         };
+        if self.refuse_printer_off() {
+            self.print_flow = PrintFlow::Idle;
+            return;
+        }
         self.print_flow = PrintFlow::Idle;
         if op == print::MaintOp::Cut
             && let Err(e) = self.manual_ready()
@@ -2119,6 +2287,9 @@ impl State {
     /// Jog / feed / home & cap are allowed: nothing runs on the print worker
     /// (no job, maintenance or start-up) and the printer is started.
     pub fn manual_ready(&self) -> Result<(), &'static str> {
+        if !self.printer_tools() {
+            return Err(printer_tools::OFF);
+        }
         if !self.idle() || device::starting() {
             return Err("Busy: wait for the running job or start-up to finish.");
         }
@@ -2273,6 +2444,9 @@ impl State {
     /// queue's): the clean during long prints with the pass counter carried
     /// over from earlier jobs.
     fn start_prepared(&mut self, prep: print::Prepared) -> Result<(), String> {
+        if !self.printer_tools() {
+            return Err(printer_tools::OFF.into());
+        }
         let plan = prep.plan.clone();
         let nozzle_check = plan.nozzle_check;
         let shared = self.spawn_print(prep)?;
@@ -2450,6 +2624,12 @@ impl State {
             d.jog_mm = self.jog_mm();
             d.feed_mm = self.feed_mm();
             d.manual_cutter = self.prefs.prefs.manual_cutter;
+            // Design only: whatever the service last said is ignored (it
+            // has been asked to stop), and so are the panel's keys.
+            if !self.printer_tools() {
+                d.changed = false;
+                d.panel_request = None;
+            }
             if d.changed {
                 d.changed = false;
                 self.usb = d.name.clone();
@@ -2839,6 +3019,7 @@ impl State {
         }
         self.tool = t;
         self.tools.pick = tools::Pick::None;
+        self.bg_adding = false;
         self.maint_open = false;
         self.reset_compare();
         self.crop = FULL;
@@ -4375,6 +4556,11 @@ impl State {
 
     /// How far from the carriage's home end ink may land today.
     pub fn printable_mm(&self) -> f32 {
+        // Design only: no printer carriage limits the width (the roll or
+        // sheet does).
+        if !self.printer_tools() {
+            return f32::MAX;
+        }
         media::printable_width_mm(
             self.print.margin_mm,
             opendtf_protocol::profile::PrinterProfile::load()
@@ -4808,8 +4994,23 @@ impl State {
         self.sync_crop_fields();
     }
 
-    /// Remove background at a point of item `i` (remove-bg tool, magic wand).
-    pub fn remove_bg_at(&mut self, i: usize, u: f32, v: f32, flood: bool) {
+    /// The selected item's background removal (`None`: nothing cleared).
+    pub fn bg_areas(&self) -> Option<RemoveBg> {
+        self.item().and_then(|it| it.edits.remove_bg)
+    }
+
+    /// The selected area's index in the selected item's list.
+    pub fn bg_selected(&self) -> usize {
+        self.bg_areas()
+            .map_or(0, |r| self.bg_area.min(r.len().saturating_sub(1)))
+    }
+
+    /// Remove background at a point of item `i` (remove-bg tool, magic
+    /// wand): `add` (a Shift-click, or "Add area" armed) adds an area for
+    /// the color there; a plain click replaces the selected area's color and
+    /// point, keeping its tolerance and mode (the first click adds one).
+    /// The wand (`flood`) always clears the connected area. One undo step.
+    pub fn remove_bg_at(&mut self, i: usize, u: f32, v: f32, flood: bool, add: bool) {
         let Some(c) = self
             .items
             .get(i)
@@ -4817,17 +5018,46 @@ impl State {
         else {
             return;
         };
+        let add = std::mem::take(&mut self.bg_adding) || add;
         self.select(Some(i));
-        self.bg.color = c;
+        let cur = self.items[i].edits.remove_bg;
+        let sel = self.bg_selected();
+        let base = match cur {
+            Some(r) if !add => *r.get(sel).unwrap_or(r.first()),
+            _ => self.bg,
+        };
+        let mut a = BgArea { color: c, ..base };
         if flood {
-            self.bg.mode = edit::BgMode::Flood;
+            a.mode = edit::BgMode::Flood;
         }
-        self.bg.seed = (self.bg.mode == edit::BgMode::Flood).then_some([u, v]);
-        let bg = self.bg;
-        self.edit(|e| e.remove_bg = Some(bg));
+        a.seed = Some([u, v]);
+        self.bg.color = c;
+        self.bg.mode = a.mode;
+        let (r, n) = match cur {
+            None => (RemoveBg::one(a), 0),
+            Some(mut r) if add => match r.push(a) {
+                Some(n) => (r, n),
+                None => {
+                    self.message = Some(format!(
+                        "Up to {} areas: remove one first, or click without Shift to replace the selected one.",
+                        edit::MAX_BG_AREAS
+                    ));
+                    return;
+                }
+            },
+            Some(mut r) => {
+                if let Some(x) = r.get_mut(sel) {
+                    *x = a;
+                }
+                (r, sel)
+            }
+        };
+        self.bg_area = n;
+        self.edit(|e| e.remove_bg = Some(r));
         self.message = Some(format!(
-            "Removed {} around #{:02X}{:02X}{:02X} (tolerance {:.0}).",
-            if bg.mode == edit::BgMode::Flood {
+            "Area {}: removed {} around #{:02X}{:02X}{:02X} (tolerance {:.0}).",
+            n + 1,
+            if a.mode == edit::BgMode::Flood {
                 "the connected area"
             } else {
                 "every pixel"
@@ -4835,32 +5065,116 @@ impl State {
             c[0],
             c[1],
             c[2],
-            bg.tolerance
+            a.tolerance
         ));
     }
 
-    /// Remove background: the quick "white" / "black" actions (global).
+    /// Remove background: the quick "white" / "black" actions (and the
+    /// eyedropper's "Remove this color"). The selected area clears this
+    /// color from the edges (Connected) or everywhere (Global), keeping its
+    /// tolerance and mode; without any area, one is added. One undo step.
     pub fn remove_color(&mut self, color: [u8; 3]) {
         self.bg.color = color;
-        self.bg.seed = None;
-        let bg = self.bg;
-        self.edit(|e| e.remove_bg = Some(bg));
+        let sel = self.bg_selected();
+        let r = match self.bg_areas() {
+            Some(mut r) => {
+                if let Some(a) = r.get_mut(sel) {
+                    a.color = color;
+                    a.seed = None;
+                }
+                r
+            }
+            None => {
+                self.bg_area = 0;
+                RemoveBg::one(BgArea {
+                    color,
+                    seed: None,
+                    ..self.bg
+                })
+            }
+        };
+        self.edit(|e| e.remove_bg = Some(r));
     }
 
-    /// Remove-bg settings changed: re-apply to the selection if it uses them.
-    pub fn bg_changed(&mut self, done: bool) {
-        let bg = self.bg;
-        if self.item().is_some_and(|it| it.edits.remove_bg.is_some()) {
+    /// Select area `n` (its card was clicked).
+    pub fn bg_select(&mut self, n: usize) {
+        self.bg_area = n;
+        if let Some(a) = self.bg_areas().and_then(|r| r.get(n).copied()) {
+            self.bg.tolerance = a.tolerance;
+            self.bg.mode = a.mode;
+        }
+    }
+
+    /// "Add area": the next click on the artwork adds an area (again: off).
+    pub fn bg_toggle_adding(&mut self) {
+        self.bg_adding = !self.bg_adding;
+    }
+
+    /// Remove area `n` (its ×). The last one restores the background. One
+    /// undo step.
+    pub fn bg_remove(&mut self, n: usize) {
+        let Some(r) = self.bg_areas() else { return };
+        if n >= r.len() {
+            return;
+        }
+        let sel = self.bg_selected();
+        self.bg_area = if sel > n { sel - 1 } else { sel };
+        self.edit(|e| e.remove_bg = r.without(n));
+    }
+
+    /// Area `n`'s tolerance (its slider): one undo step per drag.
+    pub fn bg_set_tolerance(&mut self, n: usize, v: f32, done: bool) {
+        self.bg.tolerance = v;
+        self.bg_area = n;
+        if self.bg_areas().is_some_and(|r| n < r.len()) {
             self.edit_live(done, |e| {
-                if let Some(r) = &mut e.remove_bg {
-                    r.tolerance = bg.tolerance;
-                    r.mode = bg.mode;
-                    if bg.mode == edit::BgMode::Global {
-                        r.seed = None;
-                    }
+                if let Some(a) = e.remove_bg.as_mut().and_then(|r| r.get_mut(n)) {
+                    a.tolerance = v;
                 }
             });
         }
+    }
+
+    /// Area `n`'s Connected | Global choice. One undo step.
+    pub fn bg_set_mode(&mut self, n: usize, mode: edit::BgMode) {
+        self.bg.mode = mode;
+        self.bg_area = n;
+        if self
+            .bg_areas()
+            .is_some_and(|r| r.get(n).is_some_and(|a| a.mode != mode))
+        {
+            self.edit(|e| {
+                if let Some(a) = e.remove_bg.as_mut().and_then(|r| r.get_mut(n)) {
+                    a.mode = mode;
+                }
+            });
+        }
+    }
+
+    /// Area `n`'s pin dragged to (u, v) of item `i`: the area takes the
+    /// color there, as a new click would. One undo step per drag.
+    pub fn bg_move_pin(&mut self, i: usize, n: usize, u: f32, v: f32, done: bool) {
+        let (u, v) = (u.clamp(0.0, 1.0), v.clamp(0.0, 1.0));
+        let Some(c) = self
+            .items
+            .get(i)
+            .and_then(|it| edit::sample(&it.image, u, v))
+        else {
+            return;
+        };
+        if self.primary() != Some(i) {
+            self.select(Some(i));
+        }
+        if !self.bg_areas().is_some_and(|r| n < r.len()) {
+            return;
+        }
+        self.bg_area = n;
+        self.edit_live(done, |e| {
+            if let Some(a) = e.remove_bg.as_mut().and_then(|r| r.get_mut(n)) {
+                a.color = c;
+                a.seed = Some([u, v]);
+            }
+        });
     }
 
     /// Eyedropper: pick the color under the pointer for remove-bg.
@@ -5813,6 +6127,7 @@ impl State {
         if update::due(p.update_checked_at, update::now_secs()) {
             update::check();
         }
+        self.maybe_download_update();
     }
 
     /// Help → Check for Updates…: ask now (no daily limit, skips ignored).
@@ -5839,6 +6154,7 @@ impl State {
             p.update_checked_at = now;
             p.update_latest = latest;
         });
+        self.maybe_download_update();
         true
     }
 
@@ -5851,7 +6167,14 @@ impl State {
         let busy = self.print_flow.printing().is_some()
             || self.print_flow.maintaining().is_some()
             || self.print_flow.manual().is_some();
-        (self.prefs.prefs.check_updates && r.tag != self.prefs.prefs.update_skip && !busy)
+        // Installing itself: the download (quiet) and then "Update ready"
+        // take the notice's place; a failed download shows it again.
+        let automatic = self.update_job(&r).is_some()
+            && !matches!(self.updater.stage(), updater::Stage::Failed { .. });
+        (self.prefs.prefs.check_updates
+            && r.tag != self.prefs.prefs.update_skip
+            && !busy
+            && !automatic)
             .then_some(r)
     }
 
@@ -5868,11 +6191,26 @@ impl State {
         if on && !headless() {
             self.launch_update_check();
         }
+        if !on {
+            // Off means off: no download goes on, nothing installs.
+            self.updater.cancel();
+        }
+    }
+
+    /// Settings › Updates › Install updates automatically.
+    pub fn set_auto_install(&mut self, on: bool) {
+        self.update_open = false;
+        self.set_prefs(|p| p.auto_install = on);
+        if on {
+            self.maybe_download_update();
+        } else {
+            self.updater.cancel();
+        }
     }
 }
 
 /// Headless (`--snap`) renders never start background threads.
-fn headless() -> bool {
+pub fn headless() -> bool {
     std::env::args().any(|a| a.starts_with("--snap"))
 }
 
@@ -6011,15 +6349,12 @@ fn main() {
             s.proof.set_waker(waker.clone());
             s.waker = Some(waker.clone());
             if !headless() {
-                if let Ok(mut d) = s.device.lock() {
-                    d.margin_mm = s.print.margin_mm;
-                    d.name = s.usb.clone();
-                    d.link = s.link.clone();
-                }
                 update::allow_network();
                 s.launch_update_check();
-                project::spawn_ticker(waker.clone());
-                device::spawn(s.device.clone(), waker);
+                project::spawn_ticker(waker);
+                // The printer service: only with the printer tools on (and
+                // after a first launch's question is answered).
+                s.start_printer_service();
                 support::info(format!(
                     "start-up: window ready {} ms after launch",
                     support::started().elapsed().as_millis()
@@ -6031,6 +6366,7 @@ fn main() {
             changed |= s.tick_caret(tx);
             s.tick_hold(tx);
             changed |= s.poll_print();
+            changed |= s.poll_driver();
             let (queued, retry) = s.pump_queue();
             changed |= queued;
             if retry {
@@ -6039,6 +6375,7 @@ fn main() {
             }
             changed |= s.tick_toast(tx);
             changed |= s.poll_update();
+            changed |= s.poll_updater();
             changed |= s.poll_printer_scan();
             changed |= s.poll_imports();
             changed |= project::tick(s, tx);
@@ -6069,6 +6406,10 @@ fn main() {
         // Files opened with the app: dropped on the Dock icon, Finder's
         // "Open With", a double-clicked .odtf (Linux: `Exec=… %U`).
         .on_open_files(open_files)
+        // Open inside the screen's work area (never under the taskbar),
+        // then shrink or move it there if it still doesn't fit (window_fit).
+        .centered()
+        .on_placement(window_fit::on_placement)
         .color_scheme(launch_prefs.theme.scheme())
         // The app draws its own titlebar: the toolbar. macOS puts the traffic
         // lights in that band's vertical middle, in line with the logo.
@@ -8282,5 +8623,182 @@ mod garment_tests {
         assert!(dark_shirt([118, 118, 118])); // L* ≈ 49.7
         assert!(!dark_shirt([120, 120, 120])); // L* ≈ 50.4
         assert!(!dark_shirt([255, 255, 255]));
+    }
+}
+
+/// The Windows driver switch through the app (Settings › Printer tools'
+/// "Install driver…" and "Close Colorbox and install driver…", Settings ›
+/// Connection's "Use with OpenDTF" and its Colorbox button all land here),
+/// with a fake switch: never PowerShell, UAC or a printer.
+#[cfg(test)]
+mod driver_switch_tests {
+    use super::*;
+    use crate::driver::{self, Colorbox, DriverKind, Fake, Target};
+
+    fn app(fake: &Fake) -> State {
+        let s = State {
+            driver_fake: Some(fake.clone()),
+            ..State::default()
+        };
+        // Nothing left over from an earlier test.
+        driver::take_finished();
+        driver::take_staged_change();
+        s
+    }
+
+    /// Wait for the switch thread, then let the app pick up the result.
+    fn settle(s: &mut State) {
+        for _ in 0..400 {
+            if driver::idle() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(driver::idle(), "the switch finished");
+        s.poll_driver();
+    }
+
+    fn without_logs(f: &Fake) -> Vec<String> {
+        f.calls()
+            .into_iter()
+            .filter(|c| !c.starts_with("log "))
+            .collect()
+    }
+
+    #[test]
+    fn colorbox_running_blocks_the_switch_before_windows_is_asked() {
+        let _g = driver::test_lock();
+        let fake = Fake {
+            colorbox_open: true,
+            closes: true,
+            code: Some(0),
+            ..Fake::default()
+        };
+        let mut s = app(&fake);
+        // "Install driver…" (Printer tools) and "Use with OpenDTF"
+        // (Connection) both call this.
+        s.switch_driver(Target::OpenDtf);
+        settle(&mut s);
+        assert_eq!(without_logs(&fake), ["check"], "no close, no UAC");
+        assert!(!fake.asked_windows());
+        assert_eq!(s.message.as_deref(), Some(driver::COLORBOX_OPEN_NOTE));
+        let d = driver::peek();
+        assert_eq!(d.colorbox, Some(Colorbox::Open));
+        assert_eq!(
+            driver::colorbox_prompt(&d).map(|p| p.0),
+            Some("Colorbox is open and holding the printer.")
+        );
+        assert!(!s.device.lock().unwrap().hands_off, "the printer is back");
+        assert!(
+            fake.calls().iter().any(|c| c.starts_with("log driver:")),
+            "logged"
+        );
+    }
+
+    #[test]
+    fn colorbox_is_closed_only_after_the_confirmation() {
+        let _g = driver::test_lock();
+        let fake = Fake {
+            colorbox_open: true,
+            closes: true,
+            code: Some(4),
+            after: Some(DriverKind::NotPlugged),
+            ..Fake::default()
+        };
+        let mut s = app(&fake);
+        // The button only asks.
+        s.ask_close_colorbox();
+        assert!(s.driver_close_confirm && s.modal_open());
+        assert!(fake.calls().is_empty(), "nothing closed yet");
+        // Cancel: nothing happens.
+        s.dismiss_close_colorbox();
+        assert!(!s.driver_close_confirm);
+        assert!(driver::idle());
+        assert!(fake.calls().is_empty(), "cancel does nothing");
+        // Confirmed: close, then the switch (Windows asks), then the query.
+        s.ask_close_colorbox();
+        s.confirm_close_colorbox();
+        assert!(!s.driver_close_confirm);
+        settle(&mut s);
+        assert_eq!(without_logs(&fake), ["close", "run OpenDtf", "query"]);
+        assert_eq!(
+            s.message.as_deref(),
+            Some("OpenDTF's driver is installed for when you plug in and switch on the printer.")
+        );
+        // Staged: remembered, and the row stops offering the install.
+        assert!(s.prefs.prefs.driver_staged);
+        let row = driver::tools_row(&driver::peek()).unwrap();
+        assert_eq!(row.title, "Windows: the printer driver is installed.");
+        assert_eq!(row.action, driver::RowAction::None);
+        driver::set_staged(false);
+    }
+
+    #[test]
+    fn colorbox_that_wont_close_never_reaches_windows() {
+        let _g = driver::test_lock();
+        let fake = Fake {
+            colorbox_open: true,
+            closes: false,
+            code: Some(0),
+            ..Fake::default()
+        };
+        let mut s = app(&fake);
+        s.ask_close_colorbox();
+        s.confirm_close_colorbox();
+        settle(&mut s);
+        assert_eq!(without_logs(&fake), ["close"]);
+        assert!(!fake.asked_windows(), "never UAC");
+        assert_eq!(
+            s.message.as_deref(),
+            Some(driver::COLORBOX_DIDNT_CLOSE_NOTE)
+        );
+        assert_eq!(driver::peek().colorbox, Some(Colorbox::DidntClose));
+    }
+
+    #[test]
+    fn a_declined_permission_prompt_is_reported() {
+        let _g = driver::test_lock();
+        let fake = Fake {
+            code: Some(driver::EXIT_DECLINED),
+            after: Some(DriverKind::Lancelot),
+            ..Fake::default()
+        };
+        let mut s = app(&fake);
+        s.switch_driver(Target::OpenDtf);
+        settle(&mut s);
+        assert_eq!(without_logs(&fake), ["check", "run OpenDtf", "query"]);
+        assert_eq!(
+            s.message.as_deref(),
+            Some("Windows didn't get permission; nothing changed.")
+        );
+        let log = fake
+            .calls()
+            .into_iter()
+            .find(|c| c.starts_with("log driver: switch to OpenDTF finished"))
+            .unwrap();
+        assert!(log.contains("exit 1223"), "{log}");
+        assert!(!s.prefs.prefs.driver_staged);
+    }
+
+    #[test]
+    fn colorbox_isnt_closed_while_the_queue_runs() {
+        let _g = driver::test_lock();
+        let fake = Fake {
+            colorbox_open: true,
+            closes: true,
+            ..Fake::default()
+        };
+        let mut s = app(&fake);
+        s.jobs.armed = true;
+        s.ask_close_colorbox();
+        assert!(!s.driver_close_confirm, "refused, not asked");
+        s.confirm_close_colorbox();
+        assert!(fake.calls().is_empty());
+        assert!(
+            s.message
+                .as_deref()
+                .unwrap_or("")
+                .contains("queue is running")
+        );
     }
 }

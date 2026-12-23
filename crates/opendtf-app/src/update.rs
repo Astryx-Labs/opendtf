@@ -1,6 +1,7 @@
 //! Update check: asks GitHub at most once a day whether a newer OpenDTF is
-//! out, and says so quietly (status bar, Help → About). It never downloads or
-//! installs anything.
+//! out, and says so quietly (status bar, Help → About). Downloading and
+//! installing a release it found is [`crate::updater`]'s job (only with
+//! automatic updates on, and only a release whose signature verifies).
 //!
 //! The request is a plain `GET` of the repository's release list with
 //! `User-Agent: OpenDTF/<version>`; nothing else is sent. It runs on a
@@ -125,7 +126,25 @@ pub struct Release {
     pub dmg_url: Option<String>,
     /// The Windows installer.
     pub exe_url: Option<String>,
+    /// Every file of the release (the automatic update picks its own).
+    pub assets: Vec<Asset>,
+    /// The release notes (GitHub's Markdown, shortened), for What's new.
+    pub notes: String,
 }
+
+/// A file of a release.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Asset {
+    pub name: String,
+    /// `https://github.com/<repo>/releases/download/<tag>/<name>`.
+    pub url: String,
+    /// Bytes, as GitHub reports it.
+    pub size: u64,
+}
+
+/// The longest release notes kept.
+pub const MAX_NOTES: usize = 20_000;
 
 impl Release {
     pub fn version(&self) -> Option<Version> {
@@ -147,12 +166,16 @@ struct GhRelease {
     draft: bool,
     #[serde(default)]
     assets: Vec<GhAsset>,
+    #[serde(default)]
+    body: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct GhAsset {
     name: String,
     browser_download_url: String,
+    #[serde(default)]
+    size: u64,
 }
 
 /// GitHub's release list (`GET /repos/…/releases`), drafts left out.
@@ -171,6 +194,16 @@ pub fn parse_releases(json: &str) -> Result<Vec<Release>, String> {
             Release {
                 dmg_url: asset(".dmg"),
                 exe_url: asset("-setup.exe"),
+                assets: r
+                    .assets
+                    .iter()
+                    .map(|a| Asset {
+                        name: a.name.clone(),
+                        url: a.browser_download_url.clone(),
+                        size: a.size,
+                    })
+                    .collect(),
+                notes: r.body.unwrap_or_default().chars().take(MAX_NOTES).collect(),
                 tag: r.tag_name,
                 html_url: r.html_url,
             }
@@ -259,6 +292,12 @@ pub fn seed(status: Status) {
     with(|s| s.status = status);
 }
 
+/// The interactive app may reach the network (the check and, with
+/// automatic updates, the download).
+pub fn network_allowed() -> bool {
+    NETWORK.load(Ordering::Relaxed)
+}
+
 /// Ask GitHub in the background, unless a check is already running or this
 /// is a development build.
 pub fn check() {
@@ -313,6 +352,10 @@ fn fetch() -> Result<String, String> {
         "--silent",
         "--show-error",
         "--location",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
         "--max-time",
         &TIMEOUT_SECS.to_string(),
         "--connect-timeout",
@@ -349,7 +392,7 @@ fn fetch() -> Result<String, String> {
 
 /// curl by full path where the system ships it, so `PATH` can't substitute
 /// another program.
-fn curl() -> std::path::PathBuf {
+pub fn curl() -> std::path::PathBuf {
     if cfg!(windows) {
         let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
         std::path::PathBuf::from(root)

@@ -27,10 +27,12 @@ OpenDTF is an independent project, not affiliated with Lancelot or Colorbox. The
 - **No length limits.** Print a gang sheet as long as your roll. OpenDTF streams each print to the printer as it goes, so there's no job file to fill your disk and no size cap.
 - **One app instead of two.** Colorbox splits the work between a RIP and a separate driver program. OpenDTF lays out, RIPs and drives the printer in one window, and streams each print straight to the printer without filling your disk with job files.
 - **Export for any DTF printer or transfer vendor.** File › Export… saves a design or a whole gang sheet as PNG or TIFF, RGB (sRGB) on a transparent background at 300 dpi (or 150 / 600), with halftones and knockouts baked in exactly as they print. Gang sheets are re-nested for the vendor's width (13, 22, 24 in or custom) without touching your print sheet, and a vendor check, general guidance drawn from common DTF vendor artwork requirements, flags low resolution, ghost pixels, white boxes, hairlines and spacing first. Editing, export, customer proofs and pricing work with no printer connected or set up, on macOS, Windows and Linux: OpenDTF drives only the Lancelot M1630 Pro directly, and other printers and vendors get a file.
+- **No printer needed for design and export.** Install OpenDTF without the printer driver and turn the printer tools off (the first launch asks; Settings › Printer tools or View › Show printer tools later): no printer menus or status, and OpenDTF never connects to a printer. Knockouts, halftones, nesting, export, proofs and pricing all stay.
 - **Customer proofs and quotes.** File › Customer proof… makes a one-page PDF, JPG or PNG to send for approval: the design on a shirt in the customer's color at its real size (full front, left chest or back), with its print size, your price and an approval line. Settings › Pricing holds your prices (per square inch, markup on cost or per inch of film, a minimum, rounding and quantity discounts), and the status bar's estimate then shows what the sheet sells for, the profit before labor, and a quote to copy.
 - **Halftones and knockouts for softer, lighter prints.** Turn solid areas into halftone dots, knock out the garment color, and halftone the white underbase under large designs, so prints feel softer, breathe better and use less ink. Preview it all live on the shirt color.
-- **A modern RIP.** Non-destructive image editing, background removal, gang sheets with shape-aware nesting, and a live preview of every ink channel, built in.
+- **A modern RIP.** Non-destructive image editing, background removal that clears several areas in one cutout (each with its own color and tolerance), gang sheets with shape-aware nesting, and a live preview of every ink channel, built in.
 - **Know your costs before you print.** Ink, film, time and cost for every print, plus preflight checks that catch low-resolution art and ghost pixels (semi-transparent edges that print as a speckled white halo).
+- **Stays up to date by itself.** New stable releases download in the background and install when you restart or quit OpenDTF, never while the printer is printing, cleaning or moving, or while the queue has jobs. Every update is checked against the OpenDTF project's signature first, and nothing unsigned is installed. Turn it off in Settings › Updates.
 - **Built in Rust.** Fast, memory-safe and native, with no runtime to install. The source is open under the GNU AGPL v3, so anyone can check it, fix it and improve it, and any version that is shared, or offered to others over a network, has to stay open too.
 
 ## OpenDTF, Colorbox and NXRIP
@@ -60,7 +62,7 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | The printer's front-panel buttons | ✓ | — (not for the M1630 Pro) | ✓ |
 | Contour (true-shape) nesting | ? | ✓ | ✓ |
 | Upscaling for low-resolution art | ? | ✓ (AI) | ✓ |
-| Background removal | ? | ✓ (AI, on the computer or in NXRIP Cloud; eyedropper color) | ✓ (color, magic wand, edges) |
+| Background removal | ? | ✓ (AI, on the computer or in NXRIP Cloud; eyedropper color) | ✓ (color, several areas per design, magic wand, edges) |
 | Built-in image editing (curves, levels, color, detail) | ? | ? | ✓ |
 | Text tool | ? | ? | ✓ |
 | Freeform size: any exact width × height, text stays sharp | — | ? | ✓ |
@@ -88,7 +90,7 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Printer start-up, measured on the same printer: from power-on / printer already on | ≈ 66 s / ≈ 11 s | — (not for the M1630 Pro) | ≈ 64 s / ≈ 10 s (waits for the printer's own ready signal) |
 | White ink stirring and circulation timing | — (fixed in a config file) | — (not for the M1630 Pro) | ✓ (Settings › White ink) |
 | Two-way alignment per speed | ✓ (factory-mode calibration) | — (not for the M1630 Pro) | ✓ (in Settings, Medium aligned out of the box) |
-| Tells you when an update is out | ? | ? | ✓ (once a day, nothing else sent) |
+| Updates itself | ? | ? | ✓ (signed releases, installs on restart or quit, never while printing) |
 
 ✓ offered · — not offered · ? not listed by the vendor. NXRIP details are from [nxrip.com](https://nxrip.com/) (2.0 for Windows and 0.1.8 for Mac, public testing, checked December 21, 2026) and compare what it does for the M1630 Pro, which it supports through file output only; its direct printer controls are for Hoson printers; Colorbox details are from its manual and settings. Corrections are welcome.
 
@@ -117,7 +119,7 @@ How OpenDTF's artwork tools compare with popular halftone and knockout software.
 ## Everything else in OpenDTF
 
 **Built-in image editing** (non-destructive and live)
-- Crop, rotate and flip; background removal by color, magic wand or edges.
+- Crop, rotate and flip; background removal by color, magic wand or edges. Shift-click adds another area: each clears its own color at its own tolerance, connected or everywhere, and together they make one cutout (a backdrop and a shadowed floor, say). Numbered pins on the artwork move an area.
 - Levels, curves over a histogram, exposure, contrast, saturation and vibrance; color replace; sharpen and denoise.
 - Upscaling for low-resolution art.
 - Freeform size: unlock the proportions (the link between W and H, or Shift while dragging a corner) and size any artwork to an exact width × height, like 8 in × 2 in.
@@ -196,14 +198,14 @@ Get the latest release from **[Releases](https://github.com/Astryx-Labs/opendtf/
   irm https://github.com/Astryx-Labs/opendtf/releases/latest/download/install.ps1 | iex
   ```
 
-  It downloads OpenDTF, checks it, installs it for you (no administrator rights needed) with a Start menu entry and an uninstaller in **Settings → Apps**, and offers to install the printer's USB driver (Windows asks for permission once). No "Windows protected your PC" warning.
+  It downloads OpenDTF, checks it, installs it for you (no administrator rights needed) with a Start menu entry and an uninstaller in **Settings → Apps**, and asks whether you print on a Lancelot M1630 Pro from this PC: yes (the default) installs the printer's USB driver (Windows asks for permission once), no installs OpenDTF for design and export only. No "Windows protected your PC" warning.
 
-  Prefer a regular installer? Download `OpenDTF-…-windows-x86_64-setup.exe` from the release. It isn't code-signed, so your browser and Windows warn before it runs (see [Windows warnings](docs/WINDOWS.md#download-warnings-edge-and-smartscreen)). A portable `.zip` is there too.
+  Prefer a regular installer? Download `OpenDTF-…-windows-x86_64-setup.exe` from the release. Its checkbox "I print on a Lancelot M1630 Pro from this PC: install its USB driver" is on by default; untick it to install without the printer driver and use OpenDTF for design and export only. It isn't code-signed, so your browser and Windows warn before it runs (see [Windows warnings](docs/WINDOWS.md#download-warnings-edge-and-smartscreen)). A portable `.zip` is there too.
 - **Linux:** the `.AppImage`, the `.deb` (Debian, Ubuntu) or the tarball. The `.deb` and the tarball's `install.sh` set up USB access for the printer.
 
 On the small laptops that often come with DTF printers (Intel N95, N100), see [tips for small laptops](docs/WINDOWS.md#small-laptops-intel-n95-n100-and-similar).
 
-OpenDTF checks GitHub once a day for a newer version and says so in the status bar; it never downloads or installs anything by itself, and nothing else is sent. Turn it off in Preferences → Updates, or check any time with Help → Check for Updates….
+OpenDTF checks GitHub once a day for a newer version (nothing else is sent). With **Install updates automatically** on (the default), a new stable release downloads in the background, its signature is checked against the OpenDTF project's key, and it installs when you restart or quit OpenDTF, never while the printer is busy or the queue has jobs. Release candidates are offered only if you installed one. On Linux, the AppImage updates itself; `.deb` and tarball installs show a notice instead. Turn either off in Settings › Updates, or check any time with Help → Check for Updates…. See [Updates](docs/OpenDTF-User-Guide.pdf) in the guide.
 
 OpenDTF is tested on the printer from macOS; the Windows and Linux packages are new, so please [report](https://github.com/Astryx-Labs/opendtf/issues) how they work for you.
 

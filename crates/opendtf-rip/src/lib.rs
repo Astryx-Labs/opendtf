@@ -5,6 +5,7 @@
 //! weave into bands (opendtf-head) → encode (opendtf-protocol).
 
 pub mod art_halftone;
+pub mod bgmask;
 pub mod builtin_m1630;
 pub mod color;
 pub mod edit;

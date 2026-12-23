@@ -18,8 +18,10 @@ dxil.dll          under its license (licenses\dxc): OpenDTF's window compiles it
 USB driver (required to print)
 ------------------------------
 OpenDTF talks to the printer (USB 04B4:00F1) through WinUSB, Windows' own
-generic USB driver. The installer sets it up ("Switch the printer to OpenDTF's
-USB driver", on by default), whether or not the printer is plugged in.
+generic USB driver. The installer sets it up ("I print on a Lancelot M1630 Pro
+from this PC: install its USB driver", on by default), whether or not the
+printer is plugged in. Untick it if you only design and export files: OpenDTF
+then starts with its printer tools off (Settings > Printer tools turns them on).
 
 A printer has one driver at a time. If the Lancelot driver (installed with
 Colorbox) is on this PC, switching to OpenDTF's driver means Colorbox can't
@@ -46,7 +48,11 @@ decides which program can print.
 See driver\README-driver.txt for details.
 
 Settings are kept in %APPDATA%\OpenDTF. To uninstall, use Settings > Apps >
-OpenDTF (installer or install.ps1), or delete the folder (zip). See DISCLAIMER.txt.
+OpenDTF (installer or install.ps1), or delete the folder (zip). If OpenDTF's
+printer driver is installed, uninstalling asks whether to switch the printer
+back to the Lancelot driver so Colorbox can print (Yes is the default; with the
+zip, run driver\restore-vendor-driver.ps1 before you delete the folder). See
+DISCLAIMER.txt.
 
 Safety: OpenDTF moves real hardware. Stay at the printer the first time you
 use it, with the cover closed and a hand near the power switch.

@@ -1750,7 +1750,8 @@ impl State {
     /// The printer may take a queued job now (also checked again right
     /// before a prepared job starts).
     pub fn printer_ready_for_queue(&self) -> bool {
-        !device::starting()
+        self.printer_tools()
+            && !device::starting()
             && self.link == device::Link::Ready
             && !self.modal_open()
             && !self.device.lock().map_or(true, |d| d.hands_off)
@@ -1759,7 +1760,7 @@ impl State {
     /// Print sheet ▾ → Add to queue (⇧⌘P).
     pub fn add_to_queue(&mut self) {
         self.jobs.ui.add_menu = false;
-        if self.items.is_empty() {
+        if self.refuse_printer_off() || self.items.is_empty() {
             return;
         }
         if let Some(msg) = self.fit_problem() {

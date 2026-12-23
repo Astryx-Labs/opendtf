@@ -479,7 +479,66 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
         .id("help-about")
         .menu("Help"),
     ]);
+    // View › Show printer tools (Settings › Printer tools), after the units.
+    let at = v
+        .iter()
+        .position(|i| i.item_id() == "view-mm")
+        .map_or(v.len(), |i| i + 1);
+    v.insert(
+        at,
+        MenuItem::new("Show printer tools", |s: &mut State, tx: &mut Tx| {
+            if !typing(tx) {
+                let on = !s.printer_tools();
+                s.set_printer_tools(on);
+            }
+        })
+        .id("view-printer-tools")
+        .menu("View")
+        .checked(s.printer_tools()),
+    );
+    v.insert(at, MenuItem::separator().menu("View"));
+    // Design only (Settings › Printer tools off): no printing, queue,
+    // history or Printer menu.
+    if !s.printer_tools() {
+        v = design_only(v);
+    }
     v
+}
+
+fn menu_name(i: &MenuItem<State>) -> Option<&str> {
+    match i.location() {
+        rune::MenuLocation::Named(m) => Some(m.as_str()),
+        _ => None,
+    }
+}
+
+/// The menus without the printer's items (and without the separators
+/// that would be left doubled).
+fn design_only(v: Vec<MenuItem<State>>) -> Vec<MenuItem<State>> {
+    let mut out: Vec<MenuItem<State>> = Vec::with_capacity(v.len());
+    for i in v {
+        if menu_name(&i) == Some("Printer") || is_printer_item(i.item_id()) {
+            continue;
+        }
+        if i.is_separator() {
+            let prev = out.iter().rev().find(|o| menu_name(o) == menu_name(&i));
+            if prev.is_none_or(|p| p.is_separator()) {
+                continue;
+            }
+        }
+        out.push(i);
+    }
+    out
+}
+
+/// The menu items for printing on the M1630 Pro (left out in design-only
+/// mode): Print sheet, the queue and history, and the whole Printer menu.
+pub fn is_printer_item(id: &str) -> bool {
+    id.starts_with("printer-")
+        || matches!(
+            id,
+            "file-print" | "file-add-queue" | "view-queue" | "view-history"
+        )
 }
 
 /// Settings… (⌘,): in the app menu on macOS, at the end of Edit elsewhere
@@ -592,6 +651,7 @@ pub fn signature(s: &State) -> Signature {
         [
             queue_shown(s, crate::queue::Tab::Queue),
             queue_shown(s, crate::queue::Tab::History),
+            s.printer_tools(),
         ],
     )
 }
@@ -602,7 +662,7 @@ pub type Signature = (
     bool,
     Vec<std::path::PathBuf>,
     crate::snap::SnapPrefs,
-    [bool; 2],
+    [bool; 3],
 );
 
 /// The app handle and the menu state last pushed to it.

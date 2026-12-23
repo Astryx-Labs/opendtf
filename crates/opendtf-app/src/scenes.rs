@@ -893,6 +893,11 @@ fn scene_print_too_wide(s: &mut State) {
 /// Headless: a job mid-way (fake progress, no USB).
 fn scene_printing(s: &mut State) {
     scene_small_sheet(s);
+    fake_printing(s);
+}
+
+/// A job mid-way on the current sheet (fake progress, no USB).
+pub fn fake_printing(s: &mut State) {
     let plan = print::Plan::example(100);
     s.print_flow = PrintFlow::Printing {
         progress: print::Progress {
@@ -1178,6 +1183,73 @@ fn scene_remove_bg(s: &mut State) {
     s.message = None;
     render_all_now(s);
     s.set_preview(2); // the White layer shows the cleared background (after Done)
+}
+
+/// The corgi's cleared areas (the last item), set up as a user would on
+/// this grainy studio photo: the backdrop clicked above the ears
+/// (Connected, 6 %: from about 9 % the flood runs into the cream chest and
+/// the white ruff), then Shift-clicked the gray floor shadow left of the
+/// paws and the shadow right of the right front leg (both Connected, 6 %).
+/// Choke 1 px and Remove ghost pixels clean the grain's speckle along the
+/// edge of the cutout. The points and tolerances were picked on the photo;
+/// [`crate::bg_tests`] checks the result.
+pub fn corgi_areas(s: &mut State) {
+    let i = s.items.len() - 1;
+    s.select(Some(i));
+    s.set_tool(Tool::RemoveBg);
+    s.bg.mode = BgMode::Flood;
+    for (n, (u, v)) in [(0.05, 0.05), (0.30, 0.80), (0.79, 0.80)]
+        .into_iter()
+        .enumerate()
+    {
+        s.remove_bg_at(i, u, v, false, n > 0);
+        s.bg_set_tolerance(n, 6.0, true);
+    }
+    s.edit(|e| {
+        e.choke_px = 1;
+        e.solid_edges = Some(crate::edit::SOLID_EDGE_CUTOFF);
+    });
+    s.message = None;
+}
+
+/// Two cleared areas on the logo (no scene art needed): the white page from
+/// the edges and, Shift-clicked, the blue disc.
+fn logo_areas(s: &mut State) {
+    scene_remove_bg(s);
+    s.set_preview(0);
+    s.remove_bg_at(0, 0.5, 0.5, false, true);
+    s.bg_set_tolerance(1, 8.0, true);
+    s.message = None;
+}
+
+/// Remove background with several areas: the corgi (backdrop, floor and
+/// shadow) in the After view when the scene art is there, else the logo.
+fn scene_bg_removal_multi(s: &mut State) {
+    if add_scene_art(s, "background-removal", 160.0) {
+        corgi_areas(s);
+        render_all_now(s);
+        s.set_compare(crate::compare::Compare::After);
+        s.zoom_fit();
+        // Room for the whole Cleared areas list and the Edges.
+        s.preview_folded = true;
+    } else {
+        logo_areas(s);
+        render_all_now(s);
+    }
+}
+
+/// The same corgi scene with Before selected: same areas, crop, zoom and
+/// panel, so a website can fade between the two.
+fn scene_bg_removal_multi_before(s: &mut State) {
+    scene_bg_removal_multi(s);
+    s.set_compare(crate::compare::Compare::Before);
+}
+
+/// The Remove background panel with its Cleared areas list (the logo:
+/// works without scene art).
+fn scene_remove_bg_areas(s: &mut State) {
+    logo_areas(s);
+    render_all_now(s);
 }
 
 /// The magic wand on the logo.
@@ -1538,6 +1610,9 @@ pub const SCENES: &[Scene] = &[
     ("wand", scene_wand),
     ("halftone-panel", scene_halftone_panel),
     ("remove-bg", scene_remove_bg),
+    ("remove-bg-areas", scene_remove_bg_areas),
+    ("bg-removal-multi", scene_bg_removal_multi),
+    ("bg-removal-multi-before", scene_bg_removal_multi_before),
     ("eyedropper", scene_eyedropper),
     ("text", scene_text),
     ("rulers-off", scene_rulers_off),
@@ -1582,6 +1657,28 @@ pub const SCENES: &[Scene] = &[
     ("update-available", scene_update_available),
     ("prefs-behavior", scene_prefs_behavior),
     ("prefs-costs", scene_prefs_costs),
+    ("welcome", scene_welcome),
+    ("design-only", scene_design_only),
+    ("design-only-view-menu", scene_design_only_view_menu),
+    ("prefs-printer-tools", scene_prefs_printer_tools),
+    ("prefs-printer-tools-off", scene_prefs_printer_tools_off),
+    (
+        "prefs-printer-tools-driver",
+        scene_prefs_printer_tools_driver,
+    ),
+    (
+        "prefs-printer-tools-colorbox",
+        scene_prefs_printer_tools_colorbox,
+    ),
+    (
+        "prefs-printer-tools-colorbox-confirm",
+        scene_prefs_printer_tools_colorbox_confirm,
+    ),
+    (
+        "prefs-printer-tools-staged",
+        scene_prefs_printer_tools_staged,
+    ),
+    ("prefs-driver-colorbox", scene_prefs_driver_colorbox),
     ("pricing-settings", crate::pricing::scene_settings),
     ("pricing-popover", crate::pricing::scene_popover),
     ("proof-dialog", crate::proof::scene_dialog),
@@ -1589,9 +1686,11 @@ pub const SCENES: &[Scene] = &[
     ("prefs-appearance", |s| {
         prefs_page(s, crate::prefs::Page::Appearance)
     }),
-    ("prefs-updates", |s| {
-        prefs_page(s, crate::prefs::Page::Updates)
-    }),
+    ("prefs-updates", scene_prefs_updates),
+    ("prefs-updates-notice", scene_prefs_updates_notice),
+    ("update-chip-popover", scene_update_chip_popover),
+    ("update-waiting-print", scene_update_waiting_print),
+    ("whats-new", scene_whats_new),
     ("prefs-media", |s| prefs_page(s, crate::prefs::Page::Media)),
     ("prefs-print-defaults", |s| {
         prefs_page(s, crate::prefs::Page::PrintDefaults)
@@ -1961,13 +2060,88 @@ fn scene_prefs_printer(s: &mut State) {
 /// never reach the network).
 fn scene_update_available(s: &mut State) {
     scene_sheet(s);
+    s.scene_version = Some("1.0.0");
     crate::update::seed(crate::update::Status::Available(crate::update::Release {
         tag: "v1.0.1".into(),
         html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.0.1".into(),
         dmg_url: None,
         exe_url: None,
+        ..Default::default()
     }));
     s.update_open = true;
+}
+
+/// A made-up release, downloaded and verified (scenes never download).
+fn seed_ready_update(s: &mut State) {
+    s.scene_version = Some("1.4.0");
+    let r = crate::update::Release {
+        tag: "v1.4.1".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.4.1".into(),
+        ..Default::default()
+    };
+    crate::update::seed(crate::update::Status::Available(r.clone()));
+    // "Checked today at 9:12 AM".
+    let now = crate::update::now_secs() as i64 * 1000;
+    let nine = crate::queue::day_start(now) + (9 * 60 + 12) * 60_000;
+    s.prefs.prefs.update_checked_at = (nine / 1000) as u64;
+    s.updater.set(crate::updater::Stage::Ready(Box::new(
+        crate::updater::Ready {
+            staged: crate::update_install::Staged {
+                files: Vec::new(),
+                dir: std::path::PathBuf::new(),
+                version: r.version().unwrap(),
+            },
+            release: r,
+            at: 0,
+        },
+    )));
+}
+
+/// Settings › Updates: OpenDTF 1.4.1 downloaded and ready.
+fn scene_prefs_updates(s: &mut State) {
+    prefs_page(s, crate::prefs::Page::Updates);
+    seed_ready_update(s);
+}
+
+/// Settings › Updates with automatic updates off: OpenDTF 1.4.1 is out.
+fn scene_prefs_updates_notice(s: &mut State) {
+    scene_prefs_updates(s);
+    s.updater.set(crate::updater::Stage::Idle);
+    s.prefs.prefs.auto_install = false;
+}
+
+/// The status bar's "Update ready" and its popover.
+fn scene_update_chip_popover(s: &mut State) {
+    scene_sheet(s);
+    seed_ready_update(s);
+    s.update_open = true;
+}
+
+/// "Update after printing": a job prints, the update waits.
+fn scene_update_waiting_print(s: &mut State) {
+    scene_printing(s);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
+    seed_ready_update(s);
+    s.update_open = true;
+}
+
+/// The first launch after an update: "What's new in OpenDTF 1.4.1".
+fn scene_whats_new(s: &mut State) {
+    scene_sheet(s);
+    s.whats_new = Some(crate::updater::WhatsNew {
+        version: "1.4.1".into(),
+        from: "1.4.0".into(),
+        notes: "## Automatic updates
+                - New stable releases download in the background and install when you restart                 or quit OpenDTF, never while the printer is busy.
+                - Every download is checked against the OpenDTF project's signature before it                 installs.
+                ## Fixes
+                - The queue keeps its order after a restart.
+                - Text tool: faster redraws for long lines.
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.4.0...v1.4.1"
+            .into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.4.1".into(),
+    });
 }
 
 /// Preferences → Printer → Connection with the Windows driver switch (shown on any OS here).
@@ -2019,6 +2193,83 @@ fn scene_prefs_search(s: &mut State) {
     scene_prefs(s);
     s.prefs.query = rune::TextEdit::new("clean");
     s.prefs_query_changed();
+}
+
+/// First launch of a new install: "Welcome to OpenDTF", Yes preselected.
+fn scene_welcome(s: &mut State) {
+    s.welcome = Some(true);
+}
+
+/// Design only (Settings › Printer tools off): no printer menu, status or
+/// queue; Export… in place of Print sheet.
+fn design_only(s: &mut State) {
+    s.prefs.prefs.printer_tools = false;
+    s.usb = None;
+    s.link = device::Link::Absent;
+}
+
+fn scene_design_only(s: &mut State) {
+    scene_sheet(s);
+    design_only(s);
+}
+
+/// Design only, the View menu open (Show printer tools unchecked).
+fn scene_design_only_view_menu(s: &mut State) {
+    scene_design_only(s);
+    s.menubar.set_open_menu(Some("menubar-menu-View"));
+}
+
+/// Settings › Printer tools, on (the M1630 Pro's tools shown).
+fn scene_prefs_printer_tools(s: &mut State) {
+    prefs_page(s, crate::prefs::Page::PrinterTools);
+}
+
+/// Settings › Printer tools, off: the Printer section hidden, with a note.
+fn scene_prefs_printer_tools_off(s: &mut State) {
+    scene_prefs_printer_tools(s);
+    design_only(s);
+}
+
+/// Settings › Printer tools on Windows (shown on any OS here) with the
+/// printer still on the Lancelot driver: "Install driver…".
+fn scene_prefs_printer_tools_driver(s: &mut State) {
+    scene_prefs_printer_tools(s);
+    crate::driver::demo();
+}
+
+/// The switch stopped before Windows was asked: Colorbox holds the printer.
+fn scene_prefs_printer_tools_colorbox(s: &mut State) {
+    scene_prefs_printer_tools(s);
+    demo_colorbox();
+}
+
+fn demo_colorbox() {
+    crate::driver::demo_with(|d| {
+        d.kind = Some(crate::driver::DriverKind::NotPlugged);
+        d.colorbox = Some(crate::driver::Colorbox::Open);
+        d.note = Some(crate::driver::COLORBOX_OPEN_NOTE.into());
+    });
+}
+
+/// "Close Colorbox?" over Settings › Printer tools.
+fn scene_prefs_printer_tools_colorbox_confirm(s: &mut State) {
+    scene_prefs_printer_tools_colorbox(s);
+    s.driver_close_confirm = true;
+}
+
+/// The printer unplugged, OpenDTF's driver already staged: nothing to do.
+fn scene_prefs_printer_tools_staged(s: &mut State) {
+    scene_prefs_printer_tools(s);
+    crate::driver::demo_with(|d| {
+        d.kind = Some(crate::driver::DriverKind::NotPlugged);
+        d.staged = true;
+    });
+}
+
+/// Settings › Connection with Colorbox holding the printer.
+fn scene_prefs_driver_colorbox(s: &mut State) {
+    scene_prefs_printer(s);
+    demo_colorbox();
 }
 
 fn scene_prefs_costs(s: &mut State) {

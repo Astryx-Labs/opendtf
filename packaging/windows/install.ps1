@@ -5,20 +5,28 @@
 # Downloads this release's Windows zip, checks it against SHA256SUMS.txt,
 # installs OpenDTF for the current user (no administrator rights) in
 # %LOCALAPPDATA%\Programs\OpenDTF, adds Start menu entries and an entry in
-# Settings > Apps (with an uninstaller), and offers to install the printer's
-# USB driver (WinUSB; that step asks for administrator rights once).
+# Settings > Apps (with an uninstaller), and asks whether you print on a
+# Lancelot M1630 Pro from this PC (default yes): yes installs the printer's
+# USB driver (WinUSB; that step asks for administrator rights once), no sets
+# OpenDTF up for design and export only. On a new install the answer goes to
+# %APPDATA%\OpenDTF\first-run.json, as the setup .exe does, so OpenDTF
+# starts with its printer tools on or off without asking; an existing
+# install (preferences.json there) keeps its setting.
 # Files PowerShell downloads aren't marked as coming from the internet, so
 # Windows SmartScreen doesn't stop the install.
 #
 # Options when run as a file (powershell -File install.ps1 ...):
 #   -AcceptDisclaimer  don't ask (you accept DISCLAIMER.txt)
-#   -NoDriver          skip the printer driver step
+#   -NoDriver          skip the printer question and driver step (OpenDTF
+#                      asks about the printer itself on its first launch)
+#   -DesignOnly        don't ask: no printer, no driver (design and export only)
 #   -NoLaunch          don't offer to open OpenDTF at the end
 #   -ZipPath <zip>     install from a local zip instead of downloading
 #   -InstallDir <dir>  install somewhere else
 param(
     [switch]$AcceptDisclaimer,
     [switch]$NoDriver,
+    [switch]$DesignOnly,
     [switch]$NoLaunch,
     [string]$ZipPath,
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\OpenDTF')
@@ -38,7 +46,8 @@ $Base = "https://github.com/$Repo/releases/download/$Tag"
 function Say($m) { Write-Host $m }
 function Ask($q, $default) {
     $hint = if ($default) { '[Y/n]' } else { '[y/N]' }
-    $a = Read-Host "$q $hint"
+    # No console to ask on (a non-interactive run): the default.
+    try { $a = Read-Host "$q $hint" } catch { return $default }
     if ([string]::IsNullOrWhiteSpace($a)) { return $default }
     return $a.Trim().ToLower().StartsWith('y')
 }
@@ -108,18 +117,54 @@ $ico = Join-Path $InstallDir 'OpenDTF.ico'
 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
 # Uninstaller: removes the app, its shortcuts and the Settings > Apps entry.
-# Settings (%APPDATA%\OpenDTF) and the printer driver stay.
+# Settings (%APPDATA%\OpenDTF) stay. If OpenDTF's printer driver is
+# installed, it first asks whether to switch the printer back to the Lancelot
+# driver so Colorbox can print (default yes; -Quiet or no console: yes), and
+# runs restore-vendor-driver.ps1 for that (it asks for administrator rights
+# once, and only ever removes OpenDTF's own driver package). Updates never
+# run this: they reinstall over the folder.
 $uninstall = Join-Path $InstallDir 'uninstall.ps1'
 @'
+param([switch]$Quiet)
 $ErrorActionPreference = 'SilentlyContinue'
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Get-Process -Name OpenDTF | Stop-Process -Force
+$driverNote = 'The printer driver was not changed.'
+$restore = Join-Path $dir 'driver\restore-vendor-driver.ps1'
+$ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+if (Test-Path $restore) {
+    # Exit 10: OpenDTF's driver is installed or the printer is on WinUSB.
+    & $ps -NoProfile -ExecutionPolicy Bypass -File $restore -Check
+    if ($LASTEXITCODE -eq 10) {
+        $yes = $true
+        if (-not $Quiet) {
+            # No console to ask on (a non-interactive run): yes.
+            try { $a = Read-Host 'Switch the printer back to the Lancelot driver so Colorbox can use it? [Y/n]' } catch { $a = '' }
+            if (-not [string]::IsNullOrWhiteSpace($a)) { $yes = $a.Trim().ToLower().StartsWith('y') }
+        }
+        if ($yes) {
+            $result = Join-Path ([IO.Path]::GetTempPath()) ('opendtf-restore-' + [Guid]::NewGuid() + '.txt')
+            & $ps -NoProfile -ExecutionPolicy Bypass -File $restore -Quiet -ResultFile $result
+            $code = $LASTEXITCODE
+            $said = (Get-Content -LiteralPath $result -Raw) -as [string]
+            Remove-Item -Force $result
+            if ($code -eq 0) {
+                $driverNote = if ($said) { $said.Trim() } else { 'The printer uses the Lancelot driver again.' }
+            } else {
+                $driverNote = "The printer couldn't be switched back to the Lancelot driver (code $code). $said".Trim()
+            }
+        } else {
+            $driverNote = "The printer still uses OpenDTF's driver, so Colorbox can't print. To give it back to the Lancelot driver, reinstall OpenDTF and use Preferences > Printer > Connection > Switch back to Lancelot, or run driver\restore-vendor-driver.ps1 from the OpenDTF Windows zip."
+        }
+    }
+}
 Remove-Item -Recurse -Force (Join-Path ([Environment]::GetFolderPath('Programs')) 'OpenDTF')
 Remove-Item -Force (Join-Path ([Environment]::GetFolderPath('Desktop')) 'OpenDTF.lnk')
 Remove-Item -Recurse -Force 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenDTF'
 # This script lives in the folder: delete the folder once it has exited.
 Start-Process cmd.exe -ArgumentList "/c timeout /t 2 >nul & rmdir /s /q `"$dir`"" -WindowStyle Hidden
-Write-Host 'OpenDTF was uninstalled. Your settings in %APPDATA%\OpenDTF and the printer driver were kept.'
+Write-Host 'OpenDTF was uninstalled. Your settings in %APPDATA%\OpenDTF were kept.'
+Write-Host $driverNote
 '@ | Set-Content -Encoding UTF8 $uninstall
 
 # Start menu.
@@ -164,34 +209,59 @@ New-ItemProperty -Force -Path $key -Name NoRepair -PropertyType DWord -Value 1 |
 Say ''
 Say "OpenDTF $Shown is installed (Start menu > OpenDTF)."
 
-if (-not $NoDriver -and (Test-Path $drvScript)) {
+# The printer question's answer for OpenDTF's first launch (read once, then
+# removed by the app). Only on a new install: never over existing settings.
+function Write-FirstRun($printerTools) {
+    $settings = Join-Path $env:APPDATA 'OpenDTF'
+    if (Test-Path (Join-Path $settings 'preferences.json')) { return }
+    New-Item -ItemType Directory -Force -Path $settings | Out-Null
+    $v = if ($printerTools) { 'true' } else { 'false' }
+    # UTF-8 without a byte order mark.
+    [IO.File]::WriteAllText((Join-Path $settings 'first-run.json'), "{`"printer_tools`": $v}")
+}
+
+$prints = $false
+if ($DesignOnly) {
+    Write-FirstRun $false
+} elseif (-not $NoDriver -and (Test-Path $drvScript)) {
+    Say ''
+    Say 'OpenDTF can drive the Lancelot M1630 Pro directly. If you only design and export'
+    Say 'files for another printer or a transfer vendor, answer n: no printer driver is'
+    Say 'installed and OpenDTF hides its printer tools (turn them on later in Settings >'
+    Say 'Printer tools).'
+    $prints = Ask 'Do you print on a Lancelot M1630 Pro from this PC?' $true
+    Write-FirstRun $prints
+    if (-not $prints) {
+        Say 'OpenDTF is set up for design and export only.'
+    }
+}
+if ($prints) {
     Say ''
     Say 'OpenDTF needs the printer''s USB driver (WinUSB, part of Windows). Installing it'
     Say 'switches the printer from the Lancelot driver to OpenDTF''s, and asks for'
     Say 'administrator rights once (close Colorbox first, or Windows asks for a restart).'
     Say 'Colorbox can''t print until you switch back: OpenDTF'
-    Say 'Preferences > Printer > Connection, or Start menu > Switch printer back to Lancelot driver.'
-    if (Ask 'Switch the printer to OpenDTF''s driver now?' $true) {
-        & $ps -NoProfile -ExecutionPolicy Bypass -File $drvScript
-        $drv = $LASTEXITCODE
-        Say ''
-        if ($drv -eq 0) {
-            Say 'The printer now uses OpenDTF''s driver.'
-        } elseif ($drv -eq 2) {
-            Say 'OpenDTF''s driver is installed, but the printer didn''t switch yet. Close Colorbox,'
-            Say 'then in OpenDTF use Preferences > Printer > Connection > Use with OpenDTF.'
-        } elseif ($drv -eq 3) {
-            Say 'The printer driver wasn''t changed: Colorbox is still running. Close it, then in'
-            Say 'OpenDTF use Preferences > Printer > Connection > Use with OpenDTF.'
-        } elseif ($drv -eq 4) {
-            Say 'OpenDTF''s driver is installed; it will be used when you plug in the printer. If'
-            Say 'OpenDTF can''t reach the printer, use Preferences > Printer > Connection > Use with OpenDTF.'
-        } else {
-            Say "The printer driver could not be installed (code $drv). Close Colorbox, plug in the"
-            Say 'printer, then try Start menu > Install OpenDTF printer driver.'
-        }
+    Say 'Settings > Printer > Connection, or Start menu > Switch printer back to Lancelot driver.'
+    & $ps -NoProfile -ExecutionPolicy Bypass -File $drvScript
+    $drv = $LASTEXITCODE
+    Say ''
+    if ($drv -eq 0) {
+        Say 'The printer now uses OpenDTF''s driver.'
+    } elseif ($drv -eq 2) {
+        Say 'OpenDTF''s driver is installed, but the printer didn''t switch yet. Close Colorbox,'
+        Say 'then in OpenDTF use Preferences > Printer > Connection > Use with OpenDTF.'
+    } elseif ($drv -eq 3) {
+        Say 'The printer driver wasn''t changed: Colorbox is still running. Close it, then in'
+        Say 'OpenDTF use Preferences > Printer > Connection > Use with OpenDTF.'
+    } elseif ($drv -eq 4) {
+        Say 'OpenDTF''s driver is installed; it will be used when you plug in the printer. If'
+        Say 'OpenDTF can''t reach the printer, use Preferences > Printer > Connection > Use with OpenDTF.'
+    } elseif ($drv -eq 1223) {
+        Say 'Windows didn''t get permission, so the printer driver wasn''t changed. Install it'
+        Say 'later with Start menu > Install OpenDTF printer driver.'
     } else {
-        Say 'Later: Start menu > Install OpenDTF printer driver.'
+        Say "The printer driver could not be installed (code $drv). Close Colorbox, plug in the"
+        Say 'printer, then try Start menu > Install OpenDTF printer driver.'
     }
 }
 

@@ -432,8 +432,10 @@ mod tests {
         let second = vec![png(&d, "b.png", 30, 99)];
         let mut s = State::default();
         s.add(&first);
-        s.add(&second);
+        // Checked right after the first add: the second add polls, so on a
+        // slow CI runner the first batch may already have landed by then.
         assert!(s.items.is_empty(), "nothing placed until it's ready");
+        s.add(&second);
         assert!(
             s.message
                 .as_deref()

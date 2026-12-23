@@ -10,9 +10,8 @@ use rune_kit::{
     Button, ButtonVariant, ControlSize, Dialog, IconButton, Keybind, Kit, NumberField, TextInput,
 };
 
-use crate::edit::{Adjust, BgMode};
+use crate::edit::{Adjust, BgArea, BgMode};
 use crate::icons;
-use crate::keys::SHORTCUTS;
 use crate::media::{self, MediaKind, ROLL_WIDTHS, SHEETS};
 use crate::view::{RULER, c, label, muted, txt, value};
 use crate::view_kit::{self, SliderRow};
@@ -264,79 +263,181 @@ fn adjust_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     ]
 }
 
+/// Pin colors of the cleared areas (they cycle).
+const PIN_COLORS: [u32; 6] = [0x4c8dff, 0xf5a524, 0x30a46c, 0xe5484d, 0x9b7bff, 0x12a594];
+
+/// Area `n`'s pin color.
+pub fn pin_color(n: usize) -> Color {
+    rgb_hex(PIN_COLORS[n % PIN_COLORS.len()])
+}
+
+/// A pin color that ignores the light theme (pins sit on the artwork).
+fn rgb_hex(h: u32) -> Color {
+    Color::srgb(h)
+}
+
+/// A numbered pin (`d` points across): on the canvas and in the cards.
+pub fn pin(n: usize, d: f32) -> El {
+    row()
+        .size(d, d)
+        .radius(d / 2.0)
+        .center()
+        .fill(pin_color(n))
+        .border(1.5, rgb_hex(0xffffff))
+        .child(
+            text(format!("{}", n + 1))
+                .font(rune::TextStyle::new((d * 0.55).round(), 700.0))
+                .color(rgb_hex(0xffffff))
+                .max_lines(1),
+        )
+}
+
+/// One cleared area's card: pin, color, its own Tolerance and (Remove
+/// background) Connected | Global, and × to remove it. Clicking it selects.
+fn area_card(s: &State, k: &Kit, n: usize, a: &BgArea, selected: bool, wand: bool) -> El {
+    let how = match (a.mode, a.seed) {
+        (BgMode::Global, _) => "Everywhere",
+        (BgMode::Flood, Some(_)) => "Connected to the pin",
+        (BgMode::Flood, None) => "Connected to the edges",
+    };
+    let head = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(pin(n, 18.0))
+        .child(swatch(a.color, 18.0))
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(1.0)
+                .child(view_kit::value(hex(a.color)))
+                .child(
+                    text(how)
+                        .font(view_kit::CAPTION)
+                        .color(muted())
+                        .max_lines(1),
+                ),
+        )
+        .child(
+            IconButton::new(&icons::CLOSE)
+                .variant(rune_kit::IconButtonVariant::Ghost)
+                .help(format!("Remove area {}", n + 1))
+                .size_px(24.0, 24.0)
+                .on_press(move |s: &mut State| s.bg_remove(n))
+                .build(k)
+                .key(format!("bg-area-{n}-remove")),
+        );
+    let mut body = col()
+        .key(format!("bg-area-{n}"))
+        .role("button")
+        .label(format!("Area {}", n + 1))
+        .w_full()
+        .gap(view_kit::ROW_GAP)
+        .padding(8.0)
+        .radius(8.0)
+        .fill(if selected { c(0x1b2433) } else { c(0x1b1f27) })
+        .border(
+            if selected { 1.5 } else { 1.0 },
+            if selected { pin_color(n) } else { c(0x2c313b) },
+        )
+        .cursor(Cursor::Pointer)
+        .on_press(move |s: &mut State| s.bg_select(n))
+        .child(head)
+        .child(
+            SliderRow::new(
+                format!("bg-tolerance-{n}"),
+                "Tolerance",
+                a.tolerance,
+                0.0..=100.0,
+                move |s: &mut State, v, done| s.bg_set_tolerance(n, v, done),
+            )
+            .step(1.0)
+            .build(s, k),
+        );
+    if !wand {
+        body = body.child(view_kit::segmented_row(
+            "Area",
+            view_kit::Segmented::new(
+                format!("bg-mode-{n}"),
+                &["Connected", "Global"],
+                Some((a.mode == BgMode::Global) as usize),
+                move |s: &mut State, i| {
+                    s.bg_set_mode(
+                        n,
+                        if i == 1 {
+                            BgMode::Global
+                        } else {
+                            BgMode::Flood
+                        },
+                    )
+                },
+            )
+            .help(0, "Only the area connected to the pin")
+            .help(1, "Every pixel of that color"),
+        ));
+    }
+    body
+}
+
 fn bg_panel(s: &State, k: &Kit, wand: bool) -> Vec<El> {
-    let bg = s.bg;
     let it = s.item();
     let (choke, feather, solid) = it
         .map(|it| (it.edits.choke_px, it.edits.feather_px, it.edits.solid_edges))
         .unwrap_or((0, 0.0, None));
     let on = it.and_then(|it| it.edits.remove_bg);
-    let mut pick = view_kit::rows()
-        .child(
-            row()
-                .w_full()
-                .gap(10.0)
-                .center_y()
-                .child(swatch(bg.color, 24.0))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .gap(1.0)
-                        .child(view_kit::value(hex(bg.color)))
-                        .child(view_kit::label(match on {
-                            Some(r) if r.mode == BgMode::Global => "Clearing everywhere",
-                            Some(_) => "Clearing the connected area",
-                            None if wand => "Click the artwork to clear an area",
-                            None => "Click the artwork to pick a color",
-                        })),
-                )
-                .help(if wand {
-                    "Click the artwork: the connected area of that color is cleared (no ink, no white)."
-                } else {
-                    "Click the artwork to pick the color to clear. Cleared pixels get no ink and no white."
-                }.to_string()),
-        );
-    if !wand {
-        pick = pick.child(view_kit::segmented_row(
-            "Area",
-            view_kit::Segmented::new(
-                "bg-mode",
-                &["Connected", "Global"],
-                Some((bg.mode == BgMode::Global) as usize),
-                |s: &mut State, i| {
-                    s.bg.mode = if i == 1 {
-                        BgMode::Global
-                    } else {
-                        BgMode::Flood
-                    };
-                    s.bg_changed(true);
-                },
-            )
-            .help(0, "Flood: only the area connected to the click")
-            .help(1, "Every pixel of that color"),
-        ));
+    let sel = s.bg_selected();
+    let mut pick = view_kit::rows();
+    match on {
+        Some(r) => {
+            for (n, a) in r.areas().iter().enumerate() {
+                pick = pick.child(area_card(s, k, n, a, n == sel, wand));
+            }
+        }
+        None => {
+            pick = pick.child(view_kit::empty(if wand {
+                "Click the artwork: the connected area of that color is cleared (no ink, no white)."
+            } else {
+                "Click the artwork to clear its color. Cleared pixels get no ink and no white."
+            }));
+        }
     }
+    let full = on.is_some_and(|r| r.is_full());
     pick = pick.child(
-        SliderRow::new(
-            "bg-tolerance",
-            "Tolerance",
-            bg.tolerance,
-            0.0..=100.0,
-            |s: &mut State, v, done| {
-                s.bg.tolerance = v;
-                s.bg_changed(done);
-            },
-        )
-        .step(1.0)
-        .build(s, k),
+        Button::new("Add area · or Shift-click the artwork")
+            .variant(if s.bg_adding {
+                ButtonVariant::Contrast
+            } else {
+                ButtonVariant::Outline
+            })
+            .control_size(ControlSize::Small)
+            .disabled(it.is_none() || full)
+            .help(if full {
+                format!("Up to {} areas", crate::edit::MAX_BG_AREAS)
+            } else if s.bg_adding {
+                "Click the artwork to add the area (click here again to cancel)".to_string()
+            } else {
+                "The next click on the artwork adds an area".to_string()
+            })
+            .on_press(|s: &mut State| s.bg_toggle_adding())
+            .build(k)
+            .w_full()
+            .key("bg-add-area"),
     );
+    pick = pick.child(view_kit::note(
+        "A click without Shift replaces the selected area, as before. Each area clears its own color; together they make one cutout.",
+    ));
     if !wand {
         let quick = |t: &str, rgb: [u8; 3]| {
             Button::new(t.to_string())
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Small)
                 .disabled(it.is_none())
+                .help(format!(
+                    "The selected area clears {} from the edges (Connected) or everywhere (Global)",
+                    if rgb == [0, 0, 0] { "black" } else { "white" }
+                ))
                 .on_press(move |s: &mut State| s.remove_color(rgb))
                 .build(k)
         };
@@ -413,14 +514,18 @@ fn bg_panel(s: &State, k: &Kit, wand: bool) -> Vec<El> {
     };
     let n_edges = (choke > 0) as usize + (feather > 0.0) as usize + solid.is_some() as usize;
     vec![
-        group(
-            s,
-            "Color to clear",
-            on.is_some().then(|| "on".to_string()),
-            pick,
-        ),
+        group(s, "Cleared areas", on.map(|r| areas_note(r.len())), pick),
         group(s, "Edges", changed_note(n_edges), edges),
     ]
+}
+
+/// The Cleared areas header chip: "on", or "N areas" with more than one.
+pub fn areas_note(n: usize) -> String {
+    if n > 1 {
+        format!("{n} areas")
+    } else {
+        "on".to_string()
+    }
 }
 
 /// Crop aspect presets: name, width / height (0 = free).
@@ -972,6 +1077,77 @@ fn drag_crop(start: [f32; 4], h: u8, du: f32, dv: f32) -> [f32; 4] {
 }
 
 /// The crop box over the selected item: dimmed outside, eight handles.
+/// Pin size on the canvas, points.
+const PIN_D: f32 = 22.0;
+
+/// Remove background / Magic wand: a numbered pin at each area's click
+/// point on item `i`. Dragging a pin moves its area's point (the area takes
+/// the color there, as a new click would); a click selects the area.
+pub fn bg_pins(s: &State, i: usize) -> Vec<El> {
+    let Some(it) = s.items.get(i) else {
+        return Vec::new();
+    };
+    let Some(r) = it.edits.remove_bg else {
+        return Vec::new();
+    };
+    if s.is_multi() {
+        return Vec::new();
+    }
+    let z = s.zoom;
+    let (x, y, w, h) = (it.x_mm * z, it.y_mm * z, it.w_mm * z, it.h_mm() * z);
+    let sel = s.bg_selected();
+    let mut out = Vec::new();
+    // The selected pin last: on top.
+    let mut order: Vec<usize> = (0..r.len()).filter(|&n| n != sel).collect();
+    order.push(sel);
+    for n in order {
+        let Some([u, v]) = r.get(n).and_then(|a| a.seed) else {
+            continue;
+        };
+        let d = if n == sel { PIN_D + 4.0 } else { PIN_D };
+        let mut p = pin(n, d)
+            .key(format!("bg-pin-{n}"))
+            .role("button")
+            .label(format!("Area {} pin", n + 1))
+            .help(format!("Area {}: drag to move its point", n + 1))
+            .absolute(x + u * w - d / 2.0, y + v * h - d / 2.0)
+            .cursor(Cursor::Grab)
+            .on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| {
+                let Some(it) = s.items.get(i) else { return };
+                let (w, h) = (it.w_mm * s.zoom, it.h_mm() * s.zoom);
+                match d.phase {
+                    Phase::Down => {
+                        s.bg_select(n);
+                        s.gesture = Some(Gesture::BgPin {
+                            area: n,
+                            start: [u, v],
+                        });
+                    }
+                    Phase::Move | Phase::Up => {
+                        let Some(Gesture::BgPin { area, start }) = s.gesture else {
+                            return;
+                        };
+                        let done = d.phase == Phase::Up;
+                        if done {
+                            s.gesture = None;
+                        }
+                        let moved = d.dx != 0.0 || d.dy != 0.0;
+                        if moved || (done && s.editing) {
+                            let (nu, nv) =
+                                (start[0] + d.dx / w.max(1.0), start[1] + d.dy / h.max(1.0));
+                            s.bg_move_pin(i, area, nu, nv, done);
+                        }
+                    }
+                }
+            });
+        if n == sel {
+            p = p.shadow(1.0, 4.0, Color::srgb(0x000000).alpha(0.5));
+        }
+        out.push(p);
+    }
+    out
+}
+
 pub fn crop_overlay(s: &State, i: usize) -> Vec<El> {
     let Some(it) = s.items.get(i) else {
         return Vec::new();
@@ -1244,16 +1420,21 @@ pub fn media_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     let limit = s.printable_mm();
     let span = s.artwork_span_mm();
-    let over = span > limit + 0.5;
+    // Design only: the printer's printable width (its carriage travel)
+    // doesn't apply.
+    let tools = s.printer_tools();
+    let over = tools && span > limit + 0.5;
     body = body
         .child(view_kit::info_row("Width", s.fmt_len(s.roll_mm)))
         .child(view_kit::info_row("Artwork span", s.fmt_len(span)))
-        .child(
-            view_kit::info_row("Printable width", format!("≈ {}", s.fmt_len(limit))).help(format!(
-                "At the {:.0} mm start margin. Run the travel calibration to unlock 13 in.",
-                s.print.margin_mm
-            )),
-        );
+        .children(tools.then(|| {
+            view_kit::info_row("Printable width", format!("≈ {}", s.fmt_len(limit)))
+                .help(format!(
+                    "At the {:.0} mm start margin. Run the travel calibration to unlock 13 in.",
+                    s.print.margin_mm
+                ))
+                .key("media-printable")
+        }));
     if over {
         body = body.child(
             view_kit::warn(format!(
@@ -1360,7 +1541,8 @@ fn shortcut_row(k: &Kit, keys: &str, what: &str) -> El {
         .child(caps)
 }
 
-fn shortcuts_body(k: &Kit) -> El {
+fn shortcuts_body(s: &State, k: &Kit) -> El {
+    let shortcuts = crate::keys::shortcuts(s.printer_tools());
     let mut cols = row().w_full().gap(28.0);
     let groups = ["File", "Edit", "View", "Tools", "Help"];
     let mut left = col().grow(1.0).shrink().min_w(0.0).gap(2.0);
@@ -1372,7 +1554,7 @@ fn shortcuts_body(k: &Kit) -> El {
                 .color(muted())
                 .pb(4.0),
         );
-        for (_, keys, what) in SHORTCUTS.iter().filter(|r| r.0 == *g) {
+        for (_, keys, what) in shortcuts.iter().filter(|r| r.0 == *g) {
             sec = sec.child(shortcut_row(k, keys, what));
         }
         if gi < 2 {
@@ -1410,17 +1592,42 @@ fn about_body(s: &State) -> El {
             .w_full()
             .wrap(),
         )
-        .child(label(
-            "Free software under the GNU AGPL v3 or later. Source: github.com/Astryx-Labs/opendtf. UI built with Rune.",
-        ))
+        .child(
+            label(
+                "Free software under the GNU AGPL v3 or later. Source: github.com/Astryx-Labs/opendtf. \
+                 UI built with Rune.",
+            )
+            .w_full()
+            .wrap(),
+        )
 }
 
-fn getting_started_body() -> El {
-    let steps = [
+fn getting_started_body(printer_tools: bool) -> El {
+    let first = if printer_tools {
         (
             "1  Start the printer",
             "Connect USB and wait for “Ready” (Printer → Start printer runs the start-up again).",
-        ),
+        )
+    } else {
+        (
+            "1  Design only",
+            "The printer tools are off: OpenDTF prepares and exports files for any printer or \
+             transfer vendor. Settings › Printer tools turns them on.",
+        )
+    };
+    let last = if printer_tools {
+        (
+            "6  Check & print",
+            "Read the Preflight list, look at the White and ink layers, then ⌘P.",
+        )
+    } else {
+        (
+            "6  Check & export",
+            "Read the Preflight list, then File › Export… (⌘E) or File › Customer proof….",
+        )
+    };
+    let steps = [
+        first,
         (
             "2  Choose the media",
             "Media section: a roll (width, auto or fixed length) or a cut sheet (A4 … 13 × 19).",
@@ -1437,10 +1644,7 @@ fn getting_started_body() -> El {
             "5  Arrange",
             "Drag, nudge with the arrows, or Auto-nest to pack the media width.",
         ),
-        (
-            "6  Check & print",
-            "Read the Preflight list, look at the White and ink layers, then ⌘P.",
-        ),
+        last,
     ];
     let mut b = col().w_full().gap(10.0);
     for (t, d) in steps {
@@ -1462,7 +1666,7 @@ pub fn help_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             "help-shortcuts",
             "Keyboard shortcuts",
             "Common RIP and design-app keys.",
-            shortcuts_body(k),
+            shortcuts_body(s, k),
             640.0,
         ),
         Help::About => (
@@ -1476,14 +1680,14 @@ pub fn help_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             "help-updates",
             "Check for Updates",
             "Asks GitHub for the newest OpenDTF release.",
-            crate::view_update::check_body(k),
+            crate::view_update::check_body(s, k),
             420.0,
         ),
         Help::GettingStarted => (
             "help-start",
             "Getting started",
             "From a blank sheet to a print in six steps.",
-            getting_started_body(),
+            getting_started_body(s.printer_tools()),
             520.0,
         ),
     };
@@ -1504,4 +1708,70 @@ pub fn help_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(body)
         .footer(footer)
         .build(k, layer);
+}
+
+#[cfg(test)]
+mod about_tests {
+    use crate::{Help, State};
+    use rune::{Env, Runtime};
+
+    /// Every text in the About dialog, with the dialog's frame.
+    fn about_texts(window: (f32, f32)) -> ([f32; 4], Vec<(String, [f32; 4])>) {
+        let s = State {
+            help: Some(Help::About),
+            ..State::default()
+        };
+        let mut rt = Runtime::new(s, crate::view::view, window, Env::new(true, 1.0));
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        let dialog = els
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("help-about-dialog"))
+            .expect("the About dialog");
+        let texts = els
+            .iter()
+            .filter(|e| !e.exiting && e.role == "text" && e.path.starts_with(&dialog.path))
+            // The laid-out text's own width, not the box's: a line that
+            // doesn't wrap overflows its box and still has a box that fits.
+            .filter_map(|e| {
+                let [w, h] = e.text_size?;
+                Some((e.text.clone()?, [e.rect[0], e.rect[1], w, h]))
+            })
+            .collect();
+        let dialog = dialog.rect;
+        (dialog, texts)
+    }
+
+    fn assert_inside(window: (f32, f32)) {
+        let (dialog, texts) = about_texts(window);
+        assert!(
+            texts.iter().any(|(t, _)| t.contains("GNU AGPL")),
+            "license line not found: {texts:?}"
+        );
+        assert!(texts.len() >= 4, "too few About texts: {texts:?}");
+        for (t, r) in &texts {
+            assert!(
+                r[0] + r[2] <= dialog[0] + dialog[2] + 0.5,
+                "at {window:?} {t:?} ends at {} past the dialog's right edge {}",
+                r[0] + r[2],
+                dialog[0] + dialog[2]
+            );
+        }
+        assert!(
+            dialog[0] + dialog[2] <= window.0 + 0.5,
+            "dialog wider than the window"
+        );
+    }
+
+    #[test]
+    fn about_text_wraps_inside_the_dialog() {
+        assert_inside((1440.0, 900.0));
+    }
+
+    #[test]
+    fn about_text_wraps_inside_the_dialog_in_a_narrow_window() {
+        assert_inside((480.0, 760.0));
+    }
 }

@@ -39,6 +39,7 @@ fn unsaved_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         After::OpenJob(_) => "open the printed job",
         After::Close => "close the window",
         After::Quit => "quit",
+        After::RestartToUpdate => "restart and install the update",
     };
     let footer = row()
         .w_full()

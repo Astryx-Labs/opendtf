@@ -34,6 +34,7 @@ pub enum Page {
     #[default]
     General,
     Appearance,
+    PrinterTools,
     Updates,
     Media,
     PrintDefaults,
@@ -49,9 +50,10 @@ pub enum Page {
 
 impl Page {
     /// Sidebar order.
-    pub const ALL: [Page; 13] = [
+    pub const ALL: [Page; 14] = [
         Page::General,
         Page::Appearance,
+        Page::PrinterTools,
         Page::Updates,
         Page::Media,
         Page::PrintDefaults,
@@ -69,7 +71,7 @@ impl Page {
 
     pub fn group(self) -> &'static str {
         match self {
-            Page::General | Page::Appearance | Page::Updates => "App",
+            Page::General | Page::Appearance | Page::PrinterTools | Page::Updates => "App",
             Page::Media | Page::PrintDefaults | Page::HotFolder => "New sheets",
             Page::Connection
             | Page::Calibration
@@ -84,6 +86,7 @@ impl Page {
         match self {
             Page::General => "General",
             Page::Appearance => "Appearance",
+            Page::PrinterTools => "Printer tools",
             Page::Updates => "Updates",
             Page::Media => "Media & layout",
             Page::PrintDefaults => "Print defaults",
@@ -103,7 +106,8 @@ impl Page {
         match self {
             Page::General => "How OpenDTF opens and saves your work.",
             Page::Appearance => "Light or dark, or follow the system.",
-            Page::Updates => "Find out when a newer OpenDTF is out.",
+            Page::PrinterTools => "Show the tools for printing on a Lancelot M1630 Pro.",
+            Page::Updates => "Keep OpenDTF up to date.",
             Page::Media => "The film and spacing new sheets start with.",
             Page::PrintDefaults => "How new sheets print, until you change them in Output.",
             Page::HotFolder => "Artwork saved into a folder joins the queue as a new sheet.",
@@ -141,7 +145,26 @@ impl Page {
                 "subdivisions",
             ],
             Page::Appearance => &["theme", "dark", "light", "system", "colors"],
-            Page::Updates => &["check for updates", "version", "github", "new release"],
+            Page::PrinterTools => &[
+                "printer tools",
+                "i print on a lancelot m1630 pro",
+                "design only",
+                "export only",
+                "no printer",
+                "printer menu",
+                "usb",
+                "driver",
+                "show printer tools",
+            ],
+            Page::Updates => &[
+                "check for updates",
+                "install updates automatically",
+                "automatic updates",
+                "version",
+                "github",
+                "new release",
+                "what's new",
+            ],
             Page::Media => &[
                 "roll",
                 "sheet",
@@ -271,9 +294,76 @@ impl Page {
     }
 }
 
-/// The pages a search shows, in sidebar order.
-pub fn pages_for(query: &str) -> Vec<Page> {
-    Page::ALL.into_iter().filter(|p| p.matches(query)).collect()
+impl Page {
+    /// A page that is only about printing on the M1630 Pro, hidden while
+    /// the printer tools are off: the Printer section, Print defaults (the
+    /// print speed) and the Hot folder (it fills the print queue).
+    pub fn is_printer(self) -> bool {
+        self.group() == "Printer" || matches!(self, Page::PrintDefaults | Page::HotFolder)
+    }
+}
+
+/// The pages a search shows, in sidebar order. With the printer tools off
+/// (`printer_tools` false) the printer's pages are left out.
+pub fn pages_for(query: &str, printer_tools: bool) -> Vec<Page> {
+    Page::ALL
+        .into_iter()
+        .filter(|p| printer_tools || !p.is_printer())
+        .filter(|p| p.matches(query))
+        .collect()
+}
+
+/// The installer's answer to "I print on a Lancelot M1630 Pro from this PC"
+/// (Windows: `{userappdata}\OpenDTF\first-run.json`, `{"printer_tools":
+/// false}`), read once on the first launch and then removed.
+pub const FIRST_RUN_FILE: &str = "first-run.json";
+
+#[derive(Debug, Deserialize)]
+struct FirstRun {
+    printer_tools: bool,
+}
+
+/// Read and remove the installer's first-run file: `Some(printer_tools)`,
+/// or `None` if there is none or it doesn't read (then it is removed too,
+/// and the app asks).
+pub fn take_first_run(dir: &Path) -> Option<bool> {
+    let path = dir.join(FIRST_RUN_FILE);
+    let text = std::fs::read(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    // A UTF-8 byte order mark (some Windows tools write one) is fine.
+    let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&text);
+    serde_json::from_slice::<FirstRun>(text)
+        .ok()
+        .map(|f| f.printer_tools)
+}
+
+/// Files only an OpenDTF that has been used leaves in the settings folder:
+/// any of them means this isn't a new install.
+const USED_MARKERS: [&str; 7] = [
+    FILE,
+    "preferences.json.bak",
+    "recent-projects.txt",
+    "prices.json",
+    "print-presets.json",
+    "startup.log",
+    "startup-script.bin",
+];
+
+/// OpenDTF has been used with this settings folder before (preferences, a
+/// recent project, prices, presets, a start-up log or the queue).
+pub fn existing_install(dir: &Path) -> bool {
+    USED_MARKERS.iter().any(|f| dir.join(f).exists()) || dir.join(crate::queue::DIR).is_dir()
+}
+
+/// How the first launch decides the printer tools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstLaunch {
+    /// Used before: printer tools as saved (on for anyone from before 1.3).
+    Existing,
+    /// A new install the Windows installer answered for.
+    Installer(bool),
+    /// A new install: ask ("Welcome to OpenDTF").
+    Ask,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -340,6 +430,14 @@ pub struct Prefs {
     pub update_latest: Option<crate::update::Release>,
     /// A release the user chose to skip (its tag): no automatic notice for it.
     pub update_skip: String,
+    /// Settings › Updates › Install updates automatically: download newer
+    /// releases in the background (signature verified) and install them on
+    /// quit or restart. On by default, also for preferences from before 1.4
+    /// (they have no such key). Nothing happens while `check_updates` is off.
+    pub auto_install: bool,
+    /// An update being installed as OpenDTF quit (What's new next launch).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_installing: Option<crate::updater::Installing>,
     /// Snapping, smart guides and the grid (View menu).
     pub snap: crate::snap::SnapPrefs,
     /// Settings → Hot folder (off by default).
@@ -353,6 +451,20 @@ pub struct Prefs {
     pub pricing: crate::pricing::Pricing,
     /// File › Customer proof…: the last-used settings.
     pub proof: crate::proof::ProofPrefs,
+    /// Settings › Printer tools ("I print on a Lancelot M1630 Pro"). Off =
+    /// design and export only: no printer menus or status, and the printer
+    /// service (USB) never runs. On for everyone from before 1.3.
+    pub printer_tools: bool,
+    /// The 1.3 default (printer tools on) has been applied once to these
+    /// preferences (an older file has no `printer_tools`).
+    #[serde(default)]
+    pub printer_tools_applied: bool,
+    /// Windows: OpenDTF's printer driver is in Windows' driver store (the
+    /// last switch installed it), so while the printer is unplugged Settings
+    /// › Printer tools doesn't offer the install again. Cleared when the
+    /// printer shows up on another driver ([`crate::driver`]).
+    #[serde(default)]
+    pub driver_staged: bool,
 }
 
 /// The white-ink timing the user set: run times in seconds, intervals in
@@ -496,12 +608,17 @@ impl Default for Prefs {
             update_checked_at: 0,
             update_latest: None,
             update_skip: String::new(),
+            auto_install: true,
+            update_installing: None,
             snap: crate::snap::SnapPrefs::default(),
             hot_folder: crate::hotfolder::HotFolder::default(),
             white_ink: WhiteInk::default(),
             export: crate::export::ExportPrefs::default(),
             pricing: crate::pricing::Pricing::default(),
             proof: crate::proof::ProofPrefs::default(),
+            printer_tools: true,
+            printer_tools_applied: true,
+            driver_staged: false,
         }
     }
 }
@@ -530,12 +647,51 @@ impl Prefs {
         l
     }
 
-    /// Defaults that changed for existing preferences, applied once.
+    /// Defaults that changed for existing preferences, applied once; true
+    /// if one was (the preferences should be saved).
     /// 1.0: fast head start-up on (it was off and experimental before).
-    pub fn apply_one_time_defaults(&mut self) {
+    /// 1.3: printer tools on (everyone before 1.3 had them), never asked.
+    pub fn apply_one_time_defaults(&mut self) -> bool {
+        let mut changed = false;
         if !self.fast_default_applied {
             self.fast_startup = true;
             self.fast_default_applied = true;
+            changed = true;
+        }
+        if !self.printer_tools_applied {
+            self.printer_tools = true;
+            self.printer_tools_applied = true;
+            changed = true;
+        }
+        changed
+    }
+
+    /// Launch: the preferences, and whether the printer tools still need to
+    /// be asked about. A settings folder OpenDTF has used is an existing
+    /// install (printer tools as saved, the one-time defaults applied and
+    /// saved); a new one takes the installer's answer if it left one, else
+    /// asks. The installer's file is removed either way.
+    pub fn launch(dir: &Path) -> (Self, FirstLaunch) {
+        let existing = existing_install(dir);
+        let installer = take_first_run(dir);
+        if existing {
+            let mut l = crate::store::load_json::<Self>(&Self::path(dir), VERSION, "Preferences");
+            if let Some(w) = l.warning {
+                crate::store::warn(w);
+            }
+            if l.value.apply_one_time_defaults() && Self::path(dir).exists() {
+                let _ = l.value.save(dir);
+            }
+            return (l.value, FirstLaunch::Existing);
+        }
+        let mut p = Self::default();
+        match installer {
+            Some(on) => {
+                p.printer_tools = on;
+                let _ = p.save(dir);
+                (p, FirstLaunch::Installer(on))
+            }
+            None => (p, FirstLaunch::Ask),
         }
     }
 
@@ -646,7 +802,14 @@ impl State {
     /// Launch: load the preferences, apply the defaults and (if asked) open
     /// the last project. `dir` = the settings folder.
     pub fn init_prefs(&mut self, dir: &Path) {
-        self.prefs.prefs = Prefs::load(dir);
+        let (p, first) = Prefs::launch(dir);
+        self.prefs.prefs = p;
+        // Windows: whether OpenDTF's driver is already staged (Printer tools).
+        #[cfg(not(test))]
+        crate::driver::set_staged(self.prefs.prefs.driver_staged);
+        if first == FirstLaunch::Ask {
+            self.welcome = Some(true);
+        }
         self.apply_prefs_defaults();
         self.settle_sheet();
         self.push_keep_alive();
@@ -666,6 +829,13 @@ impl State {
 
     /// Show a Settings page (from the sidebar or another window's link).
     pub fn prefs_open_page(&mut self, page: Page) {
+        // Design only: a printer page (a link from elsewhere) shows the
+        // Printer tools page, where they're turned on.
+        let page = if page.is_printer() && !self.printer_tools() {
+            Page::PrinterTools
+        } else {
+            page
+        };
         self.prefs.page = page;
         self.prefs.select = None;
         if page == Page::Pricing {
@@ -675,7 +845,7 @@ impl State {
 
     /// ↑ / ↓ in the sidebar: the previous or next page the search shows.
     pub fn prefs_step(&mut self, d: i32) {
-        let pages = pages_for(&self.prefs.query.text);
+        let pages = pages_for(&self.prefs.query.text, self.printer_tools());
         if pages.is_empty() {
             return;
         }
@@ -686,7 +856,7 @@ impl State {
     /// The search changed: keep the open page if it still matches, else show
     /// the first match.
     pub fn prefs_query_changed(&mut self) {
-        let pages = pages_for(&self.prefs.query.text);
+        let pages = pages_for(&self.prefs.query.text, self.printer_tools());
         if let Some(first) = pages.first()
             && !pages.contains(&self.prefs.page)
         {
@@ -935,13 +1105,18 @@ mod tests {
             ),
             ("bidi_adjust", Page::Calibration, "two-way alignment"),
             ("check_updates", Page::Updates, "check for updates"),
+            (
+                "auto_install",
+                Page::Updates,
+                "install updates automatically",
+            ),
             ("snap", Page::General, "grid"),
             ("white_ink", Page::WhiteInk, "stirring"),
             ("white_ink", Page::WhiteInk, "circulation"),
         ];
         for (field, page, word) in place {
             assert!(
-                pages_for(word).contains(page),
+                pages_for(word, true).contains(page),
                 "{field}: searching {word:?} should find {page:?}"
             );
         }
@@ -984,8 +1159,16 @@ mod tests {
                 html_url: "https://example.invalid/v1.0.1".into(),
                 dmg_url: Some("https://example.invalid/a.dmg".into()),
                 exe_url: None,
+                ..Default::default()
             }),
             update_skip: "v1.0.0".into(),
+            auto_install: false,
+            update_installing: Some(crate::updater::Installing {
+                from: "1.4.0".into(),
+                tag: "v1.4.1".into(),
+                notes: "- Faster".into(),
+                html_url: "https://example.invalid/v1.4.1".into(),
+            }),
             snap: crate::snap::SnapPrefs {
                 enabled: false,
                 grid: true,
@@ -1025,6 +1208,161 @@ mod tests {
                 placement: crate::proof::Placement::LeftChest,
                 ..Default::default()
             },
+            printer_tools: false,
+            printer_tools_applied: true,
+            driver_staged: true,
+        }
+    }
+
+    #[test]
+    fn the_staged_driver_is_remembered() {
+        // Older files: not staged.
+        let old: Prefs = serde_json::from_str(r#"{"version":1}"#).unwrap();
+        assert!(!old.driver_staged);
+        let dir = temp_dir("staged");
+        let p = Prefs {
+            driver_staged: true,
+            ..Prefs::default()
+        };
+        p.save(&dir).unwrap();
+        assert!(Prefs::launch(&dir).0.driver_staged);
+    }
+
+    /// Every file in a fresh settings folder (by name).
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn a_new_install_asks_about_the_printer_tools() {
+        let dir = temp_dir("first-new");
+        let (p, first) = Prefs::launch(&dir);
+        assert_eq!(first, FirstLaunch::Ask);
+        assert!(p.printer_tools, "Yes is preselected");
+        assert!(names(&dir).is_empty(), "nothing saved until answered");
+        // Through the app: the welcome dialog is up, Yes chosen.
+        let mut s = State::default();
+        s.project.dir = Some(dir.clone());
+        s.init_prefs(&dir);
+        assert_eq!(s.welcome, Some(true));
+        assert!(s.modal_open(), "the welcome dialog is modal");
+        // "No, I only design and export", Continue: saved, never asked again.
+        s.welcome = Some(false);
+        s.answer_welcome();
+        assert_eq!(s.welcome, None);
+        assert!(!s.prefs.prefs.printer_tools);
+        let (p, first) = Prefs::launch(&dir);
+        assert_eq!(first, FirstLaunch::Existing);
+        assert!(!p.printer_tools, "the answer sticks");
+        let mut again = State::default();
+        again.init_prefs(&dir);
+        assert_eq!(again.welcome, None, "shown once");
+    }
+
+    #[test]
+    fn existing_preferences_keep_the_printer_tools_on_without_asking() {
+        // A 1.2 file: no printer_tools, no marker.
+        let dir = temp_dir("first-old");
+        std::fs::write(
+            dir.join(FILE),
+            r#"{"version":1,"theme":"light","fast_startup":true,"fast_default_applied":true}"#,
+        )
+        .unwrap();
+        let (p, first) = Prefs::launch(&dir);
+        assert_eq!(first, FirstLaunch::Existing);
+        assert!(p.printer_tools && p.printer_tools_applied);
+        assert_eq!(p.theme, Theme::Light, "the rest as saved");
+        // Persisted: the file now says so.
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(FILE)).unwrap()).unwrap();
+        assert_eq!(v["printer_tools"], true);
+        assert_eq!(v["printer_tools_applied"], true);
+        let mut s = State::default();
+        s.init_prefs(&dir);
+        assert_eq!(s.welcome, None, "never asked");
+        assert!(s.printer_tools());
+        // Turned off later: it stays off.
+        let mut p = p;
+        p.printer_tools = false;
+        p.save(&dir).unwrap();
+        assert!(!Prefs::launch(&dir).0.printer_tools);
+        // Any earlier use counts, even without a preferences file.
+        for f in ["recent-projects.txt", "startup.log", "prices.json"] {
+            let d = temp_dir("first-used");
+            std::fs::write(d.join(f), b"x").unwrap();
+            assert_eq!(Prefs::launch(&d).1, FirstLaunch::Existing, "{f}");
+            assert!(Prefs::launch(&d).0.printer_tools, "{f}");
+        }
+        let d = temp_dir("first-queue");
+        std::fs::create_dir_all(d.join(crate::queue::DIR)).unwrap();
+        assert_eq!(Prefs::launch(&d).1, FirstLaunch::Existing);
+    }
+
+    #[test]
+    fn the_installers_answer_is_applied_once_and_never_asked() {
+        for on in [false, true] {
+            let dir = temp_dir("first-installer");
+            std::fs::write(
+                dir.join(FIRST_RUN_FILE),
+                format!(r#"{{"printer_tools": {on}}}"#),
+            )
+            .unwrap();
+            let mut s = State::default();
+            s.init_prefs(&dir);
+            assert_eq!(s.welcome, None, "the installer answered");
+            assert_eq!(s.prefs.prefs.printer_tools, on);
+            assert!(!dir.join(FIRST_RUN_FILE).exists(), "consumed");
+            assert!(dir.join(FILE).is_file(), "saved");
+            assert_eq!(
+                Prefs::launch(&dir),
+                (s.prefs.prefs.clone(), FirstLaunch::Existing)
+            );
+        }
+        // An upgrade: the installer's file never changes a saved setting.
+        let dir = temp_dir("first-upgrade");
+        let p = Prefs {
+            printer_tools: true,
+            ..Prefs::default()
+        };
+        p.save(&dir).unwrap();
+        std::fs::write(dir.join(FIRST_RUN_FILE), r#"{"printer_tools": false}"#).unwrap();
+        let (p, first) = Prefs::launch(&dir);
+        assert_eq!(first, FirstLaunch::Existing);
+        assert!(p.printer_tools);
+        assert!(!dir.join(FIRST_RUN_FILE).exists(), "removed all the same");
+    }
+
+    #[test]
+    fn a_damaged_installer_file_is_ignored_and_the_app_asks() {
+        for bad in [
+            &b"{not json"[..],
+            br#"{"printer_tools": "yes"}"#,
+            br#"{}"#,
+            b"",
+            &[0xff, 0xfe, 0x00],
+        ] {
+            let dir = temp_dir("first-bad");
+            std::fs::write(dir.join(FIRST_RUN_FILE), bad).unwrap();
+            let (p, first) = Prefs::launch(&dir);
+            assert_eq!(first, FirstLaunch::Ask, "{bad:?}");
+            assert!(p.printer_tools);
+            assert!(!dir.join(FIRST_RUN_FILE).exists(), "removed");
+        }
+        assert_eq!(take_first_run(&temp_dir("first-none")), None);
+        // What install.ps1 and the setup .exe write, with or without a BOM.
+        for (text, want) in [
+            (&br#"{"printer_tools": false}"#[..], false),
+            (b"\xEF\xBB\xBF{\"printer_tools\": true}", true),
+        ] {
+            let dir = temp_dir("first-ps1");
+            std::fs::write(dir.join(FIRST_RUN_FILE), text).unwrap();
+            assert_eq!(take_first_run(&dir), Some(want));
         }
     }
 

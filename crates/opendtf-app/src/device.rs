@@ -145,6 +145,13 @@ pub struct Shared {
     /// What the printer was last given, and when (ms since 1970); `None`
     /// until a start-up or a send in this session, and after it went away.
     pub white_sent: Option<(WhiteTiming, i64)>,
+    /// The service thread is running (set by [`start`], cleared by the
+    /// thread when it has let go of the printer and ended).
+    pub alive: bool,
+    /// Settings › Printer tools turned off: the service lets go of the
+    /// printer and ends, between two of its steps (never during a
+    /// start-up or a send; the app only asks while the printer is idle).
+    pub stop: bool,
 }
 
 impl Default for Shared {
@@ -168,6 +175,8 @@ impl Default for Shared {
             last_startup: None,
             white_ink: WhiteTiming::default(),
             white_sent: None,
+            alive: false,
+            stop: false,
         }
     }
 }
@@ -410,6 +419,55 @@ pub fn spawn(shared: Handle, wake: rune::Waker) {
         .spawn(move || Service::new(shared, wake).run());
 }
 
+/// What [`start`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Started {
+    /// A new service thread is needed (the caller spawns it).
+    Spawn,
+    /// The thread was still running (asked to stop, not ended yet): it
+    /// carries on, no second one.
+    Resumed,
+    /// Already running.
+    Running,
+}
+
+/// Mark the service as running, under the lock, so there is never more
+/// than one: a thread still ending is kept instead of starting another.
+pub fn start(shared: &Handle) -> Started {
+    let Ok(mut s) = shared.lock() else {
+        return Started::Running;
+    };
+    match (s.alive, s.stop) {
+        (true, true) => {
+            s.stop = false;
+            Started::Resumed
+        }
+        (true, false) => Started::Running,
+        (false, _) => {
+            s.alive = true;
+            s.stop = false;
+            s.link = Link::Checking;
+            s.changed = true;
+            Started::Spawn
+        }
+    }
+}
+
+/// Ask the service to let go of the printer and end (Settings › Printer
+/// tools off). The UI only asks while nothing runs on the printer.
+pub fn stop(shared: &Handle) {
+    if let Ok(mut s) = shared.lock() {
+        s.request = None;
+        s.panel_request = None;
+        if s.alive {
+            s.stop = true;
+        }
+        s.link = Link::Absent;
+        s.name = None;
+        s.white_sent = None;
+    }
+}
+
 struct Service {
     shared: Handle,
     wake: rune::Waker,
@@ -495,8 +553,34 @@ impl Service {
         self.gate_dev = None;
     }
 
+    /// Printer tools turned off: let go of the device, then end (`true`).
+    /// The flag is looked at again after letting go, under the lock, so a
+    /// turn back on meanwhile keeps this thread instead of starting another.
+    fn stopping(&mut self) -> bool {
+        if !self.shared.lock().is_ok_and(|s| s.stop) {
+            return false;
+        }
+        self.release();
+        self.gate = None;
+        self.panel_session = false;
+        let Ok(mut s) = self.shared.lock() else {
+            return true;
+        };
+        if s.stop {
+            s.stop = false;
+            s.alive = false;
+            true
+        } else {
+            false
+        }
+    }
+
     fn run(mut self) {
         loop {
+            // Printer tools turned off (only ever asked while idle).
+            if self.stopping() {
+                return;
+            }
             // A print job, maintenance or a manual action owns the printer
             // (and its panel) until it ends.
             if print::busy() {
@@ -901,6 +985,42 @@ impl Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Printer tools off: the service ends at its next step, having let go
+    /// of the printer, and a start meanwhile keeps the same thread (never
+    /// two). Nothing here opens USB.
+    #[test]
+    fn the_service_stops_when_asked_and_never_runs_twice() {
+        let shared: Handle = Default::default();
+        let mut svc = Service::new(shared.clone(), Arc::new(|| {}));
+        // Not asked: it carries on.
+        assert!(!svc.stopping());
+        assert_eq!(start(&shared), Started::Spawn);
+        assert!(shared.lock().unwrap().alive);
+        assert_eq!(start(&shared), Started::Running, "one at a time");
+        // Asked to stop, then on again before the thread looked: it stays.
+        stop(&shared);
+        assert_eq!(shared.lock().unwrap().link, Link::Absent);
+        assert_eq!(start(&shared), Started::Resumed);
+        assert!(!svc.stopping(), "resumed: keeps running");
+        // Asked to stop: it lets go, ends and says so.
+        shared.lock().unwrap().panel_request = Some(PanelAction::Cut);
+        shared.lock().unwrap().request = Some(Request::Start);
+        stop(&shared);
+        {
+            let d = shared.lock().unwrap();
+            assert!(d.stop && d.alive);
+            assert!(d.request.is_none(), "a start-up asked for is dropped");
+            assert!(d.panel_request.is_none(), "so is a panel key");
+        }
+        assert!(svc.stopping());
+        assert!(svc.held.is_none() && svc.gate_dev.is_none(), "let go");
+        let d = shared.lock().unwrap();
+        assert!(!d.alive && !d.stop);
+        drop(d);
+        // Started again later: a new thread.
+        assert_eq!(start(&shared), Started::Spawn);
+    }
 
     #[test]
     fn white_ink_goes_only_to_a_started_idle_printer_that_lacks_it() {

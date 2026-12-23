@@ -59,7 +59,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !s.prefs.open {
         return;
     }
-    let pages = prefs::pages_for(&s.prefs.query.text);
+    let pages = prefs::pages_for(&s.prefs.query.text, s.printer_tools());
     // A search that hides the open page shows its first match instead.
     let page = if pages.contains(&s.prefs.page) || pages.is_empty() {
         s.prefs.page
@@ -99,6 +99,13 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 ),
         );
     let (dot, status) = crate::view::link_chip(s);
+    let printer_status = s.printer_tools().then(|| {
+        row()
+            .gap(8.0)
+            .center_y()
+            .child(el().size(8.0, 8.0).radius(4.0).fill(c(dot)))
+            .child(text(status).font(CAPTION).color(muted()).max_lines(1))
+    });
     let footer = row()
         .w_full()
         .px(20.0)
@@ -113,13 +120,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .shrink()
                 .min_w(0.0),
         )
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(el().size(8.0, 8.0).radius(4.0).fill(c(dot)))
-                .child(text(status).font(CAPTION).color(muted()).max_lines(1)),
-        )
+        .children(printer_status)
         .child(
             Button::new("Done")
                 .variant(ButtonVariant::Contrast)
@@ -253,14 +254,42 @@ fn sidebar(s: &State, k: &Kit, pages: &[Page], page: Page) -> El {
         }
         list = list.child(g);
     }
+    if !s.printer_tools() {
+        list = list.child(
+            col()
+                .key("prefs-printer-hidden")
+                .w_full()
+                .px(10.0)
+                .gap(6.0)
+                .child(text("PRINTER".to_string()).font(GROUP).color(muted()))
+                .child(
+                    text(
+                        "The Printer section, Print defaults and the Hot folder are hidden \
+                         while printer tools are off."
+                            .to_string(),
+                    )
+                    .font(CAPTION)
+                    .color(muted())
+                    .w_full()
+                    .wrap(),
+                )
+                .child(
+                    LinkButton::new("Printer tools…")
+                        .on_press(|s: &mut State| s.prefs_open_page(Page::PrinterTools))
+                        .build(k)
+                        .key("prefs-printer-hidden-link"),
+                ),
+        );
+    }
     list
 }
 
 /// A stable key fragment for a page.
-fn page_key(p: Page) -> &'static str {
+pub(crate) fn page_key(p: Page) -> &'static str {
     match p {
         Page::General => "general",
         Page::Appearance => "appearance",
+        Page::PrinterTools => "printer-tools",
         Page::Updates => "updates",
         Page::Media => "media",
         Page::PrintDefaults => "print-defaults",
@@ -303,7 +332,8 @@ fn page_body(s: &State, k: &Kit, layer: &mut Vec<El>, p: Page) -> Vec<El> {
     match p {
         Page::General => general(s, k, layer),
         Page::Appearance => appearance(s, k),
-        Page::Updates => updates(s, k),
+        Page::PrinterTools => crate::view_printer_tools::page(s, k),
+        Page::Updates => crate::view_update::page(s, k),
         Page::Media => media_page(s, k, layer),
         Page::PrintDefaults => print_defaults(s, k),
         Page::HotFolder => hot_folder(s, k),
@@ -578,60 +608,6 @@ fn appearance(s: &State, k: &Kit) -> Vec<El> {
     )]
 }
 
-fn updates(s: &State, k: &Kit) -> Vec<El> {
-    use crate::update::{self, Status};
-    let (line_text, col_) = if update::running().is_none() {
-        ("Development build: no update checks".to_string(), muted())
-    } else {
-        match update::snapshot().status {
-            Status::UpToDate => (
-                format!("Up to date · {}", opendtf_protocol::version::display()),
-                green(),
-            ),
-            Status::Available(r) => (format!("Update available: {}", r.shown()), amber()),
-            Status::Failed(_) => ("Couldn't check".to_string(), amber()),
-            Status::Checking => ("Checking…".to_string(), muted()),
-            Status::Idle if !s.prefs.prefs.check_updates => ("Checks are off".to_string(), muted()),
-            Status::Idle => ("Not checked yet".to_string(), muted()),
-        }
-    };
-    vec![card(
-        None,
-        vec![
-            setting(
-                "Check for updates",
-                "Asks GitHub once a day whether a newer OpenDTF is out. Nothing else is sent.",
-                switch(
-                    k,
-                    "prefs-check-updates",
-                    "Check for updates",
-                    s.prefs.prefs.check_updates,
-                    |s: &mut State| {
-                        let on = !s.prefs.prefs.check_updates;
-                        s.set_check_updates(on)
-                    },
-                ),
-            ),
-            setting(
-                "Status",
-                "",
-                row()
-                    .gap(12.0)
-                    .center_y()
-                    .child(
-                        text(line_text)
-                            .font(BODY)
-                            .color(col_)
-                            .key("prefs-update-status"),
-                    )
-                    .child(ghost(k, "Check now", "prefs-check-now", |_: &mut State| {
-                        crate::update::check()
-                    })),
-            ),
-        ],
-    )]
-}
-
 // ── New sheets ────────────────────────────────────────────────────────
 
 fn media_page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
@@ -721,18 +697,24 @@ fn media_page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         card(Some(card_title("Media for new sheets")), media_rows),
         card(
             Some(card_title("Layout")),
-            vec![
-                setting(
-                    "Start margin",
-                    "How far from the carriage's home end printing begins (Colorbox: 105 mm).",
-                    field(s, k, F_MARGIN, "Start margin", "mm", false),
-                ),
-                setting(
+            // Design only: the start margin is the printer's (hidden).
+            s.printer_tools()
+                .then(|| {
+                    setting(
+                        "Start margin",
+                        "How far from the carriage's home end printing begins (Colorbox: 105 \
+                         mm).",
+                        field(s, k, F_MARGIN, "Start margin", "mm", false),
+                    )
+                    .key("prefs-start-margin")
+                })
+                .into_iter()
+                .chain([setting(
                     "Gap",
                     "Spaces new and auto-nested items.",
                     field(s, k, F_GAP, "Gap", unit, true),
-                ),
-            ],
+                )])
+                .collect(),
         ),
         apply_card(k),
     ]
@@ -990,7 +972,12 @@ fn driver_card(k: &Kit) -> El {
     use crate::driver::{self, DriverKind, Target};
     let d = driver::snapshot();
     let now = match (&d.switching, &d.kind) {
-        (Some(Target::OpenDtf), _) => "Switching to OpenDTF's driver…".to_string(),
+        (Some(Target::OpenDtf), _) => match d.step {
+            driver::Step::Checking => "Checking that Colorbox is closed…",
+            driver::Step::Closing => "Closing Colorbox…",
+            driver::Step::Installing => "Switching to OpenDTF's driver…",
+        }
+        .to_string(),
         (Some(Target::Lancelot), _) => "Switching to the Lancelot driver…".to_string(),
         (None, _) if d.querying && d.kind.is_none() => "Checking…".to_string(),
         (None, Some(k)) => k.describe(),
@@ -1058,7 +1045,23 @@ fn driver_card(k: &Kit) -> El {
                 )),
         );
     }
-    if let Some(n) = d.note {
+    if let Some((title, help)) = driver::colorbox_prompt(&d)
+        && driver::scripts_dir().is_some()
+    {
+        // This page's button is "Use with OpenDTF".
+        let help = help.replace("Install driver…", "Use with OpenDTF");
+        rows.push(setting(
+            title,
+            &help,
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(crate::view_printer_tools::close_colorbox_button(
+                    k,
+                    "prefs-driver-close-colorbox",
+                )),
+        ));
+    } else if let Some(n) = d.note {
         rows.push(card_note(n).key("prefs-driver-note"));
     }
     card(Some(title), rows)
@@ -1677,13 +1680,16 @@ mod tests {
 
     #[test]
     fn search_filters_pages_by_title_and_keywords() {
-        assert_eq!(prefs::pages_for("").len(), Page::ALL.len());
-        assert_eq!(prefs::pages_for("power flush"), vec![Page::Maintenance]);
-        assert_eq!(prefs::pages_for("ALIGN"), vec![Page::Calibration]);
-        assert!(prefs::pages_for("driver").contains(&Page::Connection));
-        assert!(prefs::pages_for("theme").contains(&Page::Appearance));
-        assert!(prefs::pages_for("printer").contains(&Page::Connection));
-        assert!(prefs::pages_for("zzzz nothing").is_empty());
+        assert_eq!(prefs::pages_for("", true).len(), Page::ALL.len());
+        assert_eq!(
+            prefs::pages_for("power flush", true),
+            vec![Page::Maintenance]
+        );
+        assert_eq!(prefs::pages_for("ALIGN", true), vec![Page::Calibration]);
+        assert!(prefs::pages_for("driver", true).contains(&Page::Connection));
+        assert!(prefs::pages_for("theme", true).contains(&Page::Appearance));
+        assert!(prefs::pages_for("printer", true).contains(&Page::Connection));
+        assert!(prefs::pages_for("zzzz nothing", true).is_empty());
     }
 
     #[test]

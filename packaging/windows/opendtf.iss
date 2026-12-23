@@ -45,7 +45,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 #ifexist Stage + "\driver\wdi-simple.exe"
-Name: "usbdriver"; Description: "Switch the printer to OpenDTF's USB driver (WinUSB, needed to print; Colorbox can't print until you switch back in OpenDTF Preferences)"; GroupDescription: "Printer:"
+; Checked by default. Unchecked on a new install, OpenDTF starts in design
+; and export only mode (no printer menus, never opens USB); see [Code].
+Name: "usbdriver"; Description: "I print on a Lancelot M1630 Pro from this PC: install its USB driver (WinUSB; Colorbox can't print until you switch back in OpenDTF Settings)"; GroupDescription: "Printer (leave this off if you only design and export files):"
 #endif
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
@@ -74,3 +76,100 @@ Name: "{autodesktop}\OpenDTF"; Filename: "{app}\OpenDTF.exe"; IconFilename: "{ap
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\driver\install-driver.ps1"""; WorkingDir: "{app}\driver"; StatusMsg: "Installing the printer's USB driver (this can take a minute)..."; Flags: runhidden waituntilterminated; Tasks: usbdriver
 #endif
 Filename: "{app}\OpenDTF.exe"; Description: "{cm:LaunchProgram,OpenDTF}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// The printer question for the app's first launch: a new install (no
+// preferences yet) gets {userappdata}\OpenDTF\first-run.json saying
+// whether you print on the M1630 Pro from this PC (the usbdriver task), so
+// the app starts with the printer tools on or off without asking. The app
+// reads it once and removes it; it ignores it when OpenDTF was used before,
+// and an upgrade (preferences.json already there) never gets one, so an
+// existing setting never changes. The driver itself is installed by [Run].
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Dir, Answer: String;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+#ifexist Stage + "\driver\wdi-simple.exe"
+  Dir := ExpandConstant('{userappdata}\OpenDTF');
+  if FileExists(Dir + '\preferences.json') then
+    Exit;
+  if WizardIsTaskSelected('usbdriver') then
+    Answer := 'true'
+  else
+    Answer := 'false';
+  ForceDirectories(Dir);
+  SaveStringToFile(Dir + '\first-run.json', '{"printer_tools": ' + Answer + '}', False);
+#endif
+end;
+
+#ifexist Stage + "\driver\wdi-simple.exe"
+// Uninstalling: offer to give the printer back to the Lancelot driver, so
+// Colorbox can print again (Yes is the default, and what a silent uninstall
+// does). Only uninstalling runs this: an update installs over OpenDTF
+// (setup /VERYSILENT) and never uninstalls, so it never changes the driver.
+// restore-vendor-driver.ps1 switches back by deleting OpenDTF's own driver
+// package (opendtf_printer.inf), never the Lancelot (CYUSB3) one, and logs to
+// %ProgramData%\OpenDTF\restore-vendor-driver.log.
+var
+  DriverKept: Boolean;
+  DriverNote: String;
+
+function RunRestoreScript(Args: String; var Code: Integer): Boolean;
+begin
+  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' +
+    ExpandConstant('{app}\driver\restore-vendor-driver.ps1') + '" ' + Args,
+    ExpandConstant('{app}\driver'), SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Code, Answer: Integer;
+  ResultFile: String;
+  Output: AnsiString;
+begin
+  // usUninstall: before any file is removed, so the script is still there.
+  if CurUninstallStep = usUninstall then
+  begin
+    if not FileExists(ExpandConstant('{app}\driver\restore-vendor-driver.ps1')) then
+      Exit;
+    // Nothing to switch back: OpenDTF's driver isn't installed and the
+    // printer isn't on WinUSB (exit 10 means there is).
+    if not RunRestoreScript('-Check', Code) or (Code <> 10) then
+      Exit;
+    if UninstallSilent then
+      Answer := IDYES
+    else
+      Answer := MsgBox('Switch the printer back to the Lancelot driver so Colorbox can use it?' + #13#10#13#10 +
+        'OpenDTF''s printer driver is installed. Yes removes it, and Windows gives the printer back to ' +
+        'the Lancelot driver. No leaves the printer on OpenDTF''s driver.',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON1);
+    if Answer = IDYES then
+    begin
+      ResultFile := ExpandConstant('{tmp}\restore-vendor-driver.txt');
+      DeleteFile(ResultFile);
+      RunRestoreScript('-Quiet -ResultFile "' + ResultFile + '"', Code);
+      if Code <> 0 then
+      begin
+        DriverKept := True;
+        if not LoadStringFromFile(ResultFile, Output) then
+          Output := '';
+        DriverNote := 'The printer couldn''t be switched back to the Lancelot driver (code ' +
+          IntToStr(Code) + '). ' + Trim(String(Output));
+      end;
+    end
+    else
+    begin
+      DriverKept := True;
+      DriverNote := 'The printer still uses OpenDTF''s driver, so Colorbox can''t print. To give it ' +
+        'back to the Lancelot driver, reinstall OpenDTF and use Preferences > Printer > Connection > ' +
+        'Switch back to Lancelot, or run driver\restore-vendor-driver.ps1 from the OpenDTF Windows zip.';
+    end;
+  end;
+  // The last thing the uninstall says.
+  if (CurUninstallStep = usPostUninstall) and DriverKept and not UninstallSilent then
+    MsgBox(DriverNote, mbInformation, MB_OK);
+end;
+#endif

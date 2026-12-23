@@ -29,6 +29,11 @@ base64.workspace = true
 miniz_oxide = "0.8"
 # Proof PNGs with their resolution (pHYs); the same version the RIP uses.
 png = "0.18"
+# Update signatures: verifies the release's minisign signature over
+# SHA256SUMS.txt (Ed25519, no dependencies; MIT). See update_verify.rs.
+minisign-verify = "0.2.5"
+# The downloaded update's SHA-256 against the signed list (MIT/Apache-2.0).
+sha2 = "0.10"
 
 [features]
 # Live hot-patching of src/view.rs under `rune dev`.
@@ -64,3 +69,5 @@ assets = [
 opendtf-rip = { workspace = true, features = ["serde", "test-support"] }
 # Reading exported files back in the export tests.
 tiff = "0.11"
+# Signs throwaway test updates (the update signature tests only; MIT).
+minisign = "0.9"

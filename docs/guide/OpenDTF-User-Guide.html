@@ -12,7 +12,7 @@
   <h1>User Guide</h1>
   <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
-  <div class="meta"><span>Version 1.0.0-rc.21</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
+  <div class="meta"><span>Version 1.4.0</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
 </section>
 
 <nav class="toc">
@@ -20,7 +20,7 @@
   <ol>
     <li><span class="n">1</span><a href="#safety">Safety first</a></li>
     <li><span class="n">2</span><a href="#start">Getting started</a>
-      <ol><li><a href="#install">Install</a></li><li><a href="#first">First launch and printer start-up</a></li><li><a href="#windows-driver">The Windows printer driver</a></li></ol></li>
+      <ol><li><a href="#install">Install</a></li><li><a href="#first">First launch and printer start-up</a></li><li><a href="#design-only">Printer tools (design only)</a></li><li><a href="#windows-driver">The Windows printer driver</a></li></ol></li>
     <li><span class="n">3</span><a href="#tour">A tour of the workspace</a>
       <ol><li><a href="#control-bar">Toolbar and control bar</a></li><li><a href="#tools">Tools</a></li><li><a href="#panels">Panels</a></li><li><a href="#status">Status bar</a></li></ol></li>
     <li><span class="n">4</span><a href="#artwork">Adding artwork</a>
@@ -79,13 +79,16 @@
 <h3>Windows 10 and 11</h3>
 <p>The easiest way: open the Start menu, type <b>PowerShell</b>, open <b>Windows PowerShell</b>, paste this line and press Enter.</p>
 <pre>irm https://github.com/Astryx-Labs/opendtf/releases/latest/download/install.ps1 | iex</pre>
-<p>It downloads OpenDTF, checks it against the release's checksums, and installs it for your user account (no administrator rights needed). It adds Start menu entries and an entry in Settings → Apps, and offers to switch the printer to OpenDTF's USB driver. Because PowerShell downloads the files itself, Windows doesn't show its download warnings.</p>
-<p>There is also a regular installer (<code>OpenDTF-…-windows-x86_64-setup.exe</code>) and a portable <code>.zip</code>. Those aren't code-signed, so Edge and Windows SmartScreen warn the first time. Choose <b>Keep</b> and <b>Keep anyway</b> for the download, then <b>More info → Run anyway</b> for the installer. The <a href="https://github.com/Astryx-Labs/opendtf/blob/main/docs/WINDOWS.md">Windows guide</a> walks through each warning with screenshots.</p>
+<p>It downloads OpenDTF, checks it against the release's checksums, and installs it for your user account (no administrator rights needed). It adds Start menu entries and an entry in Settings → Apps, and asks <span class="ui">Do you print on a Lancelot M1630 Pro from this PC?</span> Press Enter for yes, which installs the printer's USB driver; answer <code>n</code> to install without it and start OpenDTF with the <a href="#design-only">printer tools</a> off. Because PowerShell downloads the files itself, Windows doesn't show its download warnings.</p>
+<p>There is also a regular installer (<code>OpenDTF-…-windows-x86_64-setup.exe</code>) and a portable <code>.zip</code>. The installer's checkbox <span class="ui">I print on a Lancelot M1630 Pro from this PC: install its USB driver</span> is on by default. If you only design and export files, untick it: no driver is installed and OpenDTF starts with the <a href="#design-only">printer tools</a> off, without asking. Updating an installed OpenDTF never changes that setting.</p>
+<p>The regular installer and the <code>.zip</code> Those aren't code-signed, so Edge and Windows SmartScreen warn the first time. Choose <b>Keep</b> and <b>Keep anyway</b> for the download, then <b>More info → Run anyway</b> for the installer. The <a href="https://github.com/Astryx-Labs/opendtf/blob/main/docs/WINDOWS.md">Windows guide</a> walks through each warning with screenshots.</p>
 
 <h3>Linux</h3>
 <p>Use the <code>.AppImage</code>, the <code>.deb</code> (Debian, Ubuntu) or the tarball. The <code>.deb</code> and the tarball's <code>install.sh</code> set up USB access for the printer.</p>
 
 <h2 id="first">First launch and printer start-up</h2>
+<p>The first time you open a new install, OpenDTF asks <span class="ui">Do you print on a Lancelot M1630 Pro?</span> Choose <span class="ui">Yes, set up my printer</span> (the default) to print, or <span class="ui">No, I only design and export</span> to use OpenDTF without a printer (see <a href="#design-only">Printer tools</a>), then <span class="ui">Continue</span>. Below the two choices, <span class="ui">Keep OpenDTF up to date automatically</span> is checked; uncheck it if you'd rather update by hand (see <a href="#updates">Updates</a>). It asks only once; the Windows installer answers it for you, and if you used OpenDTF before, it never asks.</p>
+<p>With the printer tools on:</p>
 <ol class="steps">
   <li>Plug the printer into USB and switch it on.</li>
   <li>Open OpenDTF. It finds the printer and starts it with its <b>built-in start-up</b>; there are no capture files or setup scripts to provide. The printer button at the top right shows the progress, then <span class="ui">M1630 Pro ready</span>.</li>
@@ -98,6 +101,17 @@
 <p><b>Fast head start-up</b>, on the same page, makes the built-in start-up quicker by sending the head settings in fewer transfers. It's on by default. Every value is still read back and checked; if anything differs, the start-up stops, the head is capped, and OpenDTF turns the option off and uses the standard start-up from then on.</p>
 <p>Color works out of the box: OpenDTF has a <b>built-in M1630 profile</b>. If you have the printer's profile package (<code>.pmm</code>), OpenDTF finds and loads it on its own; you can also choose it under <span class="ui">Color</span>.</p>
 
+<h2 id="design-only">Printer tools (design only)</h2>
+<p>If you don't print on a Lancelot M1630 Pro, turn the printer tools off: <b>Settings → App → Printer tools</b>, switch <span class="ui">I print on a Lancelot M1630 Pro</span> off, or untick <b>View → Show printer tools</b>. OpenDTF is then for design and export only:</p>
+<ul>
+  <li>The <span class="ui">Printer</span> menu, the printer status (top right and in the status bar), <span class="ui">Print sheet</span>, the job queue and history, the LPI test print and the Settings pages for the printer, print defaults and the hot folder are hidden. <span class="ui">Export…</span> takes Print sheet's place.</li>
+  <li>So are the settings that only change how the M1630 Pro prints: the <span class="ui">Ink volume</span>, <span class="ui">White</span>, <span class="ui">Color</span> and <span class="ui">Output</span> sections on the right (export and proofs take your designs as edited, and the receiving RIP makes the white underbase), the start margin and the printable width. Halftones and knockouts stay in the Halftone tool.</li>
+  <li>OpenDTF never connects to a printer: it doesn't look for one on USB, and a printer you plug in is ignored. You don't need the printer driver.</li>
+  <li>Everything else stays: editing, halftones and knockouts, nesting, <a href="#export">Export</a>, <a href="#proof">Customer proofs</a>, <a href="#pricing">Pricing</a> and the cost estimate.</li>
+</ul>
+<p>Turn it back on the same way. The printer menus come back right away and OpenDTF starts looking for the printer; your earlier printer settings (alignment, white ink, maintenance) are still there. You can turn the printer tools off only while the printer is idle: not during a print, a cleaning, a move or the start-up. A queue that was started waits to be started again.</p>
+<p>On Windows, if the printer driver isn't installed when you turn the tools on, the page says so and offers <span class="ui">Install driver…</span>. With the printer unplugged, that installs the driver for later, and the page then reads <span class="ui">the printer driver is installed. It's used when you plug in and switch on the printer.</span> If Colorbox is open, OpenDTF doesn't ask Windows for permission: it says <span class="ui">Colorbox is open and holding the printer</span> and offers <span class="ui">Close Colorbox and install driver…</span> (see <a href="#windows-driver">the Windows printer driver</a>). On Linux, if the printer's USB permission rule isn't installed, it shows the command to run.</p>
+
 <h2 id="windows-driver">The Windows printer driver</h2>
 <p>On Windows, a program needs a USB driver to reach the printer, and <b>a printer has one driver at a time</b>:</p>
 <table>
@@ -107,8 +121,10 @@
 </table>
 <p><b>Do you need this?</b> Only on a Windows PC that also runs Colorbox, which is usually the Lancelot laptop that ships with the printer. On a Windows PC without Colorbox, on a Mac and on Linux, OpenDTF sets up the printer once and you never switch.</p>
 <p>You can keep Colorbox installed and switch either way at any time, in <b>Preferences → Printer → Connection</b>: <span class="ui">Use with OpenDTF</span> or <span class="ui">Switch back to Lancelot (Colorbox)</span>. Windows asks for administrator rights for each switch.</p>
-<div class="callout warn"><b>Close Colorbox before you switch</b>Colorbox's background driver keeps the printer busy. If it's still running, Windows can't switch the printer right away and may ask for a restart. The driver step checks for Colorbox first, offers to close it, and then confirms that the printer really switched.</div>
+<div class="callout warn"><b>Close Colorbox before you switch</b>Colorbox's background driver keeps the printer busy. If it's still running, Windows can't switch the printer right away and may ask for a restart. OpenDTF checks for Colorbox and its <code>C_M1630 Pro_Driver</code> helper before Windows asks for permission. If they're running, it offers <span class="ui">Close Colorbox and install driver…</span>: after you confirm, it closes Colorbox the way clicking X does (save your work in Colorbox first), stops the helper, and only then switches the driver. If Colorbox doesn't close, nothing is changed; close it yourself and try again. Every switch ends with a message: done, installed for when you plug in the printer, Windows didn't get permission, or a code to send us with <b>Help → Export support bundle…</b>.</div>
 <figure><img src="../screenshots/windows-driver.png" alt="Preferences, Printer, Connection"><figcaption>Preferences → Printer → Connection: which driver the printer uses, and the switch buttons (Windows only).</figcaption></figure>
+<h3 id="windows-uninstall">Uninstalling on Windows</h3>
+<p>If OpenDTF's printer driver is installed, uninstalling OpenDTF asks <b>Switch the printer back to the Lancelot driver so Colorbox can use it?</b> Yes is the default (and what a silent uninstall does): OpenDTF's driver is removed and Windows gives the printer back to the Lancelot driver, so Colorbox can print again. Colorbox can stay open. With the printer unplugged, Windows sets it up on the Lancelot driver the next time you plug it in, if that driver is installed. Only OpenDTF's own driver is ever removed. Answer No and the printer keeps OpenDTF's driver; Colorbox can't print until you switch back (reinstall OpenDTF and use <span class="ui">Switch back to Lancelot (Colorbox)</span>, or run <code>driver\restore-vendor-driver.ps1</code> from the Windows zip). Updates never ask this and never change the driver.</p>
 
 <!-- ───────────────────────────────── 3 ───────────────────────────────── -->
 <h1 class="chapter" id="tour"><span class="num">3</span>A tour of the workspace</h1>
@@ -142,8 +158,8 @@
   <tr><td>Select</td><td><kbd>V</kbd></td><td>Select, move and resize items; drag across the sheet to select several.</td></tr>
   <tr><td>Hand</td><td><kbd>H</kbd></td><td>Pan the sheet. Hold <kbd>Space</kbd> with any tool to pan.</td></tr>
   <tr><td>Crop</td><td><kbd>C</kbd></td><td>Crop the selected item, free or to a ratio; <kbd>Enter</kbd> applies.</td></tr>
-  <tr><td>Remove background</td><td><kbd>B</kbd></td><td>Clear a background color (connected area or everywhere) and clean the edges.</td></tr>
-  <tr><td>Magic wand</td><td><kbd>W</kbd></td><td>Click areas to remove them.</td></tr>
+  <tr><td>Remove background</td><td><kbd>B</kbd></td><td>Clear background colors (connected area or everywhere, several areas per design) and clean the edges.</td></tr>
+  <tr><td>Magic wand</td><td><kbd>W</kbd></td><td>Click an area to remove it; Shift-click adds another.</td></tr>
   <tr><td>Adjust colors</td><td><kbd>A</kbd></td><td>Curves, levels, color, replace color, detail and upscaling, non-destructive.</td></tr>
   <tr><td>Halftone</td><td><kbd>⌘K</kbd></td><td>Halftone screens and knockouts to the garment.</td></tr>
   <tr><td>Text</td><td><kbd>T</kbd></td><td>Click on the sheet to type, or drag to draw a text box.</td></tr>
@@ -262,8 +278,10 @@
 <figure><img src="../screenshots/editing.png" alt="Curves"><figcaption>Curves over the histogram, live on the photo.</figcaption></figure>
 
 <h2 id="bg">Remove background and magic wand</h2>
-<p><b>Remove background</b> (<kbd>B</kbd>) clears a color: the <span class="ui">Connected</span> area or that color everywhere (<span class="ui">Global</span>), with a tolerance and one-click <span class="ui">Remove white</span> or <span class="ui">Remove black</span>. Its <b>Edges</b> section chokes and feathers the cut edge, and can remove ghost pixels. The <b>Magic wand</b> (<kbd>W</kbd>) removes areas you click. <span class="ui">Restore background</span> (<span class="ui">Restore</span> with the wand) in the tool bar brings the background back.</p>
-<figure class="half"><img src="img/remove-bg.jpg" alt="Remove background"><figcaption>Remove background: the color to clear, area, tolerance and edges.</figcaption></figure>
+<p><b>Remove background</b> (<kbd>B</kbd>) clears a color: click the artwork, and the <span class="ui">Connected</span> area of that color (or that color everywhere, <span class="ui">Global</span>) is cleared, within the <span class="ui">Tolerance</span>. Cleared pixels get no ink and no white.</p>
+<p>A background often needs more than one color, such as a white backdrop and the gray shadow on the floor under the subject. <b>Shift-click</b> the artwork (or press <span class="ui">Add area · or Shift-click the artwork</span>, then click) to add another <b>area</b>. Each area clears its own color with its own Tolerance and its own Connected or Global choice, and together they make one cutout. The <span class="ui">Cleared areas</span> list shows a card for each: its numbered pin, its color, its Tolerance and Connected | Global, and <span class="ui">×</span> to remove it. Click a card to select that area. A click without Shift replaces the selected area, as before. The areas' numbered pins show on the artwork. Drag a pin to move its area: it takes the color under the new point, as a new click would. Adding, removing or moving an area, and each Tolerance drag, is one step you can undo. A design can have up to 8 areas.</p>
+<p><span class="ui">Remove white</span> and <span class="ui">Remove black</span> set the selected area to clear white or black from the edges of the artwork (or everywhere with Global), keeping its Tolerance. With no area yet, they add one. The <b>Edges</b> section chokes and feathers the edge of the whole cutout, and can remove ghost pixels. The <b>Magic wand</b> (<kbd>W</kbd>) works the same way: a click clears the connected area there, and Shift-click adds another area. <span class="ui">Restore background</span> (<span class="ui">Restore</span> with the wand) in the tool bar brings the whole background back. Projects saved before 1.4 open with their one color as Area 1, unchanged.</p>
+<figure class="half"><img src="img/remove-bg.jpg" alt="Remove background with three cleared areas"><figcaption>Remove background: three cleared areas (the backdrop, and two floor shadows Shift-clicked by the paws), each with its own tolerance, and Choke 1 px with Remove ghost pixels for the photo's grain.</figcaption></figure>
 
 <h2 id="halftone">Halftones and knockouts</h2>
 <p>The <b>Halftone</b> tool (<kbd>⌘K</kbd>) has one panel, <b>Halftone &amp; knockout</b>. Select a design on the sheet, then work down the panel:</p>
@@ -490,7 +508,8 @@
   <tr><td colspan="2"><b>App</b></td></tr>
   <tr><td>General</td><td>Open the last project on launch · Show rulers · Units (inches or millimeters) · Grid spacing and subdivisions · Autosave for crash recovery (every 1, 2, 5 or 10 minutes, or off)</td></tr>
   <tr><td>Appearance</td><td>Theme: Dark, Light or System. The canvas around the sheet stays neutral gray in either theme, so artwork colors read the same.</td></tr>
-  <tr><td>Updates</td><td>Check for updates (on by default) · the current status · Check now</td></tr>
+  <tr><td>Printer tools</td><td>I print on a Lancelot M1630 Pro (on, or off for design and export only; chapter 2) · Windows: Install driver… if it's missing · Linux: the USB permission command if the rule is missing</td></tr>
+  <tr><td>Updates</td><td>Install updates automatically (on by default) · Check for updates (on by default) · the current status · Restart to install · Check now · Skip this version</td></tr>
   <tr><td colspan="2"><b>New sheets</b></td></tr>
   <tr><td>Media &amp; layout</td><td>Roll or sheet · roll width or sheet size · start margin · gap between items · Apply to this sheet</td></tr>
   <tr><td>Print defaults</td><td>Print speed for new sheets · Apply to this sheet</td></tr>
@@ -538,8 +557,20 @@
   <li><b>Autosave</b> keeps a recovery copy of unsaved work and offers it after a crash. It never overwrites your project.</li>
 </ul>
 
-<h2>Updates</h2>
-<p>OpenDTF asks GitHub once a day whether a newer version is out. Nothing else is sent. When one is, <span class="ui">Update available</span> appears in the status bar (never during a print), with <b>What's new</b> and a download link; on Windows, it also shows the update line with a Copy button. It never downloads or installs anything by itself. <b>Help → Check for Updates…</b> checks right away, and Settings → Updates turns the check off.</p>
+<h2 id="updates">Updates</h2>
+<p>OpenDTF asks GitHub once a day whether a newer version is out. Nothing else is sent. <b>Settings → Updates</b> shows the version you're on, where the update stands, and two switches:</p>
+<ul>
+  <li><b>Install updates automatically</b> (on by default, also after updating from 1.3): a new stable release downloads in the background while you work, and installs when you <b>restart</b> or the next time you <b>quit</b> OpenDTF. The status bar then shows <span class="ui">Update ready</span>; its <span class="ui">Restart to install</span> quits (asking about unsaved changes first, as on any quit), installs and opens the new version. Nothing pops up over your work.</li>
+  <li><b>Check for updates</b>: off, OpenDTF never contacts GitHub and nothing downloads or installs. You can still check by hand with <span class="ui">Check now</span> or <b>Help → Check for Updates…</b>.</li>
+</ul>
+<figure><img src="img/prefs-updates.jpg" alt="Settings › Updates"><figcaption>Settings → Updates: OpenDTF 1.4.1 downloaded, its signature verified, ready to install.</figcaption></figure>
+<p><b>The signature check.</b> Every release is signed by the OpenDTF project when it is built. Before installing, OpenDTF checks that signature with the project's key built into the app, then checks the downloaded file against the signed checksums. If anything doesn't match, the download is deleted, nothing is installed, and Settings → Updates says it <span class="ui">couldn't be verified</span>; OpenDTF tries again later. Downloads come only from GitHub.</p>
+<p><b>While printing.</b> An update never installs while the printer is printing, cleaning or moving, while the queue has jobs, or while a print or maintenance dialog is open. The chip then reads <span class="ui">Update after printing</span>, and <span class="ui">Restart to install</span> waits until the printer is idle. Quitting during a print leaves the update for the next quit.</p>
+<figure class="half"><img src="img/update-waiting-print.jpg" alt="Update after printing"><figcaption>A job prints: the update waits.</figcaption></figure>
+<p><b>Which releases.</b> Stable releases only, never an older version, and never one you chose to <span class="ui">Skip this version</span>. Test versions (release candidates) are offered only if you installed one yourself.</p>
+<p><b>On each system.</b> macOS replaces OpenDTF.app where it is (it keeps the old one until the new one is in place, and puts it back if anything fails); running from the disk image or a folder you can't change shows a notice instead. On Windows the installer runs on its own after OpenDTF quits; Windows asks for permission, as for any install. It keeps your printer driver as it is. A PowerShell (<code>install.ps1</code>) install updates the same way without asking; the portable zip shows a notice. On Linux the AppImage replaces itself; <code>.deb</code> and tarball installs show a notice: update them with your package manager or the new download.</p>
+<p>After an update, the first launch shows <span class="ui">What's new in OpenDTF …</span> once, with the release notes and a link to the full notes on GitHub.</p>
+<p>With automatic updates off (or where a system can't update itself), <span class="ui">Update available</span> appears in the status bar instead (never during a print), with <b>What's new</b> and a download link; on Windows, it also shows the update line with a Copy button.</p>
 
 <h2>Keyboard shortcuts</h2>
 <p class="small">Shown as on macOS; use Ctrl for ⌘ on Windows and Linux. Press <kbd>?</kbd> in the app for this list.</p>

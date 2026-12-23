@@ -13,7 +13,7 @@
 //! (pixel sizes follow the proxy), so live slider drags stay interactive on
 //! large photos.
 
-use image::{Rgba, RgbaImage, imageops};
+use image::{RgbaImage, imageops};
 
 pub use crate::filters::{ColorReplace, Denoise, Upscale};
 pub use crate::tone::{CURVE_MAX, Curve, Levels};
@@ -149,13 +149,16 @@ pub enum BgMode {
     Flood,
 }
 
+/// One cleared area of background removal: the color it clears, how close
+/// a pixel must be, and where it was clicked. Several areas make one cutout
+/// ([`RemoveBg`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
     serde(default)
 )]
-pub struct RemoveBg {
+pub struct BgArea {
     pub color: [u8; 3],
     /// Color distance in percent of the RGB cube diagonal, 0…100.
     pub tolerance: f32,
@@ -165,7 +168,7 @@ pub struct RemoveBg {
     pub seed: Option<[f32; 2]>,
 }
 
-impl Default for RemoveBg {
+impl Default for BgArea {
     fn default() -> Self {
         Self {
             color: [255, 255, 255],
@@ -173,6 +176,171 @@ impl Default for RemoveBg {
             mode: BgMode::Flood,
             seed: None,
         }
+    }
+}
+
+/// Most areas one design's background removal keeps.
+pub const MAX_BG_AREAS: usize = 8;
+
+/// Background removal: the union of up to [`MAX_BG_AREAS`] cleared areas,
+/// each with its own color, tolerance, mode and click point. Always at
+/// least one area (no removal is `Edits::remove_bg == None`).
+///
+/// Project files: the first area is written as the flat `color`,
+/// `tolerance`, `mode` and `seed` fields of the one-area format older
+/// versions read and write; `areas` lists every area when there are more.
+/// An old file (flat fields only) loads as one area.
+#[derive(Debug, Clone, Copy)]
+pub struct RemoveBg {
+    areas: [BgArea; MAX_BG_AREAS],
+    len: u8,
+}
+
+impl Default for RemoveBg {
+    fn default() -> Self {
+        Self::one(BgArea::default())
+    }
+}
+
+impl PartialEq for RemoveBg {
+    fn eq(&self, o: &Self) -> bool {
+        self.areas() == o.areas()
+    }
+}
+
+impl From<BgArea> for RemoveBg {
+    fn from(a: BgArea) -> Self {
+        Self::one(a)
+    }
+}
+
+impl RemoveBg {
+    /// One area.
+    pub fn one(a: BgArea) -> Self {
+        let mut areas = [BgArea::default(); MAX_BG_AREAS];
+        areas[0] = a;
+        Self { areas, len: 1 }
+    }
+
+    /// The areas from a list: `None` when it is empty; past
+    /// [`MAX_BG_AREAS`] the rest are dropped.
+    pub fn from_areas(list: &[BgArea]) -> Option<Self> {
+        let (first, rest) = list.split_first()?;
+        let mut r = Self::one(*first);
+        for a in rest {
+            r.push(*a);
+        }
+        Some(r)
+    }
+
+    pub fn areas(&self) -> &[BgArea] {
+        &self.areas[..self.len as usize]
+    }
+
+    pub fn areas_mut(&mut self) -> &mut [BgArea] {
+        &mut self.areas[..self.len as usize]
+    }
+
+    /// The first area (an old project's only one).
+    pub fn first(&self) -> &BgArea {
+        &self.areas[0]
+    }
+
+    pub fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    /// Never: there is always one area. (For the `len` lint.)
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.len() >= MAX_BG_AREAS
+    }
+
+    pub fn get(&self, i: usize) -> Option<&BgArea> {
+        self.areas().get(i)
+    }
+
+    pub fn get_mut(&mut self, i: usize) -> Option<&mut BgArea> {
+        self.areas_mut().get_mut(i)
+    }
+
+    /// Add an area: its index, or `None` when full.
+    pub fn push(&mut self, a: BgArea) -> Option<usize> {
+        if self.is_full() {
+            return None;
+        }
+        let i = self.len();
+        self.areas[i] = a;
+        self.len += 1;
+        Some(i)
+    }
+
+    /// Remove area `i`. `None` when it was the last one (no removal left).
+    pub fn without(&self, i: usize) -> Option<Self> {
+        if i >= self.len() {
+            return Some(*self);
+        }
+        let mut list: Vec<BgArea> = self.areas().to_vec();
+        list.remove(i);
+        Self::from_areas(&list)
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize)]
+struct RemoveBgOut<'a> {
+    color: [u8; 3],
+    tolerance: f32,
+    mode: BgMode,
+    seed: Option<[f32; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    areas: Option<&'a [BgArea]>,
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for RemoveBg {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let a = self.first();
+        RemoveBgOut {
+            color: a.color,
+            tolerance: a.tolerance,
+            mode: a.mode,
+            seed: a.seed,
+            areas: (self.len() > 1).then(|| self.areas()),
+        }
+        .serialize(s)
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct RemoveBgIn {
+    color: Option<[u8; 3]>,
+    tolerance: Option<f32>,
+    mode: Option<BgMode>,
+    #[serde(default)]
+    seed: Option<[f32; 2]>,
+    #[serde(default)]
+    areas: Vec<BgArea>,
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for RemoveBg {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let w = RemoveBgIn::deserialize(d)?;
+        if let Some(r) = Self::from_areas(&w.areas) {
+            return Ok(r);
+        }
+        let def = BgArea::default();
+        Ok(Self::one(BgArea {
+            color: w.color.unwrap_or(def.color),
+            tolerance: w.tolerance.unwrap_or(def.tolerance),
+            mode: w.mode.unwrap_or(def.mode),
+            seed: w.seed,
+        }))
     }
 }
 
@@ -657,74 +825,24 @@ pub fn adjust(img: &mut RgbaImage, a: &Adjust) {
     }
 }
 
-fn dist_pct(p: &Rgba<u8>, c: [u8; 3]) -> f32 {
+/// Color distance of pixel `p` (RGB…) from `c`, in percent of the RGB cube
+/// diagonal.
+pub(crate) fn dist_pct(p: &[u8], c: [u8; 3]) -> f32 {
     let d: f32 = (0..3)
         .map(|i| {
-            let x = p.0[i] as f32 - c[i] as f32;
+            let x = p[i] as f32 - c[i] as f32;
             x * x
         })
         .sum();
     d.sqrt() / 441.673 * 100.0
 }
 
-/// Clear the background: matching pixels get alpha 0 (no ink, no white).
+/// Clear the background: every pixel in any area's cleared region gets
+/// alpha 0 (no ink, no white). Each area's region is found on the same
+/// input, so the cutout is their union whatever the order
+/// ([`crate::bgmask`], which caches each area's mask).
 pub fn remove_bg(img: &mut RgbaImage, bg: &RemoveBg) {
-    let (w, h) = img.dimensions();
-    if w == 0 || h == 0 {
-        return;
-    }
-    let tol = bg.tolerance.max(0.0);
-    let hit = |p: &Rgba<u8>| p.0[3] == 0 || dist_pct(p, bg.color) <= tol;
-    match bg.mode {
-        BgMode::Global => {
-            for p in img.pixels_mut() {
-                if dist_pct(p, bg.color) <= tol {
-                    p.0[3] = 0;
-                }
-            }
-        }
-        BgMode::Flood => {
-            let mut seen = vec![false; (w * h) as usize];
-            let mut stack: Vec<(u32, u32)> = Vec::new();
-            match bg.seed {
-                Some([u, v]) => {
-                    let x = ((u * w as f32) as u32).min(w - 1);
-                    let y = ((v * h as f32) as u32).min(h - 1);
-                    stack.push((x, y));
-                }
-                None => {
-                    for x in 0..w {
-                        stack.push((x, 0));
-                        stack.push((x, h - 1));
-                    }
-                    for y in 0..h {
-                        stack.push((0, y));
-                        stack.push((w - 1, y));
-                    }
-                }
-            }
-            while let Some((x, y)) = stack.pop() {
-                let i = (y * w + x) as usize;
-                if seen[i] || !hit(img.get_pixel(x, y)) {
-                    continue;
-                }
-                seen[i] = true;
-                img.get_pixel_mut(x, y).0[3] = 0;
-                if x > 0 {
-                    stack.push((x - 1, y));
-                }
-                if x + 1 < w {
-                    stack.push((x + 1, y));
-                }
-                if y > 0 {
-                    stack.push((x, y - 1));
-                }
-                if y + 1 < h {
-                    stack.push((x, y + 1));
-                }
-            }
-        }
-    }
+    crate::bgmask::clear(img, bg.areas());
 }
 
 /// Erode alpha by `n` pixels (square neighbourhood).
@@ -818,6 +936,7 @@ pub fn sample(img: &RgbaImage, u: f32, v: f32) -> Option<[u8; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::Rgba;
 
     fn grad() -> RgbaImage {
         RgbaImage::from_fn(40, 20, |x, y| {
@@ -957,20 +1076,20 @@ mod tests {
         let mut global = img.clone();
         remove_bg(
             &mut global,
-            &RemoveBg {
+            &RemoveBg::one(BgArea {
                 mode: BgMode::Global,
                 ..Default::default()
-            },
+            }),
         );
         assert_eq!(global.get_pixel(15, 15).0[3], 0, "global clears all white");
         // A seed inside the ring floods only the centre.
         let mut seeded = img.clone();
         remove_bg(
             &mut seeded,
-            &RemoveBg {
+            &RemoveBg::one(BgArea {
                 seed: Some([0.5, 0.5]),
                 ..Default::default()
-            },
+            }),
         );
         assert_eq!(seeded.get_pixel(15, 15).0[3], 0);
         assert_eq!(seeded.get_pixel(0, 0).0[3], 255);

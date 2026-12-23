@@ -166,12 +166,20 @@ impl State {
         let e = &it.edits;
         match self.tool {
             Tool::Adjust => count(adjust_changes(e)),
-            Tool::RemoveBg | Tool::Wand => count(
-                e.remove_bg.is_some() as usize
-                    + (e.choke_px > 0) as usize
+            Tool::RemoveBg | Tool::Wand => {
+                let edges = (e.choke_px > 0) as usize
                     + (e.feather_px > 0.0) as usize
-                    + e.solid_edges.is_some() as usize,
-            ),
+                    + e.solid_edges.is_some() as usize;
+                match e.remove_bg.map_or(0, |r| r.len()) {
+                    // Several cleared areas: "3 areas", then the edges.
+                    n @ 2.. => Some(match edges {
+                        0 => format!("{n} areas"),
+                        1 => format!("{n} areas · 1 edge change"),
+                        k => format!("{n} areas · {k} edge changes"),
+                    }),
+                    n => count(n + edges),
+                }
+            }
             Tool::Halftone => match (it.halftone.is_some(), e.knockout.is_some()) {
                 (true, true) => Some("Halftone and knockout".into()),
                 (true, false) => Some("Halftone on".into()),

@@ -500,8 +500,11 @@ impl State {
         let mut print = self.print;
         print.margin_mm = p.margin_mm;
         print.speed = p.print_speed;
+        let mut hot = p.hot_folder.clone();
+        // Design only: the hot folder (it fills the print queue) rests.
+        hot.on &= p.printer_tools;
         Config {
-            hot: p.hot_folder.clone(),
+            hot,
             media: p.media,
             spacing_mm: p.gap_mm,
             print,
@@ -518,7 +521,10 @@ impl State {
         if crate::headless() {
             return false;
         }
-        if self.hot.is_none() && self.prefs.prefs.hot_folder.watching().is_some() {
+        if self.hot.is_none()
+            && self.printer_tools()
+            && self.prefs.prefs.hot_folder.watching().is_some()
+        {
             self.hot = Some(spawn(self.waker.clone()));
         }
         let Some(w) = &self.hot else { return false };

@@ -13,50 +13,59 @@
 #
 # Colorbox's background driver keeps the printer open while it runs, and then
 # Windows can't switch it: the script checks for it first and offers to close
-# it. After the install it checks which driver the printer really uses.
+# it (with -Quiet, as OpenDTF runs it, it stops before asking for
+# administrator rights instead). After the install it checks which driver the
+# printer really uses.
 #
 # Exit codes:
-#   0  the printer uses OpenDTF's driver (WinUSB)
-#   2  the driver is installed, but the printer is still on another driver
-#   3  Colorbox is running and wasn't closed: nothing was changed
-#   4  the driver is installed; the printer isn't connected
-#   other  wdi-simple failed (its exit code)
+#   0     the printer uses OpenDTF's driver (WinUSB)
+#   2     the driver is installed, but the printer is still on another driver
+#   3     Colorbox is running and wasn't closed: nothing was changed
+#   4     the driver is installed; the printer isn't connected
+#   1223  Windows didn't get administrator rights (UAC declined): nothing changed
+#   other wdi-simple failed (its exit code)
 #
-#   powershell -ExecutionPolicy Bypass -File install-driver.ps1 [-Quiet]
-param([switch]$Quiet)
+#   powershell -ExecutionPolicy Bypass -File install-driver.ps1 [-Quiet] [-ResultFile <path>]
+#
+# Two more modes, for OpenDTF; neither asks for administrator rights nor
+# changes the driver:
+#   -CheckColorbox  exit 3 (and the process names on stdout) if Colorbox runs, else 0
+#   -CloseColorbox  close Colorbox (its windows first, as clicking X does, then
+#                   what's left after 10 s); exit 0 once it's gone, else 3
+param(
+    [switch]$Quiet,
+    [string]$ResultFile = '',
+    [switch]$CheckColorbox,
+    [switch]$CloseColorbox
+)
 $ErrorActionPreference = 'Stop'
 
-$exe = Join-Path $PSScriptRoot 'wdi-simple.exe'
-if (-not (Test-Path $exe)) { throw "wdi-simple.exe not found next to $PSCommandPath" }
-
-$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
-    [Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $admin) {
-    $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
-    if ($Quiet) { $psArgs += '-Quiet' }
-    $p = Start-Process powershell.exe -ArgumentList $psArgs -Verb RunAs -Wait -PassThru -WindowStyle Hidden
-    exit $p.ExitCode
-}
-
 function Show-Message($text, $icon) {
-    if ($Quiet) {
+    if ($Quiet -or $CheckColorbox -or $CloseColorbox) {
         if ($icon -eq 'Information') { Write-Host $text } else { [Console]::Error.WriteLine($text) }
+        # The elevated run's output doesn't reach OpenDTF: it reads this file.
+        if ($ResultFile) { try { Add-Content -LiteralPath $ResultFile -Value $text } catch { } }
         return
     }
     Add-Type -AssemblyName PresentationFramework
     [System.Windows.MessageBox]::Show($text, 'OpenDTF', 'OK', $icon) | Out-Null
 }
 
-# Processes that keep the printer busy: Colorbox (by name or install folder)
-# and whatever listens on its driver's ports (21005 control, 9100 jobs).
+# Processes that keep the printer busy: Colorbox and its driver helper
+# (C_M1630 Pro_Driver) by name or install folder, and whatever listens on its
+# driver's ports (21005 control, 9100 jobs). The names come first: they need
+# no rights, and when they match, the slower path and port scan is skipped.
 function Get-ColorboxProcesses {
+    $named = @(Get-Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.ProcessName -like 'Colorbox*' -or $_.ProcessName -like 'C_M1630*' } |
+        ForEach-Object { $_.Id })
+    $named = @($named | Where-Object { $_ -ne $PID })
+    if ($named.Count -gt 0) { return ($named | Select-Object -Unique) }
     $ids = @()
     foreach ($p in (Get-Process -ErrorAction SilentlyContinue)) {
         $path = $null
         try { $path = $p.Path } catch { $path = $null }
-        if ($p.ProcessName -like 'Colorbox*' -or ($path -and $path -match '(?i)\\Colorbox[^\\]*\\')) {
-            $ids += $p.Id
-        }
+        if ($path -and $path -match '(?i)\\Colorbox[^\\]*\\') { $ids += $p.Id }
     }
     # Port owners count only when they are the vendor's (another program, such
     # as a network print server, may also listen on 9100: never close that).
@@ -69,6 +78,101 @@ function Get-ColorboxProcesses {
         if ($opath -and $opath -match '(?i)colorbox|m1630|lancelot') { $ids += [int]$c.OwningProcess }
     }
     $ids | Where-Object { $_ -ne $PID } | Select-Object -Unique
+}
+
+function Get-ColorboxNames($ids) {
+    (@($ids | ForEach-Object { (Get-Process -Id $_ -ErrorAction SilentlyContinue).ProcessName } |
+        Where-Object { $_ } | Select-Object -Unique)) -join ', '
+}
+
+# Close Colorbox: first ask its windows to close (CloseMainWindow, the same as
+# clicking X, so it can shut down cleanly), wait up to 10 s for them, then
+# stop what's left (its driver helper has no window). $true once none of it
+# runs. Without administrator rights a helper that runs elevated can't be
+# stopped: then it's $false.
+function Close-Colorbox {
+    $busy = @(Get-ColorboxProcesses)
+    if ($busy.Count -eq 0) { return $true }
+    $windowed = @()
+    foreach ($id in $busy) {
+        $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+        if ($p -and $p.MainWindowHandle -ne [IntPtr]::Zero) {
+            try { if ($p.CloseMainWindow()) { $windowed += $id } } catch { }
+        }
+    }
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline -and
+        @($windowed | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue }).Count -gt 0) {
+        Start-Sleep -Milliseconds 500
+    }
+    # A few rounds: with the named processes gone, the folder and port scan
+    # can find more.
+    for ($round = 0; $round -lt 3; $round++) {
+        $left = @(Get-ColorboxProcesses)
+        if ($left.Count -eq 0) { break }
+        foreach ($id in $left) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 1
+    }
+    return (@(Get-ColorboxProcesses).Count -eq 0)
+}
+
+$colorboxBusy = "Colorbox is still running (its printer driver keeps the printer busy). Close it, then switch the printer to OpenDTF."
+
+# OpenDTF's own checks (no administrator rights, nothing installed).
+if ($CheckColorbox) {
+    $busy = @(Get-ColorboxProcesses)
+    if ($busy.Count -gt 0) { Write-Host (Get-ColorboxNames $busy); exit 3 }
+    exit 0
+}
+if ($CloseColorbox) {
+    if (Close-Colorbox) { exit 0 }
+    Show-Message "Colorbox didn't close ($(Get-ColorboxNames @(Get-ColorboxProcesses))). Close it yourself (and its driver in Task Manager), then try again." 'Warning'
+    exit 3
+}
+
+$exe = Join-Path $PSScriptRoot 'wdi-simple.exe'
+if (-not (Test-Path $exe)) { throw "wdi-simple.exe not found next to $PSCommandPath" }
+
+# 1. Colorbox holds the printer while it runs. -Quiet (OpenDTF): stop before
+#    asking for administrator rights, so the answer comes at once. Otherwise
+#    the check runs elevated (below), where it can also close Colorbox's
+#    driver helper when that runs as administrator.
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($Quiet -and @(Get-ColorboxProcesses).Count -gt 0) {
+    Show-Message $colorboxBusy 'Warning'
+    exit 3
+}
+
+if (-not $admin) {
+    $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
+    if ($Quiet) { $psArgs += '-Quiet' }
+    if ($ResultFile) { $psArgs += @('-ResultFile', "`"$ResultFile`"") }
+    try {
+        $p = Start-Process powershell.exe -ArgumentList $psArgs -Verb RunAs -Wait -PassThru -WindowStyle Hidden
+    } catch {
+        # The UAC prompt was declined (or couldn't be shown).
+        Show-Message "Windows didn't get permission; nothing changed. ($($_.Exception.Message))" 'Warning'
+        exit 1223
+    }
+    exit $p.ExitCode
+}
+
+$busy = @(Get-ColorboxProcesses)
+if ($busy.Count -gt 0) {
+    if ($Quiet) {
+        Show-Message $colorboxBusy 'Warning'
+        exit 3
+    }
+    Add-Type -AssemblyName PresentationFramework
+    $answer = [System.Windows.MessageBox]::Show(
+        "Colorbox is still running (its printer driver keeps the printer busy). Close it to switch the printer to OpenDTF.`n`nClose Colorbox for you now?",
+        'OpenDTF', 'YesNo', 'Warning')
+    if ("$answer" -ne 'Yes') { exit 3 }
+    if (-not (Close-Colorbox)) {
+        Show-Message "Colorbox didn't close. Close it yourself (and its driver in Task Manager), then try again." 'Warning'
+        exit 3
+    }
 }
 
 # OEM names (oemNN.inf) of the driver packages whose original name is
@@ -93,27 +197,6 @@ function Get-DeviceProperty($device, $key) {
     $v = (Get-PnpDeviceProperty -InstanceId $device.InstanceId -KeyName $key -ErrorAction SilentlyContinue).Data
     if ($v) { return "$v".ToLower() }
     return ''
-}
-
-# 1. Colorbox holds the printer while it runs.
-$busy = @(Get-ColorboxProcesses)
-if ($busy.Count -gt 0) {
-    if ($Quiet) {
-        [Console]::Error.WriteLine('Colorbox is still running (its printer driver keeps the printer busy). Close it, then switch the printer to OpenDTF.')
-        exit 3
-    }
-    Add-Type -AssemblyName PresentationFramework
-    $answer = [System.Windows.MessageBox]::Show(
-        "Colorbox is still running (its printer driver keeps the printer busy). Close it to switch the printer to OpenDTF.`n`nClose Colorbox for you now?",
-        'OpenDTF', 'YesNo', 'Warning')
-    if ("$answer" -ne 'Yes') { exit 3 }
-    foreach ($id in $busy) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
-    $deadline = (Get-Date).AddSeconds(10)
-    while ((Get-Date) -lt $deadline -and @(Get-ColorboxProcesses).Count -gt 0) { Start-Sleep -Milliseconds 500 }
-    if (@(Get-ColorboxProcesses).Count -gt 0) {
-        Show-Message "Colorbox didn't close. Close it yourself (and its driver in Task Manager), then try again." 'Warning'
-        exit 3
-    }
 }
 
 # 2. Each run adds a new package to the driver store: remove old OpenDTF

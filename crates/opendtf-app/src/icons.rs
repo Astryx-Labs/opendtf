@@ -397,3 +397,8 @@ icon!(
     "odtf-split-handle",
     r#"<path d="M9 6l-6 6 6 6M15 6l6 6-6 6" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
 );
+icon!(
+    DOWNLOAD,
+    "odtf-download",
+    r#"<path d="M12 4v11M7 10l5 5 5-5M5 19h14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+);

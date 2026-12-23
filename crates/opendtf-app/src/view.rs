@@ -904,6 +904,9 @@ fn banner(s: &State, k: &Kit) -> Option<El> {
 
 /// Start-up needs the user's capture once, or the start-up failed.
 fn startup_banner(s: &State, k: &Kit) -> Option<El> {
+    if !s.printer_tools() {
+        return None;
+    }
     let (title, msg, fill, edge, ink) = match &s.link {
         Link::NeedScript => (
             "Start-up",
@@ -1266,6 +1269,9 @@ fn bar_seg(key: &str, help: String, fill: Color, hover: Color) -> El {
 /// then Preflight joined to Print sheet. Print progress stays in the status
 /// bar.
 fn control_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    if !s.printer_tools() {
+        return export_bar(s, k, layer);
+    }
     let (dot, status) = link_chip(s);
     let phase = s.print_flow.phase();
     let printing = phase.is_some();
@@ -1379,39 +1385,7 @@ fn control_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     // Preflight joined to Print.
     let idle = matches!(s.print_flow, PrintFlow::Idle);
-    let issues = s.preflight_checks().iter().filter(|c| !c.0).count();
-    let check = (!s.items.is_empty()).then(|| {
-        let (fill, hover, ink, icon, count, help) = if issues > 0 {
-            (
-                c(0x3a3220),
-                c(0x463c26),
-                c(0xe5b94e),
-                &icons::WARN,
-                Some(issues),
-                format!(
-                    "Preflight: {issues} {} before printing",
-                    if issues == 1 { "issue" } else { "issues" }
-                ),
-            )
-        } else {
-            (
-                c(0x1f3328),
-                c(0x26402f),
-                c(0x4cc38a),
-                &icons::CHECK,
-                None,
-                "Preflight: ready to print".to_string(),
-            )
-        };
-        let seg = bar_seg("preflight-chip", help.clone(), fill, hover)
-            .role("button")
-            .label(help)
-            .cursor(Cursor::Pointer)
-            .child(rune::icon(icon, 15.0).color(ink))
-            .children(count.map(|n| text(n.to_string()).font(type_::LABEL).color(ink)))
-            .on_press(|s: &mut State| s.preflight_open = !s.preflight_open);
-        preflight_popover(s, k, seg, layer)
-    });
+    let check = preflight_chip(s, k, layer, "before printing", "ready to print");
     // Print sheet ▾: Print now while the printer is free, else the sheet
     // joins the queue; the ▾ menu has both and "Add copies…".
     let has_items = !s.items.is_empty();
@@ -1480,6 +1454,96 @@ fn control_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .center_y()
         .child(group)
         .child(action)
+}
+
+/// Design only (printer tools off): Preflight joined to Export… (File ›
+/// Export…) in place of the printer menu and Print sheet.
+fn export_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let check = preflight_chip(s, k, layer, "before exporting", "ready to export");
+    let has_items = !s.items.is_empty();
+    let mut export = bar_seg(
+        "export",
+        if has_items {
+            "Export print-ready files for another printer or a transfer vendor (⌘E)"
+        } else {
+            "Add artwork first"
+        }
+        .to_string(),
+        if has_items { c(0xf2f3f5) } else { c(0x3a3f4a) },
+        if has_items { c(0xfafbfc) } else { c(0x3a3f4a) },
+    )
+    .px(14.0)
+    .child(
+        text("Export…")
+            .font(type_::LABEL)
+            .color(if has_items { c(0x111317) } else { muted() }),
+    );
+    if has_items {
+        export = export
+            .role("button")
+            .label("Export…")
+            .cursor(Cursor::Pointer)
+            .on_press(|s: &mut State| s.open_export());
+    }
+    row()
+        .key("control-bar")
+        .gap(6.0)
+        .padding(4.0)
+        .radius(10.0)
+        .fill(bg_app())
+        .border(1.0, c(0x2a2e37))
+        .center_y()
+        .child(
+            row()
+                .key("export-group")
+                .center_y()
+                .clip_rounded(7.0)
+                .children(check)
+                .child(export),
+        )
+}
+
+/// The Preflight chip (issues or a check mark) and its popover.
+fn preflight_chip(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    before: &str,
+    ready: &str,
+) -> Option<El> {
+    let issues = s.preflight_checks().iter().filter(|c| !c.0).count();
+    (!s.items.is_empty()).then(|| {
+        let (fill, hover, ink, icon, count, help) = if issues > 0 {
+            (
+                c(0x3a3220),
+                c(0x463c26),
+                c(0xe5b94e),
+                &icons::WARN,
+                Some(issues),
+                format!(
+                    "Preflight: {issues} {} {before}",
+                    if issues == 1 { "issue" } else { "issues" }
+                ),
+            )
+        } else {
+            (
+                c(0x1f3328),
+                c(0x26402f),
+                c(0x4cc38a),
+                &icons::CHECK,
+                None,
+                format!("Preflight: {ready}"),
+            )
+        };
+        let seg = bar_seg("preflight-chip", help.clone(), fill, hover)
+            .role("button")
+            .label(help)
+            .cursor(Cursor::Pointer)
+            .child(rune::icon(icon, 15.0).color(ink))
+            .children(count.map(|n| text(n.to_string()).font(type_::LABEL).color(ink)))
+            .on_press(|s: &mut State| s.preflight_open = !s.preflight_open);
+        preflight_popover(s, k, seg, layer)
+    })
 }
 
 fn layers(s: &State, k: &Kit) -> El {
@@ -1612,8 +1676,9 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
             (Tool::Adjust, Phase::Down) if s.tools.pick != crate::tools::Pick::None => {
                 s.pick_replace(i, u, v)
             }
-            (Tool::RemoveBg, Phase::Down) => s.remove_bg_at(i, u, v, false),
-            (Tool::Wand, Phase::Down) => s.remove_bg_at(i, u, v, true),
+            // Shift-click adds an area; a plain click replaces the selected one.
+            (Tool::RemoveBg, Phase::Down) => s.remove_bg_at(i, u, v, false, tx.mods().shift),
+            (Tool::Wand, Phase::Down) => s.remove_bg_at(i, u, v, true, tx.mods().shift),
             (Tool::Eyedropper | Tool::RemoveBg | Tool::Wand | Tool::Pan, _) => {}
             // The Text tool never moves artwork: a click in text places the
             // caret (a drag selects); anywhere else it starts new text.
@@ -1940,6 +2005,9 @@ fn canvas(s: &State, k: &Kit) -> El {
     sheet = sheet.children(overlays);
     if let (Tool::Crop, Some(i)) = (s.tool, s.primary()) {
         sheet = sheet.children(view_edit::crop_overlay(s, i));
+    }
+    if let (Tool::RemoveBg | Tool::Wand, Some(i)) = (s.tool, s.primary()) {
+        sheet = sheet.children(view_edit::bg_pins(s, i));
     }
     // Before / Split (the tool bar's compare): view only.
     sheet = sheet.children(view_edit::compare_overlay(s));
@@ -3068,6 +3136,7 @@ fn inspector(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         return view_edit::edit_panel(s, k, layer);
     }
     let vol_total: i32 = s.print.ink_volume.iter().sum::<i32>() / 4;
+    let tools = s.printer_tools();
     col()
         .key("inspector")
         .w(320.0)
@@ -3079,19 +3148,24 @@ fn inspector(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         })
         .child(crate::view_preview::preview_panel(s, k, layer))
         .child(section(0, s, arrange(s, k), None))
-        .child(section(
-            1,
-            s,
-            ink_volume(s, k),
-            Some(if s.print.ink_volume.iter().all(|&v| v == 0) {
-                "Default".to_string()
-            } else {
-                format!("Total {}", ink_adjust(vol_total))
-            }),
-        ))
-        .child(section(2, s, white(s, k, layer), None))
-        .child(section(3, s, color(s, k, layer), None))
-        .child(section(4, s, output(s, k, layer), Some(s.preset_label())))
+        // Design only: Ink volume, White, Color and Output only change how
+        // the M1630 Pro prints (export and proofs take the designs as
+        // edited), so they're hidden. Embed images stays in the File menu.
+        .children(tools.then(|| {
+            section(
+                1,
+                s,
+                ink_volume(s, k),
+                Some(if s.print.ink_volume.iter().all(|&v| v == 0) {
+                    "Default".to_string()
+                } else {
+                    format!("Total {}", ink_adjust(vol_total))
+                }),
+            )
+        }))
+        .children(tools.then(|| section(2, s, white(s, k, layer), None)))
+        .children(tools.then(|| section(3, s, color(s, k, layer), None)))
+        .children(tools.then(|| section(4, s, output(s, k, layer), Some(s.preset_label()))))
         .child(section(
             5,
             s,
@@ -3103,6 +3177,8 @@ fn inspector(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 // ── status bar & root ─────────────────────────────────────────────────
 
 fn status_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    // Design only: no printer status, progress or queue.
+    let tools = s.printer_tools();
     let printing = s.print_flow.printing();
     let maint = s.print_flow.maintaining();
     let manual = s.print_flow.manual();
@@ -3164,7 +3240,7 @@ fn status_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         (None, Link::Starting { percent }) => Some(*percent as f32 / 100.0),
         _ => None,
     };
-    let progress = fraction.map(|f| {
+    let progress = fraction.filter(|_| tools).map(|f| {
         let k = Kit::neutral(crate::theme::dark());
         Progress::new(Some(f)).build(&k).w(160.0)
     });
@@ -3178,16 +3254,17 @@ fn status_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .fill(bg_panel())
         .border_sides([1.0, 0.0, 0.0, 0.0], line())
         .child(crate::view_project::project_chip(s))
-        .child(vsep())
-        .child(
+        .children(tools.then(vsep))
+        .children(tools.then(|| {
             row()
+                .key("status-printer")
                 .gap(6.0)
                 .center_y()
                 .child(el().size(8.0, 8.0).radius(4.0).fill(c(link_chip(s).0)))
-                .child(value(link)),
-        )
+                .child(value(link))
+        }))
         .children(progress)
-        .children(crate::view_queue::chip(s))
+        .children(crate::view_queue::chip(s).filter(|_| tools))
         .child(
             text(msg)
                 .role("status")
@@ -3369,7 +3446,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(toolbar(s, &k, inset, &mut layer))
         .child(crate::view_options::options_bar(s, &k, &mut layer))
         .children(startup_banner(s, &k))
-        .children(crate::view_queue::safety_banner(s, &k))
+        .children(crate::view_queue::safety_banner(s, &k).filter(|_| s.printer_tools()))
         .children(banner(s, &k))
         .child(
             row()
@@ -3380,7 +3457,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(tool_rail(s, &k))
                 .child(layers(s, &k))
                 .child(canvas(s, &k))
-                .child(if s.jobs.ui.open {
+                .child(if s.jobs.ui.open && s.printer_tools() {
                     crate::view_queue::panel(s, &k, &mut layer)
                 } else {
                     inspector(s, &k, &mut layer)
@@ -3402,6 +3479,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     crate::view_proof::dialog(s, &k, &mut layer);
     crate::view_export::item_menu(s, &k, &mut layer);
     crate::view_queue::dialogs(s, &k, &mut layer);
+    crate::view_printer_tools::welcome(s, &k, &mut layer);
+    crate::view_update::whats_new(s, &k, &mut layer);
+    crate::view_printer_tools::close_colorbox_dialog(s, &k, &mut layer);
     // Key releases reach the root wherever focus is (Space ends the hand).
     rune_kit::root(body, layer)
         .on_key_up(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| crate::keys::on_key_up(s, ev))

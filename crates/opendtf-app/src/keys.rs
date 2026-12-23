@@ -108,6 +108,37 @@ pub const SHORTCUTS: [(&str, &str, &str); 44] = [
     ("Help", "?", "Keyboard shortcuts"),
 ];
 
+/// The shortcuts for printing, the queue and the history (left out of the
+/// sheet, and doing nothing, while the printer tools are off).
+pub fn is_printer_action(a: Action) -> bool {
+    matches!(
+        a,
+        Action::Print | Action::AddToQueue | Action::ShowQueue | Action::ShowHistory
+    )
+}
+
+/// Whether `a` may run in this mode: in design only the printer's
+/// shortcuts are free (and do nothing).
+pub fn allowed(s: &State, a: Action) -> bool {
+    s.printer_tools() || !is_printer_action(a)
+}
+
+/// [`SHORTCUTS`] as the sheet shows them: without the printer's rows in
+/// design-only mode.
+pub fn shortcuts(printer_tools: bool) -> Vec<(&'static str, &'static str, &'static str)> {
+    const PRINTER: [&str; 4] = [
+        "Print sheet",
+        "Add the sheet to the queue",
+        "Show / hide the job queue",
+        "Show / hide the print history",
+    ];
+    SHORTCUTS
+        .iter()
+        .copied()
+        .filter(|r| printer_tools || !PRINTER.contains(&r.2))
+        .collect()
+}
+
 /// One nudge step in canvas pixels (converted with the zoom).
 pub const NUDGE_PX: f32 = 1.0;
 
@@ -257,6 +288,9 @@ pub fn canvas_text_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// Run an action (from a key or a menu). True if it did something.
 pub fn run(s: &mut State, a: Action, tx: &mut Tx) -> bool {
+    if !allowed(s, a) {
+        return false;
+    }
     match a {
         Action::AddArtwork => crate::view::open_dialog(tx),
         Action::NewProject => crate::project::guard(s, tx, crate::project::After::New),
