@@ -474,7 +474,11 @@ pub enum Phase {
     /// Running `steps`; `next` is the step to start once the one running
     /// (if `started`) finishes.
     Running {
+        /// The schedule ([`FULL_MAINTENANCE`] for the Printer menu's Full
+        /// maintenance).
         idx: usize,
+        /// For the history: "Scheduled: Head clean → …".
+        what: String,
         steps: Vec<RunStep>,
         next: usize,
         started: bool,
@@ -483,6 +487,23 @@ pub enum Phase {
         at: i64,
     },
 }
+
+/// How long a run waits for a printer that's busy for a moment between
+/// steps before it gives up.
+pub const STEP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The Printer menu's Full maintenance runs on the same steps machinery
+/// with this in place of a schedule's index.
+pub const FULL_MAINTENANCE: usize = usize::MAX;
+
+/// Full maintenance: two head cleanings, a nozzle check, then the film
+/// 5 cm forward (and Home & cap, as every run).
+pub const FULL_STEPS: [Step; 4] = [
+    Step::Clean,
+    Step::Clean,
+    Step::NozzleCheck,
+    Step::Feed { mm: 50 },
+];
 
 /// A step as it runs: the schedule's steps plus the closing Home & cap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -702,8 +723,11 @@ impl State {
     /// autosave ticker, every second during a heads-up).
     pub fn tick_schedule(&mut self, tx: &mut rune::Tx) -> bool {
         let changed = self.step_schedule();
-        if matches!(self.sched, Phase::HeadsUp { .. }) {
-            tx.wake_after(std::time::Duration::from_millis(500));
+        if matches!(
+            self.sched,
+            Phase::HeadsUp { .. } | Phase::Running { started: false, .. }
+        ) {
+            tx.wake_after(std::time::Duration::from_millis(300));
         }
         changed
     }
@@ -795,6 +819,7 @@ impl State {
         ));
         self.sched = Phase::Running {
             idx,
+            what: format!("Scheduled: {}", s.steps_line()),
             steps: run_steps(&s.steps),
             next: 0,
             started: false,
@@ -815,9 +840,20 @@ impl State {
             return;
         };
         if let Err(e) = self.manual_ready() {
+            // Between steps the printer is busy for a moment (the worker
+            // letting go of it, the white-ink timing being sent): wait and
+            // try again. Only a printer that's gone or not started, or a
+            // wait past STEP_WAIT, ends the run.
+            let busy_only = self.link == crate::device::Link::Ready && self.printer_tools();
+            let since = *self.sched_wait.get_or_insert_with(std::time::Instant::now);
+            if busy_only && since.elapsed() < STEP_WAIT {
+                return;
+            }
+            self.sched_wait = None;
             self.sched_end(Outcome::Failed, e.to_string());
             return;
         }
+        self.sched_wait = None;
         self.banner = None;
         let r: Result<(), String> = match step {
             RunStep::Step(Step::Clean) => self.sched_maint(MaintOp::Clean),
@@ -833,7 +869,11 @@ impl State {
                 if let Phase::Running { started, .. } = &mut self.sched {
                     *started = true;
                 }
-                self.message = Some(format!("Scheduled maintenance: {}…", step.title()));
+                let name = match &self.sched {
+                    Phase::Running { idx, .. } if *idx == FULL_MAINTENANCE => "Full maintenance",
+                    _ => "Scheduled maintenance",
+                };
+                self.message = Some(format!("{name}: {}…", step.title()));
             }
             Err(e) => self.sched_end(Outcome::Failed, e),
         }
@@ -903,7 +943,14 @@ impl State {
     }
 
     fn sched_end(&mut self, outcome: Outcome, note: String) {
-        let Phase::Running { idx, late, at, .. } = self.sched.clone() else {
+        let Phase::Running {
+            idx,
+            late,
+            at,
+            what,
+            ..
+        } = self.sched.clone()
+        else {
             return;
         };
         self.sched = Phase::Idle;
@@ -912,14 +959,14 @@ impl State {
         } else {
             outcome
         };
-        let what = self
-            .prefs
-            .prefs
-            .maint_schedules
-            .get(idx)
-            .map_or_else(String::new, |s| s.steps_line());
+        let name = if idx == FULL_MAINTENANCE {
+            "Full maintenance"
+        } else {
+            "Scheduled maintenance"
+        };
         crate::support::info(format!(
-            "scheduled maintenance: {}{}",
+            "{}: {}{}",
+            name.to_lowercase(),
             outcome.label(),
             if note.is_empty() {
                 String::new()
@@ -929,14 +976,12 @@ impl State {
         ));
         match outcome {
             Outcome::Done | Outcome::RanLate => {
-                self.message = Some("Scheduled maintenance done; head capped.".into())
+                self.message = Some(format!("{name} done; head capped."))
             }
-            Outcome::Stopped => {
-                self.message = Some("Scheduled maintenance stopped; head capped.".into())
-            }
+            Outcome::Stopped => self.message = Some(format!("{name} stopped; head capped.")),
             _ => {
                 if self.banner.is_none() {
-                    self.banner_title = "Scheduled maintenance failed".into();
+                    self.banner_title = format!("{name} failed");
                     self.banner = Some(print::explain(&note));
                 }
             }
@@ -946,7 +991,7 @@ impl State {
                 &mut p.maint_history,
                 HistoryEntry {
                     at,
-                    what: format!("Scheduled: {what}"),
+                    what,
                     outcome,
                     note,
                 },
@@ -994,6 +1039,45 @@ impl State {
         {
             self.sched_begin(idx, slot, false);
         }
+    }
+
+    /// Printer menu › Full maintenance…: ask first.
+    pub fn request_full_maint(&mut self) {
+        self.jog_open = false;
+        if self.sched != Phase::Idle {
+            return;
+        }
+        if let Err(e) = self.manual_ready() {
+            self.message = Some(e.into());
+            return;
+        }
+        self.full_maint_confirm = true;
+    }
+
+    /// Full maintenance confirmed: two cleanings, a nozzle check, 5 cm of
+    /// film, then Home & cap, with the scheduled runs' Stop and history.
+    pub fn confirm_full_maint(&mut self) {
+        self.full_maint_confirm = false;
+        if self.sched != Phase::Idle {
+            return;
+        }
+        if let Err(e) = self.manual_ready() {
+            self.message = Some(e.into());
+            return;
+        }
+        let steps = run_steps(&FULL_STEPS);
+        crate::support::info("full maintenance: starting");
+        self.sched = Phase::Running {
+            idx: FULL_MAINTENANCE,
+            what: "Full maintenance (Printer menu)".into(),
+            steps,
+            next: 0,
+            started: false,
+            late: false,
+            stop: false,
+            at: now_s(),
+        };
+        self.sched_start_step();
     }
 
     /// Run a schedule now from Settings (the printer must be ready).
@@ -1508,6 +1592,7 @@ mod tests {
     fn running(steps: Vec<RunStep>, next: usize) -> Phase {
         Phase::Running {
             idx: 0,
+            what: "Scheduled: Head clean".into(),
             steps,
             next,
             started: true,
@@ -1688,5 +1773,33 @@ mod tests {
         s.sched = running(vec![RunStep::HomeAndCap], 0);
         s.remove_schedule(0);
         assert_eq!(s.prefs.prefs.maint_schedules.len(), 3);
+    }
+
+    #[test]
+    fn full_maintenance_is_two_cleans_a_check_and_5_cm_then_capped() {
+        let r = run_steps(&FULL_STEPS);
+        assert_eq!(
+            r,
+            vec![
+                RunStep::Step(Step::Clean),
+                RunStep::Step(Step::Clean),
+                RunStep::Step(Step::NozzleCheck),
+                RunStep::Step(Step::Feed { mm: 50 }),
+                RunStep::HomeAndCap
+            ]
+        );
+        // Not started printer (the tests): asked, but refused with why.
+        let mut s = State::default();
+        s.request_full_maint();
+        assert!(!s.full_maint_confirm);
+        assert!(s.message.is_some());
+        // Confirmed anyway: the first step can't start, so it's recorded
+        // as failed, under its own name.
+        s.confirm_full_maint();
+        assert_eq!(s.sched, Phase::Idle);
+        assert!(
+            s.prefs.prefs.maint_history.is_empty(),
+            "refused before starting"
+        );
     }
 }

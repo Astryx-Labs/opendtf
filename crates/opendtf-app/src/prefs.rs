@@ -250,6 +250,7 @@ impl Page {
             ],
             Page::WhiteInk => &[
                 "white ink",
+                "after start-up",
                 "stirring",
                 "stir",
                 "circulation",
@@ -514,6 +515,9 @@ pub struct Prefs {
     /// When the printer last printed or ran maintenance, seconds since 1970
     /// (for "after N hours idle").
     pub last_printer_activity: i64,
+    /// Settings › White ink: stir and circulate about a minute after every
+    /// start-up (on by default).
+    pub white_kick: bool,
     /// Windows, advanced: Settings › Connection › USB ports (off by default).
     pub usb_ports: crate::usb_ports::UsbPorts,
 }
@@ -679,6 +683,7 @@ impl Default for Prefs {
             last_print_end: 0,
             last_printer_activity: 0,
             usb_ports: crate::usb_ports::UsbPorts::default(),
+            white_kick: true,
         }
     }
 }
@@ -978,6 +983,7 @@ impl State {
             d.keep_alive = self.prefs.prefs.keep_alive;
             d.manual_cutter = self.prefs.prefs.manual_cutter;
             d.fast_startup = self.prefs.prefs.fast_startup;
+            d.white_kick = self.prefs.prefs.white_kick;
             d.white_ink = white;
         }
     }
@@ -1208,6 +1214,7 @@ mod tests {
             ("maint_schedules", Page::Maintenance, "schedule"),
             ("maint_history", Page::Maintenance, "maintenance history"),
             ("usb_ports", Page::Connection, "usb ports"),
+            ("white_kick", Page::WhiteInk, "after start-up"),
         ];
         for (field, page, word) in place {
             assert!(
@@ -1342,6 +1349,7 @@ mod tests {
                 }],
                 new_port: crate::usb_ports::NewPort::Colorbox,
             },
+            white_kick: false,
         }
     }
 

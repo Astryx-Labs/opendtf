@@ -2092,10 +2092,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.7.0");
+    s.scene_version = Some("1.7.1");
     let r = crate::update::Release {
-        tag: "v1.7.1".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.7.1".into(),
+        tag: "v1.7.2".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.7.2".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2116,13 +2116,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.7.1 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.7.2 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.7.1 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.7.2 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2145,18 +2145,18 @@ fn scene_update_waiting_print(s: &mut State) {
     s.update_open = true;
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.7.1".
+/// The first launch after an update: "What's new in OpenDTF 1.7.2".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.7.1".into(),
-        from: "1.7.0".into(),
+        version: "1.7.2".into(),
+        from: "1.7.1".into(),
         notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.7.0...v1.7.1"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.7.1...v1.7.2"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.7.1".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.7.2".into(),
     });
 }
 
@@ -2193,6 +2193,9 @@ fn scene_usb_ports(s: &mut State, which: u8) {
         })
     });
     s.prefs.scene_usb_only = true;
+    // The printer is in port 7: shown as connected.
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
     s.prefs.prefs.usb_ports.on = which > 0;
     let ports = demo_ports(if which == 2 {
         DriverKind::Lancelot
@@ -2279,6 +2282,8 @@ fn scene_maint_schedule(s: &mut State, edit: bool) {
 
 fn scene_sched_heads_up(s: &mut State) {
     scene_sheet(s);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
     maint_schedule_prefs(s);
     let now = chrono::Local::now().timestamp();
     s.sched = crate::schedule::Phase::HeadsUp {
@@ -2291,9 +2296,12 @@ fn scene_sched_heads_up(s: &mut State) {
 
 fn scene_sched_running(s: &mut State) {
     scene_sheet(s);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
     maint_schedule_prefs(s);
     s.sched = crate::schedule::Phase::Running {
         idx: 0,
+        what: "Scheduled: Head clean → Nozzle check → Feed 10 cm".into(),
         steps: crate::schedule::run_steps(&s.prefs.prefs.maint_schedules[0].steps),
         next: 1,
         started: true,

@@ -12,7 +12,7 @@
   <h1>User Guide</h1>
   <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
-  <div class="meta"><span>Version 1.7.0</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
+  <div class="meta"><span>Version 1.7.1</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
 </section>
 
 <nav class="toc">
@@ -33,7 +33,7 @@
     <li><span class="n">8</span><a href="#printing">Printing</a>
       <ol><li><a href="#output">Output settings</a></li><li><a href="#print-dialog">The Print dialog</a></li><li><a href="#during">During a print</a></li><li><a href="#queue">The job queue</a></li><li><a href="#history">Print history</a></li><li><a href="#hotfolder">The hot folder</a></li></ol></li>
     <li><span class="n">9</span><a href="#maintenance">Maintenance</a>
-      <ol><li><a href="#moving">Moving the film and carriage</a></li><li><a href="#long-prints">Head cleaning during long prints</a></li><li><a href="#scheduled">Scheduled maintenance</a></li><li><a href="#white-ink-timing">White ink stirring and circulation</a></li><li><a href="#alignment">Two-way alignment</a></li></ol></li>
+      <ol><li><a href="#moving">Moving the film and carriage</a></li><li><a href="#long-prints">Head cleaning during long prints</a></li><li><a href="#scheduled">Scheduled maintenance</a></li><li><a href="#full-maintenance">Full maintenance</a></li><li><a href="#white-ink-timing">White ink stirring and circulation</a></li><li><a href="#alignment">Two-way alignment</a></li></ol></li>
     <li><span class="n">10</span><a href="#settings">Settings reference</a></li>
     <li><span class="n">11</span><a href="#costs">Costs and estimates</a>
       <ol><li><a href="#pricing">Pricing</a></li></ol></li>
@@ -176,6 +176,7 @@
   <li><b>Step size</b> for the film (1, 5 or 20 mm); the carriage has its own (5, 20 or 50 mm).</li>
   <li><b>Carriage</b> away from home or back toward it.</li>
   <li><b>Home &amp; cap:</b> parks the carriage and caps the head. Use it after moving the carriage.</li>
+  <li><b>Full maintenance:</b> two head cleanings, a nozzle check and 5 cm of film in one go (<a href="#full-maintenance">chapter 9</a>).</li>
   <li><b>Maintenance:</b> nozzle check, head cleaning, power flush, load ink and cut film, each with its time (<a href="#maintenance">chapter 9</a>).</li>
 </ol>
 <p>Under the toolbar, the <b>options bar</b> changes with the tool. With Select it shows X, Y, W and H (with a link to keep proportions), <span class="ui">Shirt size ▾</span> (fit the selection to a shirt size; see <a href="#shirt-sizes">Shirt sizes</a>), align and distribute, <span class="ui">Selection / Media</span> (align to each other or to the media), bring forward / send backward, and rotate and flip. In a window narrower than about 1240 points the six align buttons, distribute and Selection / Media fold into one <span class="ui">Align ▾</span> menu, and below about 900 points the fields get narrower, so rotate and flip always stay in view.</p>
@@ -555,6 +556,7 @@
 <figure><img src="img/prefs-maintenance.jpg" alt="Settings, Maintenance"><figcaption>Settings → Printer → Maintenance.</figcaption></figure>
 <table class="wrap">
   <tr><th>Step</th><th>Time</th><th>What it does</th></tr>
+  <tr><td>Full maintenance</td><td>≈ 2 min</td><td>Two head cleanings, a nozzle check, then the film 5 cm forward. It ends capped.</td></tr>
   <tr><td>Nozzle check</td><td>≈ 20 s</td><td>Prints a test pattern to spot missing nozzles.</td></tr>
   <tr><td>Head cleaning</td><td>≈ 40 s</td><td>Suction, wipe and head flush. It ends capped.</td></tr>
   <tr><td>Power flush</td><td>≈ 50 s</td><td>A 5-second purge before a head cleaning, for clogged nozzles.</td></tr>
@@ -564,6 +566,9 @@
 </table>
 <div class="callout warn"><b>Power flush uses much more ink</b>Check that the waste ink bottle has room first. Use it for stubborn clogs, not as routine cleaning.</div>
 <div class="callout tip"><b>Tip: fading colors</b>If a color starts to fade or band, run a nozzle check. If nozzles are missing, run a head cleaning and check again.</div>
+
+<h2 id="full-maintenance">Full maintenance</h2>
+<p><b>Printer menu → Full maintenance</b> runs a whole care routine in one go, in about 2 minutes: <b>two head cleanings</b>, a <b>nozzle check</b>, then the film <b>5 cm forward</b> so the check is easy to see, and <b>Home &amp; cap</b>. A confirmation lists the steps first. While it runs, the status bar shows the step (for example <span class="ui">Maintenance · step 2 of 5: Head cleaning</span>) with <span class="ui">Stop</span>, which finishes the step that's running and caps the head. If the printer is busy for a moment between steps, the run waits, up to 30 seconds. It's listed in the maintenance history, and a step that fails ends the run there, with the banner saying what to check. Use it at the start of the day, or after the printer has stood for a while.</p>
 
 <h2 id="moving">Moving the film and carriage</h2>
 <p>In the printer menu, <b>Film</b> and <b>Carriage</b> each have arrows and step sizes in millimeters. <b>Click</b> an arrow for one step. <b>Hold</b> it, and the film or carriage moves smoothly until you let go; pressing Esc or clicking outside the window stops it too. The carriage stops at the end of its travel, and one hold moves the film at most 100 mm (hold again to keep going). In the printer menu, the film moves forward only. Before moving, the cap tray goes down.</p>
@@ -606,6 +611,7 @@
 </ul>
 <p>Set both in <b>Settings → Printer → White ink</b>. Run times are in <b>seconds</b> (10 to 120 s); intervals are in <b>minutes</b>, from the start of one run to the start of the next (1 min to 24 h). A value outside those ranges is shown in red and not used; the setting keeps its previous value. A card you've changed shows <span class="ui">Changed</span> and its own <span class="ui">Reset</span>; double-click <span class="ui">Run</span> or <span class="ui">every</span> to reset just that value, or use <span class="ui">Reset to Lancelot defaults</span> for both cards.</p>
 <p><b>When a change applies.</b> If the printer is started and idle, OpenDTF sends the new timing at once and the page says <span class="ui">Sent to the printer at</span> and the time. If a print, cleaning or move is running, it's sent right after that finishes. If the printer is off or not started, the change is saved and goes out with the next start-up. A new stirring timing takes effect right away; for circulation, the next run comes one full interval after the change.</p>
+<p><b>Stir and circulate after start-up</b> (on by default): every time OpenDTF starts the printer, whether you just switched it on or it was already on when OpenDTF connected, the white ink is stirred and circulated once, right away, for your run times; then your timing above applies again. OpenDTF does this by briefly writing a short interval to the printer's timers, since writing a timer starts its run at once. A reconnect within 30 minutes doesn't do it again. The printer's <b>White Ink Stirring</b> and <b>Cycle</b> switches must be on for either to run.</p>
 <p>OpenDTF pauses stirring and circulation while it prints, cleans or moves the head or film, and turns them back on afterwards with your timing, like Colorbox. The printer keeps its schedule when no computer is connected.</p>
 <div class="callout tip"><b>Print rarely?</b>Stirring and circulation only run while the printer is switched on. Leave it on between print days, or use the printer's holiday mode for long breaks.</div>
 <figure><img src="img/prefs-white-ink.jpg" alt="Settings, White ink"><figcaption>Settings → Printer → White ink.</figcaption></figure>

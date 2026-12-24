@@ -135,6 +135,11 @@ pub struct Shared {
     pub hands_off: bool,
     /// Settings → "Fast head start-up (experimental)" (off by default).
     pub fast_startup: bool,
+    /// Settings › White ink › "Stir and circulate after start-up": the
+    /// start-up writes both white-ink timers with a 1-minute interval, so
+    /// each runs about a minute after the printer is ready, then the user's
+    /// timing goes back ([`white_kick_hold`]).
+    pub white_kick: bool,
     /// The fast start-up failed: the UI turns the setting off (and saves).
     pub fast_failed: bool,
     /// Where the last start-up's time went (one line, also in startup.log).
@@ -171,6 +176,7 @@ impl Default for Shared {
             panel_note: None,
             hands_off: false,
             fast_startup: false,
+            white_kick: false,
             fast_failed: false,
             last_startup: None,
             white_ink: WhiteTiming::default(),
@@ -395,6 +401,32 @@ pub fn white_send_due(
         && failed_ago.is_none_or(|d| d >= WHITE_RETRY)
 }
 
+/// The white-ink kick at the end of the start-up. Writing a timer starts
+/// its run at once, and writing it again stops a run in progress (both seen
+/// on the M1630 Pro, 2026-12-24), so: write a timing whose interval is
+/// longer than the runs, then the user's timing once the longer run is done.
+/// Each runs once, for the user's run time.
+pub fn kick_timing(t: WhiteTiming) -> WhiteTiming {
+    let longest = t.stir_for_s.max(t.loop_for_s);
+    // No second run may start before the user's timing goes back.
+    let every = if longest > 110 { 3 } else { 2 };
+    WhiteTiming {
+        stir_every_min: every,
+        loop_every_min: every,
+        ..t
+    }
+}
+
+/// When the user's timing goes back after the kick: the longer run, plus a
+/// little.
+pub fn white_kick_hold(user: &WhiteTiming) -> Duration {
+    Duration::from_secs(u64::from(user.stir_for_s.max(user.loop_for_s)) + 2)
+}
+
+/// A start-up this soon after the last kick doesn't kick again (a
+/// reconnect, or OpenDTF reopened).
+pub const WHITE_KICK_AGAIN: Duration = Duration::from_secs(30 * 60);
+
 /// After a failed white-ink send, try again this much later.
 pub const WHITE_RETRY: Duration = Duration::from_secs(30);
 
@@ -495,6 +527,12 @@ struct Service {
     /// until it has been unchanged for [`WHITE_SETTLE`] (no half-typed
     /// values reach the printer).
     white_seen: Option<(WhiteTiming, Instant)>,
+    /// After a start-up with the white-ink kick: the user's timing waits
+    /// until then ([`white_kick_hold`]).
+    white_hold: Option<Instant>,
+    /// When the last white-ink kick was written (once per
+    /// [`WHITE_KICK_AGAIN`]).
+    white_kicked: Option<Instant>,
 }
 
 impl Service {
@@ -515,6 +553,8 @@ impl Service {
             ours: false,
             white_failed: None,
             white_seen: None,
+            white_hold: None,
+            white_kicked: None,
         }
     }
 
@@ -646,6 +686,13 @@ impl Service {
     /// job, maintenance or move can start meanwhile. Logged in the support
     /// log.
     fn send_white_ink(&mut self) {
+        // The start-up's kick runs first: the user's timing after it.
+        if let Some(until) = self.white_hold {
+            if Instant::now() < until {
+                return;
+            }
+            self.white_hold = None;
+        }
         let Some((want, sent)) = self
             .shared
             .lock()
@@ -887,6 +934,15 @@ impl Service {
             .map(|s| s.white_ink)
             .unwrap_or_default()
             .or_default();
+        // The white-ink kick: the built-in start-up writes both timers with
+        // a 1-minute interval (the user's timing goes back afterwards).
+        let kick = builtin
+            && self.shared.lock().is_ok_and(|s| s.white_kick)
+            && self
+                .white_kicked
+                .is_none_or(|t| t.elapsed() >= WHITE_KICK_AGAIN);
+        let user_white = white;
+        let white = if kick { kick_timing(white) } else { white };
         // The experimental fast start-up replaces only the built-in one.
         let fast = builtin && self.shared.lock().is_ok_and(|s| s.fast_startup);
         let k = fast_bytes();
@@ -949,6 +1005,15 @@ impl Service {
                         white_summary(&white)
                     ));
                 }
+                if kick {
+                    crate::support::info(format!(
+                        "White ink: stir and circulation now; back to {} after {} s",
+                        white_summary(&user_white),
+                        white_kick_hold(&user_white).as_secs()
+                    ));
+                    self.white_hold = Some(Instant::now() + white_kick_hold(&user_white));
+                    self.white_kicked = Some(Instant::now());
+                }
                 self.white_failed = None;
                 self.update(|s| {
                     s.link = Link::Ready;
@@ -984,6 +1049,35 @@ impl Service {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_white_kick_runs_once_for_the_users_run_time() {
+        let user = WhiteTiming {
+            loop_every_min: 1438,
+            loop_for_s: 60,
+            stir_every_min: 30,
+            stir_for_s: 45,
+        };
+        let k = kick_timing(user);
+        // The runs keep the user's times; the interval outlasts them.
+        assert_eq!((k.stir_for_s, k.loop_for_s), (45, 60));
+        assert_eq!((k.stir_every_min, k.loop_every_min), (2, 2));
+        let hold = white_kick_hold(&user);
+        assert_eq!(hold, Duration::from_secs(62));
+        assert!(hold < Duration::from_secs(u64::from(k.stir_every_min) * 60));
+        // The longest run time: a 3-minute interval, still no second run.
+        let long = WhiteTiming {
+            stir_for_s: 120,
+            ..user
+        };
+        let kl = kick_timing(long);
+        assert_eq!(kl.stir_every_min, 3);
+        assert!(white_kick_hold(&long) < Duration::from_secs(180));
+        // Inside the ranges the printer was tested with.
+        assert!(opendtf_protocol::startup_m1630::WHITE_INTERVAL_MIN_RANGE.contains(&3));
+        // The user's timing is then due again (it differs from the kick).
+        assert!(white_send_due(&Link::Ready, false, user, Some(k), None));
+    }
+
     use super::*;
 
     /// Printer tools off: the service ends at its next step, having let go

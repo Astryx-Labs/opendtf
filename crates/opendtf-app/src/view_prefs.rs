@@ -1632,9 +1632,28 @@ fn white_ink(s: &State, k: &Kit) -> Vec<El> {
                      print days, or use the printer's holiday mode for long breaks.",
                 )),
         );
+    let kick = s.prefs.prefs.white_kick;
+    let kick_card = card(
+        None,
+        vec![setting(
+            "Stir and circulate after start-up",
+            "Right after the printer is ready (switched on, or already on when OpenDTF \
+             connects), the white ink is stirred and circulated once, for your run times; then \
+             your timing above applies. The printer's White Ink Stirring and Cycle switches \
+             must be on.",
+            switch(
+                k,
+                "prefs-white-kick",
+                "Stir and circulate after start-up",
+                kick,
+                move |s: &mut State| s.set_prefs(|p| p.white_kick = !kick),
+            ),
+        )],
+    );
     vec![
         white_card(s, k, true),
         white_card(s, k, false),
+        kick_card,
         status_row,
         info,
     ]

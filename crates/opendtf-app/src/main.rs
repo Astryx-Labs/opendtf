@@ -1513,6 +1513,10 @@ pub struct State {
     pub sched_result: Option<Result<(), String>>,
     /// Settings › Maintenance: the schedule whose editor is open.
     pub sched_edit: Option<usize>,
+    /// Printer menu › Full maintenance…: its confirmation is open.
+    pub full_maint_confirm: bool,
+    /// A run's next step has waited for a busy printer since then.
+    pub sched_wait: Option<std::time::Instant>,
     /// Settings › Connection › USB ports: the new port to ask about.
     pub port_prompt: Option<String>,
     /// Ports answered "Decide later" this session.
@@ -1751,6 +1755,8 @@ impl Default for State {
             sched: schedule::Phase::Idle,
             sched_result: None,
             sched_edit: None,
+            full_maint_confirm: false,
+            sched_wait: None,
             port_prompt: None,
             port_prompt_later: Vec::new(),
             port_drift_told: Vec::new(),
@@ -1929,6 +1935,7 @@ impl State {
             || matches!(self.print_flow, PrintFlow::MaintConfirm(_))
             || self.help.is_some()
             || self.maint_open
+            || self.full_maint_confirm
             || self.cancel_confirm
             || self.driver_close_confirm
             || self.jog_open

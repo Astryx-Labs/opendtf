@@ -528,6 +528,14 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
                     |s| s.manual(print::ManualOp::HomeAndCap),
                 ))
                 .child(item(
+                    "menu-full-maint",
+                    "Full maintenance",
+                    "≈ 2 min",
+                    "Two head cleanings, a nozzle check, then the film 5 cm forward; ends capped",
+                    busy && s.sched == crate::schedule::Phase::Idle,
+                    |s| s.request_full_maint(),
+                ))
+                .child(item(
                     "menu-nozzle",
                     "Nozzle check",
                     "≈ 20 s",
@@ -1009,6 +1017,82 @@ fn tool_rail(s: &State, k: &Kit) -> El {
 
 /// Confirmation for head cleaning / load ink: what happens, how long, the
 /// safety question, Start / Cancel.
+/// "Run full maintenance?": two cleanings, a nozzle check and 5 cm of film.
+fn full_maint_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    if !s.full_maint_confirm {
+        return;
+    }
+    let step = |n: &str, t: &str, d: &str| {
+        row()
+            .w_full()
+            .gap(10.0)
+            .child(
+                text(n.to_string())
+                    .font(type_::LABEL)
+                    .color(muted())
+                    .w(18.0),
+            )
+            .child(
+                text(t.to_string())
+                    .font(type_::BODY)
+                    .color(txt())
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0),
+            )
+            .child(text(d.to_string()).font(type_::LABEL).color(muted()))
+    };
+    let body = col()
+        .w_full()
+        .gap(8.0)
+        .child(step("1", "Head cleaning", "≈ 40 s"))
+        .child(step("2", "Head cleaning again", "≈ 40 s"))
+        .child(step("3", "Nozzle check", "≈ 20 s"))
+        .child(step("4", "Film 5 cm forward", "≈ 5 s"))
+        .child(step("5", "Home & cap", "≈ 5 s"))
+        .child(
+            text(
+                "The carriage, the cap and the film will move, and the pump runs for each \
+                 cleaning. Film loaded and you're at the printer? Stop in the status bar \
+                 finishes the step that's running, then caps the head.",
+            )
+            .font(type_::BODY)
+            .color(txt())
+            .w_full()
+            .wrap(),
+        );
+    let actions = row()
+        .w_full()
+        .px(16.0)
+        .py(12.0)
+        .gap(8.0)
+        .justify_end()
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.full_maint_confirm = false)
+                .build(k)
+                .key("full-maint-cancel"),
+        )
+        .child(
+            Button::new("Run full maintenance")
+                .variant(ButtonVariant::Contrast)
+                .on_press(|s: &mut State| s.confirm_full_maint())
+                .build(k)
+                .key("full-maint-go"),
+        );
+    Dialog::new("full-maint-confirm", "Run full maintenance?")
+        .description("About 2 minutes, start to capped.")
+        .width(520.0)
+        .fit()
+        .body_padded(true)
+        .open(true)
+        .on_close(|s: &mut State| s.full_maint_confirm = false)
+        .child(body)
+        .footer(actions)
+        .build(k, layer);
+}
+
 fn maint_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let PrintFlow::MaintConfirm(op) = s.print_flow else {
         return;
@@ -3522,6 +3606,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         });
     print_dialog(s, &k, &mut layer);
     maint_dialog(s, &k, &mut layer);
+    full_maint_dialog(s, &k, &mut layer);
     cancel_dialog(s, &k, &mut layer);
     view_edit::help_dialog(s, &k, &mut layer);
     crate::view_project::dialogs(s, &k, &mut layer);
