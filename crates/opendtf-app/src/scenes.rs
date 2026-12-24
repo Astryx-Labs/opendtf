@@ -329,7 +329,15 @@ fn select_named(s: &mut State, part: &str) {
 
 /// The first real photo for `shot`, placed at `w_mm` wide; true if one was added.
 fn add_scene_art(s: &mut State, shot: &str, w_mm: f32) -> bool {
-    let Some(p) = scene_art(shot).into_iter().next() else {
+    add_scene_art_file(s, shot, None, w_mm)
+}
+
+/// [`add_scene_art`], with `file` picked by name when given.
+fn add_scene_art_file(s: &mut State, shot: &str, file: Option<&str>, w_mm: f32) -> bool {
+    let Some(p) = scene_art(shot)
+        .into_iter()
+        .find(|p| file.is_none_or(|f| p.file_name().is_some_and(|n| n == f)))
+    else {
         return false;
     };
     let before = s.items.len();
@@ -1212,6 +1220,25 @@ pub fn corgi_areas(s: &mut State) {
     s.message = None;
 }
 
+/// The dachshund's cleared areas (the last item): Connected clicks at
+/// `points` (fractions of the photo) with their tolerances (percent), then
+/// `choke` px and Remove ghost pixels.
+pub fn dog_areas(s: &mut State, points: &[(f32, f32, f32)], choke: u32, ghosts: bool) {
+    let i = s.items.len() - 1;
+    s.select(Some(i));
+    s.set_tool(Tool::RemoveBg);
+    s.bg.mode = BgMode::Flood;
+    for (n, &(u, v, tol)) in points.iter().enumerate() {
+        s.remove_bg_at(i, u, v, false, n > 0);
+        s.bg_set_tolerance(n, tol, true);
+    }
+    s.edit(|e| {
+        e.choke_px = choke;
+        e.solid_edges = ghosts.then_some(crate::edit::SOLID_EDGE_CUTOFF);
+    });
+    s.message = None;
+}
+
 /// Two cleared areas on the logo (no scene art needed): the white page from
 /// the edges and, Shift-clicked, the blue disc.
 fn logo_areas(s: &mut State) {
@@ -1222,10 +1249,29 @@ fn logo_areas(s: &mut State) {
     s.message = None;
 }
 
-/// Remove background with several areas: the corgi (backdrop, floor and
-/// shadow) in the After view when the scene art is there, else the logo.
+/// The dachshund's areas as a user would set them (picked on the photo, its
+/// pixels sampled): the backdrop from the top-left corner (Connected, 12 %),
+/// the floor between the front legs (18 %), the darker shadow under the
+/// belly (12 %). Above about 12 % the backdrop's flood runs into the
+/// collar's cream lining. Then Choke 2 px and Remove ghost pixels.
+pub const DOG_AREAS: [(f32, f32, f32); 3] =
+    [(0.05, 0.05, 12.0), (0.45, 0.70, 18.0), (0.44, 0.672, 12.0)];
+
+/// Remove background with several areas: the dachshund (backdrop, floor and
+/// belly shadow) in the After view when the scene art is there, else the
+/// corgi, else the logo. The printer is shown connected.
 fn scene_bg_removal_multi(s: &mut State) {
-    if add_scene_art(s, "background-removal", 160.0) {
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
+    // A plain dark sheet behind the cutout (the grid is on by default).
+    s.prefs.prefs.snap.show_grid = false;
+    if add_scene_art_file(s, "background-removal", Some("dachshund.jpg"), 180.0) {
+        dog_areas(s, &DOG_AREAS, 2, true);
+        render_all_now(s);
+        s.set_compare(crate::compare::Compare::After);
+        s.zoom_fit();
+        s.preview_folded = true;
+    } else if add_scene_art(s, "background-removal", 160.0) {
         corgi_areas(s);
         render_all_now(s);
         s.set_compare(crate::compare::Compare::After);
@@ -1238,11 +1284,22 @@ fn scene_bg_removal_multi(s: &mut State) {
     }
 }
 
-/// The same corgi scene with Before selected: same areas, crop, zoom and
-/// panel, so a website can fade between the two.
+/// The same scene with Before selected: same areas, crop, zoom and panel,
+/// so a website can fade between the two.
 fn scene_bg_removal_multi_before(s: &mut State) {
     scene_bg_removal_multi(s);
     s.set_compare(crate::compare::Compare::Before);
+}
+
+/// The dachshund's cutout zoomed in on the front paws and the belly, the
+/// hardest part of the cutout.
+fn scene_bg_removal_zoom(s: &mut State) {
+    scene_bg_removal_multi(s);
+    s.view_size = [880.0, 640.0];
+    if let Some(it) = s.item() {
+        let (x, y, w, h) = (it.x_mm, it.y_mm, it.w_mm, it.h_mm());
+        s.zoom_to_area([x + 0.20 * w, y + 0.58 * h, 0.60 * w, 0.40 * h]);
+    }
 }
 
 /// The Remove background panel with its Cleared areas list (the logo:
@@ -1613,6 +1670,7 @@ pub const SCENES: &[Scene] = &[
     ("remove-bg-areas", scene_remove_bg_areas),
     ("bg-removal-multi", scene_bg_removal_multi),
     ("bg-removal-multi-before", scene_bg_removal_multi_before),
+    ("bg-removal-zoom", scene_bg_removal_zoom),
     ("eyedropper", scene_eyedropper),
     ("text", scene_text),
     ("rulers-off", scene_rulers_off),

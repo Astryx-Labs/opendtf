@@ -450,3 +450,55 @@ fn corgi_areas_clear_the_backdrop_and_the_floor_but_keep_the_chest() {
     assert!(chest < 0.01, "chest {chest}");
     assert!(face < 0.01, "face {face}");
 }
+
+/// The sample photo (a dachshund on white: `OPENDTF_SCENE_ART`
+/// /background-removal/dachshund.jpg; skipped without it) with the site's
+/// areas ([`crate::scenes::DOG_AREAS`]): the backdrop and the floor between
+/// the legs are cleared; the face, the collar's buckle and its cream lining
+/// stay (above about 12 % the backdrop's flood runs into the lining).
+#[test]
+fn dachshund_areas_clear_the_floor_but_keep_the_collar_lining() {
+    let Some(p) = crate::scenes::scene_art("background-removal")
+        .into_iter()
+        .find(|p| p.file_name().is_some_and(|n| n == "dachshund.jpg"))
+    else {
+        eprintln!("skipped: OPENDTF_SCENE_ART/background-removal/dachshund.jpg is not there");
+        return;
+    };
+    let mut s = State::default();
+    s.add(&[p]);
+    crate::scenes::dog_areas(&mut s, &crate::scenes::DOG_AREAS, 2, true);
+    crate::scenes::render_all_now(&mut s);
+    assert_eq!(
+        s.items[0].edits.remove_bg.as_ref().map(|r| r.len()),
+        Some(3)
+    );
+    let img = s.items[0].image.clone();
+    let cleared = |r: [f32; 4]| {
+        let (w, h) = img.dimensions();
+        let (x0, y0) = ((r[0] * w as f32) as u32, (r[1] * h as f32) as u32);
+        let (x1, y1) = ((r[2] * w as f32) as u32, (r[3] * h as f32) as u32);
+        let (mut n, mut c) = (0u64, 0u64);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                n += 1;
+                c += (img.get_pixel(x, y).0[3] == 0) as u64;
+            }
+        }
+        c as f32 / n as f32
+    };
+    // Fractions of the photo, picked on it.
+    let backdrop = cleared([0.0, 0.0, 1.0, 0.08]);
+    let between = cleared([0.40, 0.70, 0.50, 0.76]);
+    let face = cleared([0.40, 0.25, 0.60, 0.35]);
+    let buckle = cleared([0.43, 0.475, 0.52, 0.515]);
+    let lining = cleared([0.365, 0.36, 0.39, 0.42]);
+    eprintln!(
+        "backdrop {backdrop:.3} between {between:.3} face {face:.3} buckle {buckle:.3} lining {lining:.3}"
+    );
+    assert!(backdrop > 0.95, "backdrop {backdrop}");
+    assert!(between > 0.9, "floor between the legs {between}");
+    assert!(face < 0.01, "face {face}");
+    assert!(buckle < 0.01, "buckle {buckle}");
+    assert!(lining < 0.05, "collar lining {lining}");
+}
