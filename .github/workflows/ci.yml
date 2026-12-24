@@ -2,7 +2,16 @@ name: ci
 on:
   push:
     branches: [main]
+    # Docs-only pushes (the site reads them from main) need no build.
+    paths-ignore:
+      - "README.md"
+      - "docs/**"
+      - "tools/annotate/**"
   pull_request:
+    paths-ignore:
+      - "README.md"
+      - "docs/**"
+      - "tools/annotate/**"
 
 jobs:
   core:
@@ -28,30 +37,13 @@ jobs:
       - if: runner.os == 'Windows'
         run: cargo test -p opendtf-app --bin opendtf-app the_windows_
 
-  # Apple silicon first. GitHub's free Apple silicon runners are often out
-  # of capacity (community discussion #211885): a job not picked up within
-  # GitHub's queue limit is cancelled before any step runs. Then the Intel
-  # job below runs the same checks instead.
+  # macOS on the Intel runner for now, as in release.yml: GitHub's free
+  # Apple silicon runners are often out of capacity (community discussion
+  # #211885), the job is cancelled before any step runs, and the Intel
+  # fallback didn't trigger after such a cancel (to be fixed with a test
+  # workflow before going back to Apple silicon first).
   app:
-    name: macOS (core + app, Apple silicon runner)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.99.1
-        with: { components: clippy }
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo clippy -p opendtf-app --all-targets -- -D warnings
-      - run: cargo test
-      - run: cargo test -p opendtf-app
-
-  app-intel:
-    name: macOS (core + app, Intel runner fallback)
-    needs: [app]
-    # Only when the Apple silicon job was cancelled (no runner), never when
-    # it failed (a real error). always(), not !cancelled(): GitHub counts a
-    # cancelled dependency as cancelled(), which skipped this fallback.
-    if: ${{ always() && needs.app.result == 'cancelled' }}
+    name: macOS (core + app, Intel runner)
     runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
