@@ -1,4 +1,4 @@
-{"src": "docs/guide/img/welcome.jpg", "out": "docs/guide/img/annotated/welcome.jpg",
+{"src": "docs/guide/img/welcome.jpg", "out": "docs/guide/img/annotated-welcome.jpg",
  "marks": [
   {"box": [404, 362, 290, 118], "n": 1, "at": "l"},
   {"box": [706, 362, 290, 118], "n": 2, "at": "r"},

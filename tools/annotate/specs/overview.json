@@ -1,4 +1,4 @@
-{"src": "docs/guide/img/overview.jpg", "out": "docs/guide/img/annotated/overview.jpg",
+{"src": "docs/guide/img/overview.jpg", "out": "docs/guide/img/annotated-overview.jpg",
  "marks": [
   {"box": [4, 2, 296, 28], "n": 1, "at": "r"},
   {"box": [8, 42, 152, 28], "n": 2, "at": "r"},

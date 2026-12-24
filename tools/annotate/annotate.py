@@ -6,7 +6,7 @@
 A spec (JSON) names the source image, the output and the marks, in the source
 image's pixels:
 
-    {"src": "docs/guide/img/overview.jpg", "out": "docs/guide/img/annotated/overview.jpg",
+    {"src": "docs/guide/img/overview.jpg", "out": "docs/guide/img/annotated-overview.jpg",
      "marks": [
        {"box": [x, y, w, h], "n": 1, "at": "tl"},          # a highlight box, number at a corner
        {"dot": [x, y], "n": 2},                            # a number alone

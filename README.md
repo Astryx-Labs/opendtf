@@ -221,7 +221,7 @@ irm https://github.com/Astryx-Labs/opendtf/releases/latest/download/install.ps1 
 
 The first time you open OpenDTF, it asks one question:
 
-![Welcome to OpenDTF, with the choices numbered](docs/guide/img/annotated/welcome.jpg)
+![Welcome to OpenDTF, with the choices numbered](docs/guide/img/annotated-welcome.jpg)
 
 1. **Yes, set up my printer:** printing, maintenance, white ink and start-up, plus everything for design and export.
 2. **No, I only design and export:** knockouts, halftones, nesting, export, proofs and pricing, with no printer menus or driver.
@@ -234,7 +234,7 @@ The first time you open OpenDTF, it asks one question:
 2. OpenDTF finds it and starts it with its built-in start-up. There are no capture files or setup scripts. The printer runs its own routine first (about a minute); OpenDTF waits for it.
 3. The printer button at the top right reads **M1630 Pro ready**. Click it for film and carriage moves and the maintenance steps.
 
-![The workspace, with its areas numbered](docs/guide/img/annotated/overview.jpg)
+![The workspace, with its areas numbered](docs/guide/img/annotated-overview.jpg)
 
 Color works out of the box: OpenDTF has a **built-in M1630 profile**, fitted to the printer's own profile package (on average about 1 ΔE2000 from it; [details](tools/color/BUILTIN_PROFILE.md)). If you have the package (`.pmm`) from the printer's software, OpenDTF finds and loads it on its own, or choose it under **Color**, to use it exactly.
 

@@ -88,7 +88,7 @@
 
 <h2 id="first">First launch and printer start-up</h2>
 <p>The first time you open a new install, OpenDTF asks <span class="ui">Do you print on a Lancelot M1630 Pro?</span> Choose <span class="ui">Yes, set up my printer</span> (the default) to print, or <span class="ui">No, I only design and export</span> to use OpenDTF without a printer (see <a href="#design-only">Printer tools</a>), then <span class="ui">Continue</span>. Below the two choices, <span class="ui">Keep OpenDTF up to date automatically</span> is checked; uncheck it if you'd rather update by hand (see <a href="#updates">Updates</a>). It asks only once; the Windows installer answers it for you, and if you used OpenDTF before, it never asks.</p>
-<figure><img src="img/annotated/welcome.jpg" alt="Welcome to OpenDTF, with the choices numbered"><figcaption>The first launch: (1) printer, or (2) design only, (3) automatic updates, then (4) Continue.</figcaption></figure>
+<figure><img src="img/annotated-welcome.jpg" alt="Welcome to OpenDTF, with the choices numbered"><figcaption>The first launch: (1) printer, or (2) design only, (3) automatic updates, then (4) Continue.</figcaption></figure>
 <p>With the printer tools on:</p>
 <ol class="steps">
   <li>Plug the printer into USB and switch it on.</li>
@@ -127,7 +127,7 @@
 <figure><img src="../screenshots/windows-driver.png" alt="Preferences, Printer, Connection"><figcaption>Preferences → Printer → Connection: which driver the printer uses, and the switch buttons (Windows only).</figcaption></figure>
 <h3 id="usb-ports">One USB port for OpenDTF, another for Colorbox</h3>
 <p>The M1630 Pro has no USB serial number, so Windows keeps a <b>separate driver for each USB port</b> it has been plugged into. Turn on <span class="ui">Assign USB ports to OpenDTF and Colorbox</span> in <b>Settings → Printer → Connection → USB ports</b> (advanced, off by default), give one port OpenDTF's driver and another Lancelot's, and then choose the software by moving the cable. It survives unplugging and restarting the PC.</p>
-<figure><img src="img/annotated/usb-ports.jpg" alt="Settings, Connection, USB ports, with its parts numbered"><figcaption>USB ports: port 7 for OpenDTF (the printer is in it now) and port 3 for Colorbox.</figcaption></figure>
+<figure><img src="img/annotated-usb-ports.jpg" alt="Settings, Connection, USB ports, with its parts numbered"><figcaption>USB ports: port 7 for OpenDTF (the printer is in it now) and port 3 for Colorbox.</figcaption></figure>
 <ol class="legend">
   <li><b>The port the switch acts on:</b> the USB driver card names the port the printer is in.</li>
   <li><b>The setting:</b> on to assign ports, off to use any port as before.</li>
@@ -148,7 +148,7 @@
 <!-- ───────────────────────────────── 3 ───────────────────────────────── -->
 <h1 class="chapter" id="tour"><span class="num">3</span>A tour of the workspace</h1>
 <p class="lede">The sheet sits in the middle. Your artwork list is on the left, tools on the far left, settings for the selected item on the right, and the printer controls at the top right.</p>
-<figure><img src="img/annotated/overview.jpg" alt="The workspace with its nine areas numbered"><figcaption>The workspace. The numbers match the list below.</figcaption></figure>
+<figure><img src="img/annotated-overview.jpg" alt="The workspace with its nine areas numbered"><figcaption>The workspace. The numbers match the list below.</figcaption></figure>
 <ol class="legend">
   <li><b>Menus:</b> File, Edit, View, Printer and Help. Every command is here, with its keyboard shortcut.</li>
   <li><b>Toolbar:</b> duplicate, delete, auto-nest, undo and redo.</li>
@@ -169,7 +169,7 @@
   <li><b>Preflight</b>: a green check when everything is ready, or an amber warning with a count. Click it for the list (chapter 4).</li>
   <li><b>Print sheet</b> opens the Print dialog (chapter 8). Its <b>▾</b> menu has <span class="ui">Add to queue</span>, <span class="ui">Print now</span> and <span class="ui">Add copies of this sheet to the queue…</span>.</li>
 </ul>
-<figure><img src="img/annotated/jog-menu.jpg" alt="The printer menu with its parts numbered"><figcaption>The printer menu. The numbers match the list below.</figcaption></figure>
+<figure><img src="img/annotated-jog-menu.jpg" alt="The printer menu with its parts numbered"><figcaption>The printer menu. The numbers match the list below.</figcaption></figure>
 <ol class="legend">
   <li><b>The printer button</b> shows its state (<span class="ui">M1630 Pro ready</span>); click it to open this menu.</li>
   <li><b>Film</b> forward or back: click for one step, hold to keep moving.</li>
@@ -429,7 +429,7 @@
   <li><b>Halftone white</b> screens the underbase for lighter, softer large prints.</li>
   <li><b>White volume:</b> <span class="ui">Normal</span> or <span class="ui">Double</span>.</li>
 </ul>
-<figure><img src="img/annotated/white.jpg" alt="The White section, with its parts numbered"><figcaption>The White section. The numbers match the list below.</figcaption></figure>
+<figure><img src="img/annotated-white.jpg" alt="The White section, with its parts numbered"><figcaption>The White section. The numbers match the list below.</figcaption></figure>
 <ol class="legend">
   <li><b>Print white underbase</b> on or off, and the <b>white mode</b> (the table above).</li>
   <li><b>Edges:</b> inflation (choke or spread) and <b>Under darks</b>, with its Knockout once it's on.</li>
@@ -466,7 +466,7 @@
 
 <h2 id="print-dialog">The Print dialog</h2>
 <p>Press <span class="ui">Print sheet</span> (<kbd>⌘P</kbd>), or choose <span class="ui">Print now</span> from its <b>▾</b> menu. Before anything moves, the dialog shows the passes, white, feather, direction, speed, estimated time, film used, ink per channel, and the cost per print. If Preflight found issues, they're listed at the top, and the button reads <span class="ui">Print anyway</span>.</p>
-<figure><img src="img/annotated/print-dialog.jpg" alt="The Print dialog with its parts numbered"><figcaption>The Print dialog: everything that will happen, and what it will cost, before you press Print.</figcaption></figure>
+<figure><img src="img/annotated-print-dialog.jpg" alt="The Print dialog with its parts numbered"><figcaption>The Print dialog: everything that will happen, and what it will cost, before you press Print.</figcaption></figure>
 <ol class="legend">
   <li><b>How it prints:</b> mirrored for transfer, the passes and weave, white volume, feather, direction and speed (set in the Output and White panels).</li>
   <li><b>Time and film:</b> how long the print takes and how much film it uses.</li>

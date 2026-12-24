@@ -1,4 +1,4 @@
-{"src": "docs/screenshots/white.png", "out": "docs/guide/img/annotated/white.jpg",
+{"src": "docs/screenshots/white.png", "out": "docs/guide/img/annotated-white.jpg",
  "marks": [
   {"box": [1236, 578, 356, 64], "n": 1, "at": "l"},
   {"box": [1236, 674, 356, 76], "n": 2, "at": "l"},
