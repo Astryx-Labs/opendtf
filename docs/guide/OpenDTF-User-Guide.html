@@ -88,7 +88,7 @@
 
 <h2 id="first">First launch and printer start-up</h2>
 <p>The first time you open a new install, OpenDTF asks <span class="ui">Do you print on a Lancelot M1630 Pro?</span> Choose <span class="ui">Yes, set up my printer</span> (the default) to print, or <span class="ui">No, I only design and export</span> to use OpenDTF without a printer (see <a href="#design-only">Printer tools</a>), then <span class="ui">Continue</span>. Below the two choices, <span class="ui">Keep OpenDTF up to date automatically</span> is checked; uncheck it if you'd rather update by hand (see <a href="#updates">Updates</a>). It asks only once; the Windows installer answers it for you, and if you used OpenDTF before, it never asks.</p>
-<figure class="half"><img src="img/welcome.jpg" alt="Welcome to OpenDTF"><figcaption>The first launch: printer or design only, and automatic updates.</figcaption></figure>
+<figure><img src="img/annotated/welcome.jpg" alt="Welcome to OpenDTF, with the choices numbered"><figcaption>The first launch: (1) printer, or (2) design only, (3) automatic updates, then (4) Continue.</figcaption></figure>
 <p>With the printer tools on:</p>
 <ol class="steps">
   <li>Plug the printer into USB and switch it on.</li>
@@ -127,7 +127,14 @@
 <figure><img src="../screenshots/windows-driver.png" alt="Preferences, Printer, Connection"><figcaption>Preferences → Printer → Connection: which driver the printer uses, and the switch buttons (Windows only).</figcaption></figure>
 <h3 id="usb-ports">One USB port for OpenDTF, another for Colorbox</h3>
 <p>The M1630 Pro has no USB serial number, so Windows keeps a <b>separate driver for each USB port</b> it has been plugged into. Turn on <span class="ui">Assign USB ports to OpenDTF and Colorbox</span> in <b>Settings → Printer → Connection → USB ports</b> (advanced, off by default), give one port OpenDTF's driver and another Lancelot's, and then choose the software by moving the cable. It survives unplugging and restarting the PC.</p>
-<figure><img src="img/prefs-usb-ports.jpg" alt="Settings, Connection, USB ports"><figcaption>USB ports: port 7 for OpenDTF (the printer is in it now) and port 3 for Colorbox.</figcaption></figure>
+<figure><img src="img/annotated/usb-ports.jpg" alt="Settings, Connection, USB ports, with its parts numbered"><figcaption>USB ports: port 7 for OpenDTF (the printer is in it now) and port 3 for Colorbox.</figcaption></figure>
+<ol class="legend">
+  <li><b>The port the switch acts on:</b> the USB driver card names the port the printer is in.</li>
+  <li><b>The setting:</b> on to assign ports, off to use any port as before.</li>
+  <li><b>Every port the printer has used,</b> with its driver now and its status.</li>
+  <li><b>Use for:</b> OpenDTF or Colorbox, per port.</li>
+  <li><b>New ports:</b> ask, or use OpenDTF or Colorbox without asking.</li>
+</ol>
 <ul>
   <li><b>Every port the printer has used is listed</b> with its driver now and a status: <span class="ui">Ready for OpenDTF</span> or <span class="ui">Ready for Colorbox</span>, <span class="ui">Driver doesn't match</span> with <span class="ui">Fix…</span>, or <span class="ui">Set when plugged in here</span>.</li>
   <li><b>Use for</b> sets a port. With the printer in that port, OpenDTF switches <b>that port only</b> (Windows asks for permission); the other ports keep their drivers. A port the printer isn't in is set the next time it's plugged in there.</li>
@@ -141,7 +148,18 @@
 <!-- ───────────────────────────────── 3 ───────────────────────────────── -->
 <h1 class="chapter" id="tour"><span class="num">3</span>A tour of the workspace</h1>
 <p class="lede">The sheet sits in the middle. Your artwork list is on the left, tools on the far left, settings for the selected item on the right, and the printer controls at the top right.</p>
-<figure><img src="img/overview.jpg" alt="The workspace"><figcaption>The workspace: tool rail, sheet list, the sheet with rulers, the right-hand panels, and the status bar.</figcaption></figure>
+<figure><img src="img/annotated/overview.jpg" alt="The workspace with its nine areas numbered"><figcaption>The workspace. The numbers match the list below.</figcaption></figure>
+<ol class="legend">
+  <li><b>Menus:</b> File, Edit, View, Printer and Help. Every command is here, with its keyboard shortcut.</li>
+  <li><b>Toolbar:</b> duplicate, delete, auto-nest, undo and redo.</li>
+  <li><b>Control bar:</b> the printer button (its state; click for film and carriage moves and maintenance), preflight warnings and <span class="ui">Print sheet</span>.</li>
+  <li><b>Options bar:</b> position and size of the selection, <span class="ui">Shirt size</span>, alignment, Selection or Media, rotate and flip.</li>
+  <li><b>Tool rail:</b> select, pan, crop, edit, background removal, adjust, halftone, text and color picker (<a href="#tools">Tools</a>).</li>
+  <li><b>On this sheet:</b> every design on the sheet with its print size. Click one to select it; <b>+</b> adds artwork.</li>
+  <li><b>The sheet,</b> with rulers and the grid: drag designs to place them, and drag a corner to resize.</li>
+  <li><b>Panels</b> for the selected design: preview on the garment, layout and copies, ink, white, color, output and media.</li>
+  <li><b>Status bar:</b> the project, the printer, messages, the sheet size, the ink, film, time and cost estimate, and the zoom.</li>
+</ol>
 
 <h2 id="control-bar">Toolbar and control bar</h2>
 <p>On the left of the toolbar: <b>Duplicate</b>, <b>Delete</b>, <b>Auto-nest</b>, <b>Undo</b> and <b>Redo</b>. On the right, the <b>control bar</b>:</p>
@@ -151,7 +169,15 @@
   <li><b>Preflight</b>: a green check when everything is ready, or an amber warning with a count. Click it for the list (chapter 4).</li>
   <li><b>Print sheet</b> opens the Print dialog (chapter 8). Its <b>▾</b> menu has <span class="ui">Add to queue</span>, <span class="ui">Print now</span> and <span class="ui">Add copies of this sheet to the queue…</span>.</li>
 </ul>
-<figure class="half"><img src="img/jog-menu.jpg" alt="The printer menu"><figcaption>The printer menu: printer state, film and carriage moves with step sizes, and the maintenance steps.</figcaption></figure>
+<figure><img src="img/annotated/jog-menu.jpg" alt="The printer menu with its parts numbered"><figcaption>The printer menu. The numbers match the list below.</figcaption></figure>
+<ol class="legend">
+  <li><b>The printer button</b> shows its state (<span class="ui">M1630 Pro ready</span>); click it to open this menu.</li>
+  <li><b>Film</b> forward or back: click for one step, hold to keep moving.</li>
+  <li><b>Step size</b> for the film (1, 5 or 20 mm); the carriage has its own (5, 20 or 50 mm).</li>
+  <li><b>Carriage</b> away from home or back toward it.</li>
+  <li><b>Home &amp; cap:</b> parks the carriage and caps the head. Use it after moving the carriage.</li>
+  <li><b>Maintenance:</b> nozzle check, head cleaning, power flush, load ink and cut film, each with its time (<a href="#maintenance">chapter 9</a>).</li>
+</ol>
 <p>Under the toolbar, the <b>options bar</b> changes with the tool. With Select it shows X, Y, W and H (with a link to keep proportions), <span class="ui">Shirt size ▾</span> (fit the selection to a shirt size; see <a href="#shirt-sizes">Shirt sizes</a>), align and distribute, <span class="ui">Selection / Media</span> (align to each other or to the media), bring forward / send backward, and rotate and flip. In a window narrower than about 1240 points the six align buttons, distribute and Selection / Media fold into one <span class="ui">Align ▾</span> menu, and below about 900 points the fields get narrower, so rotate and flip always stay in view.</p>
 <p>With an editing tool (Crop, Remove background, Magic wand, Adjust colors, Halftone, Text, Eyedropper) it becomes the <b>editing tool bar</b>, from left to right:</p>
 <ul>
@@ -403,7 +429,14 @@
   <li><b>Halftone white</b> screens the underbase for lighter, softer large prints.</li>
   <li><b>White volume:</b> <span class="ui">Normal</span> or <span class="ui">Double</span>.</li>
 </ul>
-<figure><img src="../screenshots/white.png" alt="White modes"><figcaption>The White section: mode, edges, halftone white and volume.</figcaption></figure>
+<figure><img src="img/annotated/white.jpg" alt="The White section, with its parts numbered"><figcaption>The White section. The numbers match the list below.</figcaption></figure>
+<ol class="legend">
+  <li><b>Print white underbase</b> on or off, and the <b>white mode</b> (the table above).</li>
+  <li><b>Edges:</b> inflation (choke or spread) and <b>Under darks</b>, with its Knockout once it's on.</li>
+  <li><b>Halftone white</b> for lighter, softer large prints.</li>
+  <li><b>White volume</b> (Normal or Double) and the share of the design that gets white.</li>
+  <li><b>On garment:</b> preview the print on a shirt color to judge the white.</li>
+</ol>
 
 <h2>Color profiles</h2>
 <p>OpenDTF converts your artwork's colors to the printer's inks through a color profile:</p>
@@ -433,7 +466,14 @@
 
 <h2 id="print-dialog">The Print dialog</h2>
 <p>Press <span class="ui">Print sheet</span> (<kbd>⌘P</kbd>), or choose <span class="ui">Print now</span> from its <b>▾</b> menu. Before anything moves, the dialog shows the passes, white, feather, direction, speed, estimated time, film used, ink per channel, and the cost per print. If Preflight found issues, they're listed at the top, and the button reads <span class="ui">Print anyway</span>.</p>
-<figure><img src="../screenshots/print.png" alt="Print dialog"><figcaption>The Print dialog: everything that will happen, and what it will cost, before you press Print.</figcaption></figure>
+<figure><img src="img/annotated/print-dialog.jpg" alt="The Print dialog with its parts numbered"><figcaption>The Print dialog: everything that will happen, and what it will cost, before you press Print.</figcaption></figure>
+<ol class="legend">
+  <li><b>How it prints:</b> mirrored for transfer, the passes and weave, white volume, feather, direction and speed (set in the Output and White panels).</li>
+  <li><b>Time and film:</b> how long the print takes and how much film it uses.</li>
+  <li><b>Printer checks:</b> how far the carriage travels and the memory the print needs, against the printer's limits.</li>
+  <li><b>Ink and cost:</b> ink per channel and the cost per print, from Settings → Costs.</li>
+  <li><b>Print</b> starts it. The printer moves right away, so check the film first.</li>
+</ol>
 <div class="callout warn"><b>The printer will move</b>Check that the film is loaded and that you're at the printer before you press Print.</div>
 
 <h2 id="during">During a print</h2>

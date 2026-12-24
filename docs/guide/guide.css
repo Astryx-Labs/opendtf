@@ -149,3 +149,8 @@ ol.steps > li::before {
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12pt; }
 .two figure { margin: 4pt 0; }
 .small { font-size: 9pt; color: var(--muted); }
+
+/* A numbered key under an annotated screenshot. */
+ol.legend { margin: 6px 0 18px; padding-left: 22px; }
+ol.legend li { margin: 3px 0; }
+ol.legend li::marker { font-weight: 700; color: #b26b00; }

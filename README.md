@@ -198,29 +198,64 @@ How OpenDTF's artwork tools compare with popular halftone and knockout software.
 
 ## Install
 
-Get the latest release from **[Releases](https://github.com/Astryx-Labs/opendtf/releases/latest)**:
+Three steps: install OpenDTF, answer one question on first launch, then plug in the printer. Downloads are on the **[Releases](https://github.com/Astryx-Labs/opendtf/releases/latest)** page.
 
-- **macOS:** open the `.dmg` and drag OpenDTF to Applications. Signed and notarized by Apple; works on Apple silicon and Intel Macs.
-- **Windows 10 and 11** (full guide: **[OpenDTF on Windows](docs/WINDOWS.md)**): open **PowerShell** (Start menu → type "PowerShell"), paste this line and press Enter:
+### 1. Install OpenDTF
 
-  ```powershell
-  irm https://github.com/Astryx-Labs/opendtf/releases/latest/download/install.ps1 | iex
-  ```
+**Windows 10 and 11.** Open **PowerShell** (Start menu → type "PowerShell"), paste this line and press Enter:
 
-  It downloads OpenDTF, checks it, installs it for you (no administrator rights needed) with a Start menu entry and an uninstaller in **Settings → Apps**, and asks whether you print on a Lancelot M1630 Pro from this PC: yes (the default) installs the printer's USB driver (Windows asks for permission once), no installs OpenDTF for design and export only. No "Windows protected your PC" warning.
+```powershell
+irm https://github.com/Astryx-Labs/opendtf/releases/latest/download/install.ps1 | iex
+```
 
-  Prefer a regular installer? Download `OpenDTF-…-windows-x86_64-setup.exe` from the release. Its checkbox "I print on a Lancelot M1630 Pro from this PC: install its USB driver" is on by default; untick it to install without the printer driver and use OpenDTF for design and export only. It isn't code-signed, so your browser and Windows warn before it runs (see [Windows warnings](docs/WINDOWS.md#download-warnings-edge-and-smartscreen)). A portable `.zip` is there too.
-- **Linux:** the `.AppImage`, the `.deb` (Debian, Ubuntu) or the tarball. The `.deb` and the tarball's `install.sh` set up USB access for the printer.
+- It downloads OpenDTF, checks it and installs it for you, with no administrator rights needed, a Start menu entry, and an uninstaller in **Settings → Apps**. There's no "Windows protected your PC" warning.
+- It asks whether you print on a Lancelot M1630 Pro from this PC. **Yes** (the default) installs the printer's USB driver (Windows asks for permission once). **No** installs OpenDTF for design and export only.
+- Prefer a regular installer? Download `OpenDTF-…-windows-x86_64-setup.exe` from the release. Its checkbox "I print on a Lancelot M1630 Pro from this PC: install its USB driver" is on by default. It isn't code-signed, so your browser and Windows warn before it runs: see [Windows warnings](docs/WINDOWS.md#download-warnings-edge-and-smartscreen). A portable `.zip` is there too.
+- The full Windows guide: **[OpenDTF on Windows](docs/WINDOWS.md)**. On the small laptops that often come with DTF printers (Intel N95, N100), see [tips for small laptops](docs/WINDOWS.md#small-laptops-intel-n95-n100-and-similar).
 
-On the small laptops that often come with DTF printers (Intel N95, N100), see [tips for small laptops](docs/WINDOWS.md#small-laptops-intel-n95-n100-and-similar).
+**macOS.** Open the `.dmg` and drag OpenDTF to Applications. It's signed and notarized by Apple, and works on Apple silicon and Intel Macs.
 
-OpenDTF checks GitHub once a day for a newer version (nothing else is sent). With **Install updates automatically** on (the default), a new stable release downloads in the background, its signature is checked against the OpenDTF project's key, and it installs when you restart or quit OpenDTF, never while the printer is busy or the queue has jobs. Release candidates are offered only if you installed one. On Linux, the AppImage updates itself; `.deb` and tarball installs show a notice instead. Turn either off in Settings › Updates, or check any time with Help → Check for Updates…. See [Updates](docs/OpenDTF-User-Guide.pdf) in the guide.
+**Linux.** Use the `.AppImage`, the `.deb` (Debian, Ubuntu) or the tarball. The `.deb` and the tarball's `install.sh` set up USB access for the printer.
 
-OpenDTF is tested on the printer from macOS; the Windows and Linux packages are new, so please [report](https://github.com/Astryx-Labs/opendtf/issues) how they work for you.
+### 2. First launch
 
-Then plug in the printer, open OpenDTF and print. OpenDTF is tested on our own M1630 Pro, but it does drive real hardware, so give [Safety](#safety) and the [Disclaimer](#disclaimer) a quick read before your first print. Color works out of the box: OpenDTF has a **built-in M1630 profile**, fitted to the printer's own profile package (on average about 1 ΔE2000 from it; [details](tools/color/BUILTIN_PROFILE.md)). If you have the package (`.pmm`) from the printer's software, OpenDTF finds and loads it on its own, or choose it under **Color**, to use it exactly.
+The first time you open OpenDTF, it asks one question:
 
-Switching drivers is only needed on a Windows PC that also runs Colorbox, usually the Lancelot laptop that ships with the printer; on any other PC, a Mac or Linux there's nothing to switch. Also using Colorbox on that PC? Keep it installed. A printer has one driver at a time, so the driver step switches the printer to OpenDTF; switch it back for Colorbox (and to OpenDTF again) any time in OpenDTF's **Preferences → Printer → Connection** ([screenshot](docs/screenshots/windows-driver.png)), or from the Start menu. Close Colorbox before you switch: if it's still open, Windows asks you to restart the PC to finish. More in [OpenDTF on Windows](docs/WINDOWS.md#switching-between-opendtf-and-colorbox). To build from source, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+![Welcome to OpenDTF, with the choices numbered](docs/guide/img/annotated/welcome.jpg)
+
+1. **Yes, set up my printer:** printing, maintenance, white ink and start-up, plus everything for design and export.
+2. **No, I only design and export:** knockouts, halftones, nesting, export, proofs and pricing, with no printer menus or driver.
+3. **Keep OpenDTF up to date automatically:** on by default (see [Updates](#updates) below).
+4. **Continue.** You can change both choices later in Settings. The Windows installer answers the first question for you.
+
+### 3. Connect the printer
+
+1. Plug the printer into USB and switch it on.
+2. OpenDTF finds it and starts it with its built-in start-up. There are no capture files or setup scripts. The printer runs its own routine first (about a minute); OpenDTF waits for it.
+3. The printer button at the top right reads **M1630 Pro ready**. Click it for film and carriage moves and the maintenance steps.
+
+![The workspace, with its areas numbered](docs/guide/img/annotated/overview.jpg)
+
+Color works out of the box: OpenDTF has a **built-in M1630 profile**, fitted to the printer's own profile package (on average about 1 ΔE2000 from it; [details](tools/color/BUILTIN_PROFILE.md)). If you have the package (`.pmm`) from the printer's software, OpenDTF finds and loads it on its own, or choose it under **Color**, to use it exactly.
+
+OpenDTF is tested on our own M1630 Pro, but it drives real hardware, so read [Safety](#safety) and the [Disclaimer](#disclaimer) before your first print.
+
+### Windows: Colorbox on the same PC
+
+Only needed on a Windows PC that also runs Colorbox, usually the Lancelot laptop that ships with the printer. A printer has one USB driver at a time: OpenDTF's or Colorbox's. Keep Colorbox installed and switch either way any time in **Settings → Printer → Connection** ([screenshot](docs/screenshots/windows-driver.png)). Close Colorbox before you switch, or Windows asks for a restart.
+
+Switching often? Turn on **USB ports** (advanced, from 1.7) and give one USB port to OpenDTF and another to Colorbox: then you just move the cable. More in [OpenDTF on Windows](docs/WINDOWS.md#switching-between-opendtf-and-colorbox).
+
+### Updates
+
+OpenDTF checks GitHub once a day for a newer version, and sends nothing else. With **Install updates automatically** on (the default):
+- a new stable release downloads in the background;
+- its signature is checked against the OpenDTF project's key;
+- it installs when you restart or quit OpenDTF, never while the printer is busy or the queue has jobs.
+
+Release candidates are offered only if you installed one. On Linux, the AppImage updates itself; `.deb` and tarball installs show a notice instead. Turn either off in **Settings → Updates**, or check any time with **Help → Check for Updates…**.
+
+OpenDTF is tested on the printer from macOS; the Windows and Linux packages are newer, so please [report](https://github.com/Astryx-Labs/opendtf/issues) how they work for you. To build from source, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Safety
 

@@ -1,0 +1,8 @@
+{"src": "docs/screenshots/print.png", "out": "docs/guide/img/annotated/print-dialog.jpg",
+ "marks": [
+  {"box": [520, 284, 560, 152], "n": 1, "at": "l"},
+  {"box": [520, 438, 560, 50], "n": 2, "at": "l"},
+  {"box": [520, 489, 560, 76], "n": 3, "at": "l"},
+  {"box": [520, 566, 560, 92], "n": 4, "at": "l"},
+  {"box": [520, 666, 560, 104], "n": 5, "at": "l"}
+ ]}

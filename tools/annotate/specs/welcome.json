@@ -1,0 +1,7 @@
+{"src": "docs/guide/img/welcome.jpg", "out": "docs/guide/img/annotated/welcome.jpg",
+ "marks": [
+  {"box": [404, 362, 290, 118], "n": 1, "at": "l"},
+  {"box": [706, 362, 290, 118], "n": 2, "at": "r"},
+  {"box": [402, 514, 596, 60], "n": 3, "at": "l"},
+  {"box": [916, 600, 82, 28], "n": 4, "at": "r"}
+ ]}
