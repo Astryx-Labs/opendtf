@@ -12,7 +12,7 @@
   <h1>User Guide</h1>
   <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
-  <div class="meta"><span>Version 1.6.0</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
+  <div class="meta"><span>Version 1.7.0</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
 </section>
 
 <nav class="toc">
@@ -20,7 +20,7 @@
   <ol>
     <li><span class="n">1</span><a href="#safety">Safety first</a></li>
     <li><span class="n">2</span><a href="#start">Getting started</a>
-      <ol><li><a href="#install">Install</a></li><li><a href="#first">First launch and printer start-up</a></li><li><a href="#design-only">Printer tools (design only)</a></li><li><a href="#windows-driver">The Windows printer driver</a></li></ol></li>
+      <ol><li><a href="#install">Install</a></li><li><a href="#first">First launch and printer start-up</a></li><li><a href="#design-only">Printer tools (design only)</a></li><li><a href="#windows-driver">The Windows printer driver</a></li><li><a href="#usb-ports">USB ports for OpenDTF and Colorbox</a></li></ol></li>
     <li><span class="n">3</span><a href="#tour">A tour of the workspace</a>
       <ol><li><a href="#control-bar">Toolbar and control bar</a></li><li><a href="#tools">Tools</a></li><li><a href="#panels">Panels</a></li><li><a href="#status">Status bar</a></li></ol></li>
     <li><span class="n">4</span><a href="#artwork">Adding artwork</a>
@@ -125,6 +125,16 @@
 <p>You can keep Colorbox installed and switch either way at any time, in <b>Preferences → Printer → Connection</b>: <span class="ui">Use with OpenDTF</span> or <span class="ui">Switch back to Lancelot (Colorbox)</span>. Windows asks for administrator rights for each switch.</p>
 <div class="callout warn"><b>Close Colorbox before you switch</b>Colorbox's background driver keeps the printer busy. If it's still running, Windows can't switch the printer right away and may ask for a restart. OpenDTF checks for Colorbox and its <code>C_M1630 Pro_Driver</code> helper before Windows asks for permission. If they're running, it offers <span class="ui">Close Colorbox and install driver…</span>: after you confirm, it closes Colorbox the way clicking X does (save your work in Colorbox first), stops the helper, and only then switches the driver. If Colorbox doesn't close, nothing is changed; close it yourself and try again. Every switch ends with a message: done, installed for when you plug in the printer, Windows didn't get permission, or a code to send us with <b>Help → Export support bundle…</b>.</div>
 <figure><img src="../screenshots/windows-driver.png" alt="Preferences, Printer, Connection"><figcaption>Preferences → Printer → Connection: which driver the printer uses, and the switch buttons (Windows only).</figcaption></figure>
+<h3 id="usb-ports">One USB port for OpenDTF, another for Colorbox</h3>
+<p>The M1630 Pro has no USB serial number, so Windows keeps a <b>separate driver for each USB port</b> it has been plugged into. Turn on <span class="ui">Assign USB ports to OpenDTF and Colorbox</span> in <b>Settings → Printer → Connection → USB ports</b> (advanced, off by default), give one port OpenDTF's driver and another Lancelot's, and then choose the software by moving the cable. It survives unplugging and restarting the PC.</p>
+<figure><img src="img/prefs-usb-ports.jpg" alt="Settings, Connection, USB ports"><figcaption>USB ports: port 7 for OpenDTF (the printer is in it now) and port 3 for Colorbox.</figcaption></figure>
+<ul>
+  <li><b>Every port the printer has used is listed</b> with its driver now and a status: <span class="ui">Ready for OpenDTF</span> or <span class="ui">Ready for Colorbox</span>, <span class="ui">Driver doesn't match</span> with <span class="ui">Fix…</span>, or <span class="ui">Set when plugged in here</span>.</li>
+  <li><b>Use for</b> sets a port. With the printer in that port, OpenDTF switches <b>that port only</b> (Windows asks for permission); the other ports keep their drivers. A port the printer isn't in is set the next time it's plugged in there.</li>
+  <li><b>A new port</b>, including any port on a USB hub: OpenDTF asks <span class="ui">The printer is on a new USB port</span> (OpenDTF, Colorbox or <span class="ui">Decide later</span>), or uses your choice under <span class="ui">When the printer is on a new port</span>.</li>
+  <li><b>If Windows changes a port's driver</b>, OpenDTF says so in the status bar, and the port shows <span class="ui">Fix…</span>.</li>
+</ul>
+<p>The USB driver card above names the port it acts on, for example <span class="ui">Current driver (Port 7)</span>. With the setting off, the switch works as before: one driver for the printer, whichever port it's in. A Colorbox port needs Lancelot's driver installed on the PC (Colorbox installs it); OpenDTF doesn't include it.</p>
 <h3 id="windows-uninstall">Uninstalling on Windows</h3>
 <p>If OpenDTF's printer driver is installed, uninstalling OpenDTF asks <b>Switch the printer back to the Lancelot driver so Colorbox can use it?</b> Yes is the default (and what a silent uninstall does): OpenDTF's driver is removed and Windows gives the printer back to the Lancelot driver, so Colorbox can print again. Colorbox can stay open. With the printer unplugged, Windows sets it up on the Lancelot driver the next time you plug it in, if that driver is installed. Only OpenDTF's own driver is ever removed. Answer No and the printer keeps OpenDTF's driver; Colorbox can't print until you switch back (reinstall OpenDTF and use <span class="ui">Switch back to Lancelot (Colorbox)</span>, or run <code>driver\restore-vendor-driver.ps1</code> from the Windows zip). Updates never ask this and never change the driver.</p>
 

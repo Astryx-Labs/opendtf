@@ -123,6 +123,24 @@ You can switch either way at any time, and nothing is uninstalled.
 2. Open OpenDTF, then **Preferences → Printer → Connection → Use with OpenDTF**, and approve.
 3. **Printer driver** reads **OpenDTF (WinUSB)**.
 
+## One USB port for OpenDTF, another for Colorbox (advanced)
+
+The M1630 Pro has no USB serial number, so Windows keeps a **separate driver for each USB port** the printer has been plugged into. You can use that: give one port OpenDTF's driver and another Lancelot's, and then choose the software by moving the cable, with no switching. It survives unplugging and restarting the PC.
+
+Turn it on in **Settings › Printer › Connection › USB ports** (from 1.7, off by default):
+
+![Settings › Connection › USB ports](screenshots/usb-ports.png)
+
+- **Every port the printer has used is listed**, with its driver now, whether the printer is there now, and a status: **Ready for OpenDTF / Colorbox**, **Driver doesn't match** (with **Fix…**), or **Set when plugged in here**.
+- **Use for: OpenDTF or Colorbox.** With the printer in that port, OpenDTF switches **that port only** (Windows asks for permission); the printer's other ports keep their drivers. For a port the printer isn't in, the choice is saved and applied the next time it's plugged in there.
+- **A new port** (one the printer has never used, including any port on a USB hub): OpenDTF asks which program it's for, or uses your choice under **When the printer is on a new port**. Windows usually gives a new port Lancelot's driver.
+- **If Windows changes a port's driver** (an update, or another driver install), OpenDTF says so and the port shows **Fix…**.
+- A Colorbox port needs Lancelot's driver installed on the PC (Colorbox installs it); OpenDTF doesn't include it.
+
+With the setting off, the switch above works as before: one driver for the printer, whichever port it's in.
+
+Ports are told apart by their place on the PC (the USB controller, the hub and the socket), so the same socket on a different USB hub, or a different hub, counts as a new port.
+
 **Without opening OpenDTF:** use the Start menu entries **OpenDTF → Switch printer back to Lancelot driver** and **OpenDTF → Install OpenDTF printer driver**.
 
 If switching back says the Lancelot driver isn't installed, reinstall it from Colorbox's `USB_Driver` folder.

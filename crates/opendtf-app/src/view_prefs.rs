@@ -878,6 +878,9 @@ fn link_status(s: &State) -> String {
 }
 
 fn connection(s: &State, k: &Kit) -> Vec<El> {
+    if s.prefs.scene_usb_only {
+        return vec![driver_card(s, k), crate::view_usb_ports::card_el(s, k)];
+    }
     let p = &s.prefs.prefs;
     let last = s.device.lock().ok().and_then(|d| d.last_startup.clone());
     let script = device::script_saved();
@@ -963,14 +966,15 @@ fn connection(s: &State, k: &Kit) -> Vec<El> {
         ),
     ];
     if crate::driver::shown() {
-        out.push(driver_card(k));
+        out.push(driver_card(s, k));
+        out.push(crate::view_usb_ports::card_el(s, k));
     }
     out
 }
 
 /// Windows: which USB driver the printer uses, and the switch between
 /// OpenDTF's and the Lancelot driver (for Colorbox).
-fn driver_card(k: &Kit) -> El {
+fn driver_card(s: &State, k: &Kit) -> El {
     use crate::driver::{self, DriverKind, Target};
     let d = driver::snapshot();
     let now = match (&d.switching, &d.kind) {
@@ -991,8 +995,19 @@ fn driver_card(k: &Kit) -> El {
         .center_y()
         .child(card_title("USB driver"))
         .child(badge("Windows only", muted()));
+    // With USB ports on, the switch acts on the port the printer is in.
+    let here = s
+        .usb_ports_active()
+        .then(|| crate::usb_ports::snapshot().ports)
+        .flatten()
+        .and_then(|p| p.into_iter().find(|p| p.present))
+        .map(|p| p.label);
+    let current = match &here {
+        Some(l) => format!("Current driver ({l})"),
+        None => "Current driver".to_string(),
+    };
     let mut rows = vec![setting(
-        "Current driver",
+        &current,
         "One driver at a time: OpenDTF prints through WinUSB, Colorbox through the Lancelot \
          driver. Close Colorbox before you switch, or Windows asks for a restart. You can keep \
          Colorbox installed.",

@@ -221,6 +221,8 @@ impl Page {
                 "winusb",
                 "lancelot",
                 "colorbox",
+                "usb ports",
+                "port",
                 "settings folder",
             ],
             Page::Calibration => &[
@@ -512,6 +514,8 @@ pub struct Prefs {
     /// When the printer last printed or ran maintenance, seconds since 1970
     /// (for "after N hours idle").
     pub last_printer_activity: i64,
+    /// Windows, advanced: Settings › Connection › USB ports (off by default).
+    pub usb_ports: crate::usb_ports::UsbPorts,
 }
 
 /// The white-ink timing the user set: run times in seconds, intervals in
@@ -674,6 +678,7 @@ impl Default for Prefs {
             maint_history: Vec::new(),
             last_print_end: 0,
             last_printer_activity: 0,
+            usb_ports: crate::usb_ports::UsbPorts::default(),
         }
     }
 }
@@ -795,6 +800,9 @@ pub struct PrefsUi {
     pub fields: [NumberFieldState; 7],
     /// An open select ("prefs-media", "prefs-autosave").
     pub select: Option<&'static str>,
+    /// Screenshot scenes only: the Connection page shows just its USB
+    /// cards (a scene can't scroll the page).
+    pub scene_usb_only: bool,
     /// White ink: run and interval fields (see the `W_*` indices).
     pub white_fields: [NumberFieldState; 4],
     /// White ink: an out-of-range value typed into a field (shown with an
@@ -825,6 +833,7 @@ impl Default for PrefsUi {
             query: rune::TextEdit::new(""),
             fields: std::array::from_fn(|_| NumberFieldState::new(None)),
             select: None,
+            scene_usb_only: false,
             white_fields: std::array::from_fn(|_| NumberFieldState::new(None)),
             white_bad: [None; 4],
         }
@@ -1198,6 +1207,7 @@ mod tests {
             ),
             ("maint_schedules", Page::Maintenance, "schedule"),
             ("maint_history", Page::Maintenance, "maintenance history"),
+            ("usb_ports", Page::Connection, "usb ports"),
         ];
         for (field, page, word) in place {
             assert!(
@@ -1323,6 +1333,15 @@ mod tests {
             }],
             last_print_end: 1_799_000_000,
             last_printer_activity: 1_799_000_500,
+            usb_ports: crate::usb_ports::UsbPorts {
+                on: true,
+                roles: vec![crate::usb_ports::PortRole {
+                    path: "PCIROOT(0)#USB(7)".into(),
+                    label: "Port 7".into(),
+                    use_for: crate::usb_ports::PortUse::OpenDtf,
+                }],
+                new_port: crate::usb_ports::NewPort::Colorbox,
+            },
         }
     }
 

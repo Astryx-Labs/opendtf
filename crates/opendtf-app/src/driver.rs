@@ -185,6 +185,18 @@ static WAKER: std::sync::OnceLock<rune::Waker> = std::sync::OnceLock::new();
 /// Screenshot scenes: show the Windows section on any OS, with an example
 /// state and no queries or switches.
 static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Settings › Connection › USB ports is on: a switch changes only the USB
+/// port the printer is in now (the scripts' `-ThisPortOnly`).
+static PORT_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_port_mode(on: bool) {
+    PORT_MODE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn port_mode() -> bool {
+    PORT_MODE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Switches started (tests: the re-check never starts one).
 static SWITCHES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -543,6 +555,26 @@ pub fn outcome(to: Target, ended: &Ended, now: Option<&DriverKind>) -> String {
         }
         Ended::Exited(c) => *c,
     };
+    if code == 5 {
+        return "Plug the printer into the USB port you want to set, then try again.".into();
+    }
+    if port_mode() {
+        match (to, now) {
+            (Target::OpenDtf, Some(DriverKind::OpenDtf)) => {
+                return "Done: this USB port uses OpenDTF's driver. The printer's other ports keep theirs."
+                    .into();
+            }
+            (Target::Lancelot, Some(DriverKind::Lancelot)) => {
+                return "Done: this USB port uses the Lancelot driver, so Colorbox can print on it. The printer's other ports keep theirs."
+                    .into();
+            }
+            (Target::Lancelot, _) if code == 1 => {
+                return "This port didn't switch to the Lancelot driver. If Colorbox's driver isn't installed on this PC, install it from Colorbox's USB_Driver folder; otherwise unplug the printer, plug it back in and try again."
+                    .into();
+            }
+            _ => {}
+        }
+    }
     match (to, now) {
         // A bind that landed wins over the code.
         (Target::OpenDtf, Some(DriverKind::OpenDtf)) => {
@@ -873,6 +905,7 @@ fn run_script(script: &Path) -> Script {
         .arg("-Quiet")
         .arg("-ResultFile")
         .arg(&file)
+        .args(port_mode().then_some("-ThisPortOnly"))
         .output();
     let written = std::fs::read(&file)
         .map(|b| String::from_utf8_lossy(&b).into_owned())

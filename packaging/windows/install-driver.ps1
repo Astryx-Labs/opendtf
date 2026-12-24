@@ -22,10 +22,16 @@
 #   2     the driver is installed, but the printer is still on another driver
 #   3     Colorbox is running and wasn't closed: nothing was changed
 #   4     the driver is installed; the printer isn't connected
+#   5     -ThisPortOnly: the printer isn't plugged in, so no port to set
 #   1223  Windows didn't get administrator rights (UAC declined): nothing changed
 #   other wdi-simple failed (its exit code)
 #
-#   powershell -ExecutionPolicy Bypass -File install-driver.ps1 [-Quiet] [-ResultFile <path>]
+#   powershell -ExecutionPolicy Bypass -File install-driver.ps1 [-Quiet] [-ResultFile <path>] [-ThisPortOnly]
+#
+# -ThisPortOnly (OpenDTF's USB ports setting): only the USB port the printer
+# is plugged into now gets OpenDTF's driver. Windows keeps a driver per port,
+# so the printer's other ports keep theirs. OpenDTF's driver package already
+# in Windows is reused (no new copy) and no package is removed.
 #
 # Two more modes, for OpenDTF; neither asks for administrator rights nor
 # changes the driver:
@@ -36,7 +42,8 @@ param(
     [switch]$Quiet,
     [string]$ResultFile = '',
     [switch]$CheckColorbox,
-    [switch]$CloseColorbox
+    [switch]$CloseColorbox,
+    [switch]$ThisPortOnly
 )
 $ErrorActionPreference = 'Stop'
 
@@ -130,6 +137,14 @@ if ($CloseColorbox) {
     exit 3
 }
 
+# -ThisPortOnly needs the printer plugged in (its port is the one set):
+# checked before Windows is asked for permission.
+if ($ThisPortOnly -and -not (Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+        Where-Object { $_.InstanceId -like 'USB\VID_04B4&PID_00F1*' })) {
+    Show-Message "Plug the printer into the USB port you want to set, then try again." 'Warning'
+    exit 5
+}
+
 $exe = Join-Path $PSScriptRoot 'wdi-simple.exe'
 if (-not (Test-Path $exe)) { throw "wdi-simple.exe not found next to $PSCommandPath" }
 
@@ -148,6 +163,7 @@ if (-not $admin) {
     $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
     if ($Quiet) { $psArgs += '-Quiet' }
     if ($ResultFile) { $psArgs += @('-ResultFile', "`"$ResultFile`"") }
+    if ($ThisPortOnly) { $psArgs += '-ThisPortOnly' }
     try {
         $p = Start-Process powershell.exe -ArgumentList $psArgs -Verb RunAs -Wait -PassThru -WindowStyle Hidden
     } catch {
@@ -197,6 +213,67 @@ function Get-DeviceProperty($device, $key) {
     $v = (Get-PnpDeviceProperty -InstanceId $device.InstanceId -KeyName $key -ErrorAction SilentlyContinue).Data
     if ($v) { return "$v".ToLower() }
     return ''
+}
+
+# This port only (OpenDTF's Settings › Connection › USB ports): give the
+# plugged-in printer this driver. Windows' UpdateDriverForPlugAndPlayDevices
+# changes only devices that are present, so the printer's other USB ports
+# (each its own device in Windows) keep their drivers. 0 = done, else the
+# Win32 error.
+function Set-PresentPrinterDriver($infPath) {
+    if (-not ('OpenDtf.NewDev' -as [type])) {
+        Add-Type -Namespace OpenDtf -Name NewDev -MemberDefinition @'
+[DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern bool UpdateDriverForPlugAndPlayDevices(IntPtr hwnd, string hardwareId, string fullInfPath, uint installFlags, out bool rebootRequired);
+'@
+    }
+    $reboot = $false
+    # INSTALLFLAG_FORCE: both drivers rank the same for this printer.
+    if ([OpenDtf.NewDev]::UpdateDriverForPlugAndPlayDevices([IntPtr]::Zero, 'USB\VID_04B4&PID_00F1', $infPath, 1, [ref]$reboot)) { return 0 }
+    return [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+}
+
+if ($ThisPortOnly) {
+    $printer = Get-Printer
+    if (-not $printer) {
+        Show-Message "Plug the printer into the USB port you want to set, then try again." 'Warning'
+        exit 5
+    }
+    $oem = @(Get-OpenDtfPackages | Select-Object -Unique) | Select-Object -First 1
+    if ($oem) {
+        $code = Set-PresentPrinterDriver (Join-Path $env:windir "INF\$oem")
+        if ($code -ne 0) {
+            Show-Message "This port couldn't be switched to OpenDTF's driver (Windows error $code). Close Colorbox, unplug the printer, plug it back in and try again." 'Warning'
+            exit 2
+        }
+    } else {
+        # No OpenDTF package yet: wdi-simple makes one and binds the printer
+        # (only the present device, so this port only).
+        $dest = Join-Path $env:TEMP 'opendtf-usb-driver'
+        $wdiArgs = @('--name', '"DTF printer (OpenDTF)"', '--manufacturer', '"OpenDTF"',
+            '--vid', '0x04B4', '--pid', '0x00F1', '--type', '0', '--inf', 'opendtf_printer.inf',
+            '--dest', "`"$dest`"", '--timeout', '120000', '--progressbar')
+        $p = Start-Process $exe -ArgumentList $wdiArgs -Wait -PassThru -WindowStyle Hidden
+        Remove-Item -Recurse -Force $dest -ErrorAction SilentlyContinue
+        if ($p.ExitCode -ne 0) {
+            Show-Message "The printer driver could not be installed (code $($p.ExitCode)). Close Colorbox, plug in the printer and try again." 'Warning'
+            exit $p.ExitCode
+        }
+    }
+    $service = ''
+    $deadline = (Get-Date).AddSeconds(15)
+    do {
+        $printer = Get-Printer
+        if ($printer) { $service = Get-DeviceProperty $printer 'DEVPKEY_Device_Service' } else { $service = '' }
+        if ($service -eq 'winusb') { break }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+    if ($service -eq 'winusb') {
+        Show-Message "This USB port now uses OpenDTF's driver. The printer's other ports keep theirs." 'Information'
+        exit 0
+    }
+    Show-Message "OpenDTF's driver is installed, but this port didn't switch yet. Close Colorbox, unplug the printer, plug it back in and try again." 'Warning'
+    exit 2
 }
 
 # 2. Each run adds a new package to the driver store: remove old OpenDTF

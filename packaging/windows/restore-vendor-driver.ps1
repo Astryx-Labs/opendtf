@@ -18,13 +18,18 @@
 # switched (the message says why), 1223 Windows didn't get administrator rights
 # (UAC declined): nothing changed.
 #
-#   powershell -ExecutionPolicy Bypass -File restore-vendor-driver.ps1 [-Quiet] [-ResultFile <path>]
+#   powershell -ExecutionPolicy Bypass -File restore-vendor-driver.ps1 [-Quiet] [-ResultFile <path>] [-ThisPortOnly]
+#
+# -ThisPortOnly (OpenDTF's USB ports setting): only the USB port the printer
+# is plugged into now goes back to the Lancelot driver. OpenDTF's driver
+# package stays in Windows, so the printer's other ports keep OpenDTF's
+# driver. Exit 5: the printer isn't plugged in, so there's no port to set.
 #
 # One more mode, for the uninstallers; it needs no administrator rights and
 # changes nothing:
 #   -Check  exit 10 if OpenDTF's driver is installed or the printer uses
 #           WinUSB (there is something to switch back), else 0
-param([switch]$Quiet, [string]$ResultFile = '', [switch]$Check)
+param([switch]$Quiet, [string]$ResultFile = '', [switch]$Check, [switch]$ThisPortOnly)
 $ErrorActionPreference = 'Stop'
 
 # OEM names (oemNN.inf) of the driver packages whose original name is
@@ -77,12 +82,27 @@ if ($Check) {
     exit 0
 }
 
+# -ThisPortOnly needs the printer plugged in (its port is the one set):
+# checked before Windows is asked for permission.
+if ($ThisPortOnly -and (Get-PrinterService) -eq 'absent') {
+    $msg = "Plug the printer into the USB port you want to set, then try again."
+    if ($Quiet) {
+        [Console]::Error.WriteLine($msg)
+        if ($ResultFile) { try { Add-Content -LiteralPath $ResultFile -Value $msg } catch { } }
+    } else {
+        Add-Type -AssemblyName PresentationFramework
+        [System.Windows.MessageBox]::Show($msg, 'OpenDTF', 'OK', 'Warning') | Out-Null
+    }
+    exit 5
+}
+
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
     $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
     if ($Quiet) { $psArgs += '-Quiet' }
     if ($ResultFile) { $psArgs += @('-ResultFile', "`"$ResultFile`"") }
+    if ($ThisPortOnly) { $psArgs += '-ThisPortOnly' }
     try {
         $p = Start-Process powershell.exe -ArgumentList $psArgs -Verb RunAs -Wait -PassThru -WindowStyle Hidden
     } catch {
@@ -98,6 +118,67 @@ if (-not $admin) {
         exit 1223
     }
     exit $p.ExitCode
+}
+
+# This port only (OpenDTF's Settings › Connection › USB ports): give the
+# plugged-in printer this driver. Windows' UpdateDriverForPlugAndPlayDevices
+# changes only devices that are present, so the printer's other USB ports
+# (each its own device in Windows) keep their drivers. 0 = done, else the
+# Win32 error.
+function Set-PresentPrinterDriver($infPath) {
+    if (-not ('OpenDtf.NewDev' -as [type])) {
+        Add-Type -Namespace OpenDtf -Name NewDev -MemberDefinition @'
+[DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern bool UpdateDriverForPlugAndPlayDevices(IntPtr hwnd, string hardwareId, string fullInfPath, uint installFlags, out bool rebootRequired);
+'@
+    }
+    $reboot = $false
+    # INSTALLFLAG_FORCE: both drivers rank the same for this printer.
+    if ([OpenDtf.NewDev]::UpdateDriverForPlugAndPlayDevices([IntPtr]::Zero, 'USB\VID_04B4&PID_00F1', $infPath, 1, [ref]$reboot)) { return 0 }
+    return [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+}
+
+# The Lancelot (Cypress) driver package: original name cyusb3.inf.
+function Get-LancelotPackage {
+    $text = (pnputil /enum-drivers) -join "`n"
+    foreach ($block in ($text -split "\n\s*\n")) {
+        if ($block -match '(?i)\bcyusb3\.inf\b') {
+            [regex]::Matches($block, '(?i)\boem\d+\.inf\b') | ForEach-Object { $_.Value.ToLower() } | Select-Object -First 1
+        }
+    }
+}
+
+function Done($msg, $ok) {
+    Write-Log $msg
+    if (-not $Quiet) {
+        Add-Type -AssemblyName PresentationFramework
+        $icon = if ($ok) { 'Information' } else { 'Warning' }
+        [System.Windows.MessageBox]::Show($msg, 'OpenDTF', 'OK', $icon) | Out-Null
+    } else {
+        Write-Host $msg
+        if ($ResultFile) { try { Add-Content -LiteralPath $ResultFile -Value $msg } catch { } }
+    }
+}
+
+if ($ThisPortOnly) {
+    if ((Get-PrinterService) -eq 'absent') {
+        Done "Plug the printer into the USB port you want to set, then try again." $false
+        exit 5
+    }
+    $oem = @(Get-LancelotPackage) | Select-Object -First 1
+    if (-not $oem) {
+        Done "The Lancelot driver isn't installed on this PC, so this port can't use it. Install it from Colorbox's USB_Driver folder." $false
+        exit 1
+    }
+    $code = Set-PresentPrinterDriver (Join-Path $env:windir "INF\$oem")
+    Start-Sleep -Seconds 2
+    $svc = Get-PrinterService
+    if ($svc -eq 'cyusb3') {
+        Done "This USB port uses the Lancelot driver again: Colorbox can print on it. The printer's other ports keep their drivers." $true
+        exit 0
+    }
+    Done ("This port didn't switch to the Lancelot driver (Windows error {0}, driver now {1}). Unplug the printer, plug it back in and try again." -f $code, $svc) $false
+    exit 1
 }
 
 $packages = @(Get-OpenDtfPackages | Select-Object -Unique)

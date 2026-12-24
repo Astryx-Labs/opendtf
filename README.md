@@ -33,6 +33,7 @@ OpenDTF is an independent project, not affiliated with Lancelot or Colorbox. The
 - **Halftones and knockouts for softer, lighter prints.** Turn solid areas into halftone dots, knock out the garment color, and halftone the white underbase under large designs, so prints feel softer, breathe better and use less ink. Preview it all live on the shirt color.
 - **A modern RIP.** Non-destructive image editing, background removal that clears several areas in one cutout (each with its own color and tolerance), gang sheets with shape-aware nesting, and a live preview of every ink channel, built in.
 - **Scheduled maintenance.** A head clean, a nozzle check and a film feed on their own at set times, every few hours or after the printer sits idle, even overnight, so the head stays healthy on days you don't print. Runs only when the printer is idle, gives a 60-second heads-up you can skip, always ends capped, and keeps a 90-day maintenance history. Settings › Printer › Maintenance. Thanks to Ben for the idea.
+- **A USB port for each program (Windows, advanced).** On a PC that also runs Colorbox, give one USB port OpenDTF's driver and another Colorbox's, then choose the software by moving the cable: no driver switching, and it survives restarts. Settings › Printer › Connection › USB ports lists every port the printer has used, asks about new ones and tells you if Windows changes one.
 - **Know your costs before you print.** Ink, film, time and cost for every print, plus preflight checks that catch low-resolution art and ghost pixels (semi-transparent edges that print as a speckled white halo).
 - **Stays up to date by itself.** New stable releases download in the background and install when you restart or quit OpenDTF, never while the printer is printing, cleaning or moving, or while the queue has jobs. Every update is checked against the OpenDTF project's signature first, and nothing unsigned is installed. Turn it off in Settings › Updates.
   **Windows, 1.4.0:** automatic updates didn't install on Windows in 1.4.0 (a bug, fixed in 1.5). Windows installs on 1.4.0 must install 1.5 by hand once, with the one-line installer or the setup program; from 1.5 on, updates are automatic. macOS and Linux AppImage updates worked in 1.4.0.
@@ -188,7 +189,7 @@ How OpenDTF's artwork tools compare with popular halftone and knockout software.
 | ![The printer menu: film and carriage moves, maintenance](docs/screenshots/maintenance.png) | ![Settings: automatic head cleaning, scheduled maintenance and maintenance](docs/screenshots/settings.png) |
 | **Printer menu:** film and carriage moves, nozzle check, cleaning, power flush, cut | **Settings:** grouped by task; head cleaning every N passes, like Colorbox, and scheduled maintenance |
 | ![Switching the printer between OpenDTF and the Lancelot driver](docs/screenshots/windows-driver.png) | ![The light theme](docs/screenshots/light-theme.png) |
-| **Windows driver switch** (only on a PC that also runs Colorbox): move the printer between OpenDTF and Colorbox in one click | **Light theme** |
+| **Windows driver switch** (only on a PC that also runs Colorbox): move the printer between OpenDTF and Colorbox in one click, or give each its own USB port (Settings › Connection › USB ports) and just move the cable | **Light theme** |
 
 ## Printers
 

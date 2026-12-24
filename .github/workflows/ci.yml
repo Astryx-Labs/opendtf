@@ -26,7 +26,7 @@ jobs:
       - run: cargo test
       # The update helper, really started the way the app starts it.
       - if: runner.os == 'Windows'
-        run: cargo test -p opendtf-app --bin opendtf-app the_windows_helper
+        run: cargo test -p opendtf-app --bin opendtf-app the_windows_
 
   # Apple silicon first. GitHub's free Apple silicon runners are often out
   # of capacity (community discussion #211885): a job not picked up within

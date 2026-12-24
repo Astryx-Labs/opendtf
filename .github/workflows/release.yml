@@ -69,7 +69,7 @@ jobs:
       # The update helper, really started the way the app starts it (a
       # DETACHED_PROCESS PowerShell died before running a line in 1.4.0).
       - if: runner.os == 'Windows'
-        run: cargo +${{ env.OPENDTF_TOOLCHAIN }} test --release -p opendtf-app --bin opendtf-app the_windows_helper
+        run: cargo +${{ env.OPENDTF_TOOLCHAIN }} test --release -p opendtf-app --bin opendtf-app the_windows_
 
   # Apple silicon first. GitHub's free Apple silicon runners are often out
   # of capacity (community discussion #211885): a job not picked up within

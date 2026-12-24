@@ -3536,6 +3536,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     crate::view_printer_tools::welcome(s, &k, &mut layer);
     crate::view_update::whats_new(s, &k, &mut layer);
     crate::view_printer_tools::close_colorbox_dialog(s, &k, &mut layer);
+    crate::view_usb_ports::new_port_dialog(s, &k, &mut layer);
     // Key releases reach the root wherever focus is (Space ends the hand).
     rune_kit::root(body, layer)
         .on_key_up(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| crate::keys::on_key_up(s, ev))

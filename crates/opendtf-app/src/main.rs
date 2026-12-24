@@ -79,6 +79,7 @@ mod update;
 mod update_install;
 mod update_verify;
 mod updater;
+mod usb_ports;
 mod view;
 mod view_edit;
 mod view_export;
@@ -98,6 +99,7 @@ mod view_sched;
 mod view_shirt;
 mod view_tools;
 mod view_update;
+mod view_usb_ports;
 mod window_fit;
 
 use std::collections::VecDeque;
@@ -1511,6 +1513,12 @@ pub struct State {
     pub sched_result: Option<Result<(), String>>,
     /// Settings › Maintenance: the schedule whose editor is open.
     pub sched_edit: Option<usize>,
+    /// Settings › Connection › USB ports: the new port to ask about.
+    pub port_prompt: Option<String>,
+    /// Ports answered "Decide later" this session.
+    pub port_prompt_later: Vec<String>,
+    /// Ports whose changed driver was already mentioned this session.
+    pub port_drift_told: Vec<String>,
     /// "Cancel printing?" is asked (the job keeps running meanwhile).
     pub cancel_confirm: bool,
     /// "Close Colorbox?" (before the switch to OpenDTF's driver) is up.
@@ -1743,6 +1751,9 @@ impl Default for State {
             sched: schedule::Phase::Idle,
             sched_result: None,
             sched_edit: None,
+            port_prompt: None,
+            port_prompt_later: Vec::new(),
+            port_drift_told: Vec::new(),
             cancel_confirm: false,
             driver_close_confirm: false,
             panel_cancel_asked: false,
@@ -6397,6 +6408,7 @@ fn main() {
             // before the queue could take the printer.
             changed |= s.tick_schedule(tx);
             changed |= s.poll_driver();
+            changed |= s.tick_usb_ports();
             let (queued, retry) = s.pump_queue();
             changed |= queued;
             if retry {
