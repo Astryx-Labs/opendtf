@@ -1,0 +1,9 @@
+{"src": "docs/guide/img/queue-printing.jpg", "out": "docs/guide/img/annotated-queue.jpg",
+ "marks": [
+  {"box": [1176, 46, 230, 36], "n": 1, "at": "l"},
+  {"box": [1160, 202, 426, 134], "n": 2, "at": "l"},
+  {"box": [1160, 348, 426, 206], "n": 3, "at": "l"},
+  {"box": [1160, 572, 426, 134], "n": 4, "at": "l"},
+  {"box": [1166, 888, 422, 66], "n": 5, "at": "l"},
+  {"box": [448, 966, 262, 30], "n": 6, "at": "r"}
+ ]}
