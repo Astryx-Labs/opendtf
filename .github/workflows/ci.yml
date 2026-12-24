@@ -49,8 +49,9 @@ jobs:
     name: macOS (core + app, Intel runner fallback)
     needs: [app]
     # Only when the Apple silicon job was cancelled (no runner), never when
-    # it failed (a real error) or the whole run was cancelled.
-    if: ${{ !cancelled() && needs.app.result == 'cancelled' }}
+    # it failed (a real error). always(), not !cancelled(): GitHub counts a
+    # cancelled dependency as cancelled(), which skipped this fallback.
+    if: ${{ always() && needs.app.result == 'cancelled' }}
     runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4

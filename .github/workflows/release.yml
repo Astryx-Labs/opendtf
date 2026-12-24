@@ -137,8 +137,9 @@ jobs:
     name: macOS (universal, Intel runner fallback)
     needs: [version, test, macos]
     # Only when the Apple silicon job was cancelled (no runner), never when
-    # it failed (a real error) or the whole run was cancelled.
-    if: ${{ !cancelled() && needs.version.result == 'success' && needs.test.result == 'success' && needs.macos.result == 'cancelled' }}
+    # it failed (a real error). always(), not !cancelled(): GitHub counts a
+    # cancelled dependency as cancelled(), which skipped this fallback.
+    if: ${{ always() && needs.version.result == 'success' && needs.test.result == 'success' && needs.macos.result == 'cancelled' }}
     runs-on: macos-26-intel
     env:
       # Developer ID signing and notarization run only when these secrets are
@@ -370,7 +371,7 @@ jobs:
     needs: [version, macos, macos-intel, linux, windows]
     # One of the two macOS jobs built the app (the other was cancelled or
     # skipped); everything else must have passed.
-    if: ${{ !cancelled() && needs.version.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success' && (needs.macos.result == 'success' || needs.macos-intel.result == 'success') }}
+    if: ${{ always() && needs.version.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success' && (needs.macos.result == 'success' || needs.macos-intel.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -460,7 +461,7 @@ jobs:
     needs: [publish]
     # Explicit: one macOS job is always cancelled or skipped, which would
     # otherwise skip this job too.
-    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    if: ${{ always() && needs.publish.result == 'success' }}
     runs-on: windows-latest
     steps:
       - name: irm install.ps1 | install, then uninstall
