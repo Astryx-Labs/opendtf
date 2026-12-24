@@ -1718,6 +1718,15 @@ pub const SCENES: &[Scene] = &[
         prefs_page(s, crate::prefs::Page::HotFolder)
     }),
     ("prefs-search", scene_prefs_search),
+    ("shirt-size-menu", scene_shirt_size_menu),
+    ("shirt-size-applied", scene_shirt_size_applied),
+    ("site-shirt-before", |s| site_shirt(s, false)),
+    ("site-shirt-after", |s| site_shirt(s, true)),
+    ("shirt-size-order", scene_shirt_size_order),
+    ("prefs-shirt-sizes", |s| {
+        prefs_page(s, crate::prefs::Page::ShirtSizes)
+    }),
+    ("prefs-shirt-sizes-edited", scene_prefs_shirt_sizes_edited),
     ("project-unsaved", scene_project_unsaved),
     ("project-relink", scene_project_relink),
     ("project-recovery", scene_project_recovery),
@@ -2073,10 +2082,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.4.0");
+    s.scene_version = Some("1.5.0");
     let r = crate::update::Release {
-        tag: "v1.4.1".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.4.1".into(),
+        tag: "v1.5.1".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.5.1".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2097,13 +2106,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.4.1 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.5.1 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.4.1 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.5.1 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2126,21 +2135,18 @@ fn scene_update_waiting_print(s: &mut State) {
     s.update_open = true;
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.4.1".
+/// The first launch after an update: "What's new in OpenDTF 1.5.1".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.4.1".into(),
-        from: "1.4.0".into(),
-        notes: "## Automatic updates
-                - New stable releases download in the background and install when you restart                 or quit OpenDTF, never while the printer is busy.
-                - Every download is checked against the OpenDTF project's signature before it                 installs.
-                ## Fixes
+        version: "1.5.1".into(),
+        from: "1.5.0".into(),
+        notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.4.0...v1.4.1"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.5.0...v1.5.1"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.4.1".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.5.1".into(),
     });
 }
 
@@ -2159,6 +2165,93 @@ fn scene_prefs_behavior(s: &mut State) {
 fn prefs_page(s: &mut State, page: crate::prefs::Page) {
     scene_prefs(s);
     s.prefs_open_page(page);
+}
+
+// ── shirt sizes ───────────────────────────────────────────────────────
+
+/// The order sheet with the tiger selected (the procedural sheet's circle
+/// without the scene art), framed with room for an Adult 4X box.
+fn shirt_sheet(s: &mut State) {
+    if order_sheet(s, true) {
+        select_named(s, "tiger");
+    } else {
+        scene_sheet(s);
+    }
+    s.view_size = [880.0, 640.0];
+    if let Some(it) = s.item() {
+        let (x, y) = (it.x_mm, it.y_mm);
+        s.zoom_to_area([x - 40.0, y - 150.0, 420.0, 600.0]);
+    }
+}
+
+/// Shirt size ▾ open over the tiger, Adult L hovered: the dashed box and
+/// what the tiger becomes.
+fn scene_shirt_size_menu(s: &mut State) {
+    shirt_sheet(s);
+    s.toggle_shirt_menu();
+    s.shirt.tab = 0;
+    s.shirt.hover = Some((0, 2));
+}
+
+/// The tiger after Shirt size › Adult L.
+fn scene_shirt_size_applied(s: &mut State) {
+    shirt_sheet(s);
+    s.apply_shirt_size(0, 2);
+    render_all_now(s);
+}
+
+/// For the website: the tiger alone near the top of the sheet, before and
+/// after Shirt size › Adult L, same framing (room for the larger size, so
+/// nothing overlaps).
+fn site_shirt(s: &mut State, applied: bool) {
+    shirt_sheet(s);
+    s.items.retain(|i| i.name.starts_with("tiger"));
+    if let Some(it) = s.items.first_mut() {
+        it.x_mm = 40.0;
+        it.y_mm = 20.0;
+    }
+    select_named(s, "tiger");
+    s.message = None;
+    if applied {
+        s.apply_shirt_size(0, 2);
+    }
+    render_all_now(s);
+    s.zoom_to_area([0.0, 0.0, 330.0, 360.0]);
+}
+
+/// One copy per size… with the approved mock's order: Youth M 2, Adult M 3,
+/// Adult L 5, Adult XL 2, Adult 2X 2 (14 copies in 5 sizes).
+fn scene_shirt_size_order(s: &mut State) {
+    shirt_sheet(s);
+    s.open_size_order();
+    for (g, si, q) in [(1, 2, 2), (0, 1, 3), (0, 2, 5), (0, 3, 2), (0, 4, 2)] {
+        s.set_order_qty(g, si, q);
+    }
+}
+
+/// Settings › Shirt sizes, edited: Youth XL widened to 11.5 in and a
+/// Toddler group added.
+fn scene_prefs_shirt_sizes_edited(s: &mut State) {
+    prefs_page(s, crate::prefs::Page::ShirtSizes);
+    s.commit_shirt_value(1, 4, 0, Some(11.5));
+    s.add_shirt_group();
+    *s.shirt.group_name(2) = rune::TextEdit::new("Toddler");
+    s.shirt_group_renamed(2);
+    for (n, (name, w, h)) in [
+        ("Toddler 2T", 7.0, 8.0),
+        ("Toddler 3T", 7.5, 8.5),
+        ("Toddler 4T", 8.0, 9.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.add_shirt_size(2);
+        *s.shirt.name(2, n) = rune::TextEdit::new(name);
+        s.shirt_name_changed(2, n);
+        s.commit_shirt_value(2, n, 0, Some(w));
+        s.commit_shirt_value(2, n, 1, Some(h));
+    }
+    s.sync_shirt_fields(true);
 }
 
 /// Settings › White ink on a started, idle printer: the Lancelot defaults,

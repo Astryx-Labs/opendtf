@@ -2017,7 +2017,8 @@ fn canvas(s: &State, k: &Kit) -> El {
         .children(group_box(s))
         .children(marquee_box(s))
         .children(text_overlay(s))
-        .children(crate::snap::overlay(s));
+        .children(crate::snap::overlay(s))
+        .children(crate::view_shirt::canvas_overlay(s));
 
     let body = if s.items.is_empty() {
         col()
@@ -3444,7 +3445,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(bg_app())
         .children(menubar)
         .child(toolbar(s, &k, inset, &mut layer))
-        .child(crate::view_options::options_bar(s, &k, &mut layer))
+        .child(crate::view_options::options_bar(
+            s,
+            &k,
+            &mut layer,
+            cx.window_size().0,
+        ))
         .children(startup_banner(s, &k))
         .children(crate::view_queue::safety_banner(s, &k).filter(|_| s.printer_tools()))
         .children(banner(s, &k))
@@ -3474,6 +3480,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     crate::view_project::dialogs(s, &k, &mut layer);
     crate::view_prefs::dialog(s, &k, &mut layer);
     crate::view_gang::dialogs(s, &k, &mut layer);
+    crate::view_shirt::order_dialog(s, &k, &mut layer);
     crate::view_lpi::dialog(s, &k, &mut layer);
     crate::view_export::dialog(s, &k, &mut layer);
     crate::view_proof::dialog(s, &k, &mut layer);

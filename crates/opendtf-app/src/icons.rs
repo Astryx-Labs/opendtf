@@ -30,6 +30,11 @@ macro_rules! icon {
 }
 
 icon!(
+    SHIRT,
+    "odtf-shirt",
+    r#"<path d="M8 3L3 6l2 4 2-1v12h10V9l2 1 2-4-5-3a4 4 0 01-8 0z" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round"/>"#
+);
+icon!(
     ADD,
     "odtf-add",
     r#"<path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>"#

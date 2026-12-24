@@ -29,11 +29,12 @@ OpenDTF is an independent project, not affiliated with Lancelot or Colorbox. The
 - **Export for any DTF printer or transfer vendor.** File › Export… saves a design or a whole gang sheet as PNG or TIFF, RGB (sRGB) on a transparent background at 300 dpi (or 150 / 600), with halftones and knockouts baked in exactly as they print. Gang sheets are re-nested for the vendor's width (13, 22, 24 in or custom) without touching your print sheet, and a vendor check, general guidance drawn from common DTF vendor artwork requirements, flags low resolution, ghost pixels, white boxes, hairlines and spacing first. Editing, export, customer proofs and pricing work with no printer connected or set up, on macOS, Windows and Linux: OpenDTF drives only the Lancelot M1630 Pro directly, and other printers and vendors get a file.
 - **No printer needed for design and export.** Install OpenDTF without the printer driver and turn the printer tools off (the first launch asks; Settings › Printer tools or View › Show printer tools later): no printer menus or status, and OpenDTF never connects to a printer. Knockouts, halftones, nesting, export, proofs and pricing all stay.
 - **Customer proofs and quotes.** File › Customer proof… makes a one-page PDF, JPG or PNG to send for approval: the design on a shirt in the customer's color at its real size (full front, left chest or back), with its print size, your price and an approval line. Settings › Pricing holds your prices (per square inch, markup on cost or per inch of film, a minimum, rounding and quantity discounts), and the status bar's estimate then shows what the sheet sells for, the profit before labor, and a quote to copy.
+- **Shirt sizes in one click.** Select a design and pick a size under Shirt size in the options bar: it's fitted inside that size's largest print area, proportions kept, with a preview on the sheet first. For an order, One copy per size… adds one copy of the design per size ("tiger · Adult L") and auto-nests the sheet. Adult and Youth sizes are built in; Settings › Shirt sizes holds your own blanks and groups (Toddler, Hoodie, Tote…).
 - **Halftones and knockouts for softer, lighter prints.** Turn solid areas into halftone dots, knock out the garment color, and halftone the white underbase under large designs, so prints feel softer, breathe better and use less ink. Preview it all live on the shirt color.
 - **A modern RIP.** Non-destructive image editing, background removal that clears several areas in one cutout (each with its own color and tolerance), gang sheets with shape-aware nesting, and a live preview of every ink channel, built in.
 - **Know your costs before you print.** Ink, film, time and cost for every print, plus preflight checks that catch low-resolution art and ghost pixels (semi-transparent edges that print as a speckled white halo).
 - **Stays up to date by itself.** New stable releases download in the background and install when you restart or quit OpenDTF, never while the printer is printing, cleaning or moving, or while the queue has jobs. Every update is checked against the OpenDTF project's signature first, and nothing unsigned is installed. Turn it off in Settings › Updates.
-  **Windows, 1.4.0:** automatic updates don't install on Windows in 1.4.0 (a bug, fixed in 1.5). Install 1.5 by hand once, with the one-line installer or the setup program; updates are automatic from then on. macOS and Linux AppImage updates work in 1.4.0.
+  **Windows, 1.4.0:** automatic updates didn't install on Windows in 1.4.0 (a bug, fixed in 1.5). Windows installs on 1.4.0 must install 1.5 by hand once, with the one-line installer or the setup program; from 1.5 on, updates are automatic. macOS and Linux AppImage updates worked in 1.4.0.
 - **Built in Rust.** Fast, memory-safe and native, with no runtime to install. The source is open under the GNU AGPL v3, so anyone can check it, fix it and improve it, and any version that is shared, or offered to others over a network, has to stay open too.
 
 ## OpenDTF, Colorbox and NXRIP
@@ -67,6 +68,7 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Built-in image editing (curves, levels, color, detail) | ? | ? | ✓ |
 | Text tool | ? | ? | ✓ |
 | Freeform size: any exact width × height, text stays sharp | — | ? | ✓ |
+| Shirt-size presets (fit a design to a shirt size, one copy per size) | — | ? | ✓ |
 | Unlimited print length (streamed, no job files) | — (159 in max) | ? | ✓ |
 | Ink, film, time and cost per print | ? | ? | ✓ |
 | Ghost pixel check and one-click fix | ? | ? | ✓ |
@@ -146,6 +148,8 @@ How OpenDTF's artwork tools compare with popular halftone and knockout software.
 **Gang sheets**
 - Batch import: folders, ZIP files and multipage PDFs, with quantities read from file names like 'Logo 6 copies.png'. The new items land laid out below the sheet, ready to print.
 - Multi-select, align and distribute, copies, and step and repeat.
+- Snapping and smart guides, and a sheet grid shown by default (View › Show Grid; snapping to the grid is its own switch, off at first).
+- Shirt size presets: fit the selection inside a size's largest print area (Adult S–4X and Youth XS–XL built in, your own sizes and groups in Settings › Shirt sizes, in inches or mm), previewed as a dashed box on the sheet; One copy per size… adds a named copy per size of an order, then auto-nests, in one undo step.
 - Auto-nest by bounding box or by the artwork's actual shape, with rotation, to save film.
 
 **Export for other printers and vendors**
@@ -169,6 +173,8 @@ How OpenDTF's artwork tools compare with popular halftone and knockout software.
 - Ink, film, time and cost estimates, with your own prices.
 - Pause, resume and cancel safely mid-print; unlimited roll length.
 - Dark and light themes.
+- The window always opens inside the screen's usable area, never under the Windows taskbar, the macOS Dock or a Linux panel, and comes back from a monitor that's been unplugged.
+- Printer tools can be turned off for design and export only (the first launch asks, with a box for automatic updates), and on Windows the printer driver switch closes Colorbox for you and reports how it went; uninstalling offers to give the printer back to Colorbox.
 
 ## Screenshots
 

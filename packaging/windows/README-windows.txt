@@ -47,6 +47,12 @@ decides which program can print.
 
 See driver\README-driver.txt for details.
 
+Updates: OpenDTF downloads new stable releases in the background, checks
+their signature, and installs them when you restart or quit (never while the
+printer prints). Settings > Updates turns that off. The zip shows a notice
+instead. On 1.4.0, automatic updates didn't install on Windows (fixed in 1.5):
+install 1.5 by hand once; from 1.5 on, updates are automatic.
+
 Settings are kept in %APPDATA%\OpenDTF. To uninstall, use Settings > Apps >
 OpenDTF (installer or install.ps1), or delete the folder (zip). If OpenDTF's
 printer driver is installed, uninstalling asks whether to switch the printer

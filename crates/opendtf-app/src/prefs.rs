@@ -37,6 +37,7 @@ pub enum Page {
     PrinterTools,
     Updates,
     Media,
+    ShirtSizes,
     PrintDefaults,
     HotFolder,
     Connection,
@@ -50,12 +51,13 @@ pub enum Page {
 
 impl Page {
     /// Sidebar order.
-    pub const ALL: [Page; 14] = [
+    pub const ALL: [Page; 15] = [
         Page::General,
         Page::Appearance,
         Page::PrinterTools,
         Page::Updates,
         Page::Media,
+        Page::ShirtSizes,
         Page::PrintDefaults,
         Page::HotFolder,
         Page::Connection,
@@ -72,7 +74,7 @@ impl Page {
     pub fn group(self) -> &'static str {
         match self {
             Page::General | Page::Appearance | Page::PrinterTools | Page::Updates => "App",
-            Page::Media | Page::PrintDefaults | Page::HotFolder => "New sheets",
+            Page::Media | Page::ShirtSizes | Page::PrintDefaults | Page::HotFolder => "New sheets",
             Page::Connection
             | Page::Calibration
             | Page::Maintenance
@@ -89,6 +91,7 @@ impl Page {
             Page::PrinterTools => "Printer tools",
             Page::Updates => "Updates",
             Page::Media => "Media & layout",
+            Page::ShirtSizes => "Shirt sizes",
             Page::PrintDefaults => "Print defaults",
             Page::HotFolder => "Hot folder",
             Page::Connection => "Connection",
@@ -109,6 +112,10 @@ impl Page {
             Page::PrinterTools => "Show the tools for printing on a Lancelot M1630 Pro.",
             Page::Updates => "Keep OpenDTF up to date.",
             Page::Media => "The film and spacing new sheets start with.",
+            Page::ShirtSizes => {
+                "The largest print area for each shirt size, used by Shirt size in the control \
+                 bar. Common sizes are built in; change them to match your blanks."
+            }
             Page::PrintDefaults => "How new sheets print, until you change them in Output.",
             Page::HotFolder => "Artwork saved into a folder joins the queue as a new sheet.",
             Page::Connection => "The printer and how OpenDTF starts it.",
@@ -175,6 +182,20 @@ impl Page {
                 "spacing",
                 "apply to this sheet",
                 "film",
+            ],
+            Page::ShirtSizes => &[
+                "shirt size",
+                "shirt sizes",
+                "adult",
+                "youth",
+                "toddler",
+                "hoodie",
+                "tote",
+                "print area",
+                "max width",
+                "max height",
+                "one copy per size",
+                "blanks",
             ],
             Page::PrintDefaults => &["print speed", "high", "medium", "low", "quality"],
             Page::HotFolder => &[
@@ -465,6 +486,15 @@ pub struct Prefs {
     /// printer shows up on another driver ([`crate::driver`]).
     #[serde(default)]
     pub driver_staged: bool,
+    /// The 1.5 default (View › Show Grid on) has been applied once to these
+    /// preferences, so a later "off" sticks.
+    #[serde(default)]
+    pub grid_default_applied: bool,
+    /// Settings › Shirt sizes: each size's largest print area (Shirt size
+    /// in the options bar). Older preferences get the built-in sizes.
+    pub shirt_sizes: crate::shirt::ShirtSizes,
+    /// One copy per size…: auto-nest the sheet after adding (on by default).
+    pub size_order_nest: bool,
 }
 
 /// The white-ink timing the user set: run times in seconds, intervals in
@@ -619,6 +649,9 @@ impl Default for Prefs {
             printer_tools: true,
             printer_tools_applied: true,
             driver_staged: false,
+            grid_default_applied: true,
+            shirt_sizes: crate::shirt::ShirtSizes::default(),
+            size_order_nest: true,
         }
     }
 }
@@ -651,6 +684,8 @@ impl Prefs {
     /// if one was (the preferences should be saved).
     /// 1.0: fast head start-up on (it was off and experimental before).
     /// 1.3: printer tools on (everyone before 1.3 had them), never asked.
+    /// 1.5: the sheet grid shown (View › Show Grid; snapping to it stays as
+    /// it was).
     pub fn apply_one_time_defaults(&mut self) -> bool {
         let mut changed = false;
         if !self.fast_default_applied {
@@ -661,6 +696,11 @@ impl Prefs {
         if !self.printer_tools_applied {
             self.printer_tools = true;
             self.printer_tools_applied = true;
+            changed = true;
+        }
+        if !self.grid_default_applied {
+            self.snap.show_grid = true;
+            self.grid_default_applied = true;
             changed = true;
         }
         changed
@@ -841,6 +881,10 @@ impl State {
         if page == Page::Pricing {
             self.pricing_seen();
         }
+        if page == Page::ShirtSizes {
+            self.shirt.error = None;
+            self.sync_shirt_fields(true);
+        }
     }
 
     /// ↑ / ↓ in the sidebar: the previous or next page the search shows.
@@ -1019,6 +1063,7 @@ impl State {
                 f.set_value(Some(white_get(&w, i) as f64));
             }
         }
+        self.sync_shirt_fields(false);
     }
 
     /// A Preferences field was committed (see the `F_*` indices).
@@ -1211,7 +1256,55 @@ mod tests {
             printer_tools: false,
             printer_tools_applied: true,
             driver_staged: true,
+            grid_default_applied: true,
+            shirt_sizes: crate::shirt::ShirtSizes {
+                groups: vec![crate::shirt::ShirtGroup {
+                    name: "Hoodie".into(),
+                    sizes: vec![crate::shirt::ShirtSize {
+                        name: "Hoodie L".into(),
+                        w_mm: 280.0,
+                        h_mm: 300.0,
+                    }],
+                }],
+            },
+            size_order_nest: false,
         }
+    }
+
+    #[test]
+    fn the_grid_is_on_for_new_prefs_and_turned_on_once_for_old_ones() {
+        // New preferences: the grid shows, snapping to it stays off.
+        let p = Prefs::default();
+        assert!(p.snap.show_grid);
+        assert!(!p.snap.grid);
+        assert!(p.grid_default_applied);
+        // A 1.4 file with the grid off: on once, and saved.
+        let dir = temp_dir("grid-default");
+        std::fs::write(
+            Prefs::path(&dir),
+            r#"{"version":1,"snap":{"show_grid":false,"grid":false},"fast_default_applied":true,"printer_tools_applied":true}"#,
+        )
+        .unwrap();
+        let (mut p, _) = Prefs::launch(&dir);
+        assert!(p.snap.show_grid, "turned on once");
+        assert!(!p.snap.grid, "snapping to the grid isn't");
+        assert!(p.grid_default_applied);
+        assert!(Prefs::load(&dir).grid_default_applied, "saved");
+        // Turned off afterwards: it stays off.
+        p.snap.show_grid = false;
+        p.save(&dir).unwrap();
+        let (q, _) = Prefs::launch(&dir);
+        assert!(!q.snap.show_grid);
+        // Already applied: not changed.
+        let mut r = Prefs {
+            snap: crate::snap::SnapPrefs {
+                show_grid: false,
+                ..Default::default()
+            },
+            ..Prefs::default()
+        };
+        assert!(!r.apply_one_time_defaults());
+        assert!(!r.snap.show_grid);
     }
 
     #[test]

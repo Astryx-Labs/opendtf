@@ -57,7 +57,9 @@ impl Default for SnapPrefs {
             items: true,
             sheet: true,
             spacing: true,
-            show_grid: false,
+            // On since 1.5 (existing preferences: see
+            // `Prefs::apply_one_time_defaults`). Snapping to it stays off.
+            show_grid: true,
             grid_mm: None,
             grid_div: 4,
         }

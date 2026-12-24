@@ -24,6 +24,9 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      # The update helper, really started the way the app starts it.
+      - if: runner.os == 'Windows'
+        run: cargo test -p opendtf-app --bin opendtf-app the_windows_helper
 
   # Apple silicon first. GitHub's free Apple silicon runners are often out
   # of capacity (community discussion #211885): a job not picked up within

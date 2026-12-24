@@ -139,11 +139,34 @@ fn icon_btn(
         .key(key)
 }
 
-/// The options bar for the active tool.
-pub fn options_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+/// How the Select / Move bar fits the window: everything inline (wide),
+/// the alignment folded into "Align ▾" (medium), and tighter fields and
+/// gaps (narrow). Rotate and flip always show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Fit {
+    Wide,
+    Medium,
+    Narrow,
+}
+
+/// The Select bar's layout for a window `w` points wide.
+pub fn select_fit(w: f32) -> Fit {
+    // Measured: the wide bar is ≈ 1195 pt, folded ≈ 855, narrow ≈ 775
+    // (plus the bar's 12 pt padding each side; `view_shirt` tests these).
+    if w >= 1240.0 {
+        Fit::Wide
+    } else if w >= 900.0 {
+        Fit::Medium
+    } else {
+        Fit::Narrow
+    }
+}
+
+/// The options bar for the active tool (`win_w`: the window's width).
+pub fn options_bar(s: &State, k: &Kit, layer: &mut Vec<El>, win_w: f32) -> El {
     let tool = s.shown_tool();
     let content = match bar_kind(tool) {
-        BarKind::Select => select_bar(s, k),
+        BarKind::Select => select_bar(s, k, layer, select_fit(win_w)),
         kind => edit_bar(s, k, layer, tool, kind),
     };
     row()
@@ -326,7 +349,7 @@ fn compare_control(s: &State) -> El {
 
 // ── Select / Move ─────────────────────────────────────────────────────
 
-fn pos_field(i: usize, name: &'static str, s: &State, k: &Kit) -> El {
+fn pos_field(i: usize, name: &'static str, s: &State, k: &Kit, w: f32) -> El {
     let read_only = s.is_multi() && i >= 2;
     let none = !s.has_selection();
     NumberField::new(&s.bar_fields[i])
@@ -343,11 +366,11 @@ fn pos_field(i: usize, name: &'static str, s: &State, k: &Kit) -> El {
         .on_edit(move |s: &mut State| &mut s.bar_fields[i])
         .on_commit(move |s: &mut State, v| s.commit_field(i, v))
         .build(k)
-        .w(96.0)
+        .w(w)
         .key(format!("bar-field-{i}"))
 }
 
-fn select_bar(s: &State, k: &Kit) -> El {
+fn select_bar(s: &State, k: &Kit, layer: &mut Vec<El>, fit: Fit) -> El {
     let has = s.has_selection();
     let one = s.item().is_some() && !s.is_multi();
     let locked = s.item().is_none_or(|it| it.aspect_locked()) || s.is_multi();
@@ -395,17 +418,9 @@ fn select_bar(s: &State, k: &Kit) -> El {
     let dist = s.can_distribute();
     let need = if dist { "" } else { " (select 3 or more)" };
     let e = s.item().map(|it| it.edits).unwrap_or_default();
-    row()
-        .gap(4.0)
+    let dists = row()
+        .gap(0.0)
         .center_y()
-        .child(pos_field(0, "X", s, k))
-        .child(pos_field(1, "Y", s, k))
-        .child(sep())
-        .child(pos_field(2, "W", s, k))
-        .child(lock)
-        .child(pos_field(3, "H", s, k))
-        .child(sep())
-        .child(aligns)
         .child(icon_btn(
             k,
             "bar-dist-h".into(),
@@ -423,9 +438,27 @@ fn select_bar(s: &State, k: &Kit) -> El {
             dist,
             false,
             |s| s.distribute(false),
-        ))
-        .child(align_to(s))
+        ));
+    let fw = if fit == Fit::Narrow { 84.0 } else { 96.0 };
+    let mut bar = row()
+        .key("select-bar")
+        .gap(if fit == Fit::Narrow { 2.0 } else { 4.0 })
+        .center_y()
+        .child(pos_field(0, "X", s, k, fw))
+        .child(pos_field(1, "Y", s, k, fw))
         .child(sep())
+        .child(pos_field(2, "W", s, k, fw))
+        .child(lock)
+        .child(pos_field(3, "H", s, k, fw))
+        .child(el().w(4.0))
+        .child(crate::view_shirt::shirt_button(s, k, layer, false))
+        .child(sep());
+    bar = if fit == Fit::Wide {
+        bar.child(aligns).child(dists).child(align_to(s))
+    } else {
+        bar.child(align_menu(s, k, layer, aligns, dists))
+    };
+    bar.child(sep())
         .child(icon_btn(
             k,
             "bar-forward".into(),
@@ -476,6 +509,89 @@ fn select_bar(s: &State, k: &Kit) -> El {
             e.flip_v,
             |s| s.edit(|e| e.flip_vertical()),
         ))
+}
+
+/// "Align ▾" (a window too narrow for the icons): the six alignments,
+/// distribute, and Align to Selection | Media in one menu.
+fn align_menu(s: &State, k: &Kit, layer: &mut Vec<El>, aligns: El, dists: El) -> El {
+    let has = s.has_selection();
+    let open = s.open == Some("bar-align");
+    let col_ = if has { txt() } else { muted() };
+    let mut trigger = row()
+        .key("bar-align-open")
+        .role("button")
+        .label("Align")
+        .focusable(has)
+        .h(crate::view_kit::CONTROL_H)
+        .px(6.0)
+        .gap(4.0)
+        .radius(6.0)
+        .center_y()
+        .fill(if open {
+            view_kit::hover()
+        } else {
+            c(0x000000).alpha(0.0)
+        })
+        .child(icon(&icons::ALIGN_LEFT, 15.0).color(col_))
+        .child(text("Align").font(view_kit::BODY).color(col_).max_lines(1))
+        .child(icon(&icons::CHEVRON, 11.0).color(muted()))
+        .help("Align and distribute".to_string())
+        .help_delay(QUICK_TIP);
+    if has {
+        trigger = trigger
+            .cursor(Cursor::Pointer)
+            .hover(view_kit::hover())
+            .on_press(|s: &mut State| {
+                s.open = if s.open == Some("bar-align") {
+                    None
+                } else {
+                    Some("bar-align")
+                }
+            });
+    }
+    let label = |t: &str| {
+        text(t.to_string())
+            .font(view_kit::CAPTION)
+            .color(muted())
+            .max_lines(1)
+    };
+    Popover::new("bar-align")
+        .trigger(trigger)
+        .placement(Placement::BottomStart)
+        .width(230.0)
+        .child(
+            col()
+                .key("bar-align-menu")
+                .w_full()
+                .gap(8.0)
+                .padding(6.0)
+                .child(label("Align"))
+                .child(aligns)
+                .child(label("Distribute"))
+                .child(dists)
+                .child(label("Align to"))
+                .child(
+                    el().w_full().child(
+                        crate::view_kit::Segmented::new(
+                            "bar-align-to",
+                            &["Selection", "Media"],
+                            Some(if s.is_multi() {
+                                s.align_media as usize
+                            } else {
+                                1
+                            }),
+                            |s: &mut State, i| s.align_media = i == 1,
+                        )
+                        .help(0, "Align the items to each other (two or more selected)")
+                        .help(1, "Align each item to the roll or sheet")
+                        .disabled(0, !s.is_multi())
+                        .build(),
+                    ),
+                ),
+        )
+        .open(open && has)
+        .on_close(|s: &mut State| s.open = None)
+        .build(k, layer)
 }
 
 /// Align to: the selection (two or more items) or the media.

@@ -314,10 +314,13 @@ pub const WINDOWS_SCRIPT: &str = r#"param(
     [string]$InstallDir,
     [string]$App,
     [string]$Relaunch,
-    [string]$Result
+    [string]$Result,
+    [string]$Log
 )
 $ErrorActionPreference = 'Stop'
-function Done($m) { [IO.File]::WriteAllText($Result, $m + "`n") }
+function Say($m) { if ($Log) { try { Add-Content -LiteralPath $Log -Value ((Get-Date -Format o) + ' ' + $m) } catch {} } }
+function Done($m) { Say "result: $m"; [IO.File]::WriteAllText($Result, $m + "`n") }
+Say "helper started (kind $Kind, waiting for OpenDTF pid $ProcessId)"
 function Check($p, $h) {
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash -ne $h) { throw "the download changed after it was verified ($p)" }
 }
@@ -325,6 +328,7 @@ try {
     $p = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
     if ($p) { $p.WaitForExit(60000) | Out-Null }
     if (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) { throw "OpenDTF didn't quit" }
+    Say 'OpenDTF has quit; installing'
     if ($Kind -eq 'setup') {
         Check $File1 $Hash1
         # Silent, and the printer driver task off: an update never changes the driver.
@@ -341,7 +345,7 @@ try {
 } catch {
     Done ('failed ' + $_.Exception.Message)
 }
-if ($Relaunch -eq '1' -and (Test-Path -LiteralPath $App)) { Start-Process -FilePath $App }
+if ($Relaunch -eq '1' -and (Test-Path -LiteralPath $App)) { Say "relaunching $App"; Start-Process -FilePath $App }
 "#;
 
 fn os<S: Into<OsString>>(s: S) -> OsString {
@@ -428,6 +432,8 @@ pub fn plan(kind: &Kind, staged: &Staged, pid: u32, relaunch: bool) -> Option<Pl
                 os(relaunch),
                 os("-Result"),
                 result.into(),
+                os("-Log"),
+                log.into(),
             ]);
             Some(Plan {
                 program: ps,
@@ -437,6 +443,15 @@ pub fn plan(kind: &Kind, staged: &Staged, pid: u32, relaunch: bool) -> Option<Pl
         }
         Kind::NoticeOnly(_) => None,
     }
+}
+
+/// The Windows creation flags for the update helper: a hidden console and
+/// its own process group. Never DETACHED_PROCESS (see `spawn`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const fn windows_helper_flags() -> u32 {
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
 }
 
 /// Start the helper, detached: it outlives the app, which is quitting.
@@ -459,10 +474,12 @@ pub fn spawn(plan: &Plan) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        c.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+        // A hidden console of its own, not DETACHED_PROCESS: Windows
+        // PowerShell 5.1's console host can't start without a console and
+        // dies before running a line (seen on Windows 11: "console is
+        // starting up", then nothing). The helper still outlives the app:
+        // Windows doesn't end a child when its parent exits.
+        c.creation_flags(windows_helper_flags());
     }
     c.spawn()
         .map(|_| ())
@@ -492,6 +509,63 @@ pub fn take_result(dir: &Path) -> Option<Result<(), String>> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn the_windows_helper_gets_a_hidden_console_not_a_detached_process() {
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let f = windows_helper_flags();
+        assert_eq!(
+            f & DETACHED_PROCESS,
+            0,
+            "PowerShell 5.1 dies without a console"
+        );
+        assert_ne!(f & CREATE_NO_WINDOW, 0);
+    }
+
+    #[test]
+    fn the_windows_helper_logs_and_is_told_where() {
+        assert!(WINDOWS_SCRIPT.contains("[string]$Log"));
+        assert!(WINDOWS_SCRIPT.contains("helper started"));
+        assert!(WINDOWS_SCRIPT.contains("function Done($m) { Say"));
+    }
+
+    /// The real thing, on Windows: the helper's PowerShell, started the way
+    /// the app starts it, runs a script and writes its result.
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_helper_really_runs() {
+        let dir = temp("winhelper");
+        let script = dir.join("probe.ps1");
+        let out = dir.join("probe.txt");
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let ps = PathBuf::from(root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+        let plan = Plan {
+            program: ps,
+            args: vec![
+                os("-NoProfile"),
+                os("-NonInteractive"),
+                os("-ExecutionPolicy"),
+                os("Bypass"),
+                os("-WindowStyle"),
+                os("Hidden"),
+                os("-File"),
+                script.clone().into(),
+                os("-Out"),
+                out.clone().into(),
+            ],
+            script_file: Some((
+                script,
+                "param([string]$Out)\n[IO.File]::WriteAllText($Out, 'ran')\n",
+            )),
+        };
+        spawn(&plan).unwrap();
+        let t = std::time::Instant::now();
+        while !out.exists() && t.elapsed() < std::time::Duration::from_secs(60) {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        assert_eq!(std::fs::read_to_string(&out).unwrap_or_default(), "ran");
+    }
 
     fn v(s: &str) -> Version {
         Version::parse(s).unwrap()

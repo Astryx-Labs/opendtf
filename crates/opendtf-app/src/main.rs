@@ -64,6 +64,7 @@ mod render;
 mod safety;
 mod scenes;
 mod scope;
+mod shirt;
 mod snap;
 mod store;
 mod support;
@@ -92,6 +93,7 @@ mod view_printer_tools;
 mod view_project;
 mod view_proof;
 mod view_queue;
+mod view_shirt;
 mod view_tools;
 mod view_update;
 mod window_fit;
@@ -1532,6 +1534,8 @@ pub struct State {
     pub proof: proof::ProofUi,
     /// Settings › Pricing's fields (`pricing.rs`).
     pub pricing_fields: pricing::Fields,
+    /// Shirt size ▾, One copy per size… and Settings › Shirt sizes.
+    pub shirt: shirt::ShirtUi,
     prepare_job: Latest<Result<print::Prepared, String>>,
     /// Start-up's search for printer profile packages.
     printer_scan: Latest<Vec<PathBuf>>,
@@ -1742,6 +1746,7 @@ impl Default for State {
             export: export::ExportUi::default(),
             proof: proof::ProofUi::default(),
             pricing_fields: pricing::Fields::default(),
+            shirt: shirt::ShirtUi::default(),
             prepare_job: Latest::default(),
             printer_scan: Latest::default(),
             imports: Default::default(),
@@ -2736,6 +2741,7 @@ impl State {
         self.inch = inch;
         self.sync_fields();
         self.sync_media_fields();
+        self.sync_shirt_fields(false);
     }
 
     // ── fields ────────────────────────────────────────────────────────
@@ -4616,14 +4622,23 @@ impl State {
 
     pub fn set_width(&mut self, w: f32, commit: bool) {
         let Some(i) = self.primary() else { return };
+        self.set_width_at(i, w, commit);
+        self.sync_fields();
+    }
+
+    /// Item `i`'s width (at least 5 mm, no wider than the sheet from its
+    /// left edge); `commit` re-fits an unlocked box and re-renders it. The
+    /// W field, a corner drag and Shirt size all size items through this.
+    fn set_width_at(&mut self, i: usize, w: f32, commit: bool) {
         let roll = self.roll_mm;
-        let it = &mut self.items[i];
+        let Some(it) = self.items.get_mut(i) else {
+            return;
+        };
         it.w_mm = w.clamp(5.0, roll - it.x_mm).max(5.0);
         if commit {
             self.fit_aspect(i);
             self.enqueue(i);
         }
-        self.sync_fields();
     }
 
     /// Set the height: with the proportions locked the width follows;

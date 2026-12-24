@@ -21,7 +21,7 @@ Releases are built by GitHub Actions (`.github/workflows/release.yml`) when a [S
    To try the packages first, push a release candidate (`v1.0.0-rc.1`) from the same commit, test the downloads, then tag `v1.0.0` on that commit.
 3. The workflow runs these steps:
    1. It checks that the tag is SemVer and equals the `Cargo.toml` version, or is a pre-release of it (`v1.0.0-rc.1` for `1.0.0`; the packages are then named `1.0.0` and the GitHub release is marked pre-release). Otherwise it stops.
-   2. It runs the tests on Linux, macOS and Windows.
+   2. It runs the tests on Linux, macOS and Windows. On Windows it also starts the real update helper the way an automatic update does (a hidden console), so an update that couldn't run on users' PCs, as in 1.4.0, fails the release instead.
    3. It builds the packages:
 
       | Platform | Files |
@@ -34,7 +34,7 @@ Releases are built by GitHub Actions (`.github/workflows/release.yml`) when a [S
 
 ## Update signing key (one-time setup)
 
-OpenDTF 1.4 and later install updates by themselves, but only a release whose `SHA256SUMS.txt` carries a valid [minisign](https://jedisct1.github.io/minisign/) signature (Ed25519) from the project's key, with `opendtf-release <tag> SHA256SUMS.txt` as its trusted comment. The app embeds the public key from `crates/opendtf-app/update-key.pub`: the OpenDTF release signing key, Ed25519, key ID `E997351CAA947066` (installed for 1.4). A build without a key there never downloads or installs anything (it only says a release is out), and stable tags can't be released.
+OpenDTF 1.4 and later install updates by themselves (on Windows from 1.5: 1.4.0's Windows helper didn't start), but only a release whose `SHA256SUMS.txt` carries a valid [minisign](https://jedisct1.github.io/minisign/) signature (Ed25519) from the project's key, with `opendtf-release <tag> SHA256SUMS.txt` as its trusted comment. The app embeds the public key from `crates/opendtf-app/update-key.pub`: the OpenDTF release signing key, Ed25519, key ID `E997351CAA947066` (installed for 1.4). A build without a key there never downloads or installs anything (it only says a release is out), and stable tags can't be released.
 
 The steps below are how that key was set up, and how to replace it.
 

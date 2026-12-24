@@ -1258,12 +1258,42 @@ impl State {
         }
     }
 
+    /// Auto-nest as part of the undo step in progress (One copy per size…):
+    /// box nesting runs here and joins that step; shape-aware nesting runs
+    /// on its worker as usual, and is an undo step of its own when it lands.
+    pub fn nest_in_step(&mut self) -> NestStep {
+        if self.items.len() < 2 || self.gang.running.is_some() {
+            return NestStep::Skipped;
+        }
+        match self.gang.mode {
+            Mode::Boxes => match self.nest_job(&|_| true) {
+                Some(r) => {
+                    self.place_nest(r);
+                    NestStep::Done(self.gang.last.clone().unwrap_or_default())
+                }
+                None => NestStep::Skipped,
+            },
+            Mode::Shapes => {
+                self.start_shape_nest();
+                NestStep::Started
+            }
+        }
+    }
+
     /// Put every item where the nest says (one undo step).
     fn apply_nest(&mut self, r: Nested) {
         if r.layout.at.len() != self.items.len() {
             return;
         }
         self.checkpoint();
+        self.place_nest(r);
+    }
+
+    /// [`Self::apply_nest`] without the undo step.
+    fn place_nest(&mut self, r: Nested) {
+        if r.layout.at.len() != self.items.len() {
+            return;
+        }
         let mut turned = 0;
         for (it, p) in self.items.iter_mut().zip(&r.layout.at) {
             if p.turn % 4 != 0 {
@@ -1305,6 +1335,17 @@ impl State {
         self.gang.last = Some(msg.clone());
         self.message = Some(msg);
     }
+}
+
+/// What [`State::nest_in_step`] did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NestStep {
+    /// Nested now, in the same undo step: the nest's message.
+    Done(String),
+    /// A shape-aware nest started on its worker (its own undo step).
+    Started,
+    /// Nothing to nest (fewer than two items, or a nest is running).
+    Skipped,
 }
 
 /// Everything a nest needs, owned (it runs on a worker).

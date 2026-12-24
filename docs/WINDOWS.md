@@ -13,6 +13,7 @@ OpenDTF runs on 64-bit **Windows 10 and 11**. You can keep Colorbox installed ne
 - [The printer driver](#the-printer-driver)
 - [Switching between OpenDTF and Colorbox](#switching-between-opendtf-and-colorbox)
 - [Update](#update)
+- [The window](#the-window)
 - [Uninstall](#uninstall)
 - [Small laptops (Intel N95, N100 and similar)](#small-laptops-intel-n95-n100-and-similar)
 - [Troubleshooting](#troubleshooting)
@@ -128,11 +129,23 @@ If switching back says the Lancelot driver isn't installed, reinstall it from Co
 
 ## Update
 
-OpenDTF tells you when a newer version is out: **Update available** appears in the status bar (it checks GitHub once a day; turn it off in **Preferences → Updates**, or check any time with **Help → Check for Updates…**). Click it for the update line and the installer link.
+> **On 1.4.0?** Automatic updates didn't install on Windows in 1.4.0 (a bug, fixed in 1.5): **Restart to install** closed OpenDTF, but the update didn't run. Windows installs on 1.4.0 must install 1.5 by hand once: run the PowerShell line again, or install the new setup `.exe` over the old one. Your settings are kept. From 1.5 on, updates are automatic.
 
-Run the same PowerShell line again; it replaces the app and keeps your settings. With the setup `.exe`, install the new version over the old one.
+OpenDTF updates itself. It asks GitHub once a day whether a newer stable version is out, downloads it in the background, checks it against the OpenDTF project's signature (nothing unsigned is ever installed), and installs it when you **restart** (the status bar's **Update ready › Restart to install**) or the next time you **quit**. Turn it off in **Preferences → Updates → Install updates automatically**, or turn off **Check for updates** so OpenDTF never contacts GitHub; **Help → Check for Updates…** still checks by hand.
+
+- **Setup `.exe` installs:** the new installer runs on its own after OpenDTF quits, and Windows asks for permission, as for any install.
+- **PowerShell (`install.ps1`) installs:** they update the same way, without asking.
+- **Portable zip:** shows **Update available** with the download link instead; unzip the new version over the old one.
+- **Never while printing:** an update waits while the printer is printing, cleaning or moving, or while the queue has jobs (**Update after printing**).
+- An update never changes the printer's driver.
+
+To update by hand at any time, run the same PowerShell line again (it replaces the app and keeps your settings), or install the new setup `.exe` over the old one.
 
 Your settings live in `%APPDATA%\OpenDTF`. The version you run is shown in **Help → About**.
+
+## The window
+
+OpenDTF's window opens inside the screen's usable area, never under the taskbar (on any edge), and a window left on a monitor that's no longer connected comes back onto one you have. On a small screen (below 1024 × 640 points at your display scaling) it opens maximized.
 
 ## Uninstall
 

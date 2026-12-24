@@ -838,7 +838,15 @@ impl State {
 
     #[cfg(not(test))]
     fn spawn_update_helper(&mut self, plan: &install::Plan) -> Result<(), String> {
-        install::spawn(plan)
+        let r = install::spawn(plan);
+        match &r {
+            Ok(()) => crate::support::info(format!(
+                "update: started the installer helper ({})",
+                plan.program.display()
+            )),
+            Err(e) => crate::support::warn(format!("update: {e}")),
+        }
+        r
     }
 
     /// Tests record the helper and never run it.
@@ -878,6 +886,26 @@ impl State {
                 Some(Err(why)) if !why.is_empty() => why,
                 _ => "it didn't finish".into(),
             };
+            // The helper's own log (every platform), for the support bundle.
+            let helper_log = self
+                .update_dir()
+                .and_then(|d| std::fs::read_to_string(d.join(install::LOG_FILE)).ok())
+                .map(|t| {
+                    t.lines()
+                        .rev()
+                        .take(12)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                })
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| "no helper log (the helper never started)".into());
+            crate::support::warn(format!(
+                "update: {} wasn't installed: {why}; helper: {helper_log}",
+                i.tag
+            ));
             self.message = Some(format!(
                 "OpenDTF {} couldn't be installed: {why}. It will try again.",
                 i.tag.trim_start_matches('v')

@@ -12,7 +12,7 @@
   <h1>User Guide</h1>
   <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
-  <div class="meta"><span>Version 1.4.0</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
+  <div class="meta"><span>Version 1.5.0</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
 </section>
 
 <nav class="toc">
@@ -26,7 +26,7 @@
     <li><span class="n">4</span><a href="#artwork">Adding artwork</a>
       <ol><li><a href="#batch">Batch import</a></li><li><a href="#resolution">Resolution and upscaling</a></li><li><a href="#preflight">Preflight</a></li></ol></li>
     <li><span class="n">5</span><a href="#layout">Layout and gang sheets</a>
-      <ol><li><a href="#snap">Snapping, smart guides and the grid</a></li><li><a href="#export">Export for other printers and vendors</a></li><li><a href="#proof">Customer proofs</a></li></ol></li>
+      <ol><li><a href="#shirt-sizes">Shirt sizes</a></li><li><a href="#snap">Snapping, smart guides and the grid</a></li><li><a href="#export">Export for other printers and vendors</a></li><li><a href="#proof">Customer proofs</a></li></ol></li>
     <li><span class="n">6</span><a href="#editing">Editing artwork</a>
       <ol><li><a href="#adjust">Adjust colors</a></li><li><a href="#bg">Remove background and magic wand</a></li><li><a href="#halftone">Halftones and knockouts</a></li><li><a href="#lpi-test">The LPI test sheet</a></li><li><a href="#garment">The garment color</a></li><li><a href="#text">Text</a></li><li><a href="#picker">The color picker</a></li></ol></li>
     <li><span class="n">7</span><a href="#white">White ink and color</a></li>
@@ -88,6 +88,7 @@
 
 <h2 id="first">First launch and printer start-up</h2>
 <p>The first time you open a new install, OpenDTF asks <span class="ui">Do you print on a Lancelot M1630 Pro?</span> Choose <span class="ui">Yes, set up my printer</span> (the default) to print, or <span class="ui">No, I only design and export</span> to use OpenDTF without a printer (see <a href="#design-only">Printer tools</a>), then <span class="ui">Continue</span>. Below the two choices, <span class="ui">Keep OpenDTF up to date automatically</span> is checked; uncheck it if you'd rather update by hand (see <a href="#updates">Updates</a>). It asks only once; the Windows installer answers it for you, and if you used OpenDTF before, it never asks.</p>
+<figure class="half"><img src="img/welcome.jpg" alt="Welcome to OpenDTF"><figcaption>The first launch: printer or design only, and automatic updates.</figcaption></figure>
 <p>With the printer tools on:</p>
 <ol class="steps">
   <li>Plug the printer into USB and switch it on.</li>
@@ -97,6 +98,7 @@
   <li><b>Help → Getting started</b> sums up the whole flow, from a blank sheet to a print, in six steps.</li>
 </ol>
 <figure class="half"><img src="img/getting-started.jpg" alt="Getting started"><figcaption>Help → Getting started: the six steps from a blank sheet to a print.</figcaption></figure>
+<p><b>The window</b> opens inside the screen's usable area: never under the Windows taskbar (on any edge), the macOS menu bar or Dock, or a Linux panel. A window that wouldn't fit, or that was left on a monitor that's no longer connected, is moved and shrunk onto a screen with its title bar in reach; on a screen smaller than 1024 × 640 points it opens maximized.</p>
 <p><b>Settings → Printer → Connection</b> shows how the last start-up went, with its time (<span class="ui">Last start-up</span>; also written to <code>startup.log</code> in the settings folder).</p>
 <p><b>Fast head start-up</b>, on the same page, makes the built-in start-up quicker by sending the head settings in fewer transfers. It's on by default. Every value is still read back and checked; if anything differs, the start-up stops, the head is capped, and OpenDTF turns the option off and uses the standard start-up from then on.</p>
 <p>Color works out of the box: OpenDTF has a <b>built-in M1630 profile</b>. If you have the printer's profile package (<code>.pmm</code>), OpenDTF finds and loads it on its own; you can also choose it under <span class="ui">Color</span>.</p>
@@ -140,7 +142,7 @@
   <li><b>Print sheet</b> opens the Print dialog (chapter 8). Its <b>▾</b> menu has <span class="ui">Add to queue</span>, <span class="ui">Print now</span> and <span class="ui">Add copies of this sheet to the queue…</span>.</li>
 </ul>
 <figure class="half"><img src="img/jog-menu.jpg" alt="The printer menu"><figcaption>The printer menu: printer state, film and carriage moves with step sizes, and the maintenance steps.</figcaption></figure>
-<p>Under the toolbar, the <b>options bar</b> changes with the tool. With Select it shows X, Y, W and H (with a link to keep proportions), align and distribute, <span class="ui">Selection / Media</span> (align to each other or to the media), and bring forward / send backward.</p>
+<p>Under the toolbar, the <b>options bar</b> changes with the tool. With Select it shows X, Y, W and H (with a link to keep proportions), <span class="ui">Shirt size ▾</span> (fit the selection to a shirt size; see <a href="#shirt-sizes">Shirt sizes</a>), align and distribute, <span class="ui">Selection / Media</span> (align to each other or to the media), bring forward / send backward, and rotate and flip. In a window narrower than about 1240 points the six align buttons, distribute and Selection / Media fold into one <span class="ui">Align ▾</span> menu, and below about 900 points the fields get narrower, so rotate and flip always stay in view.</p>
 <p>With an editing tool (Crop, Remove background, Magic wand, Adjust colors, Halftone, Text, Eyedropper) it becomes the <b>editing tool bar</b>, from left to right:</p>
 <ul>
   <li>The <b>tool</b> and the <b>design</b> you're editing, and how many changes this tool made to it (for example <span class="ui">2 changes</span> or <span class="ui">Knockout on</span>).</li>
@@ -222,6 +224,7 @@
 <ul>
   <li><b>Move</b> by dragging, or nudge with the arrow keys (<kbd>⇧</kbd> + arrows for bigger steps). <b>Resize</b> from the corners, or type exact <b>W × H</b> in the options bar. The link button keeps the proportions; unlink it to stretch to any size, for example an exact 2 × 8 in.</li>
   <li><b>Rotate</b> by quarter turns and <b>flip</b> from the options bar.</li>
+  <li><b>Shirt size:</b> fit the selection to a shirt size's largest print area in one click, or add one copy per size of an order (see <a href="#shirt-sizes">Shirt sizes</a>).</li>
   <li><b>Align and distribute</b> to each other (<span class="ui">Selection</span>) or to the media (<span class="ui">Media</span>).</li>
   <li><b>Copies</b> adds more of the selected item. <b>Step and repeat</b> fills rows and columns.</li>
   <li><b>Auto-nest</b> packs everything onto the least film, by bounding box or by the artwork's real shape, with rotation.</li>
@@ -230,13 +233,49 @@
 </ul>
 <figure><img src="../screenshots/gang-sheet.png" alt="Shape-aware auto-nest"><figcaption>Shape-aware auto-nest with rotation.</figcaption></figure>
 
+<h2 id="shirt-sizes">Shirt sizes</h2>
+<p>Size a design for a shirt in one click. Select one or more designs and click <span class="ui">Shirt size ▾</span> in the options bar, after the W and H fields. The menu has a tab for each group (<span class="ui">Adult</span> and <span class="ui">Youth</span> to start) and a chip for each size with its largest print area, W × H, for example <span class="ui">L 10.5 × 12.5</span>.</p>
+<ul>
+  <li><b>Hover a chip</b> (or move to it with the arrow keys) to preview it: the size's largest print area appears as a dashed box at the design's top-left corner, with a line such as <span class="ui">Adult L · max 10.50 × 12.50 in → tiger becomes 8.73 × 12.50 in</span>. Nothing changes until you pick a size.</li>
+  <li><b>Click a chip</b> (or press <kbd>Space</kbd> or <kbd>Return</kbd>) to fit each selected design inside that size: it keeps its proportions and grows or shrinks until it touches the size's maximum width or height (scale = the smaller of max W ÷ W and max H ÷ H). Its top-left corner stays put, and, as with a typed W, it never gets wider than the sheet. The resolution, Preflight and the estimates follow, and the whole selection is one undo step (<span class="ui">Undo Shirt size</span>). <kbd>Esc</kbd> closes the menu.</li>
+</ul>
+<figure><img src="img/shirt-size-menu.jpg" alt="The Shirt size menu"><figcaption>Shirt size ▾ over the tiger, Adult L hovered: the dashed box is Adult L's largest print area, and the line says what the tiger becomes.</figcaption></figure>
+<h3 id="size-order">One copy per size</h3>
+<p>For an order in several sizes, select <b>one</b> design and choose <span class="ui">One copy per size…</span> at the bottom of the menu. (With several designs selected it is greyed out: each design's copies would have different sizes. Run it once per design.) The dialog lists every size of every group with the size its copy will have and a <span class="ui">−</span> quantity <span class="ui">+</span> stepper; sizes with a quantity are highlighted, and the summary reads, for example, <span class="ui">14 copies in 5 sizes</span>.</p>
+<ul>
+  <li><span class="ui">Add 14 copies</span> adds the copies as new designs with the original's edits (knockout, halftone, background removal…), each fitted to its size and named after it, for example <code>tiger · Adult L</code>, so the transfers are easy to sort after printing. They're packed upright below the sheet's designs and become the selection. The original stays where it is.</li>
+  <li><b>Auto-nest after adding</b> (on at first; OpenDTF remembers it) then nests the whole sheet with your Auto-nest settings. With Auto-nest set to boxes, adding and nesting are <b>one undo step</b>. A shape-aware nest runs in the background as usual and is a second undo step of its own: undo once for the nest, again for the copies.</li>
+  <li>Sizes with the same print area give the same copy size (Adult S and M are both 10 × 12 in to start), and a tall design that fills the height comes out the same for sizes of the same height.</li>
+</ul>
+<figure><img src="img/shirt-size-order.jpg" alt="One copy per shirt size"><figcaption>One copy per size for the tiger: 2 Youth M, 3 Adult M, 5 Adult L, 2 Adult XL and 2 Adult 2X, 14 copies in 5 sizes.</figcaption></figure>
+<h3 id="shirt-size-settings">Your sizes</h3>
+<p><span class="ui">Edit sizes…</span> in the menu opens <b>Settings → New sheets → Shirt sizes</b>: the largest print area for each size. Common sizes are built in; change them to match your blanks.</p>
+<table>
+  <tr><th>Adult</th><th>Max W × H</th><th>Youth</th><th>Max W × H</th></tr>
+  <tr><td>Adult S</td><td>10 × 12 in</td><td>Youth XS</td><td>8 × 12 in</td></tr>
+  <tr><td>Adult M</td><td>10 × 12 in</td><td>Youth S</td><td>8.5 × 12 in</td></tr>
+  <tr><td>Adult L</td><td>10.5 × 12.5 in</td><td>Youth M</td><td>10 × 12.5 in</td></tr>
+  <tr><td>Adult XL</td><td>11 × 13 in</td><td>Youth L</td><td>10.5 × 12 in</td></tr>
+  <tr><td>Adult 2X</td><td>12 × 14 in</td><td>Youth XL</td><td>11 × 13 in</td></tr>
+  <tr><td>Adult 3X</td><td>13 × 15 in</td><td></td><td></td></tr>
+  <tr><td>Adult 4X</td><td>14 × 16 in</td><td></td><td></td></tr>
+</table>
+<ul>
+  <li>Each group is a card: type a size's name, <span class="ui">Max W</span> and <span class="ui">Max H</span> (in inches or millimeters, as Settings → General → Units says), <span class="ui">×</span> removes a size and <span class="ui">+ Add size</span> adds one. The trash button removes the group.</li>
+  <li><span class="ui">+ Add group</span> adds a group of your own (Toddler, Hoodie, Tote…); type its name in the card. Renaming a group renames its sizes that start with the old name.</li>
+  <li>A chip shows a size's name without its group's name: <code>Adult L</code> in Adult shows <span class="ui">L</span>, <code>Toddler 2T</code> in Toddler shows <span class="ui">2T</span>. A name that doesn't start with its group's name shows in full.</li>
+  <li>A value that differs from the built-in size is outlined in amber, and the line under the cards names the changed sizes. <b>Double-click</b> a value to put it back; <span class="ui">Reset to defaults</span> brings back all the built-in groups and sizes.</li>
+  <li>A size must be more than 0 and at most 60 in (1524 mm); anything else is refused with a message and the size keeps its value.</li>
+</ul>
+<figure><img src="img/prefs-shirt-sizes.jpg" alt="Settings, Shirt sizes"><figcaption>Settings → New sheets → Shirt sizes, with Youth XL widened to 11.5 in and a Toddler group added.</figcaption></figure>
+
 <h2 id="snap">Snapping, smart guides and the grid</h2>
 <p>When you drag or resize an item, its edges and center snap to nearby lines, and <b>smart guides</b> show what it lined up with and the distances. Snap is on by default.</p>
 <ul>
   <li><b>View → Snap</b> (<kbd>⇧⌘;</kbd>) turns snapping on or off.</li>
   <li><b>View → Snap to</b> chooses what items snap to: <span class="ui">Smart guides</span>, <span class="ui">Item edges and centers</span> (and the sheet's gap from a neighbor), <span class="ui">Sheet edges and center</span>, <span class="ui">Equal spacing</span> and <span class="ui">Grid</span>. All but Grid are on at first.</li>
   <li><b>Hold <kbd>⌘</kbd></b> (Ctrl on Windows and Linux) while dragging to move or resize freely, without snapping. Arrow-key nudges never snap.</li>
-  <li><b>View → Show grid</b> (<kbd>⌘'</kbd>) draws a grid on the sheet. Set its spacing (1 in or 25 mm at first) and its finer subdivisions in <b>Settings → App → General → Grid</b>. Items snap to it only with <span class="ui">Snap to → Grid</span> on.</li>
+  <li><b>The grid</b> is drawn on the sheet (on by default since 1.5, also for anyone updating from an earlier version, once; turn it off and it stays off). <b>View → Show grid</b> (<kbd>⌘'</kbd>) hides or shows it. Set its spacing (1 in or 25 mm at first) and its finer subdivisions in <b>Settings → App → General → Grid</b>. Items snap to it only with <span class="ui">Snap to → Grid</span> on, which stays off unless you turn it on.</li>
 </ul>
 <figure><img src="img/snap-guides.jpg" alt="Smart guides"><figcaption>A smart guide: the item lines up with the leaf above it, and the distance to its neighbor is shown.</figcaption></figure>
 
@@ -512,6 +551,7 @@
   <tr><td>Updates</td><td>Install updates automatically (on by default) · Check for updates (on by default) · the current status · Restart to install · Check now · Skip this version</td></tr>
   <tr><td colspan="2"><b>New sheets</b></td></tr>
   <tr><td>Media &amp; layout</td><td>Roll or sheet · roll width or sheet size · start margin · gap between items · Apply to this sheet</td></tr>
+  <tr><td>Shirt sizes</td><td>Groups (Adult, Youth, your own) and each size's Max W and Max H · + Add size · + Add group · double-click a value to reset it · Reset to defaults (chapter 5)</td></tr>
   <tr><td>Print defaults</td><td>Print speed for new sheets · Apply to this sheet</td></tr>
   <tr><td>Hot folder</td><td>Watch a hot folder · folder · layout of new files · move processed files (chapter 8)</td></tr>
   <tr><td colspan="2"><b>Printer</b></td></tr>
@@ -558,13 +598,13 @@
 </ul>
 
 <h2 id="updates">Updates</h2>
-<div class="callout warn"><b>Windows, 1.4.0</b> automatic updates don't install on Windows in 1.4.0 (a bug, fixed in 1.5): <span class="ui">Restart to install</span> closes OpenDTF but the update doesn't run. Install 1.5 by hand once, with the one-line installer or the setup program; your settings are kept, and updates are automatic from then on. macOS and Linux AppImage updates work in 1.4.0.</div>
+<div class="callout warn"><b>Windows, 1.4.0</b> automatic updates didn't install on Windows in 1.4.0 (a bug, fixed in 1.5): <span class="ui">Restart to install</span> closed OpenDTF but the update didn't run. Windows installs on 1.4.0 must install 1.5 by hand once, with the one-line installer or the setup program; your settings are kept. From 1.5 on, updates are automatic. macOS and Linux AppImage updates worked in 1.4.0.</div>
 <p>OpenDTF asks GitHub once a day whether a newer version is out. Nothing else is sent. <b>Settings → Updates</b> shows the version you're on, where the update stands, and two switches:</p>
 <ul>
   <li><b>Install updates automatically</b> (on by default, also after updating from 1.3): a new stable release downloads in the background while you work, and installs when you <b>restart</b> or the next time you <b>quit</b> OpenDTF. The status bar then shows <span class="ui">Update ready</span>; its <span class="ui">Restart to install</span> quits (asking about unsaved changes first, as on any quit), installs and opens the new version. Nothing pops up over your work.</li>
   <li><b>Check for updates</b>: off, OpenDTF never contacts GitHub and nothing downloads or installs. You can still check by hand with <span class="ui">Check now</span> or <b>Help → Check for Updates…</b>.</li>
 </ul>
-<figure><img src="img/prefs-updates.jpg" alt="Settings › Updates"><figcaption>Settings → Updates: OpenDTF 1.4.1 downloaded, its signature verified, ready to install.</figcaption></figure>
+<figure><img src="img/prefs-updates.jpg" alt="Settings › Updates"><figcaption>Settings → Updates: OpenDTF 1.5.1 downloaded, its signature verified, ready to install.</figcaption></figure>
 <p><b>The signature check.</b> Every release is signed by the OpenDTF project when it is built. Before installing, OpenDTF checks that signature with the project's key built into the app, then checks the downloaded file against the signed checksums. If anything doesn't match, the download is deleted, nothing is installed, and Settings → Updates says it <span class="ui">couldn't be verified</span>; OpenDTF tries again later. Downloads come only from GitHub.</p>
 <p><b>While printing.</b> An update never installs while the printer is printing, cleaning or moving, while the queue has jobs, or while a print or maintenance dialog is open. The chip then reads <span class="ui">Update after printing</span>, and <span class="ui">Restart to install</span> waits until the printer is idle. Quitting during a print leaves the update for the next quit.</p>
 <figure class="half"><img src="img/update-waiting-print.jpg" alt="Update after printing"><figcaption>A job prints: the update waits.</figcaption></figure>
@@ -594,6 +634,7 @@
   <tr><td>Enter</td><td>Apply the crop</td></tr>
   <tr><td>Arrows / ⇧ + arrows</td><td>Nudge 1 px / 10 px</td></tr>
   <tr><td>⌘[ / ⌘]</td><td>Send backward / bring forward</td></tr>
+  <tr><td>Arrows · Space / Return · Esc</td><td>In the Shirt size menu: move between sizes (previewed) · fit to it · close</td></tr>
 </table>
 <table>
   <tr><th>Keys</th><th>Action</th></tr>
