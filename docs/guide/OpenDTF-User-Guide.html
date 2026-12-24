@@ -12,7 +12,7 @@
   <h1>User Guide</h1>
   <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
-  <div class="meta"><span>Version 1.5.0</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
+  <div class="meta"><span>Version 1.6.0</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
 </section>
 
 <nav class="toc">
@@ -33,7 +33,7 @@
     <li><span class="n">8</span><a href="#printing">Printing</a>
       <ol><li><a href="#output">Output settings</a></li><li><a href="#print-dialog">The Print dialog</a></li><li><a href="#during">During a print</a></li><li><a href="#queue">The job queue</a></li><li><a href="#history">Print history</a></li><li><a href="#hotfolder">The hot folder</a></li></ol></li>
     <li><span class="n">9</span><a href="#maintenance">Maintenance</a>
-      <ol><li><a href="#moving">Moving the film and carriage</a></li><li><a href="#long-prints">Head cleaning during long prints</a></li><li><a href="#white-ink-timing">White ink stirring and circulation</a></li><li><a href="#alignment">Two-way alignment</a></li></ol></li>
+      <ol><li><a href="#moving">Moving the film and carriage</a></li><li><a href="#long-prints">Head cleaning during long prints</a></li><li><a href="#scheduled">Scheduled maintenance</a></li><li><a href="#white-ink-timing">White ink stirring and circulation</a></li><li><a href="#alignment">Two-way alignment</a></li></ol></li>
     <li><span class="n">10</span><a href="#settings">Settings reference</a></li>
     <li><span class="n">11</span><a href="#costs">Costs and estimates</a>
       <ol><li><a href="#pricing">Pricing</a></li></ol></li>
@@ -185,6 +185,7 @@
 <h2 id="status">Status bar</h2>
 <p>Along the bottom: the project name (with <span class="ui">edited</span> when there are unsaved changes), the printer's status and any message, the roll or sheet size and item count, the <b>estimate</b> (ink, film, time and cost: click it for details and prices), the zoom, and the inches/millimeters switch. During a print, it shows the progress.</p>
 <p>When the job queue has jobs, a <b>queue chip</b> appears there too, for example <span class="ui">Queue · job 1 of 3 · ≈ 13 min left</span>. It turns amber when the queue is paused or waiting, and red when it stopped. Click it to show or hide the queue.</p>
+<p>When <a href="#scheduled">scheduled maintenance</a> is about to run, waiting for the printer or running, the status bar says so, with <span class="ui">Skip this time</span>, <span class="ui">Run now</span> or <span class="ui">Stop</span>.</p>
 
 <!-- ───────────────────────────────── 4 ───────────────────────────────── -->
 <h1 class="chapter" id="artwork"><span class="num">4</span>Adding artwork</h1>
@@ -388,7 +389,7 @@
 </table>
 <ul>
   <li><b>Inflation:</b> <span class="ui">Choke</span> pulls the white in from the edges, so it doesn't peek out; <span class="ui">Spread</span> pushes it out.</li>
-  <li><b>Under darks</b> reduces white under dark areas.</li>
+  <li><b>Under darks</b> reduces white under dark areas. With it on, <b>Knockout</b> leaves colors at or below that darkness with no white at all, so a dark shirt shows through as the black (10 % by default). Set Knockout to <span class="ui">Off</span> to keep the reduced white under black too.</li>
   <li><b>Halftone white</b> screens the underbase for lighter, softer large prints.</li>
   <li><b>White volume:</b> <span class="ui">Normal</span> or <span class="ui">Double</span>.</li>
 </ul>
@@ -484,7 +485,7 @@
 
 <!-- ───────────────────────────────── 9 ───────────────────────────────── -->
 <h1 class="chapter" id="maintenance"><span class="num">9</span>Maintenance</h1>
-<p class="lede">The printer menu has the everyday steps. <b>Settings → Printer → Maintenance</b> has them too, plus automatic cleaning during long prints.</p>
+<p class="lede">The printer menu has the everyday steps. <b>Settings → Printer → Maintenance</b> has them too, plus automatic cleaning during long prints and scheduled maintenance for the days you don't print.</p>
 <figure><img src="img/prefs-maintenance.jpg" alt="Settings, Maintenance"><figcaption>Settings → Printer → Maintenance.</figcaption></figure>
 <table class="wrap">
   <tr><th>Step</th><th>Time</th><th>What it does</th></tr>
@@ -514,6 +515,22 @@
 
 <h2 id="long-prints">Head cleaning during long prints</h2>
 <p>Like Colorbox, OpenDTF cleans the head every <b>800 printed passes</b>, counted across jobs. You can choose Off, 400, 800 or 1600 in Settings → Maintenance. It waits for a safe point: after a pass that ends at the home side, and between items on a gang sheet when one is close. Then it parks, caps, cleans (≈ 45 s) and continues. <b>The film doesn't move, so the print stays in register.</b> The page also shows <span class="ui">Passes since last clean</span> (with <span class="ui">Reset</span>). Any head cleaning or power flush resets the count.</p>
+
+<h2 id="scheduled">Scheduled maintenance</h2>
+<p>An idle head dries out. <b>Scheduled maintenance</b> runs a head clean, a nozzle check and a film feed on its own, at set times, even overnight, so the head stays healthy on days you don't print. Turn on <span class="ui">Run maintenance on a schedule</span> in <b>Settings → Printer → Maintenance</b>. A schedule is ready to go: <b>every day at 1:00 AM and 1:00 PM</b>, a head clean, then a nozzle check, then 10 cm of film. Thanks to Ben for the idea.</p>
+<figure><img src="img/prefs-maint-schedule.jpg" alt="Scheduled maintenance and its editor"><figcaption>A schedule and its editor: when it runs, its steps, and what happens if the printer is busy.</figcaption></figure>
+<p>Each schedule shows when it runs, its steps, and when it runs next. <span class="ui">Edit…</span> opens its editor; <span class="ui">Run now</span> runs it at once; its switch turns just that schedule off. Add up to four with <span class="ui">+ Add schedule</span>.</p>
+<table class="wrap">
+  <tr><th>In the editor</th><th>Choices</th></tr>
+  <tr><td>When</td><td><b>At set times</b> (up to six a day, in 30-minute steps), <b>Every few hours</b> (4, 6, 8, 12 or 24 h since the last run) or <b>After idle</b> (2 to 24 h with no print or maintenance), and the days it runs.</td></tr>
+  <tr><td>Steps, in order</td><td><b>Head clean</b> (Normal, or Strong: a power flush, then a head cleaning), <b>Nozzle check</b> and <b>Feed film</b> (5 to 20 cm), up to six. Move them with ↑ ↓. Every run ends with <b>Home &amp; cap</b>.</td></tr>
+  <tr><td>If the printer is busy</td><td>How long to wait for a busy or switched-off printer before skipping the run (30 min to 4 h); whether to skip right after a print (the head was just used); and a 60-second heads-up first.</td></tr>
+</table>
+<p><b>When it runs.</b> Only when the printer is on, started and idle: never during a print, a cleaning or a move, and not while the queue has jobs. It waits for them, then runs. OpenDTF must be running, and the film loaded for the nozzle check and the feed. If the computer slept through a run, it runs when OpenDTF next opens, if that's within 6 hours; otherwise it's skipped. Turning a schedule on or changing it never runs a time that has already passed.</p>
+<p><b>In the status bar.</b> The heads-up counts down with <span class="ui">Skip this time</span> and <span class="ui">Run now</span>. While a run waits for the printer, it says so, with <span class="ui">Skip this time</span>. During the run it shows the step, for example <span class="ui">step 2 of 4: Nozzle check</span>, with <span class="ui">Stop</span>. A head clean can't be stopped halfway, so Stop finishes the step that's running, skips the rest, and caps the head.</p>
+<p>Every step is the Printer menu's own operation, with the same safe moves. If a step fails, the run stops there and the banner says what to check; nothing else moves.</p>
+<p><b>Maintenance history</b>, under the schedules, lists the last runs and whether each was done, ran late, was skipped, missed or failed, plus head cleanings and nozzle checks from the Printer menu. It keeps 90 days, and the support bundle includes it.</p>
+<div class="callout tip"><b>Leave the computer awake</b>Scheduled maintenance needs OpenDTF running and the computer awake. On a laptop, keep it plugged in and stop it from sleeping, or plan on the 6-hour catch-up when it wakes.</div>
 
 <h2 id="white-ink-timing">White ink stirring and circulation</h2>
 <p>White ink is heavy: left alone, its pigment settles in the tank and the lines. The printer keeps it moving on its own timers, with two jobs:</p>
@@ -557,7 +574,7 @@
   <tr><td colspan="2"><b>Printer</b></td></tr>
   <tr><td>Connection</td><td>Printer status · start-up script (built in) · Fast head start-up (on by default) · settings folder · last start-up and its time · USB driver switch (Windows)</td></tr>
   <tr><td>Calibration</td><td>Two-way alignment per speed · carriage travel</td></tr>
-  <tr><td>Maintenance</td><td>Clean during long prints (Off, 400, 800 or 1600 passes) · passes since last clean · Run now: nozzle check, head cleaning, power flush, load ink</td></tr>
+  <tr><td>Maintenance</td><td>Clean during long prints (Off, 400, 800 or 1600 passes) · passes since last clean · scheduled maintenance: schedules, their steps and busy rules · Run now: nozzle check, head cleaning, power flush, load ink · maintenance history</td></tr>
   <tr><td>White ink</td><td>Stirring: run time (s) and interval (min), Lancelot default 60 s every 30 min · Circulation: run time (s) and interval (min), Lancelot default 60 s every 1438 min · Reset to Lancelot defaults (or each card's Reset). Sent to a started, idle printer at once, else at its next start-up</td></tr>
   <tr><td>Panel &amp; cutter</td><td>Keep the printer's panel on the ready screen, so its front-panel keys work while OpenDTF runs · Manual cutter (the printer's Film Cutting Switch)</td></tr>
   <tr><td colspan="2"><b>Business</b></td></tr>

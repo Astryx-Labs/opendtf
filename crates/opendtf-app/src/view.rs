@@ -2485,9 +2485,16 @@ fn white(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 )
                 .step(1.0)
                 .unit("%")
-                .shown(format!("≤ {:.0}%", s.print.black_knockout * 100.0))
+                .shown(if s.print.black_knockout > 0.0 {
+                    format!("≤ {:.0}%", s.print.black_knockout * 100.0)
+                } else {
+                    "Off".into()
+                })
                 .default(knock_default)
-                .help("Black knockout: no white at or below this luminance")
+                .help(
+                    "Black knockout: colors this dark get no white at all, so a dark shirt \
+                     shows through. Off keeps the reduced white under black too.",
+                )
                 .build(s, k),
             );
         }
@@ -3177,6 +3184,45 @@ fn inspector(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 
 // ── status bar & root ─────────────────────────────────────────────────
 
+/// Scheduled maintenance in the status bar: the heads-up's countdown with
+/// Skip this time and Run now, or the running step with Stop.
+fn sched_chip(s: &State, k: &Kit) -> Option<El> {
+    let (line, running) = s.sched_status()?;
+    let small = |t: &str, key: &str, accent: bool, f: fn(&mut State)| {
+        Button::new(t.to_string())
+            .variant(if accent {
+                ButtonVariant::Submit
+            } else {
+                ButtonVariant::Outline
+            })
+            .control_size(rune_kit::ControlSize::Small)
+            .on_press(f)
+            .build(k)
+            .key(key.to_string())
+    };
+    let mut r = row().key("status-sched").gap(8.0).center_y().child(
+        text(line)
+            .role("status")
+            .font(type_::LABEL)
+            .color(txt())
+            .max_lines(1)
+            .shrink(),
+    );
+    if running {
+        r = r.child(small("Stop", "sched-stop", false, |s| s.sched_stop()));
+    } else {
+        r = r.child(small("Skip this time", "sched-skip", false, |s| {
+            s.sched_skip()
+        }));
+        if matches!(s.sched, crate::schedule::Phase::HeadsUp { .. }) {
+            r = r.child(small("Run now", "sched-run-now", true, |s| {
+                s.sched_run_now()
+            }));
+        }
+    }
+    Some(r)
+}
+
 fn status_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     // Design only: no printer status, progress or queue.
     let tools = s.printer_tools();
@@ -3266,6 +3312,7 @@ fn status_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         }))
         .children(progress)
         .children(crate::view_queue::chip(s).filter(|_| tools))
+        .children(sched_chip(s, k).filter(|_| tools))
         .child(
             text(msg)
                 .role("status")

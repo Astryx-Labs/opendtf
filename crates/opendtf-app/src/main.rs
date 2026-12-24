@@ -63,6 +63,7 @@ mod queue;
 mod render;
 mod safety;
 mod scenes;
+mod schedule;
 mod scope;
 mod shirt;
 mod snap;
@@ -93,6 +94,7 @@ mod view_printer_tools;
 mod view_project;
 mod view_proof;
 mod view_queue;
+mod view_sched;
 mod view_shirt;
 mod view_tools;
 mod view_update;
@@ -1503,6 +1505,12 @@ pub struct State {
     pub banner_title: String,
     /// The maintenance panel (tool rail) is open.
     pub maint_open: bool,
+    /// Scheduled maintenance: waiting, heads-up or running ([`schedule`]).
+    pub sched: schedule::Phase,
+    /// The print worker's result for the scheduled step that ran.
+    pub sched_result: Option<Result<(), String>>,
+    /// Settings › Maintenance: the schedule whose editor is open.
+    pub sched_edit: Option<usize>,
     /// "Cancel printing?" is asked (the job keeps running meanwhile).
     pub cancel_confirm: bool,
     /// "Close Colorbox?" (before the switch to OpenDTF's driver) is up.
@@ -1732,6 +1740,9 @@ impl Default for State {
             banner: None,
             banner_title: "Print failed".into(),
             maint_open: false,
+            sched: schedule::Phase::Idle,
+            sched_result: None,
+            sched_edit: None,
             cancel_confirm: false,
             driver_close_confirm: false,
             panel_cancel_asked: false,
@@ -2516,6 +2527,7 @@ impl State {
             }
             if let Some(done) = now.finished.clone() {
                 self.print_progress = None;
+                self.worker_finished(&done);
                 let maint = self.print_flow.maintaining().map(|(op, _)| op);
                 let manual = self.print_flow.manual();
                 let sheet_plan = match &self.print_flow {
@@ -6381,6 +6393,9 @@ fn main() {
             changed |= s.tick_caret(tx);
             s.tick_hold(tx);
             changed |= s.poll_print();
+            // Right after the worker's result: the run's next step starts
+            // before the queue could take the printer.
+            changed |= s.tick_schedule(tx);
             changed |= s.poll_driver();
             let (queued, retry) = s.pump_queue();
             changed |= queued;

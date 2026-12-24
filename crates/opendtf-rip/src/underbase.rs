@@ -120,7 +120,9 @@ pub fn dark_factor(px: &image::Rgba<u8>, opt: &UnderbaseOptions) -> f32 {
     }
     let l = luma(px);
     let ko = opt.black_knockout as f32;
-    if l <= ko {
+    // A knockout of 0 is off: pure black keeps the reduced white like any
+    // other dark (before 1.6, `l <= 0` knocked out pure black anyway).
+    if ko > 0.0 && l <= ko {
         return 0.0;
     }
     let d = 1.0 - l / 255.0;
@@ -942,5 +944,24 @@ mod white_screen_tests {
             // Half white × 80 % coverage.
             assert!((share - 0.4).abs() < 0.03, "{shape:?}: {share}");
         }
+    }
+
+    #[test]
+    fn a_knockout_of_zero_keeps_the_reduced_white_under_pure_black() {
+        let black = image::Rgba([0, 0, 0, 255]);
+        let opt = |ko| UnderbaseOptions {
+            dark_reduce: 0.5,
+            black_knockout: ko,
+            ..Default::default()
+        };
+        assert!((dark_factor(&black, &opt(0)) - 0.5).abs() < 1e-6);
+        // With a knockout, pure black still gets none.
+        assert_eq!(dark_factor(&black, &opt(26)), 0.0);
+        // No reduction: all the white, knockout or not.
+        let off = UnderbaseOptions {
+            black_knockout: 26,
+            ..Default::default()
+        };
+        assert_eq!(dark_factor(&black, &off), 1.0);
     }
 }

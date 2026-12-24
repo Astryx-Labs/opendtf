@@ -34,6 +34,9 @@ png = "0.18"
 minisign-verify = "0.2.5"
 # The downloaded update's SHA-256 against the signed list (MIT/Apache-2.0).
 sha2 = "0.10"
+# Scheduled maintenance: the local clock and time zone (1:00 AM is local,
+# across daylight saving changes). MIT/Apache-2.0.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [features]
 # Live hot-patching of src/view.rs under `rune dev`.

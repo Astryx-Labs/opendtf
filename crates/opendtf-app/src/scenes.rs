@@ -1702,6 +1702,12 @@ pub const SCENES: &[Scene] = &[
     ("prefs-maintenance", |s| {
         prefs_page(s, crate::prefs::Page::Maintenance)
     }),
+    ("prefs-maint-schedule", |s| scene_maint_schedule(s, false)),
+    ("prefs-maint-schedule-edit", |s| {
+        scene_maint_schedule(s, true)
+    }),
+    ("sched-heads-up", scene_sched_heads_up),
+    ("sched-running", scene_sched_running),
     ("prefs-white-ink", scene_prefs_white_ink),
     ("prefs-white-ink-offline", scene_prefs_white_ink_offline),
     ("prefs-white-ink-light", |s| {
@@ -2082,10 +2088,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.5.0");
+    s.scene_version = Some("1.6.0");
     let r = crate::update::Release {
-        tag: "v1.5.1".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.5.1".into(),
+        tag: "v1.6.1".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.6.1".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2106,13 +2112,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.5.1 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.6.1 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.5.1 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.6.1 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2135,18 +2141,18 @@ fn scene_update_waiting_print(s: &mut State) {
     s.update_open = true;
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.5.1".
+/// The first launch after an update: "What's new in OpenDTF 1.6.1".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.5.1".into(),
-        from: "1.5.0".into(),
+        version: "1.6.1".into(),
+        from: "1.6.0".into(),
         notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.5.0...v1.5.1"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.6.0...v1.6.1"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.5.1".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.6.1".into(),
     });
 }
 
@@ -2165,6 +2171,68 @@ fn scene_prefs_behavior(s: &mut State) {
 fn prefs_page(s: &mut State, page: crate::prefs::Page) {
     scene_prefs(s);
     s.prefs_open_page(page);
+}
+
+// ── scheduled maintenance ─────────────────────────────────────────────
+
+/// Scheduled maintenance on, with a few days of history; `edit` opens the
+/// schedule's editor.
+fn maint_schedule_prefs(s: &mut State) {
+    use crate::schedule::{HistoryEntry, Outcome};
+    let now = chrono::Local::now().timestamp();
+    s.prefs.prefs.maint_schedule_on = true;
+    s.prefs.prefs.maint_schedules = vec![crate::schedule::Schedule {
+        last_slot: now,
+        ..Default::default()
+    }];
+    let h = |ago_h: i64, what: &str, outcome| HistoryEntry {
+        at: now - ago_h * 3600,
+        what: what.into(),
+        outcome,
+        note: String::new(),
+    };
+    let sched = "Scheduled: Head clean → Nozzle check → Feed 10 cm";
+    s.prefs.prefs.maint_history = vec![
+        h(2, sched, Outcome::Done),
+        h(14, sched, Outcome::RanLate),
+        h(26, sched, Outcome::Missed),
+        h(31, "Head cleaning (Printer menu)", Outcome::Done),
+        h(38, sched, Outcome::Done),
+    ];
+}
+
+fn scene_maint_schedule(s: &mut State, edit: bool) {
+    maint_schedule_prefs(s);
+    prefs_page(s, crate::prefs::Page::Maintenance);
+    if edit {
+        s.sched_edit = Some(0);
+    }
+}
+
+fn scene_sched_heads_up(s: &mut State) {
+    scene_sheet(s);
+    maint_schedule_prefs(s);
+    let now = chrono::Local::now().timestamp();
+    s.sched = crate::schedule::Phase::HeadsUp {
+        idx: 0,
+        slot: now,
+        since: now,
+        until: now + 42,
+    };
+}
+
+fn scene_sched_running(s: &mut State) {
+    scene_sheet(s);
+    maint_schedule_prefs(s);
+    s.sched = crate::schedule::Phase::Running {
+        idx: 0,
+        steps: crate::schedule::run_steps(&s.prefs.prefs.maint_schedules[0].steps),
+        next: 1,
+        started: true,
+        late: false,
+        stop: false,
+        at: 0,
+    };
 }
 
 // ── shirt sizes ───────────────────────────────────────────────────────

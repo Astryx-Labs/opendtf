@@ -341,7 +341,7 @@ fn page_body(s: &State, k: &Kit, layer: &mut Vec<El>, p: Page) -> Vec<El> {
         Page::HotFolder => hot_folder(s, k),
         Page::Connection => connection(s, k),
         Page::Calibration => calibration(s, k),
-        Page::Maintenance => maintenance(s, k),
+        Page::Maintenance => maintenance(s, k, layer),
         Page::WhiteInk => white_ink(s, k),
         Page::Panel => panel_page(s, k),
         Page::Costs => costs(s, k),
@@ -434,7 +434,7 @@ pub(crate) fn switch(
         .key(key.to_string())
 }
 
-fn ghost(k: &Kit, title: &str, key: &str, f: impl Fn(&mut State) + 'static) -> El {
+pub(crate) fn ghost(k: &Kit, title: &str, key: &str, f: impl Fn(&mut State) + 'static) -> El {
     Button::new(title.to_string())
         .variant(ButtonVariant::Ghost)
         .on_press(f)
@@ -467,7 +467,7 @@ fn field(s: &State, k: &Kit, i: usize, name: &'static str, suffix: &str, mm: boo
         .w(140.0)
 }
 
-fn toggle_select(s: &mut State, key: &'static str) {
+pub(crate) fn toggle_select(s: &mut State, key: &'static str) {
     s.prefs.select = if s.prefs.select == Some(key) {
         None
     } else {
@@ -1201,7 +1201,7 @@ fn stepper(s: &State, k: &Kit, speed: opendtf_protocol::pass::PrintSpeed) -> El 
         .child(step("+", 1, format!("bidi-{}-plus", speed.name())))
 }
 
-fn maintenance(s: &State, k: &Kit) -> Vec<El> {
+fn maintenance(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     use crate::print::{CLEAN_EVERY_CHOICES, MaintOp};
     let every = s.prefs.prefs.clean_every_passes;
     let since = s.passes_since_clean();
@@ -1366,7 +1366,11 @@ fn maintenance(s: &State, k: &Kit) -> Vec<El> {
             ),
         ],
     );
-    vec![auto, now]
+    let mut cards = vec![auto];
+    cards.extend(crate::view_sched::cards(s, k, layer));
+    cards.push(now);
+    cards.push(crate::view_sched::history(s, k));
+    cards
 }
 
 // ── White ink ─────────────────────────────────────────────────────────

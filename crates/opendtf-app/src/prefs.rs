@@ -241,6 +241,10 @@ impl Page {
                 "purge",
                 "load ink",
                 "clog",
+                "scheduled maintenance",
+                "schedule",
+                "overnight",
+                "maintenance history",
             ],
             Page::WhiteInk => &[
                 "white ink",
@@ -495,6 +499,19 @@ pub struct Prefs {
     pub shirt_sizes: crate::shirt::ShirtSizes,
     /// One copy per size…: auto-nest the sheet after adding (on by default).
     pub size_order_nest: bool,
+    /// Settings › Maintenance › Scheduled maintenance (off by default).
+    pub maint_schedule_on: bool,
+    /// The schedules (a twice-a-day one is ready to switch on).
+    pub maint_schedules: Vec<crate::schedule::Schedule>,
+    /// Scheduled runs and Printer-menu maintenance, newest first (90 days).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub maint_history: Vec<crate::schedule::HistoryEntry>,
+    /// When a sheet print last ended, seconds since 1970 (scheduled
+    /// maintenance skips a run right after a print).
+    pub last_print_end: i64,
+    /// When the printer last printed or ran maintenance, seconds since 1970
+    /// (for "after N hours idle").
+    pub last_printer_activity: i64,
 }
 
 /// The white-ink timing the user set: run times in seconds, intervals in
@@ -652,6 +669,11 @@ impl Default for Prefs {
             grid_default_applied: true,
             shirt_sizes: crate::shirt::ShirtSizes::default(),
             size_order_nest: true,
+            maint_schedule_on: false,
+            maint_schedules: vec![crate::schedule::Schedule::default()],
+            maint_history: Vec::new(),
+            last_print_end: 0,
+            last_printer_activity: 0,
         }
     }
 }
@@ -914,6 +936,17 @@ impl State {
     }
 
     /// Change the preferences and save them.
+    /// Change and save preferences the scheduler keeps (times, history),
+    /// leaving the Settings fields being edited alone.
+    pub fn set_prefs_quiet(&mut self, f: impl FnOnce(&mut Prefs)) {
+        f(&mut self.prefs.prefs);
+        if let Some(dir) = self.project.dir.clone()
+            && let Err(e) = self.prefs.prefs.save(&dir)
+        {
+            self.message = Some(format!("Couldn't save preferences: {e}"));
+        }
+    }
+
     pub fn set_prefs(&mut self, f: impl FnOnce(&mut Prefs)) {
         f(&mut self.prefs.prefs);
         self.push_keep_alive();
@@ -1158,6 +1191,13 @@ mod tests {
             ("snap", Page::General, "grid"),
             ("white_ink", Page::WhiteInk, "stirring"),
             ("white_ink", Page::WhiteInk, "circulation"),
+            (
+                "maint_schedule_on",
+                Page::Maintenance,
+                "scheduled maintenance",
+            ),
+            ("maint_schedules", Page::Maintenance, "schedule"),
+            ("maint_history", Page::Maintenance, "maintenance history"),
         ];
         for (field, page, word) in place {
             assert!(
@@ -1268,6 +1308,21 @@ mod tests {
                 }],
             },
             size_order_nest: false,
+            maint_schedule_on: true,
+            maint_schedules: vec![crate::schedule::Schedule {
+                when: crate::schedule::When::Every { hours: 8 },
+                heads_up: false,
+                last_slot: 1_800_000_000,
+                ..Default::default()
+            }],
+            maint_history: vec![crate::schedule::HistoryEntry {
+                at: 1_800_000_100,
+                what: "Scheduled: Head clean".into(),
+                outcome: crate::schedule::Outcome::Done,
+                note: String::new(),
+            }],
+            last_print_end: 1_799_000_000,
+            last_printer_activity: 1_799_000_500,
         }
     }
 
