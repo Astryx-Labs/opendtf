@@ -76,9 +76,12 @@ jobs:
   # GitHub's queue limit is cancelled before any step runs. Then the Intel
   # job below builds the same universal app instead, in the same run.
   macos:
-    name: macOS (universal, Apple silicon runner)
+    name: macOS (universal)
     needs: [version, test]
-    runs-on: macos-26
+    # Intel for now: the Apple silicon-first fallback (macos-intel below)
+    # didn't trigger when GitHub cancelled for capacity; fix it with a test
+    # workflow before switching this back to macos-26.
+    runs-on: macos-26-intel
     env:
       # Developer ID signing and notarization run only when these secrets are
       # set (see docs/RELEASING.md); otherwise the app is signed ad hoc.
