@@ -33,6 +33,7 @@ OpenDTF is an independent project, not affiliated with Lancelot or Colorbox. The
 - **A modern RIP.** Non-destructive image editing, background removal that clears several areas in one cutout (each with its own color and tolerance), gang sheets with shape-aware nesting, and a live preview of every ink channel, built in.
 - **Know your costs before you print.** Ink, film, time and cost for every print, plus preflight checks that catch low-resolution art and ghost pixels (semi-transparent edges that print as a speckled white halo).
 - **Stays up to date by itself.** New stable releases download in the background and install when you restart or quit OpenDTF, never while the printer is printing, cleaning or moving, or while the queue has jobs. Every update is checked against the OpenDTF project's signature first, and nothing unsigned is installed. Turn it off in Settings › Updates.
+  **Windows, 1.4.0:** automatic updates don't install on Windows in 1.4.0 (a bug, fixed in 1.5). Install 1.5 by hand once, with the one-line installer or the setup program; updates are automatic from then on. macOS and Linux AppImage updates work in 1.4.0.
 - **Built in Rust.** Fast, memory-safe and native, with no runtime to install. The source is open under the GNU AGPL v3, so anyone can check it, fix it and improve it, and any version that is shared, or offered to others over a network, has to stay open too.
 
 ## OpenDTF, Colorbox and NXRIP
@@ -90,7 +91,7 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Printer start-up, measured on the same printer: from power-on / printer already on | ≈ 66 s / ≈ 11 s | — (not for the M1630 Pro) | ≈ 64 s / ≈ 10 s (waits for the printer's own ready signal) |
 | White ink stirring and circulation timing | — (fixed in a config file) | — (not for the M1630 Pro) | ✓ (Settings › White ink) |
 | Two-way alignment per speed | ✓ (factory-mode calibration) | — (not for the M1630 Pro) | ✓ (in Settings, Medium aligned out of the box) |
-| Updates itself | ? | ? | ✓ (signed releases, installs on restart or quit, never while printing) |
+| Updates itself | ? | ? | ✓ (signed releases, installs on restart or quit, never while printing; Windows from 1.5) |
 
 ✓ offered · — not offered · ? not listed by the vendor. NXRIP details are from [nxrip.com](https://nxrip.com/) (2.0 for Windows and 0.1.8 for Mac, public testing, checked December 21, 2026) and compare what it does for the M1630 Pro, which it supports through file output only; its direct printer controls are for Hoson printers; Colorbox details are from its manual and settings. Corrections are welcome.
 
