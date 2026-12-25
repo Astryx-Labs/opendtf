@@ -345,7 +345,7 @@ try {
 } catch {
     Done ('failed ' + $_.Exception.Message)
 }
-if ($Relaunch -eq '1' -and (Test-Path -LiteralPath $App)) { Say "relaunching $App"; Start-Process -FilePath $App }
+if ($Relaunch -eq '1' -and (Test-Path -LiteralPath $App)) { Say "relaunching $App"; Start-Process -FilePath $App -WorkingDirectory $env:USERPROFILE }
 "#;
 
 fn os<S: Into<OsString>>(s: S) -> OsString {
@@ -461,6 +461,19 @@ pub fn spawn(plan: &Plan) -> Result<(), String> {
             .map_err(|e| format!("couldn't write the installer helper: {e}"))?;
     }
     let mut c = std::process::Command::new(&plan.program);
+    // Not in the install folder (OpenDTF's own working directory when the
+    // Start menu shortcut started it): the helper's current directory
+    // would keep the installer from replacing that folder.
+    if let Some(dir) = plan
+        .script_file
+        .as_ref()
+        .and_then(|(p, _)| p.parent())
+        .filter(|d| d.is_dir())
+    {
+        c.current_dir(dir);
+    } else {
+        c.current_dir(std::env::temp_dir());
+    }
     c.args(&plan.args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -532,6 +545,55 @@ pub mod tests {
 
     /// The real thing, on Windows: the helper's PowerShell, started the way
     /// the app starts it, runs a script and writes its result.
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_installer_empties_a_folder_a_process_stands_in() {
+        // OpenDTF 1.7.1 and earlier start the update helper inside the
+        // install folder: deleting the folder fails ("in use"), emptying it
+        // must not. The same code as install.ps1.
+        let dir = temp("cwdlock");
+        let inst = dir.join("OpenDTF");
+        std::fs::create_dir_all(inst.join("driver")).unwrap();
+        std::fs::write(inst.join("OpenDTF.exe"), b"old").unwrap();
+        std::fs::write(inst.join("driver").join("x.ps1"), b"old").unwrap();
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let ps = PathBuf::from(root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+        let mut holder = std::process::Command::new(&ps)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep -Seconds 30",
+            ])
+            .current_dir(&inst)
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let script = format!(
+            "$ErrorActionPreference = 'Stop'; $InstallDir = '{}'; \
+             for ($try = 1; ; $try++) {{ try {{ Get-ChildItem -LiteralPath $InstallDir -Force | \
+             Remove-Item -Recurse -Force -ErrorAction Stop; break }} catch {{ if ($try -ge 10) {{ throw }}; \
+             Start-Sleep -Milliseconds 500 }} }}; 'emptied'",
+            inst.display()
+        );
+        let out = std::process::Command::new(&ps)
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .output()
+            .unwrap();
+        let _ = holder.kill();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "emptied",
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            std::fs::read_dir(&inst).unwrap().count(),
+            0,
+            "the folder is empty"
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn the_windows_helper_really_runs() {

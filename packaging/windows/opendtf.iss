@@ -55,13 +55,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
-Name: "{autoprograms}\OpenDTF"; Filename: "{app}\OpenDTF.exe"; IconFilename: "{app}\OpenDTF.ico"
+Name: "{autoprograms}\OpenDTF"; Filename: "{app}\OpenDTF.exe"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\OpenDTF.ico"
 Name: "{autoprograms}\OpenDTF README"; Filename: "{app}\README.txt"
 #ifexist Stage + "\driver\wdi-simple.exe"
 Name: "{autoprograms}\Install OpenDTF printer driver"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\driver\install-driver.ps1"""; WorkingDir: "{app}\driver"; IconFilename: "{app}\OpenDTF.ico"; Comment: "Install the printer's WinUSB driver (asks for administrator rights)"
 Name: "{autoprograms}\Switch printer back to Lancelot driver"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\driver\restore-vendor-driver.ps1"""; WorkingDir: "{app}\driver"; IconFilename: "{app}\OpenDTF.ico"; Comment: "Give the printer back to the Lancelot driver so Colorbox can print (asks for administrator rights)"
 #endif
-Name: "{autodesktop}\OpenDTF"; Filename: "{app}\OpenDTF.exe"; IconFilename: "{app}\OpenDTF.ico"; Tasks: desktopicon
+Name: "{autodesktop}\OpenDTF"; Filename: "{app}\OpenDTF.exe"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\OpenDTF.ico"; Tasks: desktopicon
 
 [Run]
 ; The printer's USB driver: switches a plugged-in printer to WinUSB, also from

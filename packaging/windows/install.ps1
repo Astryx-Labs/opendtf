@@ -32,6 +32,9 @@ param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\OpenDTF')
 )
 $ErrorActionPreference = 'Stop'
+# Never stand in the install folder ourselves: a process whose current
+# directory is a folder keeps that folder from being removed.
+Set-Location -LiteralPath $env:TEMP
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is far faster without it
 
 # Filled in by packaging/windows/build.ps1 for each release.
@@ -104,7 +107,22 @@ try {
     Expand-Archive -Path $zip -DestinationPath $unz -Force
     $src = Get-ChildItem $unz -Directory | Select-Object -First 1
     if (-not $src -or -not (Test-Path (Join-Path $src.FullName 'OpenDTF.exe'))) { throw 'The zip has no OpenDTF.exe.' }
-    if (Test-Path $InstallDir) { Remove-Item -Recurse -Force $InstallDir }
+    if (Test-Path $InstallDir) {
+        # Empty the folder rather than delete it. An update helper started
+        # by OpenDTF 1.7.1 or earlier stands in the install folder (the Start
+        # menu shortcut's working directory), which blocks deleting the
+        # folder itself but not its contents. Retry briefly: Explorer or an
+        # antivirus scan can hold a file for a moment.
+        for ($try = 1; ; $try++) {
+            try {
+                Get-ChildItem -LiteralPath $InstallDir -Force | Remove-Item -Recurse -Force -ErrorAction Stop
+                break
+            } catch {
+                if ($try -ge 10) { throw }
+                Start-Sleep -Milliseconds 500
+            }
+        }
+    }
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     Copy-Item -Recurse -Force (Join-Path $src.FullName '*') $InstallDir
     Get-ChildItem -Recurse -File $InstallDir | Unblock-File
@@ -175,7 +193,9 @@ function Link($name, $target, $arguments, $icon) {
     $l = $shell.CreateShortcut((Join-Path $menu "$name.lnk"))
     $l.TargetPath = $target
     if ($arguments) { $l.Arguments = $arguments }
-    $l.WorkingDirectory = $InstallDir
+    # The user's folder, not the install folder: a program started from the
+    # shortcut must not stand in the folder an update replaces.
+    $l.WorkingDirectory = $env:USERPROFILE
     if ($icon) { $l.IconLocation = $icon }
     $l.Save()
 }

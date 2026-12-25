@@ -2150,10 +2150,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.7.1");
+    s.scene_version = Some("1.7.2");
     let r = crate::update::Release {
-        tag: "v1.7.2".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.7.2".into(),
+        tag: "v1.7.3".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.7.3".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2174,13 +2174,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.7.2 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.7.3 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.7.2 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.7.3 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2203,18 +2203,18 @@ fn scene_update_waiting_print(s: &mut State) {
     s.update_open = true;
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.7.2".
+/// The first launch after an update: "What's new in OpenDTF 1.7.3".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.7.2".into(),
-        from: "1.7.1".into(),
+        version: "1.7.3".into(),
+        from: "1.7.2".into(),
         notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.7.1...v1.7.2"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.7.2...v1.7.3"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.7.2".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.7.3".into(),
     });
 }
 
