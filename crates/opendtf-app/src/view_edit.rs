@@ -1430,7 +1430,7 @@ pub fn media_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .children(tools.then(|| {
             view_kit::info_row("Printable width", format!("≈ {}", s.fmt_len(limit)))
                 .help(format!(
-                    "At the {:.0} mm start margin. Run the travel calibration to unlock 13 in.",
+                    "At the {:.0} mm print start. Measure the carriage travel in Settings › Calibration to print up to the full 13 in.",
                     s.print.margin_mm
                 ))
                 .key("media-printable")
@@ -1438,7 +1438,7 @@ pub fn media_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     if over {
         body = body.child(
             view_kit::warn(format!(
-                "The artwork spans {} across the film, wider than the printable {}. Narrow the layout or run the travel calibration.",
+                "The artwork spans {} across the film, wider than the printable {}. Narrow the layout, lower the print start, or measure the travel in Settings › Calibration.",
                 s.fmt_len(span),
                 s.fmt_len(limit)
             ))

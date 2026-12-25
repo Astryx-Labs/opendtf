@@ -685,15 +685,15 @@ pub fn weave_sheet(
         // Toward-home pre-roll = X1 + origin + 574 + 850, so X1 ≤ limit − that.
         let max_mm = mm((limit - origin - 574 - 850).max(0) as u32, DPI_X);
         let calibrate = if limit < opendtf_protocol::motion::TRAVEL_CEILING {
-            " (the printer's calibrated carriage travel; `opendtf travel-test` measures it)"
+            " (this printer's carriage travel: Settings › Calibration › Measure…)"
         } else {
             ""
         };
         plan.blocker = Some(format!(
             "Too wide to print: the artwork spans {:.0} mm across the film, which needs \
              carriage target {hi} (limit {limit}{calibrate}). At this margin about \
-             {max_mm:.0} mm can print: narrow the artwork, lower the start margin, or run \
-             the travel calibration.",
+             {max_mm:.0} mm can print: narrow the artwork, lower the print start, or \
+             measure the travel in Settings › Calibration.",
             plan.ink_width_mm,
         ));
     } else if let Some(k) = feeds
@@ -2215,10 +2215,7 @@ mod tests {
             b.contains("Too wide") && b.contains("narrow the artwork"),
             "{b}"
         );
-        assert!(
-            b.contains("limit 13000") && b.contains("travel-test"),
-            "{b}"
-        );
+        assert!(b.contains("limit 13000") && b.contains("Measure…"), "{b}");
         assert!(
             matches!(prep.source, Source::None),
             "no job kept for a blocked plan"
