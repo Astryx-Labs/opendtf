@@ -139,10 +139,12 @@ jobs:
   macos-intel:
     name: macOS (universal, Intel runner fallback)
     needs: [version, test, macos]
-    # Only when the Apple silicon job was cancelled (no runner), never when
-    # it failed (a real error). always(), not !cancelled(): GitHub counts a
-    # cancelled dependency as cancelled(), which skipped this fallback.
-    if: ${{ always() && needs.version.result == 'success' && needs.test.result == 'success' && needs.macos.result == 'cancelled' }}
+    # Whenever the Apple silicon job ended without success: cancelled for
+    # want of a runner, timed out, or failed (a real error fails here too;
+    # a rerun costs one Intel build). always(), not !cancelled(): GitHub
+    # counts a cancelled dependency as cancelled(), which skipped this
+    # fallback. Tested by hand with fallback-test.yml.
+    if: ${{ always() && needs.version.result == 'success' && needs.test.result == 'success' && needs.macos.result != 'success' && needs.macos.result != 'skipped' }}
     runs-on: macos-26-intel
     env:
       # Developer ID signing and notarization run only when these secrets are
@@ -480,3 +482,37 @@ jobs:
           if (-not (Test-Path (Join-Path $dir 'OpenDTF.exe'))) { throw 'OpenDTF.exe was not installed' }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'uninstall.ps1')
           Write-Host 'install from the release: OK'
+
+  # End to end, as a user gets it: the previous stable release, installed
+  # and started the way its Start menu shortcut did (standing in the install
+  # folder: the 1.7.1 bug), finds this release by itself, downloads and
+  # verifies it; closing it installs the update (its own helper, this
+  # release's installer). Then the installed app must be this release.
+  update-from-previous:
+    name: update from the previous release (Windows, ${{ matrix.kind }})
+    needs: [version, publish]
+    if: ${{ always() && needs.publish.result == 'success' && needs.version.outputs.prerelease != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [script, setup]
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: packaging/windows }
+      - name: install the previous release, start it, let it update itself
+        shell: powershell
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/windows/e2e-update.ps1 -Repo '${{ github.repository }}' -New '${{ github.ref_name }}' -Kind '${{ matrix.kind }}'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: logs
+        if: always()
+        shell: powershell
+        run: |
+          foreach ($d in @("$env:APPDATA\OpenDTF", "$env:LOCALAPPDATA\OpenDTF")) {
+            Get-ChildItem $d -Recurse -Include *.log -ErrorAction SilentlyContinue | ForEach-Object {
+              Write-Host "==== $($_.FullName)"; Get-Content $_.FullName -Tail 80
+            }
+          }

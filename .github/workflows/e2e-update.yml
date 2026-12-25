@@ -1,0 +1,35 @@
+name: e2e update (Windows)
+# By hand: the same end-to-end update test release.yml runs after
+# publishing, between any two published releases.
+on:
+  workflow_dispatch:
+    inputs:
+      new: { description: "Release to update to (tag, must be Latest)", required: true }
+      prev: { description: "Release to update from (tag; empty = the stable one before it)", required: false, default: "" }
+
+jobs:
+  update:
+    name: update ${{ inputs.prev }} -> ${{ inputs.new }} (${{ matrix.kind }})
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [script, setup]
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: packaging/windows }
+      - shell: powershell
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/windows/e2e-update.ps1 -Repo '${{ github.repository }}' -New '${{ inputs.new }}' -Prev '${{ inputs.prev }}' -Kind '${{ matrix.kind }}'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: logs
+        if: always()
+        shell: powershell
+        run: |
+          foreach ($d in @("$env:APPDATA\OpenDTF", "$env:LOCALAPPDATA\OpenDTF")) {
+            Get-ChildItem $d -Recurse -Include *.log -ErrorAction SilentlyContinue | ForEach-Object {
+              Write-Host "==== $($_.FullName)"; Get-Content $_.FullName -Tail 80
+            }
+          }

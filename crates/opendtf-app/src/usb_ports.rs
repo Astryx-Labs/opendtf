@@ -579,9 +579,10 @@ noise\r\nport\t0\tCYUSB3\tPort_#0003.Hub_#0001\t\r\n";
     #[test]
     fn the_windows_port_scripts_parse_and_stop_without_a_printer() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/windows");
-        // The installer the update helper runs parses too.
-        {
-            let path = dir.join("install.ps1");
+        // The installer the update helper runs parses too, and CI's
+        // end-to-end update test.
+        for name in ["install.ps1", "e2e-update.ps1"] {
+            let path = dir.join(name);
             let check = format!(
                 "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('{}', [ref]$null, [ref]$e); $e.Count",
                 path.display()
@@ -593,7 +594,7 @@ noise\r\nport\t0\tCYUSB3\tPort_#0003.Hub_#0001\t\r\n";
             assert_eq!(
                 String::from_utf8_lossy(&out.stdout).trim(),
                 "0",
-                "install.ps1 has parse errors"
+                "{name} has parse errors"
             );
         }
         for script in ["install-driver.ps1", "restore-vendor-driver.ps1"] {
