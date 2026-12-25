@@ -865,7 +865,7 @@ if (-not $d) { 'absent' } else { \
 $s = (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName 'DEVPKEY_Device_Service').Data; \
 if ($s) { \"service=$s\" } else { 'none' } }";
 
-fn powershell() -> std::process::Command {
+pub(crate) fn powershell() -> std::process::Command {
     let mut c = std::process::Command::new("powershell.exe");
     c.args([
         "-NoProfile",
