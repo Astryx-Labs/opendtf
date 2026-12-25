@@ -32,7 +32,7 @@ OpenDTF is an independent project, not affiliated with Lancelot or Colorbox. The
 - **Shirt sizes in one click.** Select a design and pick a size under Shirt size in the options bar: it's fitted inside that size's largest print area, proportions kept, with a preview on the sheet first. For an order, One copy per size… adds one copy of the design per size ("tiger · Adult L") and auto-nests the sheet. Adult and Youth sizes are built in; Settings › Shirt sizes holds your own blanks and groups (Toddler, Hoodie, Tote…).
 - **Halftones and knockouts for softer, lighter prints.** Turn solid areas into halftone dots, knock out the garment color, and halftone the white underbase under large designs, so prints feel softer, breathe better and use less ink. Preview it all live on the shirt color.
 - **A modern RIP.** Non-destructive image editing, background removal that clears several areas in one cutout (each with its own color and tolerance), gang sheets with shape-aware nesting, and a live preview of every ink channel, built in.
-- **Scheduled maintenance.** A head clean, a nozzle check and a film feed on their own at set times, every few hours or after the printer sits idle, even overnight, so the head stays healthy on days you don't print. Runs only when the printer is idle, gives a 60-second heads-up you can skip, always ends capped, and keeps a 90-day maintenance history. Settings › Printer › Maintenance. Thanks to Ben for the idea. For a routine on demand, **Printer menu › Full maintenance** runs two head cleanings, a nozzle check and a 5 cm feed in one go, and every start-up now stirs and circulates the white ink once.
+- **Scheduled maintenance.** A head clean, a nozzle check and a film feed on their own at set times, every few hours or after the printer sits idle, even overnight, so the head stays healthy on days you don't print. Runs only when the printer is idle, gives a 60-second heads-up you can skip, always ends capped, and keeps a 90-day maintenance history. Settings › Printer › Maintenance. Thanks to Ben for the idea. For a routine on demand, **Printer menu › Full maintenance** runs two head cleanings, a nozzle check and a 5 cm feed in one go, and every start-up now stirs and circulates the white ink once. OpenDTF can offer Full maintenance on the day's first connect, keeps the computer awake for a scheduled run (and warns on battery), and tracks the **waste ink bottle**, learning from your emptyings how fast your printer fills it. Help › Printable care checklist prints a one-page routine to keep by the printer.
 - **A USB port for each program (Windows, advanced).** On a PC that also runs Colorbox, give one USB port OpenDTF's driver and another Colorbox's, then choose the software by moving the cable: no driver switching, and it survives restarts. Settings › Printer › Connection › USB ports lists every port the printer has used, asks about new ones and tells you if Windows changes one.
 - **Know your costs before you print.** Ink, film, time and cost for every print, plus preflight checks that catch low-resolution art and ghost pixels (semi-transparent edges that print as a speckled white halo).
 - **Stays up to date by itself.** New stable releases download in the background and install when you restart or quit OpenDTF, never while the printer is printing, cleaning or moving, or while the queue has jobs. Every update is checked against the OpenDTF project's signature first, and nothing unsigned is installed. Turn it off in Settings › Updates.
@@ -95,6 +95,7 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Printer start-up, measured on the same printer: from power-on / printer already on | ≈ 66 s / ≈ 11 s | — (not for the M1630 Pro) | ≈ 64 s / ≈ 10 s (waits for the printer's own ready signal) |
 | White ink stirring and circulation timing | — (fixed in a config file) | — (not for the M1630 Pro) | ✓ (Settings › White ink) |
 | Two-way alignment per speed | ✓ (factory-mode calibration) | — (not for the M1630 Pro) | ✓ (in Settings, Medium aligned out of the box) |
+| Waste ink bottle estimate | ? | ? | ✓ (learns how fast your printer fills it; warns, and schedules wait) |
 | Updates itself | ? | ? | ✓ (signed releases, installs on restart or quit, never while printing; Windows from 1.5) |
 
 ✓ offered · — not offered · ? not listed by the vendor. NXRIP details are from [nxrip.com](https://nxrip.com/) (2.0 for Windows and 0.1.8 for Mac, public testing, checked December 21, 2026) and compare what it does for the M1630 Pro, which it supports through file output only; its direct printer controls are for Hoson printers; Colorbox details are from its manual and settings. Corrections are welcome.
@@ -174,6 +175,8 @@ How OpenDTF's artwork tools compare with popular halftone and knockout software.
 - Projects, recent files, autosave and crash recovery, and print presets.
 - Ink, film, time and cost estimates, with your own prices.
 - Pause, resume and cancel safely mid-print; unlimited roll length.
+- A status bar that shows one thing at a time and never cuts off: progress or a scheduled run first, then new messages for 8 seconds (older ones wait under the clock), and notices such as the waste bottle or the queue folded into +N.
+- Film forward, carriage ◀ ▶ and Home & cap right on the toolbar: click for a step, hold to keep moving.
 - Dark and light themes.
 - The window always opens inside the screen's usable area, never under the Windows taskbar, the macOS Dock or a Linux panel, and comes back from a monitor that's been unplugged.
 - Printer tools can be turned off for design and export only (the first launch asks, with a box for automatic updates), and on Windows the printer driver switch closes Colorbox for you and reports how it went; uninstalling offers to give the printer back to Colorbox.
@@ -232,7 +235,7 @@ The first time you open OpenDTF, it asks one question:
 
 1. Plug the printer into USB and switch it on.
 2. OpenDTF finds it and starts it with its built-in start-up. There are no capture files or setup scripts. The printer runs its own routine first (about a minute); OpenDTF waits for it.
-3. The printer button at the top right reads **M1630 Pro ready**. Click it for film and carriage moves and the maintenance steps.
+3. The printer button at the top right reads **M1630 Pro ready**. Click it for film and carriage moves and the maintenance steps; the quick moves beside it feed the film, move the carriage and Home & cap.
 
 ![The workspace, with its areas numbered](docs/guide/img/annotated-overview.jpg)
 

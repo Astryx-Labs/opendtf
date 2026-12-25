@@ -295,6 +295,109 @@ fn toolbar(s: &State, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
         .child(right)
 }
 
+/// A printer move button: a click makes one step; held past
+/// `print::HOLD_DELAY` (when `hold` is set), it keeps moving until released.
+/// The caller sets its size and corners.
+fn move_button(
+    s: &State,
+    key: &'static str,
+    ic: &'static Icon,
+    help: String,
+    on: bool,
+    hold: Option<print::HoldMove>,
+    f: fn(&mut State),
+) -> El {
+    let pressed = hold.is_some() && hold == s.hold.as_ref().map(|h| h.0);
+    let mut b = row()
+        .key(key)
+        .center()
+        .fill(c(if pressed { 0x3a4252 } else { 0x262b35 }))
+        .child(rune::icon(ic, 16.0).color(if on || pressed { txt() } else { muted() }))
+        .help(help)
+        .help_delay(QUICK_TIP);
+    if on || pressed {
+        b = b
+            .role("button")
+            .cursor(Cursor::Pointer)
+            .hover_fill(c(if pressed { 0x3a4252 } else { 0x303644 }))
+            .press_fill(c(0x3a4252))
+            .on_press(move |s: &mut State| f(s));
+        if let Some(m) = hold {
+            // Down at the hold threshold; Up on release, or a canceled Up
+            // on Escape, focus loss, the menu closing or a modal opening.
+            b = b.long_press_delay(print::HOLD_DELAY).on_long_press_drag(
+                move |s: &mut State, d: &mut rune::Drag, _| match d.phase {
+                    rune::Phase::Down => s.begin_hold(m),
+                    rune::Phase::Up => s.end_hold(),
+                    _ => {}
+                },
+            );
+        }
+    }
+    b
+}
+
+/// The toolbar's quick moves beside the printer button (not while printing):
+/// film forward, carriage away / toward home, Home & cap. The same checked
+/// moves and step sizes as the Printer menu.
+fn quick_moves(s: &State) -> Vec<El> {
+    let ok = s.manual_ready().is_ok();
+    let (jog, feed) = (s.jog_mm(), s.feed_mm());
+    let why = match s.manual_ready() {
+        Ok(()) => String::new(),
+        Err(e) => format!(" ({e})"),
+    };
+    let seg = |e: El| e.w(32.0).h(30.0);
+    let sep = || el().w(1.0).h(18.0).fill(c(0x3a404c));
+    vec![
+        sep(),
+        seg(move_button(
+            s,
+            "quick-feed",
+            &icons::FEED_FWD,
+            format!("Feed the film forward {feed:.0} mm. Click for one step, hold to keep feeding. Step size: Printer menu.{why}"),
+            ok,
+            Some(print::HoldMove::FilmForward),
+            |s| s.manual(print::ManualOp::Feed(s.feed_mm())),
+        ))
+        .label("Feed film forward"),
+        sep(),
+        seg(move_button(
+            s,
+            "quick-jog-left",
+            &icons::LEFT,
+            format!("Carriage {jog:.0} mm away from home. Click for one step, hold to keep moving.{why}"),
+            ok,
+            Some(print::HoldMove::CarriageAway),
+            |s| s.manual(print::ManualOp::Jog(s.jog_mm())),
+        ))
+        .w(30.0)
+        .label("Carriage away from home"),
+        seg(move_button(
+            s,
+            "quick-jog-right",
+            &icons::RIGHT,
+            format!("Carriage {jog:.0} mm toward home. Click for one step, hold to keep moving.{why}"),
+            ok,
+            Some(print::HoldMove::CarriageHome),
+            |s| s.manual(print::ManualOp::Jog(-s.jog_mm())),
+        ))
+        .w(30.0)
+        .label("Carriage toward home"),
+        sep(),
+        seg(move_button(
+            s,
+            "quick-home-cap",
+            &icons::HOME_CAP,
+            format!("Home & cap: park the carriage and cap the head{why}"),
+            ok,
+            None,
+            |s| s.manual(print::ManualOp::HomeAndCap),
+        ))
+        .label("Home and cap"),
+    ]
+}
+
 /// The printer menu under the control bar's printer button (C1 design):
 /// the state, film and carriage moves with their step sizes, then the
 /// printer actions as a plain list. Explanations live in tooltips.
@@ -313,43 +416,15 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
         inside the calibrated travel, and every move is verified.";
     // A square arrow button: a click makes one step; held past
     // `print::HOLD_DELAY` (when `hold` is set), it keeps moving until released.
-    let held_now = s.hold.as_ref().map(|h| h.0);
     let arrow = |key: &'static str,
                  ic: &'static Icon,
                  help: String,
                  on: bool,
                  hold: Option<print::HoldMove>,
                  f: fn(&mut State)| {
-        let pressed = hold.is_some() && hold == held_now;
-        let mut b = row()
-            .key(key)
+        move_button(s, key, ic, help, on, hold, f)
             .size(30.0, 28.0)
             .radius(6.0)
-            .center()
-            .fill(c(if pressed { 0x3a4252 } else { 0x262b35 }))
-            .child(rune::icon(ic, 16.0).color(if on || pressed { txt() } else { muted() }))
-            .help(help)
-            .help_delay(QUICK_TIP);
-        if on || pressed {
-            b = b
-                .role("button")
-                .cursor(Cursor::Pointer)
-                .hover_fill(c(if pressed { 0x3a4252 } else { 0x303644 }))
-                .press_fill(c(0x3a4252))
-                .on_press(move |s: &mut State| f(s));
-            if let Some(m) = hold {
-                // Down at the hold threshold; Up on release, or a canceled Up
-                // on Escape, focus loss, the menu closing or a modal opening.
-                b = b.long_press_delay(print::HOLD_DELAY).on_long_press_drag(
-                    move |s: &mut State, d: &mut rune::Drag, _| match d.phase {
-                        rune::Phase::Down => s.begin_hold(m),
-                        rune::Phase::Up => s.end_hold(),
-                        _ => {}
-                    },
-                );
-            }
-        }
-        b
     };
     let steps = |key: &'static str, names: &[&str], cur: usize, f: fn(&mut State, usize)| {
         SegmentedControl::new(names, Some(cur))
@@ -1018,6 +1093,74 @@ fn tool_rail(s: &State, k: &Kit) -> El {
 /// Confirmation for head cleaning / load ink: what happens, how long, the
 /// safety question, Start / Cancel.
 /// "Run full maintenance?": two cleanings, a nozzle check and 5 cm of film.
+/// "Start the day with Full maintenance?" (`daily.rs`).
+fn daily_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    if !s.daily_open {
+        return;
+    }
+    let name = s.usb.clone().unwrap_or_else(|| "printer".into());
+    let body = col()
+        .w_full()
+        .gap(12.0)
+        .child(
+            text(format!(
+                "The {name} is ready, and there's been no print, nozzle check or maintenance \
+                 today. Full maintenance runs two head cleanings, a nozzle check and 5 cm of \
+                 film, then caps the head: about 2 minutes."
+            ))
+            .font(type_::BODY)
+            .color(txt())
+            .w_full()
+            .wrap(),
+        )
+        .children(s.last_maintenance().map(|t| label(format!("Last maintenance: {t}"))))
+        .child(
+            text("The carriage, the cap and the film will move. Film loaded and you're at the printer?")
+                .font(type_::LABEL)
+                .color(muted())
+                .w_full()
+                .wrap(),
+        );
+    let actions = row()
+        .w_full()
+        .px(16.0)
+        .py(12.0)
+        .gap(8.0)
+        .center_y()
+        .child(
+            Button::new("Don't ask again")
+                .variant(ButtonVariant::Ghost)
+                .control_size(rune_kit::ControlSize::Small)
+                .on_press(|s: &mut State| s.daily_never())
+                .build(k)
+                .key("daily-never"),
+        )
+        .child(el().grow(1.0))
+        .child(
+            Button::new("Not today")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.daily_not_today())
+                .build(k)
+                .key("daily-not-today"),
+        )
+        .child(
+            Button::new("Run full maintenance")
+                .variant(ButtonVariant::Contrast)
+                .on_press(|s: &mut State| s.daily_run())
+                .build(k)
+                .key("daily-run"),
+        );
+    Dialog::new("daily-offer", "Start the day with Full maintenance?")
+        .width(500.0)
+        .fit()
+        .body_padded(true)
+        .open(true)
+        .on_close(|s: &mut State| s.daily_not_today())
+        .child(body)
+        .footer(actions)
+        .build(k, layer);
+}
+
 fn full_maint_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !s.full_maint_confirm {
         return;
@@ -1382,6 +1525,9 @@ fn control_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .fill(c(0x262b35))
         .clip_rounded(7.0)
         .child(jog_menu(s, k, printer, layer));
+    if !printing {
+        group = group.children(quick_moves(s));
+    }
     if printing {
         let (pause_icon, pause_help, can_pause) = match phase {
             Some(print::Phase::Running) => (
@@ -3308,12 +3454,15 @@ fn sched_chip(s: &State, k: &Kit) -> Option<El> {
 }
 
 fn status_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    // Fixed zones (status_bar.rs): left the project and the printer, the
+    // middle one thing at a time, right the notices, estimate, zoom, units.
     // Design only: no printer status, progress or queue.
     let tools = s.printer_tools();
+    let narrow = s.bar_narrow();
     let printing = s.print_flow.printing();
     let maint = s.print_flow.maintaining();
     let manual = s.print_flow.manual();
-    let msg = if let Some((op, p)) = maint {
+    let activity = if let Some((op, p)) = maint {
         format!("{} {}% · {}", op.running(), p.percent(), p.last)
     } else if let (Some(op), PrintFlow::Manual { progress, .. }) = (manual, &s.print_flow) {
         format!("{} · {}", op.running(), progress.last)
@@ -3337,7 +3486,11 @@ fn status_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 "Canceling after pass {}/{}: pump off, head off, carriage home, capping…",
                 p.done, p.total
             ),
-            _ if p.last.starts_with("pass ") => format!("Printing {}", p.last),
+            _ if narrow => format!("{}/{}", p.done, p.total),
+            // The worker's pass lines are a log ("pass 37/100: -> 2944 cols, …").
+            _ if p.last.starts_with("pass ") => {
+                format!("Printing pass {} of {}", p.done.max(1), p.total)
+            }
             _ => format!("Printing pass {}/{} · {}", p.done, p.total, p.last),
         }
     } else if let Link::Starting { percent } = s.link {
@@ -3348,10 +3501,8 @@ fn status_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         "Applying edits…".to_string()
     } else if s.rendering() {
         "Rendering previews…".to_string()
-    } else if let Some(m) = &s.message {
-        m.clone()
     } else {
-        "Ready".to_string()
+        String::new()
     };
     let link = match (&s.usb, &s.link) {
         _ if printing.is_some() => s
@@ -3362,6 +3513,7 @@ fn status_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         _ if maint.is_some() => "Maintenance".to_string(),
         _ if manual.is_some() => "Moving".to_string(),
         (_, Link::Starting { .. }) => "Starting printer".to_string(),
+        (Some(_), Link::Ready) if narrow => "Ready".to_string(),
         (Some(n), Link::Ready) => format!("{n} · Ready"),
         (Some(n), _) => format!("{n} · USB 2.0"),
         (None, _) => "No printer".to_string(),
@@ -3375,15 +3527,41 @@ fn status_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         let k = Kit::neutral(crate::theme::dark());
         Progress::new(Some(f)).build(&k).w(160.0)
     });
-    row()
+    // The middle, by priority: a print, a scheduled run or heads-up (with
+    // its buttons), a maintenance run or a move, start-up and work in
+    // progress, then a new message for a few seconds.
+    let sched = if printing.is_some() {
+        None
+    } else {
+        sched_chip(s, k).filter(|_| tools)
+    };
+    let middle = if let Some(sc) = sched {
+        sc
+    } else if !activity.is_empty() {
+        text(activity)
+            .role("status")
+            .font(type_::LABEL)
+            .color(txt())
+            .max_lines(1)
+            .shrink()
+    } else {
+        text(s.bar_message().unwrap_or("").to_string())
+            .role("status")
+            .font(type_::LABEL)
+            .color(muted())
+            .max_lines(1)
+            .shrink()
+    };
+    let mut left = row()
         .key("status")
         .w_full()
         .h(34.0)
         .px(14.0)
-        .gap(18.0)
+        .gap(if narrow { 12.0 } else { 18.0 })
         .center_y()
         .fill(bg_panel())
         .border_sides([1.0, 0.0, 0.0, 0.0], line())
+        .on_layout(|s: &mut State, r: [f32; 4]| s.bar_w = r[2])
         .child(crate::view_project::project_chip(s))
         .children(tools.then(vsep))
         .children(tools.then(|| {
@@ -3394,32 +3572,21 @@ fn status_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(el().size(8.0, 8.0).radius(4.0).fill(c(link_chip(s).0)))
                 .child(value(link))
         }))
-        .children(progress)
-        .children(crate::view_queue::chip(s).filter(|_| tools))
-        .children(sched_chip(s, k).filter(|_| tools))
+        .children(tools.then(vsep))
         .child(
-            text(msg)
-                .role("status")
-                .font(type_::LABEL)
-                .color(muted())
-                .max_lines(1)
-                .shrink(),
-        )
-        .child(el().grow(1.0))
-        .children(crate::view_update::status_chip(s, k, layer))
-        .child(label(format!(
-            "{} {} × {} · {} {}",
-            if s.media.kind == crate::media::MediaKind::Sheet {
-                "Sheet"
-            } else {
-                "Roll"
-            },
-            s.fmt_len(s.roll_mm),
-            s.fmt_len(s.length_mm()),
-            s.items.len(),
-            if s.items.len() == 1 { "item" } else { "items" }
-        )))
-        .child(crate::view_project::cost_chip(s, k, layer))
+            row()
+                .key("status-middle")
+                .grow(1.0)
+                .shrink()
+                .gap(10.0)
+                .center_y()
+                .children(progress.map(|p| if narrow { p.w(90.0) } else { p }))
+                .child(middle),
+        );
+    left = left.children(notice_chips(s, k, layer, narrow));
+    left = left.children(message_log(s, k, layer));
+    left.child(vsep())
+        .child(crate::view_project::cost_chip(s, k, layer, narrow))
         .child(vsep())
         .child(zoom_controls(s, k, layer))
         .child(vsep())
@@ -3433,6 +3600,237 @@ fn status_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .build(k)
                 .key("units"),
         )
+}
+
+/// The notices: the most urgent (or the one picked) as its own chip, the
+/// rest folded into "+N" (all of them in a narrow bar).
+fn notice_chips(s: &State, k: &Kit, layer: &mut Vec<El>, narrow: bool) -> Vec<El> {
+    use crate::status_bar::Notice;
+    let all = s.notices();
+    let open_now = |n: Notice| match n {
+        Notice::Battery | Notice::Waste => false,
+        Notice::Queue => s.jobs.ui.open,
+        Notice::Update => s.update_open,
+    };
+    let first = if narrow {
+        s.notice_pick.filter(|p| all.contains(p) && open_now(*p))
+    } else {
+        s.first_notice(&all)
+    };
+    let mut out = Vec::new();
+    if let Some(n) = first {
+        out.extend(match n {
+            Notice::Battery => Some(battery_chip(s)),
+            Notice::Waste => Some(waste_chip(s)),
+            Notice::Queue => crate::view_queue::chip(s),
+            Notice::Update => crate::view_update::status_chip(s, k, layer),
+        });
+    }
+    let rest: Vec<Notice> = all.into_iter().filter(|n| Some(*n) != first).collect();
+    if rest.is_empty() {
+        return out;
+    }
+    let words = |n: Notice| -> (String, u32) {
+        match n {
+            Notice::Battery => (battery_words(s), 0xe5b94e),
+            Notice::Waste => (waste_words(s), 0xe5b94e),
+            Notice::Queue => crate::view_queue::chip_text(s)
+                .map_or((String::new(), 0x5aa9ff), |(t, _, ink)| (t, ink)),
+            Notice::Update => (
+                if let Some(r) = s.update_ready() {
+                    format!("OpenDTF {} is ready to install", r.release.shown())
+                } else if let Some(r) = s.update_notice() {
+                    format!("Update available: OpenDTF {}", r.shown())
+                } else {
+                    String::new()
+                },
+                0x4cc38a,
+            ),
+        }
+    };
+    let n = rest.len();
+    let trigger = row()
+        .key("notices-chip")
+        .role("button")
+        .label(format!(
+            "{n} more {}",
+            if n == 1 { "notice" } else { "notices" }
+        ))
+        .focusable(true)
+        .h(22.0)
+        .px(9.0)
+        .gap(5.0)
+        .radius(6.0)
+        .center_y()
+        .fill(c(if s.notices_open { 0x23304a } else { 0x262b35 }))
+        .hover(c(0x2f3540))
+        .cursor(Cursor::Pointer)
+        .child(
+            text(if narrow {
+                format!("{n}")
+            } else {
+                format!("+{n}")
+            })
+            .font(type_::LABEL)
+            .color(txt()),
+        )
+        .child(rune::icon(&icons::CHEVRON_UP, 10.0).color(muted()))
+        .on_press(|s: &mut State| s.notices_open = !s.notices_open);
+    let mut list = col()
+        .w_full()
+        .gap(4.0)
+        .padding(8.0)
+        .child(label(format!("NOTICES · {n}")).px(4.0).py(2.0));
+    for (i, notice) in rest.into_iter().enumerate() {
+        let (t, ink) = words(notice);
+        list = list.child(
+            row()
+                .key(format!("notice-{i}"))
+                .role("menuitem")
+                .label(t.clone())
+                .focusable(true)
+                .w_full()
+                .px(8.0)
+                .py(7.0)
+                .gap(10.0)
+                .radius(7.0)
+                .center_y()
+                .hover(c(0x262b35))
+                .cursor(Cursor::Pointer)
+                .child(el().size(8.0, 8.0).radius(4.0).fill(c(ink)))
+                .child(text(t).font(type_::LABEL).color(txt()).shrink())
+                .on_press(move |s: &mut State| s.open_notice(notice)),
+        );
+    }
+    out.push(
+        Popover::new("notices-menu")
+            .trigger(trigger)
+            .placement(Placement::TopEnd)
+            .width(330.0)
+            .child(list)
+            .open(s.notices_open)
+            .on_close(|s: &mut State| s.notices_open = false)
+            .build(k, layer),
+    );
+    out
+}
+
+/// "Waste bottle ≈ 85 % full".
+fn waste_words(s: &State) -> String {
+    let f = s.prefs.prefs.waste.fraction().unwrap_or(0.0);
+    format!("Waste bottle ≈ {:.0} % full", f * 100.0)
+}
+
+/// The waste bottle notice as a chip: opens Settings › Maintenance.
+fn waste_chip(s: &State) -> El {
+    let t = waste_words(s);
+    row()
+        .key("waste-chip")
+        .role("button")
+        .label(t.clone())
+        .focusable(true)
+        .h(22.0)
+        .px(10.0)
+        .gap(6.0)
+        .radius(6.0)
+        .center_y()
+        .fill(c(0x3a3220))
+        .hover(c(0x463c26))
+        .cursor(Cursor::Pointer)
+        .help(
+            "Empty the waste ink bottle, then Settings › Maintenance › I emptied it. Scheduled \
+             maintenance waits until then."
+                .to_string(),
+        )
+        .child(rune::icon(&icons::DROP, 12.0).color(c(0xf3d68a)))
+        .child(text(t).font(type_::LABEL).color(c(0xf3d68a)).max_lines(1))
+        .on_press(|s: &mut State| s.open_notice(crate::status_bar::Notice::Waste))
+}
+
+/// "On battery: maintenance at 1:00 AM may not run".
+fn battery_words(s: &State) -> String {
+    match s.battery_warn {
+        Some(at) => format!(
+            "On battery: maintenance at {} may not run",
+            crate::queue::clock(at * 1000)
+        ),
+        None => String::new(),
+    }
+}
+
+/// The battery notice as a chip: opens Settings › Maintenance.
+fn battery_chip(s: &State) -> El {
+    let t = battery_words(s);
+    row()
+        .key("battery-chip")
+        .role("button")
+        .label(t.clone())
+        .focusable(true)
+        .h(22.0)
+        .px(10.0)
+        .gap(6.0)
+        .radius(6.0)
+        .center_y()
+        .fill(c(0x3a3220))
+        .hover(c(0x463c26))
+        .cursor(Cursor::Pointer)
+        .help(
+            "This computer is on battery power and may go to sleep before the scheduled \
+             maintenance. Plug it in to keep the schedule."
+                .to_string(),
+        )
+        .child(rune::icon(&icons::WARN, 12.0).color(c(0xf3d68a)))
+        .child(text(t).font(type_::LABEL).color(c(0xf3d68a)).max_lines(1))
+        .on_press(|s: &mut State| s.open_notice(crate::status_bar::Notice::Battery))
+}
+
+/// The clock: the status bar's recent messages, newest first.
+fn message_log(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+    if s.msg_log.is_empty() {
+        return None;
+    }
+    let trigger = row()
+        .key("msg-log-chip")
+        .child(
+            IconButton::new(&icons::CLOCK)
+                .variant(rune_kit::IconButtonVariant::Ghost)
+                .help("Recent messages".to_string())
+                .size_px(24.0, 24.0)
+                .pressed(s.msg_log_open)
+                .on_press(|s: &mut State| {
+                    s.msg_log_open = !s.msg_log_open;
+                    s.msg_unread = false;
+                })
+                .build(k),
+        )
+        .children(
+            (s.msg_unread && s.bar_message().is_none())
+                .then(|| el().size(6.0, 6.0).radius(3.0).fill(c(0x5aa9ff))),
+        );
+    let mut list = col()
+        .w_full()
+        .gap(6.0)
+        .padding(12.0)
+        .child(label("RECENT MESSAGES"));
+    for (ms, m) in s.msg_log.iter().rev().take(15) {
+        list = list.child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .child(label(crate::queue::clock(*ms)).w(64.0))
+                .child(text(m.clone()).font(type_::LABEL).color(txt()).shrink()),
+        );
+    }
+    Some(
+        Popover::new("msg-log")
+            .trigger(trigger)
+            .placement(Placement::TopEnd)
+            .width(420.0)
+            .child(list)
+            .open(s.msg_log_open)
+            .on_close(|s: &mut State| s.msg_log_open = false)
+            .build(k, layer),
+    )
 }
 
 /// Status-bar zoom: −, the zoom % (type a value; the chevron opens Fit,
@@ -3607,6 +4005,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     print_dialog(s, &k, &mut layer);
     maint_dialog(s, &k, &mut layer);
     full_maint_dialog(s, &k, &mut layer);
+    daily_dialog(s, &k, &mut layer);
     cancel_dialog(s, &k, &mut layer);
     view_edit::help_dialog(s, &k, &mut layer);
     crate::view_project::dialogs(s, &k, &mut layer);
@@ -3622,6 +4021,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     crate::view_update::whats_new(s, &k, &mut layer);
     crate::view_printer_tools::close_colorbox_dialog(s, &k, &mut layer);
     crate::view_usb_ports::new_port_dialog(s, &k, &mut layer);
+    crate::view_waste::dialog(s, &k, &mut layer);
     // Key releases reach the root wherever focus is (Space ends the hand).
     rune_kit::root(body, layer)
         .on_key_up(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| crate::keys::on_key_up(s, ev))

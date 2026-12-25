@@ -1747,6 +1747,10 @@ pub const SCENES: &[Scene] = &[
     ("prefs-updates", scene_prefs_updates),
     ("prefs-updates-notice", scene_prefs_updates_notice),
     ("update-chip-popover", scene_update_chip_popover),
+    ("whats-new-ahead", scene_whats_new_ahead),
+    ("daily-offer", scene_daily_offer),
+    ("waste-learned", scene_waste_learned),
+    ("waste-dialog", scene_waste_dialog),
     ("update-waiting-print", scene_update_waiting_print),
     ("whats-new", scene_whats_new),
     ("prefs-media", |s| prefs_page(s, crate::prefs::Page::Media)),
@@ -2150,10 +2154,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.7.2");
+    s.scene_version = Some("1.8.0");
     let r = crate::update::Release {
-        tag: "v1.7.3".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.7.3".into(),
+        tag: "v1.8.1".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.1".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2174,13 +2178,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.7.3 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.8.1 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.7.3 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.8.1 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2203,18 +2207,76 @@ fn scene_update_waiting_print(s: &mut State) {
     s.update_open = true;
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.7.3".
+/// "Start the day with Full maintenance?" on the day's first connect.
+fn scene_daily_offer(s: &mut State) {
+    scene_sheet(s);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
+    let now = crate::queue::now_ms() / 1000;
+    s.prefs.prefs.maint_history = vec![crate::schedule::HistoryEntry {
+        at: now - 86_400 - 3_600,
+        what: "Nozzle check (Printer menu)".into(),
+        outcome: crate::schedule::Outcome::Done,
+        note: String::new(),
+    }];
+    s.daily_open = true;
+}
+
+/// Settings › Maintenance with a learned waste bottle at 84 %.
+fn scene_waste_learned(s: &mut State) {
+    prefs_page(s, crate::prefs::Page::Maintenance);
+    let now = crate::queue::now_ms() / 1000;
+    s.prefs.prefs.waste = crate::waste::Waste {
+        since: now - 4 * 86_400,
+        cleans: 14,
+        flushes: 2,
+        loads: 1,
+        pump_s: 14.0 * crate::waste::CLEAN_PUMP_S + 2.0 * crate::waste::FLUSH_PUMP_S + 5.0,
+        rate: Some(0.84 / (14.0 * 18.3 + 2.0 * 23.3 + 5.0)),
+        learned: 2,
+        warn_pct: 80,
+    };
+}
+
+/// "How full was the bottle?"
+fn scene_waste_dialog(s: &mut State) {
+    prefs_page(s, crate::prefs::Page::Maintenance);
+    let now = crate::queue::now_ms() / 1000;
+    for _ in 0..14 {
+        s.prefs
+            .prefs
+            .waste
+            .add(crate::print::MaintOp::Clean, now - 86_400);
+    }
+    s.prefs
+        .prefs
+        .waste
+        .add(crate::print::MaintOp::PowerFlush, now);
+    s.waste_answer = Some(Some(2));
+}
+
+/// What's new from the update notice, before installing.
+fn scene_whats_new_ahead(s: &mut State) {
+    scene_whats_new(s);
+    seed_ready_update(s);
+    if let Some(w) = &mut s.whats_new {
+        w.ahead = true;
+    }
+}
+
+/// The first launch after an update: "What's new in OpenDTF 1.8.1".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.7.3".into(),
-        from: "1.7.2".into(),
+        version: "1.8.1".into(),
+        from: "1.8.0".into(),
         notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.7.2...v1.7.3"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.8.0...v1.8.1"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.7.3".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.1".into(),
+        ahead: false,
     });
 }
 

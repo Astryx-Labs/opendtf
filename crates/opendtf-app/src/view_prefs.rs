@@ -1381,10 +1381,52 @@ fn maintenance(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
             ),
         ],
     );
-    let mut cards = vec![auto];
-    cards.extend(crate::view_sched::cards(s, k, layer));
-    cards.push(now);
-    cards.push(crate::view_sched::history(s, k));
+    let offer = s.prefs.prefs.daily_offer;
+    let awake = s.prefs.prefs.keep_awake;
+    let daily = card(
+        None,
+        vec![
+            setting(
+                "Keep this computer awake for schedules",
+                "From 30 minutes before a scheduled run until it's done, the computer doesn't \
+                 go to sleep (the screen still can). On battery power, the status bar warns \
+                 you to plug in.",
+                switch(
+                    k,
+                    "prefs-keep-awake",
+                    "Keep this computer awake for schedules",
+                    awake,
+                    move |s: &mut State| s.set_prefs(|p| p.keep_awake = !awake),
+                ),
+            ),
+            setting(
+                "Offer Full maintenance on the day's first connect",
+                "When OpenDTF first connects to the printer on a day with no print, nozzle check \
+             or maintenance yet, it asks whether to run Full maintenance (about 2 minutes). \
+             Off: it never asks.",
+                switch(
+                    k,
+                    "prefs-daily-offer",
+                    "Offer Full maintenance on the day's first connect",
+                    offer,
+                    move |s: &mut State| s.set_prefs(|p| p.daily_offer = !offer),
+                ),
+            ),
+        ],
+    );
+    let mut cards = vec![
+        crate::view_waste::card_el(s, k).key("maint-card-waste"),
+        auto.key("maint-card-auto"),
+    ];
+    cards.extend(
+        crate::view_sched::cards(s, k, layer)
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| c.key(format!("maint-card-sched-{i}"))),
+    );
+    cards.push(daily.key("maint-card-daily"));
+    cards.push(now.key("maint-card-now"));
+    cards.push(crate::view_sched::history(s, k).key("maint-card-history"));
     cards
 }
 

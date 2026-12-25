@@ -266,11 +266,19 @@ pub fn project_chip(s: &State) -> El {
 }
 
 /// "≈ 4.2 ml · 0.31 m · 2 min · $0.87": opens the estimate and prices.
-pub fn cost_chip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+/// The estimate chip; `compact` (a narrow status bar) shows the cost only.
+/// Its popover starts with the sheet's size and item count.
+pub fn cost_chip(s: &State, k: &Kit, layer: &mut Vec<El>, compact: bool) -> El {
     let e = s.sheet_estimate();
     let cost = e.cost(&s.prices);
     let summary = if s.items.is_empty() {
         "No estimate".to_string()
+    } else if compact {
+        if s.shows_prices() {
+            s.money(s.sheet_quote().total())
+        } else {
+            s.prices.money(cost.total)
+        }
     } else {
         let mut t = format!(
             "≈ {} · {:.2} m · {} · {}",
@@ -308,14 +316,40 @@ pub fn cost_chip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .trigger(trigger)
         .placement(Placement::TopEnd)
         .width(320.0)
-        .child(if s.shows_prices() && !s.items.is_empty() {
-            crate::view_pricing::popover_body(s, k)
-        } else {
-            cost_body(s, k, &e)
-        })
+        .child(
+            col()
+                .w_full()
+                .child(
+                    label(sheet_size(s))
+                        .key("cost-sheet-size")
+                        .px(12.0)
+                        .pt(10.0),
+                )
+                .child(if s.shows_prices() && !s.items.is_empty() {
+                    crate::view_pricing::popover_body(s, k)
+                } else {
+                    cost_body(s, k, &e)
+                }),
+        )
         .open(s.cost_open)
         .on_close(|s: &mut State| s.cost_open = false)
         .build(k, layer)
+}
+
+/// "Roll 13 in × 40.09 in · 19 items" (it was in the status bar).
+pub fn sheet_size(s: &State) -> String {
+    format!(
+        "{} {} × {} · {} {}",
+        if s.media.kind == crate::media::MediaKind::Sheet {
+            "Sheet"
+        } else {
+            "Roll"
+        },
+        s.fmt_len(s.roll_mm),
+        s.fmt_len(s.length_mm()),
+        s.items.len(),
+        if s.items.len() == 1 { "item" } else { "items" }
+    )
 }
 
 /// Ink per channel, film, time and cost lines for an estimate.

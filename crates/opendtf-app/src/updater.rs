@@ -571,6 +571,9 @@ pub struct WhatsNew {
     pub from: String,
     pub notes: String,
     pub html_url: String,
+    /// Opened from an update notice, before installing (else once after an
+    /// update).
+    pub ahead: bool,
 }
 
 /// One block of release notes, as plain text.
@@ -763,6 +766,26 @@ impl State {
 
     /// A downloaded, verified update that may still install (the
     /// settings could have changed since).
+    /// What's new from an update notice: the release's notes in the app,
+    /// before installing. Without notes, its release page in the browser.
+    pub fn preview_whats_new(&mut self, r: &Release, tx: &mut rune::Tx) {
+        self.update_open = false;
+        self.notices_open = false;
+        if r.notes.trim().is_empty() {
+            if tx.open_url(&r.html_url).is_err() {
+                self.message = Some(format!("Couldn't open {}", r.html_url));
+            }
+            return;
+        }
+        self.whats_new = Some(WhatsNew {
+            version: r.shown().to_string(),
+            from: env!("CARGO_PKG_VERSION").to_string(),
+            notes: r.notes.clone(),
+            html_url: r.html_url.clone(),
+            ahead: true,
+        });
+    }
+
     pub fn update_ready(&self) -> Option<Ready> {
         let r = self.updater.stage().ready()?.clone();
         let p = &self.prefs.prefs;
@@ -877,6 +900,7 @@ impl State {
                 from: i.from,
                 notes: i.notes,
                 html_url: i.html_url,
+                ahead: false,
             });
             if let Some(d) = self.update_dir() {
                 let _ = std::fs::remove_dir_all(d);
@@ -1784,6 +1808,7 @@ mod flow_tests {
             from: "1.4.0".into(),
             notes: "## Fixes\n- **Faster** export\n<script>x()</script>".into(),
             html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.4.1".into(),
+            ahead: false,
         });
         let mut rt = app(s);
         assert!(shows(&rt, "What's new in OpenDTF 1.4.1"));
@@ -1794,6 +1819,26 @@ mod flow_tests {
                 .iter()
                 .any(|w| w.contains("<script>") || w.contains("**"))
         );
+        click(&mut rt, "whats-new-ok");
+        assert_eq!(rt.state.whats_new, None);
+    }
+
+    #[test]
+    fn whats_new_before_installing_shows_the_notes_with_close() {
+        let (mut s, _) = state("flow-whats-new-ahead");
+        s.whats_new = Some(WhatsNew {
+            version: "1.7.3".into(),
+            from: "1.7.2".into(),
+            notes: "## Fixes\n- The queue keeps its order".into(),
+            html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.7.3".into(),
+            ahead: true,
+        });
+        let mut rt = app(s);
+        assert!(shows(&rt, "What's new in OpenDTF 1.7.3"));
+        assert!(shows(&rt, "Available · you have 1.7.2"));
+        assert!(shows(&rt, "Release page on GitHub"));
+        assert!(!shows(&rt, "Updated from 1.7.2"));
+        assert!(shows(&rt, "The queue keeps its order"));
         click(&mut rt, "whats-new-ok");
         assert_eq!(rt.state.whats_new, None);
     }

@@ -456,6 +456,11 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
         })
         .id("help-shortcuts")
         .menu("Help"),
+        MenuItem::new("Printable care checklist", |s: &mut State, tx: &mut Tx| {
+            s.open_care_checklist(tx)
+        })
+        .id("help-checklist")
+        .menu("Help"),
         MenuItem::new("Check for Updates…", |s: &mut State, _: &mut Tx| {
             s.check_updates_now()
         })

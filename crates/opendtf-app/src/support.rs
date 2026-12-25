@@ -506,6 +506,20 @@ impl State {
         }
     }
 
+    /// Help → Printable care checklist: a one-page checklist in the browser,
+    /// ready to print (from the temp folder, rewritten each time).
+    pub fn open_care_checklist(&mut self, tx: &mut rune::Tx) {
+        let p = std::env::temp_dir().join("OpenDTF care checklist.html");
+        if let Err(e) = std::fs::write(&p, CHECKLIST_HTML) {
+            self.message = Some(format!("Couldn't write the checklist: {e}"));
+            return;
+        }
+        info("help: care checklist opened");
+        if tx.open_url(&file_url(&p)).is_err() {
+            self.message = Some(format!("Couldn't open the checklist: {}", p.display()));
+        }
+    }
+
     /// Help → Export support bundle…: choose where, then write the ZIP.
     pub fn export_support_bundle(&mut self, tx: &mut rune::Tx) {
         let day = timestamp(SystemTime::now());
@@ -720,8 +734,55 @@ pub fn zip_stored(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     out
 }
 
+/// The printable care checklist (Help menu).
+pub const CHECKLIST_HTML: &str = include_str!("checklist.html");
+
+/// `file:///…` for a local path (spaces and backslashes made URL-safe).
+pub fn file_url(p: &std::path::Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    let s = s
+        .replace('%', "%25")
+        .replace(' ', "%20")
+        .replace('#', "%23");
+    if s.starts_with('/') {
+        format!("file://{s}")
+    } else {
+        format!("file:///{s}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_care_checklist_is_one_page_with_no_unbuilt_steps() {
+        let h = CHECKLIST_HTML;
+        assert!(h.contains("@page { size: letter"));
+        for part in [
+            "Every day",
+            "Every week",
+            "Holiday Mode",
+            "After a break",
+            "Full maintenance",
+        ] {
+            assert!(h.contains(part), "{part}");
+        }
+        assert!(h.contains("I emptied it…"), "the waste bottle step");
+    }
+
+    #[test]
+    fn file_urls_are_safe_for_spaces_and_windows_paths() {
+        assert_eq!(
+            file_url(std::path::Path::new("/tmp/OpenDTF care checklist.html")),
+            "file:///tmp/OpenDTF%20care%20checklist.html"
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            file_url(std::path::Path::new(r"C:\Users\a b\x.html")),
+            "file:///C:/Users/a%20b/x.html"
+        );
+    }
+
     use super::*;
 
     fn r() -> Redactor {

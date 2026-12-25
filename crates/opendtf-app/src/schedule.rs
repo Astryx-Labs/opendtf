@@ -662,7 +662,9 @@ impl State {
     /// The printer as the scheduler sees it: started, ready, nothing
     /// running, no manual moves or driver switch under way.
     fn sched_printer(&self) -> Printer {
+        // A full waste bottle: wait (then skip) instead of overfilling it.
         let free = self.manual_ready().is_ok()
+            && !self.waste_full()
             && !self.jog_open
             && !self.driver_close_confirm
             && !self.device.lock().map_or(true, |d| d.hands_off);
@@ -723,6 +725,14 @@ impl State {
     /// autosave ticker, every second during a heads-up).
     pub fn tick_schedule(&mut self, tx: &mut rune::Tx) -> bool {
         let changed = self.step_schedule();
+        // Wake on time for a run due in the next two minutes (else nothing
+        // may wake the window until some other event, up to ~30 s late).
+        if self.sched == Phase::Idle
+            && let Some(at) = self.sched_due_within(120)
+        {
+            let secs = (at - now_s()).clamp(1, 30) as u64;
+            tx.wake_after(std::time::Duration::from_secs(secs));
+        }
         if matches!(
             self.sched,
             Phase::HeadsUp { .. } | Phase::Running { started: false, .. }

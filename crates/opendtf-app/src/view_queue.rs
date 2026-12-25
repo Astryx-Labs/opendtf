@@ -133,7 +133,9 @@ fn thumb(px: Option<&rune::Pixels>, w: f32, h: f32) -> El {
 
 /// "Queue · job 1 of 3 · ≈ 31 min left": hidden while the queue is empty,
 /// amber when paused or waiting, red when stopped. Opens the panel.
-pub fn chip(s: &State) -> Option<El> {
+/// The queue chip's words and colors (fill, ink): also the status bar's
+/// notice list.
+pub fn chip_text(s: &State) -> Option<(String, u32, u32)> {
     let q = &s.jobs;
     if q.is_empty() {
         return None;
@@ -171,6 +173,12 @@ pub fn chip(s: &State) -> Option<El> {
             0xcfe4ff,
         )
     };
+    Some((label, fill, ink))
+}
+
+pub fn chip(s: &State) -> Option<El> {
+    let q = &s.jobs;
+    let (label, fill, ink) = chip_text(s)?;
     let open = q.ui.open;
     Some(
         row()

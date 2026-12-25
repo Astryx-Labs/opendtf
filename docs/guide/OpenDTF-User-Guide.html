@@ -12,7 +12,7 @@
   <h1>User Guide</h1>
   <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
-  <div class="meta"><span>Version 1.7.2</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
+  <div class="meta"><span>Version 1.8.0</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
 </section>
 
 <nav class="toc">
@@ -152,20 +152,21 @@
 <ol class="legend">
   <li><b>Menus:</b> File, Edit, View, Printer and Help. Every command is here, with its keyboard shortcut.</li>
   <li><b>Toolbar:</b> duplicate, delete, auto-nest, undo and redo.</li>
-  <li><b>Control bar:</b> the printer button (its state; click for film and carriage moves and maintenance), preflight warnings and <span class="ui">Print sheet</span>.</li>
+  <li><b>Control bar:</b> the printer button (its state; click for film and carriage moves and maintenance), the quick moves (film forward, carriage ◀ ▶, Home &amp; cap), preflight warnings and <span class="ui">Print sheet</span>.</li>
   <li><b>Options bar:</b> position and size of the selection, <span class="ui">Shirt size</span>, alignment, Selection or Media, rotate and flip.</li>
   <li><b>Tool rail:</b> select, pan, crop, edit, background removal, adjust, halftone, text and color picker (<a href="#tools">Tools</a>).</li>
   <li><b>On this sheet:</b> every design on the sheet with its print size. Click one to select it; <b>+</b> adds artwork.</li>
   <li><b>The sheet,</b> with rulers and the grid: drag designs to place them, and drag a corner to resize.</li>
   <li><b>Panels</b> for the selected design: preview on the garment, layout and copies, ink, white, color, output and media.</li>
-  <li><b>Status bar:</b> the project, the printer, messages, the sheet size, the ink, film, time and cost estimate, and the zoom.</li>
+  <li><b>Status bar:</b> the project and the printer, then one thing at a time (progress, a scheduled run or a new message), the recent messages, notices, the ink, film, time and cost estimate, and the zoom (<a href="#status">Status bar</a>).</li>
 </ol>
 
 <h2 id="control-bar">Toolbar and control bar</h2>
 <p>On the left of the toolbar: <b>Duplicate</b>, <b>Delete</b>, <b>Auto-nest</b>, <b>Undo</b> and <b>Redo</b>. On the right, the <b>control bar</b>:</p>
 <ul>
   <li><b>The printer button</b> shows the printer's state (for example <span class="ui">M1630 Pro ready</span>). Click it for the <b>printer menu</b>: film and carriage moves, and the maintenance steps (chapter 9).</li>
-  <li><b>While printing:</b> <span class="ui">Pause</span>, the <span class="ui">droplet</span> (clean the head at the next safe point) and <span class="ui">Stop</span> join the printer button.</li>
+  <li><b>Quick moves</b> beside it: <span class="ui">Film ↓</span> (forward), <span class="ui">carriage ◀ ▶</span> and <span class="ui">Home &amp; cap</span>. Click for one step, hold to keep moving, with the printer menu's step sizes (see <a href="#moving">Moving the film and carriage</a>). They're grayed out until the printer is ready.</li>
+  <li><b>While printing:</b> the quick moves make way for <span class="ui">Pause</span>, the <span class="ui">droplet</span> (clean the head at the next safe point) and <span class="ui">Stop</span>.</li>
   <li><b>Preflight</b>: a green check when everything is ready, or an amber warning with a count. Click it for the list (chapter 4).</li>
   <li><b>Print sheet</b> opens the Print dialog (chapter 8). Its <b>▾</b> menu has <span class="ui">Add to queue</span>, <span class="ui">Print now</span> and <span class="ui">Add copies of this sheet to the queue…</span>.</li>
 </ul>
@@ -220,9 +221,16 @@
 </table>
 
 <h2 id="status">Status bar</h2>
-<p>Along the bottom: the project name (with <span class="ui">edited</span> when there are unsaved changes), the printer's status and any message, the roll or sheet size and item count, the <b>estimate</b> (ink, film, time and cost: click it for details and prices), the zoom, and the inches/millimeters switch. During a print, it shows the progress.</p>
-<p>When the job queue has jobs, a <b>queue chip</b> appears there too, for example <span class="ui">Queue · job 1 of 3 · ≈ 13 min left</span>. It turns amber when the queue is paused or waiting, and red when it stopped. Click it to show or hide the queue.</p>
-<p>When <a href="#scheduled">scheduled maintenance</a> is about to run, waiting for the printer or running, the status bar says so, with <span class="ui">Skip this time</span>, <span class="ui">Run now</span> or <span class="ui">Stop</span>.</p>
+<p>The status bar keeps each thing in its place, so nothing gets cut off:</p>
+<ul>
+  <li><b>Left:</b> the project name (with <span class="ui">edited</span> when there are unsaved changes) and the printer's state.</li>
+  <li><b>Middle, one thing at a time:</b> a print's progress (<span class="ui">Printing pass 37 of 100</span>); else a <a href="#scheduled">scheduled run</a> or its heads-up, with <span class="ui">Skip this time</span>, <span class="ui">Run now</span> or <span class="ui">Stop</span>; else maintenance or a move; else start-up; else a new message, for 8 seconds. With nothing to say, it stays empty.</li>
+  <li><b>Recent messages:</b> a message that has had its 8 seconds waits under the <b>clock</b>; a blue dot marks one you haven't seen. Click the clock for the list.</li>
+  <li><b>Notices:</b> lasting conditions, most urgent first: the <a href="#waste-bottle">waste bottle</a>, <a href="#keep-awake">on battery</a> with a run due, the job queue, an update. The first shows as a chip; the rest fold into <span class="ui">+N</span>, which lists them. Each opens where it's dealt with.</li>
+  <li><b>Right:</b> the <b>estimate</b> (ink, film, time and cost: click it for the details, the sheet's size and prices), the zoom, and the inches/millimeters switch.</li>
+</ul>
+<p>The <b>queue chip</b>, for example <span class="ui">Queue · job 1 of 3 · ≈ 13 min left</span>, turns amber when the queue is paused or waiting, and red when it stopped. Click it to show or hide the queue.</p>
+<p>In a narrow window the labels shorten (<span class="ui">34/120</span>), every notice folds into the count, and the estimate shows the cost only.</p>
 
 <!-- ───────────────────────────────── 4 ───────────────────────────────── -->
 <h1 class="chapter" id="artwork"><span class="num">4</span>Adding artwork</h1>
@@ -571,7 +579,7 @@
 <p><b>Printer menu → Full maintenance</b> runs a whole care routine in one go, in about 2 minutes: <b>two head cleanings</b>, a <b>nozzle check</b>, then the film <b>5 cm forward</b> so the check is easy to see, and <b>Home &amp; cap</b>. A confirmation lists the steps first. While it runs, the status bar shows the step (for example <span class="ui">Maintenance · step 2 of 5: Head cleaning</span>) with <span class="ui">Stop</span>, which finishes the step that's running and caps the head. If the printer is busy for a moment between steps, the run waits, up to 30 seconds. It's listed in the maintenance history, and a step that fails ends the run there, with the banner saying what to check. Use it at the start of the day, or after the printer has stood for a while.</p>
 
 <h2 id="moving">Moving the film and carriage</h2>
-<p>In the printer menu, <b>Film</b> and <b>Carriage</b> each have arrows and step sizes in millimeters. <b>Click</b> an arrow for one step. <b>Hold</b> it, and the film or carriage moves smoothly until you let go; pressing Esc or clicking outside the window stops it too. The carriage stops at the end of its travel, and one hold moves the film at most 100 mm (hold again to keep going). In the printer menu, the film moves forward only. Before moving, the cap tray goes down.</p>
+<p>In the printer menu, <b>Film</b> and <b>Carriage</b> each have arrows and step sizes in millimeters; the same moves sit on the toolbar, beside the printer button. <b>Click</b> an arrow for one step. <b>Hold</b> it, and the film or carriage moves smoothly until you let go; pressing Esc or clicking outside the window stops it too. The carriage stops at the end of its travel, and one hold moves the film at most 100 mm (hold again to keep going). In the printer menu, the film moves forward only. Before moving, the cap tray goes down.</p>
 <p>When a held move brings the carriage back home, OpenDTF caps the head by itself a moment later, as the printer's own driver does. If you leave the carriage elsewhere, use <span class="ui">Home &amp; cap</span>.</p>
 <p>With <span class="ui">Keep the printer's panel on the ready screen</span> on (Settings → Printer → Panel &amp; cutter), the printer's front-panel keys work the same way while OpenDTF is idle:</p>
 <table class="wrap">
@@ -583,6 +591,14 @@
   <tr><td>Return</td><td colspan="2">Home &amp; cap when the carriage is away</td></tr>
   <tr><td>Enter</td><td colspan="2">The OpenDTF panel menu</td></tr>
 </table>
+
+<h2 id="daily-offer">Start the day with Full maintenance</h2>
+<p>The first time the printer is ready on a day with no print, nozzle check or maintenance yet, OpenDTF asks <span class="ui">Start the day with Full maintenance?</span>, with when the last maintenance was: <span class="ui">Run full maintenance</span>, <span class="ui">Not today</span> or <span class="ui">Don't ask again</span>. It asks once a day at most, and never while something prints, runs or waits in the queue. Turn it off with <span class="ui">Offer Full maintenance on the day's first connect</span> in <b>Settings → Maintenance</b>.</p>
+
+<h2 id="waste-bottle">The waste ink bottle</h2>
+<p>Every head cleaning, power flush and ink load (and every cleaning during a long print) pumps ink into the waste bottle. <b>Settings → Maintenance → Waste ink bottle</b> keeps count since you last emptied it, for example <span class="ui">Since Sunday, Dec 20: 14 head cleanings, 2 power flushes</span>.</p>
+<p>OpenDTF knows how long each one runs the pump, but not how many milliliters that is on your printer, so it <b>learns</b>. When you empty the bottle, press <span class="ui">I emptied it…</span> and say how full it was: <span class="ui">¼</span>, <span class="ui">½</span>, <span class="ui">¾</span> or <span class="ui">Full</span> (or <span class="ui">Not sure, just reset</span>). From then on the card shows an estimate, for example <span class="ui">About 60 % full · ≈ 9 cleanings until full</span>, and each emptying refines it. Before the first, it shows counts only, never a made-up percentage.</p>
+<p>At your warning level (<span class="ui">70 %</span>, <span class="ui">80 %</span> or <span class="ui">90 %</span>) the status bar shows <span class="ui">Waste bottle ≈ 85 % full</span>, and <a href="#scheduled">scheduled maintenance</a> waits (and then skips) instead of overfilling it. Your own cleanings still run.</p>
 
 <h2 id="long-prints">Head cleaning during long prints</h2>
 <p>Like Colorbox, OpenDTF cleans the head every <b>800 printed passes</b>, counted across jobs. You can choose Off, 400, 800 or 1600 in Settings → Maintenance. It waits for a safe point: after a pass that ends at the home side, and between items on a gang sheet when one is close. Then it parks, caps, cleans (≈ 45 s) and continues. <b>The film doesn't move, so the print stays in register.</b> The page also shows <span class="ui">Passes since last clean</span> (with <span class="ui">Reset</span>). Any head cleaning or power flush resets the count.</p>
@@ -601,7 +617,8 @@
 <p><b>In the status bar.</b> The heads-up counts down with <span class="ui">Skip this time</span> and <span class="ui">Run now</span>. While a run waits for the printer, it says so, with <span class="ui">Skip this time</span>. During the run it shows the step, for example <span class="ui">step 2 of 4: Nozzle check</span>, with <span class="ui">Stop</span>. A head clean can't be stopped halfway, so Stop finishes the step that's running, skips the rest, and caps the head.</p>
 <p>Every step is the Printer menu's own operation, with the same safe moves. If a step fails, the run stops there and the banner says what to check; nothing else moves.</p>
 <p><b>Maintenance history</b>, under the schedules, lists the last runs and whether each was done, ran late, was skipped, missed or failed, plus head cleanings and nozzle checks from the Printer menu. It keeps 90 days, and the support bundle includes it.</p>
-<div class="callout tip"><b>Leave the computer awake</b>Scheduled maintenance needs OpenDTF running and the computer awake. On a laptop, keep it plugged in and stop it from sleeping, or plan on the 6-hour catch-up when it wakes.</div>
+<p id="keep-awake"><b>Keeping the computer awake.</b> With <span class="ui">Keep this computer awake for schedules</span> on (Settings → Maintenance, on by default), the computer doesn't go to sleep from 30 minutes before a run until it's done; the screen still can. On battery power, with a run due in the next 12 hours, the status bar warns <span class="ui">On battery: maintenance at 1:00 AM may not run</span>: plug it in. A laptop whose lid is closed may still sleep.</p>
+<p>With the heads-up on, a run starts a minute after its time: the 60-second heads-up comes first.</p>
 
 <h2 id="white-ink-timing">White ink stirring and circulation</h2>
 <p>White ink is heavy: left alone, its pigment settles in the tank and the lines. The printer keeps it moving on its own timers, with two jobs:</p>
@@ -709,7 +726,7 @@
 <figure class="half"><img src="img/update-waiting-print.jpg" alt="Update after printing"><figcaption>A job prints: the update waits.</figcaption></figure>
 <p><b>Which releases.</b> Stable releases only, never an older version, and never one you chose to <span class="ui">Skip this version</span>. Test versions (release candidates) are offered only if you installed one yourself.</p>
 <p><b>On each system.</b> macOS replaces OpenDTF.app where it is (it keeps the old one until the new one is in place, and puts it back if anything fails); running from the disk image or a folder you can't change shows a notice instead. On Windows the installer runs on its own after OpenDTF quits; Windows asks for permission, as for any install. It keeps your printer driver as it is. A PowerShell (<code>install.ps1</code>) install updates the same way without asking; the portable zip shows a notice. On Linux the AppImage replaces itself; <code>.deb</code> and tarball installs show a notice: update them with your package manager or the new download.</p>
-<p>After an update, the first launch shows <span class="ui">What's new in OpenDTF …</span> once, with the release notes and a link to the full notes on GitHub.</p>
+<p><span class="ui">What's new</span> in the update notice shows the new version's release notes inside OpenDTF, with <span class="ui">Restart to install</span> once it's ready. After an update, the first launch shows <span class="ui">What's new in OpenDTF …</span> once, with the release notes and a link to the full notes on GitHub.</p>
 <p>With automatic updates off (or where a system can't update itself), <span class="ui">Update available</span> appears in the status bar instead (never during a print), with <b>What's new</b> and a download link; on Windows, it also shows the update line with a Copy button.</p>
 
 <h2>Keyboard shortcuts</h2>
@@ -777,6 +794,7 @@
 </table>
 
 <h2 id="help">Getting help</h2>
+<p><b>Help → Printable care checklist</b> opens a one-page checklist in your browser, ready to print and keep by the printer: every day, every print, every week, shutting down, before a break (the printer's Holiday Mode) and after a break, with a row to initial each day.</p>
 <p>Report a problem or ask for a feature at <a href="https://github.com/Astryx-Labs/opendtf/issues">github.com/Astryx-Labs/opendtf/issues</a>.</p>
 <ol class="steps">
   <li><b>Help → Export support bundle…</b> saves a ZIP file with OpenDTF's logs, your settings, the app and system versions, and the printer's and queue's state.</li>

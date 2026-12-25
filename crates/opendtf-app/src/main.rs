@@ -27,6 +27,7 @@ mod color;
 mod colorpick;
 mod compare;
 mod cost;
+mod daily;
 mod device;
 mod driver;
 mod edit;
@@ -40,6 +41,7 @@ mod hotfolder;
 mod icons;
 mod import;
 mod importer;
+mod keep_awake;
 mod keys;
 mod knockout_ui;
 mod look;
@@ -67,6 +69,7 @@ mod schedule;
 mod scope;
 mod shirt;
 mod snap;
+mod status_bar;
 mod store;
 mod support;
 mod textart;
@@ -100,6 +103,8 @@ mod view_shirt;
 mod view_tools;
 mod view_update;
 mod view_usb_ports;
+mod view_waste;
+mod waste;
 mod window_fit;
 
 use std::collections::VecDeque;
@@ -1400,6 +1405,16 @@ pub struct State {
     /// Smart guides of the drag in progress (`snap.rs`).
     pub snap_guides: Vec<snap::Guide>,
     pub message: Option<String>,
+    /// The status bar's message timing and list (`status_bar.rs`).
+    pub msg_seen: Option<status_bar::Seen>,
+    pub msg_log: Vec<(i64, String)>,
+    pub msg_unread: bool,
+    pub msg_log_open: bool,
+    /// The status bar's folded notices: open, and the one picked from them.
+    pub notices_open: bool,
+    pub notice_pick: Option<status_bar::Notice>,
+    /// The status bar's width (for its narrow layout).
+    pub bar_w: f32,
     pub usb: Option<String>,
     /// Printer state from the service thread (start-up, ready, ...).
     pub link: device::Link,
@@ -1515,6 +1530,19 @@ pub struct State {
     pub sched_edit: Option<usize>,
     /// Printer menu › Full maintenance…: its confirmation is open.
     pub full_maint_confirm: bool,
+    /// "Start the day with Full maintenance?" is open (`daily.rs`).
+    pub daily_open: bool,
+    /// The printer was ready at the last tick (the offer waits for the
+    /// moment it becomes ready).
+    pub daily_was_ready: bool,
+    /// The sleep block while a scheduled run is near (`keep_awake.rs`).
+    pub awake: Option<keep_awake::Awake>,
+    pub awake_checked: Option<Instant>,
+    /// On battery with a scheduled run due at this time (a notice).
+    pub battery_warn: Option<i64>,
+    /// "How full was the bottle?" is open, with the answer picked so far
+    /// (an index into `waste::ANSWERS`).
+    pub waste_answer: Option<Option<usize>>,
     /// A run's next step has waited for a busy printer since then.
     pub sched_wait: Option<std::time::Instant>,
     /// Settings › Connection › USB ports: the new port to ask about.
@@ -1683,6 +1711,13 @@ impl Default for State {
             help: None,
             zoom_field: NumberFieldState::new(None),
             zoom_menu: false,
+            msg_seen: None,
+            msg_log: Vec::new(),
+            msg_unread: false,
+            msg_log_open: false,
+            notices_open: false,
+            notice_pick: None,
+            bar_w: 0.0,
             fields: std::array::from_fn(|_| NumberFieldState::new(None)),
             gesture: None,
             snap_guides: Vec::new(),
@@ -1756,6 +1791,12 @@ impl Default for State {
             sched_result: None,
             sched_edit: None,
             full_maint_confirm: false,
+            daily_open: false,
+            daily_was_ready: false,
+            awake: None,
+            awake_checked: None,
+            battery_warn: None,
+            waste_answer: None,
             sched_wait: None,
             port_prompt: None,
             port_prompt_later: Vec::new(),
@@ -1829,7 +1870,8 @@ pub const FULL: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 impl State {
     fn new() -> Self {
         let mut s = Self::default();
-        if !headless() {
+        // Tests never read or write the real settings folder.
+        if !headless() && !cfg!(test) {
             s.color.load_saved();
             if s.color.wants_auto_printer() {
                 // Looking through Downloads, Desktop, Documents (and the
@@ -1936,6 +1978,8 @@ impl State {
             || self.help.is_some()
             || self.maint_open
             || self.full_maint_confirm
+            || self.daily_open
+            || self.waste_answer.is_some()
             || self.cancel_confirm
             || self.driver_close_confirm
             || self.jog_open
@@ -2266,6 +2310,10 @@ impl State {
         if live == saved {
             return;
         }
+        if live < saved {
+            // The count went down: the head was cleaned during the print.
+            self.waste_add(print::MaintOp::Clean);
+        }
         if finished || live < saved || live - saved >= print::SAVE_COUNTER_EVERY {
             self.set_prefs(|p| p.passes_since_clean = live);
         }
@@ -2552,6 +2600,12 @@ impl State {
                     PrintFlow::Printing { plan, .. } if !plan.nozzle_check => Some(plan.clone()),
                     _ => None,
                 };
+                // Ink into the waste bottle.
+                if let Some(op) = maint
+                    && done.is_ok()
+                {
+                    self.waste_add(op);
+                }
                 // Any completed head clean starts the count again.
                 if matches!(
                     maint,
@@ -6416,6 +6470,8 @@ fn main() {
             changed |= s.tick_schedule(tx);
             changed |= s.poll_driver();
             changed |= s.tick_usb_ports();
+            changed |= s.tick_daily();
+            changed |= s.tick_awake(tx);
             let (queued, retry) = s.pump_queue();
             changed |= queued;
             if retry {
@@ -6423,6 +6479,7 @@ fn main() {
                 tx.wake_after(Duration::from_millis(200));
             }
             changed |= s.tick_toast(tx);
+            changed |= s.tick_message(tx);
             changed |= s.poll_update();
             changed |= s.poll_updater();
             changed |= s.poll_printer_scan();

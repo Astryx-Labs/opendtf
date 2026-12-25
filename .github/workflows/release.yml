@@ -78,10 +78,10 @@ jobs:
   macos:
     name: macOS (universal)
     needs: [version, test]
-    # Intel for now: the Apple silicon-first fallback (macos-intel below)
-    # didn't trigger when GitHub cancelled for capacity; fix it with a test
-    # workflow before switching this back to macos-26.
-    runs-on: macos-26-intel
+    # Apple silicon first (much faster); when it has no capacity or fails,
+    # macos-intel below builds instead (fallback-test.yml, 2026-12-25: a
+    # failed and a cancelled first job both started it).
+    runs-on: macos-26
     env:
       # Developer ID signing and notarization run only when these secrets are
       # set (see docs/RELEASING.md); otherwise the app is signed ad hoc.

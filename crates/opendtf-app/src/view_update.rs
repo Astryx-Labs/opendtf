@@ -43,6 +43,16 @@ fn link_button(k: &Kit, title: &str, key: &str, url: String, variant: ButtonVari
         .key(key.to_string())
 }
 
+/// What's new: the release's notes in the app (`State::preview_whats_new`).
+fn whats_new_button(k: &Kit, key: &str, r: &Release) -> El {
+    let r = r.clone();
+    Button::new("What's new")
+        .variant(ButtonVariant::Ghost)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.preview_whats_new(&r, tx))
+        .build(k)
+        .key(key.to_string())
+}
+
 fn small_link(k: &Kit, title: &str, key: &str, url: String) -> El {
     Button::new(title.to_string())
         .variant(ButtonVariant::Ghost)
@@ -150,13 +160,7 @@ fn ready_chip(s: &State, k: &Kit, layer: &mut Vec<El>, r: &Release) -> El {
                 .gap(6.0)
                 .center_y()
                 .child(restart_button(k, waits))
-                .child(link_button(
-                    k,
-                    "What's new",
-                    "update-whats-new",
-                    r.html_url.clone(),
-                    ButtonVariant::Ghost,
-                ))
+                .child(whats_new_button(k, "update-whats-new", r))
                 .child(el().grow(1.0))
                 .child(
                     Button::new("Later")
@@ -202,7 +206,6 @@ fn download_url(r: &Release) -> String {
 /// What a newer release offers (announced only): what's new, how to get
 /// it, skip.
 fn available(s: &State, k: &Kit, r: &Release, skip: bool) -> El {
-    let what = r.html_url.clone();
     let mut out = col()
         .w_full()
         .gap(10.0)
@@ -241,13 +244,7 @@ fn available(s: &State, k: &Kit, r: &Release, skip: bool) -> El {
                 download_url(r),
                 ButtonVariant::Contrast,
             ))
-            .child(link_button(
-                k,
-                "What's new",
-                "update-whats-new",
-                what,
-                ButtonVariant::Ghost,
-            ))
+            .child(whats_new_button(k, "update-whats-new", r))
             .child(el().grow(1.0))
             .children(skip.then(|| {
                 Button::new("Skip this version")
@@ -417,13 +414,8 @@ fn card_state(s: &State, k: &Kit) -> Card {
         if waits {
             c_.detail.push(updater::WAIT_PRINTING.into());
         }
-        c_.actions.push(link_button(
-            k,
-            "What's new",
-            "prefs-update-whats-new",
-            r.release.html_url.clone(),
-            ButtonVariant::Ghost,
-        ));
+        c_.actions
+            .push(whats_new_button(k, "prefs-update-whats-new", &r.release));
         c_.actions.push(restart_button(k, waits));
         c_.skip = Some(r.release.tag.clone());
         return c_;
@@ -512,13 +504,8 @@ fn card_state(s: &State, k: &Kit) -> Card {
             } else {
                 c_.detail.push("It downloads in the background.".into());
             }
-            c_.actions.push(link_button(
-                k,
-                "What's new",
-                "prefs-update-whats-new",
-                r.html_url.clone(),
-                ButtonVariant::Ghost,
-            ));
+            c_.actions
+                .push(whats_new_button(k, "prefs-update-whats-new", r));
             c_.actions.push(link_button(
                 k,
                 "Download",
@@ -737,36 +724,73 @@ pub fn whats_new(s: &State, k: &Kit, layer: &mut Vec<El>) {
             stick_bottom: false,
         })
         .child(notes_view(&w.notes).key("whats-new-notes"));
-    let footer = row()
-        .w_full()
-        .gap(6.0)
-        .center_y()
-        .children(
-            (!url.is_empty())
-                .then(|| small_link(k, "Full release notes on GitHub", "whats-new-github", url)),
-        )
-        .child(
-            Button::new("Settings › Updates")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press(|s: &mut State| {
-                    s.whats_new = None;
-                    s.open_prefs();
-                    s.prefs_open_page(crate::prefs::Page::Updates);
-                })
-                .build(k)
-                .key("whats-new-settings"),
-        )
-        .child(el().grow(1.0))
-        .child(
-            Button::new("Got it")
-                .variant(ButtonVariant::Contrast)
-                .on_press(|s: &mut State| s.whats_new = None)
-                .build(k)
-                .key("whats-new-ok"),
-        );
+    let ahead = w.ahead;
+    let ready = ahead && s.update_ready().is_some();
+    let footer =
+        if ahead {
+            // Before installing: the notes the update brought, then install.
+            row()
+                .w_full()
+                .gap(6.0)
+                .center_y()
+                .children((!url.is_empty()).then(|| {
+                    small_link(k, "Release page on GitHub", "whats-new-github", url.clone())
+                }))
+                .child(el().grow(1.0))
+                .child(
+                    Button::new(if ready { "Later" } else { "Close" })
+                        .variant(if ready {
+                            ButtonVariant::Ghost
+                        } else {
+                            ButtonVariant::Contrast
+                        })
+                        .on_press(|s: &mut State| s.whats_new = None)
+                        .build(k)
+                        .key("whats-new-ok"),
+                )
+                .children(ready.then(|| restart_button(k, s.update_waits())))
+        } else {
+            row()
+                .w_full()
+                .gap(6.0)
+                .center_y()
+                .children((!url.is_empty()).then(|| {
+                    small_link(k, "Full release notes on GitHub", "whats-new-github", url)
+                }))
+                .child(
+                    Button::new("Settings › Updates")
+                        .variant(ButtonVariant::Ghost)
+                        .control_size(ControlSize::Small)
+                        .on_press(|s: &mut State| {
+                            s.whats_new = None;
+                            s.open_prefs();
+                            s.prefs_open_page(crate::prefs::Page::Updates);
+                        })
+                        .build(k)
+                        .key("whats-new-settings"),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    Button::new("Got it")
+                        .variant(ButtonVariant::Contrast)
+                        .on_press(|s: &mut State| s.whats_new = None)
+                        .build(k)
+                        .key("whats-new-ok"),
+                )
+        };
+    let about = if !ahead {
+        format!("Updated from {}", w.from)
+    } else if ready {
+        if s.update_waits() {
+            format!("Ready to install after printing · you have {}", w.from)
+        } else {
+            format!("Ready to install · you have {}", w.from)
+        }
+    } else {
+        format!("Available · you have {}", w.from)
+    };
     Dialog::new("whats-new", format!("What's new in OpenDTF {}", w.version))
-        .description(format!("Updated from {}", w.from))
+        .description(about)
         .width(560.0)
         .fit()
         .body_padded(true)

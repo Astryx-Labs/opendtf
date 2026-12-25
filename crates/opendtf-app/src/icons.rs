@@ -407,3 +407,15 @@ icon!(
     "odtf-download",
     r#"<path d="M12 4v11M7 10l5 5 5-5M5 19h14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
 );
+
+icon!(
+    HOME_CAP,
+    "odtf-home-cap",
+    r#"<path d="M4 12l8-7 8 7M7 10v9h10v-9" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+
+icon!(
+    CLOCK,
+    "odtf-clock",
+    r#"<circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="2" fill="none"/><path d="M12 8v4l3 2" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>"#
+);

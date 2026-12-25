@@ -247,6 +247,15 @@ impl Page {
                 "schedule",
                 "overnight",
                 "maintenance history",
+                "full maintenance",
+                "first connect",
+                "daily",
+                "awake",
+                "sleep",
+                "waste ink bottle",
+                "waste",
+                "emptied",
+                "battery",
             ],
             Page::WhiteInk => &[
                 "white ink",
@@ -520,6 +529,16 @@ pub struct Prefs {
     pub white_kick: bool,
     /// Windows, advanced: Settings › Connection › USB ports (off by default).
     pub usb_ports: crate::usb_ports::UsbPorts,
+    /// Settings › Maintenance: offer Full maintenance on the day's first
+    /// connect (on by default; `daily.rs`).
+    pub daily_offer: bool,
+    /// When it was last offered, seconds since 1970 (once a day).
+    pub daily_offered: i64,
+    /// Settings › Maintenance: keep the computer awake from 30 minutes
+    /// before a scheduled run until it's done (on by default).
+    pub keep_awake: bool,
+    /// Settings › Maintenance › Waste ink bottle (`waste.rs`).
+    pub waste: crate::waste::Waste,
 }
 
 /// The white-ink timing the user set: run times in seconds, intervals in
@@ -684,6 +703,10 @@ impl Default for Prefs {
             last_printer_activity: 0,
             usb_ports: crate::usb_ports::UsbPorts::default(),
             white_kick: true,
+            daily_offer: true,
+            daily_offered: 0,
+            keep_awake: true,
+            waste: crate::waste::Waste::default(),
         }
     }
 }
@@ -1215,6 +1238,9 @@ mod tests {
             ("maint_history", Page::Maintenance, "maintenance history"),
             ("usb_ports", Page::Connection, "usb ports"),
             ("white_kick", Page::WhiteInk, "after start-up"),
+            ("daily_offer", Page::Maintenance, "first connect"),
+            ("keep_awake", Page::Maintenance, "awake"),
+            ("waste", Page::Maintenance, "waste ink bottle"),
         ];
         for (field, page, word) in place {
             assert!(
@@ -1350,6 +1376,17 @@ mod tests {
                 new_port: crate::usb_ports::NewPort::Colorbox,
             },
             white_kick: false,
+            daily_offer: false,
+            daily_offered: 1_798_000_000,
+            keep_awake: false,
+            waste: crate::waste::Waste {
+                since: 1_798_000_000,
+                cleans: 3,
+                pump_s: 54.9,
+                rate: Some(0.001),
+                learned: 1,
+                ..Default::default()
+            },
         }
     }
 
