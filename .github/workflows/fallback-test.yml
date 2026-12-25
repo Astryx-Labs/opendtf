@@ -35,7 +35,6 @@ jobs:
     steps:
       - run: |
           echo "first job result: ${{ needs.primary.result }}"
-          echo "cancelled(): ${{ cancelled() }}  failure(): ${{ failure() }}"
           echo "the fallback ran"
 
   report:
