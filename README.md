@@ -236,6 +236,7 @@ The first time you open OpenDTF, it asks one question:
 1. Plug the printer into USB and switch it on.
 2. OpenDTF finds it and starts it with its built-in start-up. There are no capture files or setup scripts. The printer runs its own routine first (about a minute); OpenDTF waits for it.
 3. The printer button at the top right reads **M1630 Pro ready**. Click it for film and carriage moves and the maintenance steps; the quick moves beside it feed the film, move the carriage and Home & cap.
+4. Not an M1630 Pro, or printing the full width? Measure the carriage travel once in **Settings › Printer › Calibration › Measure…**: it walks the carriage out in small checked steps, homes and caps, and sets the printable width for your printer.
 
 ![The workspace, with its areas numbered](docs/guide/img/annotated-overview.jpg)
 

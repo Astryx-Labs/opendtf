@@ -699,24 +699,12 @@ fn media_page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         card(Some(card_title("Media for new sheets")), media_rows),
         card(
             Some(card_title("Layout")),
-            // Design only: the start margin is the printer's (hidden).
-            s.printer_tools()
-                .then(|| {
-                    setting(
-                        "Start margin",
-                        "How far from the carriage's home end printing begins (Colorbox: 105 \
-                         mm).",
-                        field(s, k, F_MARGIN, "Start margin", "mm", false),
-                    )
-                    .key("prefs-start-margin")
-                })
-                .into_iter()
-                .chain([setting(
-                    "Gap",
-                    "Spaces new and auto-nested items.",
-                    field(s, k, F_GAP, "Gap", unit, true),
-                )])
-                .collect(),
+            // The start margin is in Calibration, with the carriage travel.
+            vec![setting(
+                "Gap",
+                "Spaces new and auto-nested items.",
+                field(s, k, F_GAP, "Gap", unit, true),
+            )],
         ),
         apply_card(k),
     ]
@@ -1110,69 +1098,61 @@ fn calibration(s: &State, k: &Kit) -> Vec<El> {
     ));
     let travel_row = setting(
         "Carriage travel",
-        &format!(
-            "Measured once on your printer. Printable width {} at the {:.0} mm margin.",
-            s.fmt_len(media::printable_width_mm(
-                s.print.margin_mm,
-                profile.max_travel
-            )),
-            s.print.margin_mm
-        ),
+        "How far the carriage can go from home on this printer. Prints that would go further \
+         are stopped in Preflight, before anything moves.",
         row()
             .gap(10.0)
             .center_y()
             .child(value_text(format!("{} counts", fmt_thousands(travel))))
             .child(if calibrated {
-                badge("Calibrated", green())
+                badge("Measured", green())
             } else {
-                badge("Default", muted())
-            }),
-    );
-    let mut carriage = vec![travel_row];
+                badge("Not measured", amber())
+            })
+            .child(
+                Button::new("Measure…")
+                    .variant(ButtonVariant::Contrast)
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut State| s.travel_ask())
+                    .build(k)
+                    .key("prefs-travel-measure"),
+            ),
+    )
+    .key("prefs-travel");
+    let start_row = setting(
+        "Print start from home",
+        &format!(
+            "Where printing begins (the X margin; Colorbox: 105 mm). Printable width at this \
+             start: {}.",
+            s.fmt_len(media::printable_width_mm(
+                s.print.margin_mm,
+                profile.max_travel
+            ))
+        ),
+        field(s, k, F_MARGIN, "Print start from home", "mm", false),
+    )
+    .key("prefs-start-margin");
+    let mut carriage = vec![travel_row, start_row];
     if let Some(e) = err {
         carriage.push(card_note(format!("printer.toml: {e}")).key("prefs-travel-err"));
     }
-    carriage.push(
-        col()
-            .w_full()
-            .px(18.0)
-            .py(12.0)
-            .gap(8.0)
-            .child(
-                text(
-                    "To recalibrate, quit OpenDTF and run this in Terminal (a dry run; add \
-                     --i-am-at-the-printer to move the carriage). It steps out in small checked \
-                     moves, stops at the end sensor, caps the head and saves the travel to \
-                     printer.toml."
-                        .to_string(),
-                )
-                .font(CAPTION)
-                .color(muted())
-                .w_full()
-                .wrap(),
+    if !calibrated {
+        carriage.push(
+            card_note(
+                "Not measured: OpenDTF is using the M1630 Pro's travel. Other printers, like \
+                 the original M1630, can stop shorter. Measure it once before printing wide \
+                 sheets.",
             )
-            .child(
-                row()
-                    .w_full()
-                    .px(10.0)
-                    .py(6.0)
-                    .radius(6.0)
-                    .fill(well())
-                    .border(1.0, c(0x2a2e37))
-                    .child(
-                        text("opendtf travel-test --from 13000 --to 13930".to_string())
-                            .font(type_::LABEL.mono())
-                            .color(txt()),
-                    ),
-            ),
-    );
+            .key("prefs-travel-note"),
+        );
+    }
     vec![
         card(Some(card_title("Two-way alignment")), bidi),
         card(Some(card_title("Carriage")), carriage),
     ]
 }
 
-fn fmt_thousands(v: impl std::fmt::Display) -> String {
+pub(crate) fn fmt_thousands(v: impl std::fmt::Display) -> String {
     let s = v.to_string();
     let mut out = String::new();
     for (i, ch) in s.chars().enumerate() {

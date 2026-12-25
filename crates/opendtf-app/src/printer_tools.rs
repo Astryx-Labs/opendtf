@@ -687,7 +687,11 @@ mod tests {
         st.open_prefs();
         st.prefs_open_page(Page::Media);
         let mut pr = app(st);
-        assert!(has(&pr, "prefs-start-margin") && has(&pr, "prefs-page-print-defaults"));
+        assert!(has(&pr, "prefs-page-print-defaults"));
+        // The start margin lives with the carriage travel, in Calibration.
+        pr.state.prefs_open_page(Page::Calibration);
+        settle(&mut pr);
+        assert!(has(&pr, "prefs-start-margin") && has(&pr, "prefs-travel-measure"));
         pr.state.prefs_open_page(Page::PrintDefaults);
         settle(&mut pr);
         assert!(words(&pr).iter().any(|w| w == "Print speed"));

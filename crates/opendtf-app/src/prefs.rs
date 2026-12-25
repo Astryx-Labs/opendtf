@@ -177,7 +177,6 @@ impl Page {
                 "sheet",
                 "width",
                 "size",
-                "start margin",
                 "gap",
                 "spacing",
                 "apply to this sheet",
@@ -233,6 +232,10 @@ impl Page {
                 "printable width",
                 "travel-test",
                 "calibrate",
+                "measure",
+                "start margin",
+                "print start",
+                "x margin",
             ],
             Page::Maintenance => &[
                 "head cleaning",
@@ -1198,7 +1201,7 @@ mod tests {
         // Each user-facing Prefs field, and a word on the page that holds it.
         let place: &[(&str, Page, &str)] = &[
             ("media", Page::Media, "roll"),
-            ("margin_mm", Page::Media, "start margin"),
+            ("margin_mm", Page::Calibration, "start margin"),
             ("gap_mm", Page::Media, "gap"),
             ("print_speed", Page::PrintDefaults, "print speed"),
             ("inch", Page::General, "units"),

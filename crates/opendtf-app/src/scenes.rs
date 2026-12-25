@@ -1749,6 +1749,8 @@ pub const SCENES: &[Scene] = &[
     ("update-chip-popover", scene_update_chip_popover),
     ("whats-new-ahead", scene_whats_new_ahead),
     ("daily-offer", scene_daily_offer),
+    ("travel-confirm", scene_travel_confirm),
+    ("travel-done", scene_travel_done),
     ("waste-learned", scene_waste_learned),
     ("waste-dialog", scene_waste_dialog),
     ("update-waiting-print", scene_update_waiting_print),
@@ -2154,10 +2156,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.8.0");
+    s.scene_version = Some("1.8.1");
     let r = crate::update::Release {
-        tag: "v1.8.1".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.1".into(),
+        tag: "v1.8.2".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.2".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2178,13 +2180,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.8.1 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.8.2 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.8.1 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.8.2 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2255,6 +2257,25 @@ fn scene_waste_dialog(s: &mut State) {
     s.waste_answer = Some(Some(2));
 }
 
+/// Settings › Calibration with the travel dialog's result (Ben's numbers).
+fn scene_travel_done(s: &mut State) {
+    prefs_page(s, crate::prefs::Page::Calibration);
+    s.travel_ui = Some(crate::travel_ui::TravelUi::Done(
+        opendtf_usb::travel::TravelOutcome {
+            last_clear: Some(12_000),
+            stopped: Some("carriage stopped at 12030, target 12100".into()),
+            max_travel: Some(11_970),
+            returned: Ok(()),
+        },
+    ));
+}
+
+/// The travel dialog's confirmation.
+fn scene_travel_confirm(s: &mut State) {
+    prefs_page(s, crate::prefs::Page::Calibration);
+    s.travel_ui = Some(crate::travel_ui::TravelUi::Confirm { at_printer: true });
+}
+
 /// What's new from the update notice, before installing.
 fn scene_whats_new_ahead(s: &mut State) {
     scene_whats_new(s);
@@ -2264,18 +2285,18 @@ fn scene_whats_new_ahead(s: &mut State) {
     }
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.8.1".
+/// The first launch after an update: "What's new in OpenDTF 1.8.2".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.8.1".into(),
-        from: "1.8.0".into(),
+        version: "1.8.2".into(),
+        from: "1.8.1".into(),
         notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.8.0...v1.8.1"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.8.1...v1.8.2"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.1".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.2".into(),
         ahead: false,
     });
 }

@@ -12,7 +12,7 @@
   <h1>User Guide</h1>
   <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
-  <div class="meta"><span>Version 1.8.0</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
+  <div class="meta"><span>Version 1.8.1</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
 </section>
 
 <nav class="toc">
@@ -274,7 +274,7 @@
   <li><b>Align and distribute</b> to each other (<span class="ui">Selection</span>) or to the media (<span class="ui">Media</span>).</li>
   <li><b>Copies</b> adds more of the selected item. <b>Step and repeat</b> fills rows and columns.</li>
   <li><b>Auto-nest</b> packs everything onto the least film, by bounding box or by the artwork's real shape, with rotation.</li>
-  <li><b>Media:</b> a roll (13 in / 330 mm, 30 cm, 24 in / 610 mm, 60 cm, or custom) or a cut sheet (A4, A3, A3+, Letter, Tabloid, 13 × 19 in or custom). The <b>gap</b> between items and the start margin are in Settings → New sheets → Media &amp; layout.</li>
+  <li><b>Media:</b> a roll (13 in / 330 mm, 30 cm, 24 in / 610 mm, 60 cm, or custom) or a cut sheet (A4, A3, A3+, Letter, Tabloid, 13 × 19 in or custom). The <b>gap</b> between items is in Settings → New sheets → Media &amp; layout; the start margin (<span class="ui">Print start from home</span>) is in Settings → Printer → Calibration.</li>
   <li><b>Long prints:</b> on a roll, a print can be as long as the film. OpenDTF streams it to the printer instead of building one huge job file. The sheet itself still has to fit in memory: OpenDTF uses at most a quarter of the computer's RAM for it (on an 8 GB computer, a 13-inch sheet about 3 m long). A longer sheet gets a message; print it as shorter sheets.</li>
 </ul>
 <figure><img src="../screenshots/gang-sheet.png" alt="Shape-aware auto-nest"><figcaption>Shape-aware auto-nest with rotation.</figcaption></figure>
@@ -642,8 +642,15 @@
 </ol>
 <figure><img src="img/prefs-calibration.jpg" alt="Calibration"><figcaption>Settings → Printer → Calibration: two-way alignment per speed and the carriage travel.</figcaption></figure>
 
-<h2>Carriage travel</h2>
-<p>The carriage's travel is measured once per printer, which sets the printable width. Calibration shows it, with a <span class="ui">Calibrated</span> badge. To measure it again, quit OpenDTF and run the command shown on that page in a terminal.</p>
+<h2 id="travel">Carriage travel</h2>
+<p>How far the carriage can go from home sets the printable width. <b>Settings → Printer → Calibration → Carriage</b> shows it, with <span class="ui">Measured</span> or <span class="ui">Not measured</span>. A printer that hasn't been measured uses the M1630 Pro's travel; other printers, like the original M1630, can stop shorter, so measure once before printing wide sheets. Prints that would go further are stopped in Preflight, before anything moves.</p>
+<ol class="steps">
+  <li>Click <span class="ui">Measure…</span>, check nothing is in the carriage's path, and switch on <span class="ui">I'm at the printer</span>. Stay at the printer, with a hand near the power switch.</li>
+  <li><span class="ui">Start</span>: the carriage moves slowly to 353 mm from home, then out in 3.5 mm steps, and 1 mm steps past 406 mm, checked after each one. It stops at the first step it doesn't reach, or at OpenDTF's own limit, then goes home and caps the head. About 2 minutes. <span class="ui">Stop</span> ends it before the next step; nothing is saved.</li>
+  <li>The result shows how far it went, the travel to save (30 counts back) and the printable width. <span class="ui">Save</span> keeps it for this printer; with a measurement already saved, <span class="ui">Keep</span> leaves that one.</li>
+</ol>
+<div class="callout warn"><b>If the printer stops answering at the end</b>Some boards lock when the carriage meets the end of its travel. Switch the printer off, slide the carriage back home by hand (by the carriage, not the print head), then switch it on. The measurement is kept.</div>
+<p><b>Print start from home</b>, on the same page, is where printing begins (the X margin; Colorbox: 105 mm). Your printer's panel may show its own margin; a smaller start leaves more width.</p>
 
 <!-- ───────────────────────────────── 10 ───────────────────────────────── -->
 <h1 class="chapter" id="settings"><span class="num">10</span>Settings reference</h1>
@@ -666,13 +673,13 @@
   <tr><td>Printer tools</td><td>I print on a Lancelot M1630 Pro (on, or off for design and export only; chapter 2) · Windows: Install driver… if it's missing · Linux: the USB permission command if the rule is missing</td></tr>
   <tr><td>Updates</td><td>Install updates automatically (on by default) · Check for updates (on by default) · the current status · Restart to install · Check now · Skip this version</td></tr>
   <tr><td colspan="2"><b>New sheets</b></td></tr>
-  <tr><td>Media &amp; layout</td><td>Roll or sheet · roll width or sheet size · start margin · gap between items · Apply to this sheet</td></tr>
+  <tr><td>Media &amp; layout</td><td>Roll or sheet · roll width or sheet size · gap between items · Apply to this sheet</td></tr>
   <tr><td>Shirt sizes</td><td>Groups (Adult, Youth, your own) and each size's Max W and Max H · + Add size · + Add group · double-click a value to reset it · Reset to defaults (chapter 5)</td></tr>
   <tr><td>Print defaults</td><td>Print speed for new sheets · Apply to this sheet</td></tr>
   <tr><td>Hot folder</td><td>Watch a hot folder · folder · layout of new files · move processed files (chapter 8)</td></tr>
   <tr><td colspan="2"><b>Printer</b></td></tr>
   <tr><td>Connection</td><td>Printer status · start-up script (built in) · Fast head start-up (on by default) · settings folder · last start-up and its time · USB driver switch (Windows)</td></tr>
-  <tr><td>Calibration</td><td>Two-way alignment per speed · carriage travel</td></tr>
+  <tr><td>Calibration</td><td>Two-way alignment per speed · carriage travel (Measure…) · print start from home</td></tr>
   <tr><td>Maintenance</td><td>Clean during long prints (Off, 400, 800 or 1600 passes) · passes since last clean · scheduled maintenance: schedules, their steps and busy rules · Run now: nozzle check, head cleaning, power flush, load ink · maintenance history</td></tr>
   <tr><td>White ink</td><td>Stirring: run time (s) and interval (min), Lancelot default 60 s every 30 min · Circulation: run time (s) and interval (min), Lancelot default 60 s every 1438 min · Reset to Lancelot defaults (or each card's Reset). Sent to a started, idle printer at once, else at its next start-up</td></tr>
   <tr><td>Panel &amp; cutter</td><td>Keep the printer's panel on the ready screen, so its front-panel keys work while OpenDTF runs · Manual cutter (the printer's Film Cutting Switch)</td></tr>

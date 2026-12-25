@@ -90,9 +90,13 @@ pub fn plan_x(from: i32, to: i32, limits: &Limits) -> Result<XMove, MoveError> {
     plan_x_with(from, to, limits, PROFILE_SLOW)
 }
 
-/// Hard compile-time ceiling for any print-job carriage target. The far-end
-/// stop sensor latches the printer (until a power cycle) somewhere between
-/// 13 001 and 13 966 counts; no calibration can raise a target above this.
+/// Hard compile-time ceiling for any print-job carriage target; no
+/// calibration can raise a target above this. On the M1630 Pro the travel
+/// ends at ≈ 14 055 counts (`opendtf end-probe`, 2026-12-25: 14 051 cleared,
+/// the step to 14 060 bounced back to 13 990 with 0x400F still 0x19). The
+/// board then refuses every move until it's switched off, and the carriage
+/// must be slid home by hand before switching it on (the "latch" seen near
+/// 13 966 on 2026-12-18). 13 900 keeps ≈ 5 mm from that end.
 pub const TRAVEL_CEILING: i32 = 13_900;
 
 /// Highest position proven safe on 2026-12-18 (status normal): the default

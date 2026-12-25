@@ -1,8 +1,10 @@
 //! Carriage travel calibration (`opendtf travel-test`).
 //!
-//! The far end of carriage travel has a stop sensor that **latches the
-//! printer until a power cycle** somewhere between 13 001 and 13 966 counts
-//! (2026-12-18). The test walks the carriage out in small checked steps,
+//! The far end of carriage travel: on the M1630 Pro at ≈ 14 055 counts,
+//! where the carriage meets the end, bounces back ≈ 60 counts and the board
+//! **refuses every move until it's switched off** (the carriage then has to
+//! be slid home by hand). 0x400F stayed 0x19 there (`opendtf end-probe`,
+//! 2026-12-25); on 2026-12-18 the same lock was seen near 13 966. The test walks the carriage out in small checked steps,
 //! reads `0x400F` after every step and stops at the first sign of the end
 //! sensor (any value but the resting 0x19 / 0x13; 0x17 was seen at the end)
 //! or of a missed target. It then brings the carriage home, parks and caps,
@@ -150,9 +152,47 @@ pub fn run_travel_test(
         "carriage at {current}; {} moves to {to} in {step}-count steps",
         targets.len()
     ));
+    Ok(walk(io, &targets, log))
+}
+
+/// The in-app walk: one move to `from`, `coarse` steps up to `fine_from`,
+/// then `fine` steps to `to`, so a short printer meets its end at most one
+/// fine step into a move.
+pub fn run_travel_walk(
+    io: &mut dyn TravelIo,
+    from: i32,
+    fine_from: i32,
+    coarse: i32,
+    fine: i32,
+    to: i32,
+    log: &mut dyn FnMut(&str),
+) -> Result<TravelOutcome, String> {
+    if !(STEP_RANGE.0..=STEP_RANGE.1).contains(&fine) || to > TRAVEL_TEST_MAX || fine_from <= from {
+        return Err("bad walk: steps or end out of range".into());
+    }
+    let st = io.status()?;
+    if !status_clear(st) {
+        return Err(format!(
+            "printer is not at rest normally (400f={st:#04x}); switch it off and on first"
+        ));
+    }
+    let current = io.position()?;
+    let mut targets = travel_targets(current, Some(from), fine_from, coarse)?;
+    let mut at = targets.last().copied().unwrap_or(current);
+    while at < to {
+        at = (at + fine).min(to);
+        targets.push(at);
+    }
+    log(&format!(
+        "carriage at {current}; to {from}, {coarse}-count steps to {fine_from}, then {fine}-count steps to {to}"
+    ));
+    Ok(walk(io, &targets, log))
+}
+
+fn walk(io: &mut dyn TravelIo, targets: &[i32], log: &mut dyn FnMut(&str)) -> TravelOutcome {
     let mut last_clear = None;
     let mut stopped = None;
-    for &t in &targets {
+    for &t in targets {
         let got = match io.move_to(t) {
             Ok(p) => p,
             Err(e) => {
@@ -183,12 +223,12 @@ pub fn run_travel_test(
     }
     log("bringing the carriage home");
     let returned = io.home_and_cap(log);
-    Ok(TravelOutcome {
+    TravelOutcome {
         last_clear,
         max_travel: last_clear.map(travel_for),
         stopped,
         returned,
-    })
+    }
 }
 
 impl TravelIo for Printer {
@@ -213,6 +253,148 @@ impl TravelIo for Printer {
         self.return_home_and_cap(log)
             .map(|_| ())
             .map_err(|e| e.to_string())
+    }
+}
+
+/// `opendtf end-probe`: find where the carriage's travel ends (a sensor or
+/// the frame) in tiny checked steps. Its default end: 14 000 was cleared
+/// with nothing tripping on 2026-12-25.
+pub const PROBE_MAX: i32 = 14_000;
+/// The furthest `--to` allowed (≈ 21 mm past 14 000).
+pub const PROBE_HARD_MAX: i32 = 14_600;
+/// The probe starts here (cleared by the in-app walk on 2026-12-25).
+pub const PROBE_FROM: i32 = 13_900;
+/// Its step: 5 counts (0.18 mm).
+pub const PROBE_STEP: i32 = 5;
+/// Moves the probe may make.
+pub const PROBE_LIMITS: Limits = Limits {
+    min_target: 40,
+    max_target: PROBE_HARD_MAX,
+    plausible: (-50, PROBE_HARD_MAX + 100),
+    max_step: PROBE_HARD_MAX,
+};
+
+/// What the end probe needs: [`TravelIo`] plus a move allowed up to
+/// [`PROBE_HARD_MAX`].
+pub trait ProbeIo: TravelIo {
+    fn probe_move_to(&mut self, to: i32) -> Result<i32, String>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeOutcome {
+    /// The last position reached with a clear status.
+    pub last_clear: Option<i32>,
+    /// Where it stopped and why (the sensor, a missed step, an error), or
+    /// `None` if it reached its end with nothing tripping.
+    pub tripped: Option<(i32, String)>,
+    /// `0x400F` after the stop, if it could be read.
+    pub status_after: Option<u8>,
+    /// Bringing the carriage home and capping.
+    pub returned: Result<(), String>,
+}
+
+/// [`run_end_probe_to`] from [`PROBE_FROM`] to [`PROBE_MAX`].
+pub fn run_end_probe(
+    io: &mut dyn ProbeIo,
+    log: &mut dyn FnMut(&str),
+) -> Result<ProbeOutcome, String> {
+    run_end_probe_to(io, PROBE_FROM, PROBE_MAX, log)
+}
+
+/// One move to `from` (10 000..=14 000, the distance cleared), then
+/// [`PROBE_STEP`] steps to `to` (at most [`PROBE_HARD_MAX`]), reading
+/// `0x400F` after each and stopping at the first sign of a sensor or a
+/// missed step (the frame); then home and cap. Saves nothing.
+pub fn run_end_probe_to(
+    io: &mut dyn ProbeIo,
+    from: i32,
+    to: i32,
+    log: &mut dyn FnMut(&str),
+) -> Result<ProbeOutcome, String> {
+    if !(10_000..=PROBE_MAX).contains(&from) {
+        return Err(format!(
+            "--from must be 10000..={PROBE_MAX} (the distance cleared)"
+        ));
+    }
+    if to <= from || to > PROBE_HARD_MAX {
+        return Err(format!(
+            "--to must be above --from and at most {PROBE_HARD_MAX}"
+        ));
+    }
+    let st = io.status()?;
+    if !status_clear(st) {
+        return Err(format!(
+            "printer is not at rest normally (400f={st:#04x}); power-cycle first"
+        ));
+    }
+    let current = io.position()?;
+    if current < PROBE_LIMITS.plausible.0 || current > PROBE_LIMITS.plausible.1 {
+        return Err(format!("carriage at {current}: position not trusted"));
+    }
+    let mut targets = Vec::new();
+    if current < from {
+        targets.push(from);
+    }
+    let mut at = from.max(current);
+    while at < to {
+        at = (at + PROBE_STEP).min(to);
+        targets.push(at);
+    }
+    log(&format!(
+        "carriage at {current}; to {from}, then {PROBE_STEP}-count steps up to {to}"
+    ));
+    let mut last_clear = None;
+    let mut tripped = None;
+    for &t in &targets {
+        let got = match io.probe_move_to(t) {
+            Ok(p) => p,
+            Err(e) => {
+                tripped = Some((t, format!("move to {t} failed: {e}")));
+                break;
+            }
+        };
+        let st = match io.status() {
+            Ok(v) => v,
+            Err(e) => {
+                tripped = Some((got, format!("status read failed: {e}")));
+                break;
+            }
+        };
+        if !status_clear(st) {
+            tripped = Some((
+                got,
+                format!("end sensor: 400f={st:#04x} at {got} (target {t})"),
+            ));
+            break;
+        }
+        if (got - t).abs() > ARRIVE_TOL {
+            tripped = Some((got, format!("carriage stopped at {got}, target {t}")));
+            break;
+        }
+        log(&format!("clear at {got} (400f={st:#04x})"));
+        last_clear = Some(got.min(t));
+    }
+    let status_after = io.status().ok();
+    match &tripped {
+        Some((_, why)) => log(&format!("stopped: {why}")),
+        None => log(&format!("reached {to} with nothing tripping")),
+    }
+    log("bringing the carriage home and capping");
+    let returned = io.home_and_cap(log);
+    Ok(ProbeOutcome {
+        last_clear,
+        tripped,
+        status_after,
+        returned,
+    })
+}
+
+impl ProbeIo for Printer {
+    fn probe_move_to(&mut self, to: i32) -> Result<i32, String> {
+        self.pump_off().map_err(|e| e.to_string())?;
+        let from = TravelIo::position(self)?;
+        let m = plan_x_with(from, to, &PROBE_LIMITS, PROFILE_SLOW).map_err(|e| e.to_string())?;
+        self.execute_x(&m).map_err(|e| e.to_string())
     }
 }
 
@@ -279,6 +461,25 @@ pub mod sim {
             self.pos = 2;
             self.homed = true;
             Ok(())
+        }
+    }
+
+    impl ProbeIo for SimCarriage {
+        fn probe_move_to(&mut self, to: i32) -> Result<i32, String> {
+            if self.latched {
+                return Err("board refuses moves (latched)".into());
+            }
+            let m = plan_x_with(self.pos, to, &PROBE_LIMITS, PROFILE_SLOW)
+                .map_err(|e| e.to_string())?;
+            self.moves.push(m.to);
+            match self.sensor_at {
+                Some(s) if to + 7 >= s => {
+                    self.pos = s;
+                    self.latched = true;
+                }
+                _ => self.pos = to + 3,
+            }
+            Ok(self.pos)
         }
     }
 }
@@ -376,5 +577,20 @@ mod tests {
         sim.latched = true;
         assert!(run_travel_test(&mut sim, None, 13_000, 100, &mut log).is_err());
         assert!(sim.moves.is_empty());
+    }
+
+    #[test]
+    fn the_end_probe_finds_the_sensor_and_never_passes_14_000() {
+        let mut c = sim::SimCarriage::at_home(Some(13_950));
+        let out = run_end_probe(&mut c, &mut |_| {}).unwrap();
+        assert_eq!(c.moves[0], PROBE_FROM);
+        assert!(c.moves.iter().all(|m| *m <= PROBE_MAX));
+        assert_eq!(out.tripped.as_ref().map(|t| t.0), Some(13_950));
+        assert!(out.returned.is_err(), "latched: power-cycle");
+        let mut free = sim::SimCarriage::at_home(None);
+        let out = run_end_probe(&mut free, &mut |_| {}).unwrap();
+        assert_eq!(out.tripped, None);
+        assert_eq!(free.moves.iter().max(), Some(&PROBE_MAX));
+        assert!(out.returned.is_ok() && free.homed);
     }
 }

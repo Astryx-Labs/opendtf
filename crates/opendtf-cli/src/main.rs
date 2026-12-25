@@ -250,6 +250,19 @@ enum Cmd {
         #[arg(long)]
         i_am_at_the_printer: bool,
     },
+    /// Find where the far-end sensor trips: from 13 900 in 5-count steps,
+    /// never past 14 000; saves nothing, then tries home and cap. Dry run on
+    /// the simulated carriage unless --i-am-at-the-printer.
+    EndProbe {
+        /// One move here first (10 000..=14 000, the distance cleared).
+        #[arg(long, default_value_t = opendtf_usb::travel::PROBE_FROM)]
+        from: i32,
+        /// Furthest position to try (at most 14 600).
+        #[arg(long, default_value_t = opendtf_usb::travel::PROBE_MAX)]
+        to: i32,
+        #[arg(long)]
+        i_am_at_the_printer: bool,
+    },
     /// Print a nozzle check (all 180 nozzles of every ink row). Dry run unless --i-am-at-the-printer.
     NozzleCheck {
         /// Write the pass buffer here (for checking with tools/raster_model.py).
@@ -601,6 +614,11 @@ fn main() -> Result<()> {
             from,
             i_am_at_the_printer,
         } => travel_test(to, step, from, i_am_at_the_printer),
+        Cmd::EndProbe {
+            from,
+            to,
+            i_am_at_the_printer,
+        } => end_probe(from, to, i_am_at_the_printer),
         Cmd::NozzleCheck {
             save_buffer,
             i_am_at_the_printer,
@@ -2042,6 +2060,36 @@ fn travel_test(to: i32, step: i32, from: Option<i32>, live: bool) -> Result<()> 
              Power-cycle the printer, run `opendtf init`, then check `opendtf position`."
         );
     }
+    Ok(())
+}
+
+fn end_probe(from: i32, to: i32, live: bool) -> Result<()> {
+    use opendtf_usb::travel::{self, sim::SimCarriage};
+    let mut log = |l: &str| println!("  {l}");
+    let out = if live {
+        let mut p = opendtf_usb::printer::Printer::open()?;
+        travel::run_end_probe_to(&mut p, from, to, &mut log).map_err(anyhow::Error::msg)?
+    } else {
+        println!("DRY RUN on a simulated carriage with its sensor at 13 950 (no USB):");
+        let mut sim = SimCarriage::at_home(Some(13_950));
+        travel::run_end_probe_to(&mut sim, from, to, &mut log).map_err(anyhow::Error::msg)?
+    };
+    println!("last clear: {:?}", out.last_clear);
+    match &out.tripped {
+        Some((at, why)) => println!("tripped at {at}: {why}"),
+        None => println!("reached {to} with nothing tripping"),
+    }
+    println!(
+        "0x400F after the stop: {:?}",
+        out.status_after.map(|v| format!("{v:#04x}"))
+    );
+    match &out.returned {
+        Ok(()) => println!("home and capped"),
+        Err(e) => println!(
+            "could not go home: {e}\nPower-cycle the printer, then: opendtf init && opendtf jog --home-and-cap --i-am-at-the-printer"
+        ),
+    }
+    println!("Nothing was saved.");
     Ok(())
 }
 

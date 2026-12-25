@@ -1204,6 +1204,78 @@ pub enum ManualOp {
     /// A front-panel arrow held down: one move until the key is released
     /// (the worker reads the key itself, CAPTURE014).
     PanelHold(HoldMove),
+    /// Settings › Calibration › Measure…: walk the carriage out in checked
+    /// steps to the end of its travel, then home and cap
+    /// ([`opendtf_usb::travel::run_travel_test`]); the outcome waits in
+    /// [`take_travel_result`].
+    MeasureTravel,
+}
+
+/// The in-app travel measurement starts its walk here: well inside any
+/// printer's travel (the original M1630 ends near 12 030), unlike the
+/// CLI's 13 000 approach, which suits only the M1630 Pro.
+pub const TRAVEL_MEASURE_FROM: i32 = 10_000;
+/// Its step: 100 counts (3.5 mm) up to [`TRAVEL_MEASURE_FINE_FROM`], then
+/// [`TRAVEL_MEASURE_FINE`] (1 mm), so a printer whose travel ends early
+/// meets its end at most 1 mm into a slow move.
+pub const TRAVEL_MEASURE_STEP: i32 = 100;
+/// Where the fine steps begin (the original M1630 ends near 12 030).
+pub const TRAVEL_MEASURE_FINE_FROM: i32 = 11_500;
+/// The fine step: 30 counts, 1 mm.
+pub const TRAVEL_MEASURE_FINE: i32 = 30;
+
+static TRAVEL_RESULT: std::sync::Mutex<Option<opendtf_usb::travel::TravelOutcome>> =
+    std::sync::Mutex::new(None);
+
+/// The last travel measurement's outcome (once).
+pub fn take_travel_result() -> Option<opendtf_usb::travel::TravelOutcome> {
+    TRAVEL_RESULT.lock().ok()?.take()
+}
+
+/// The printer, with Stop checked before every step of the walk.
+struct StoppableTravel<'a> {
+    p: &'a mut opendtf_usb::printer::Printer,
+    ctl: &'a JobControl,
+}
+
+impl opendtf_usb::travel::TravelIo for StoppableTravel<'_> {
+    fn position(&mut self) -> Result<i32, String> {
+        opendtf_usb::travel::TravelIo::position(self.p)
+    }
+    fn status(&mut self) -> Result<u8, String> {
+        opendtf_usb::travel::TravelIo::status(self.p)
+    }
+    fn move_to(&mut self, to: i32) -> Result<i32, String> {
+        if self.ctl.cancel_requested() {
+            return Err("stopped".into());
+        }
+        opendtf_usb::travel::TravelIo::move_to(self.p, to)
+    }
+    fn home_and_cap(&mut self, log: &mut dyn FnMut(&str)) -> Result<(), String> {
+        opendtf_usb::travel::TravelIo::home_and_cap(self.p, log)
+    }
+}
+
+/// Run the travel walk on any carriage (the printer, or the simulator in
+/// tests) and keep the outcome for the app.
+pub fn measure_travel(
+    io: &mut dyn opendtf_usb::travel::TravelIo,
+    log: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    let out = opendtf_usb::travel::run_travel_walk(
+        io,
+        TRAVEL_MEASURE_FROM,
+        TRAVEL_MEASURE_FINE_FROM,
+        TRAVEL_MEASURE_STEP,
+        TRAVEL_MEASURE_FINE,
+        opendtf_usb::travel::TRAVEL_TEST_MAX,
+        log,
+    )?;
+    let returned = out.returned.clone();
+    if let Ok(mut r) = TRAVEL_RESULT.lock() {
+        *r = Some(out);
+    }
+    returned
 }
 
 /// What a held printer-menu arrow moves.
@@ -1292,6 +1364,7 @@ impl ManualOp {
             ManualOp::HomeAndCap => "Carriage home, capping".into(),
             ManualOp::ManualCut => "Cutting the film (manual cutter)".into(),
             ManualOp::Hold(m) | ManualOp::PanelHold(m) => m.running().into(),
+            ManualOp::MeasureTravel => "Measuring carriage travel".into(),
         }
     }
     pub fn title(self) -> &'static str {
@@ -1302,6 +1375,7 @@ impl ManualOp {
             ManualOp::Feed(_) | ManualOp::FeedBack(_) => "Film feed",
             ManualOp::HomeAndCap => "Home & cap",
             ManualOp::ManualCut => "Manual cut",
+            ManualOp::MeasureTravel => "Carriage travel",
         }
     }
 }
@@ -1371,6 +1445,9 @@ pub fn run_manual(
                 }
             };
             return hold_with(printer, m, None, &mut keep, &mut interrupt, log);
+        }
+        ManualOp::MeasureTravel => {
+            return measure_travel(&mut StoppableTravel { p: printer, ctl }, log);
         }
         ManualOp::ManualCut => printer.cut_manual(log, ctl).map(|r| {
             log(&format!(

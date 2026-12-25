@@ -76,6 +76,7 @@ mod textart;
 mod textedit;
 mod theme;
 mod tools;
+mod travel_ui;
 #[cfg(test)]
 mod undo_tests;
 mod update;
@@ -101,6 +102,7 @@ mod view_queue;
 mod view_sched;
 mod view_shirt;
 mod view_tools;
+mod view_travel;
 mod view_update;
 mod view_usb_ports;
 mod view_waste;
@@ -1543,6 +1545,8 @@ pub struct State {
     /// "How full was the bottle?" is open, with the answer picked so far
     /// (an index into `waste::ANSWERS`).
     pub waste_answer: Option<Option<usize>>,
+    /// Settings › Calibration › Measure… (`travel_ui.rs`).
+    pub travel_ui: Option<travel_ui::TravelUi>,
     /// A run's next step has waited for a busy printer since then.
     pub sched_wait: Option<std::time::Instant>,
     /// Settings › Connection › USB ports: the new port to ask about.
@@ -1797,6 +1801,7 @@ impl Default for State {
             awake_checked: None,
             battery_warn: None,
             waste_answer: None,
+            travel_ui: None,
             sched_wait: None,
             port_prompt: None,
             port_prompt_later: Vec::new(),
@@ -1980,6 +1985,7 @@ impl State {
             || self.full_maint_confirm
             || self.daily_open
             || self.waste_answer.is_some()
+            || self.travel_ui.is_some()
             || self.cancel_confirm
             || self.driver_close_confirm
             || self.jog_open
@@ -2644,6 +2650,9 @@ impl State {
                                 }
                                 print::ManualOp::Hold(_) | print::ManualOp::PanelHold(_) => {
                                     now.last.clone()
+                                }
+                                print::ManualOp::MeasureTravel => {
+                                    "Carriage travel measured; head capped.".to_string()
                                 }
                             })
                         }
@@ -6472,6 +6481,7 @@ fn main() {
             changed |= s.tick_usb_ports();
             changed |= s.tick_daily();
             changed |= s.tick_awake(tx);
+            changed |= s.tick_travel();
             let (queued, retry) = s.pump_queue();
             changed |= queued;
             if retry {

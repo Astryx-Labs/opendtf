@@ -1,0 +1,257 @@
+//! Settings › Calibration › Carriage travel › Measure…: confirm, the walk
+//! (`print::ManualOp::MeasureTravel`, Stop between steps), then the result,
+//! saved to printer.toml only when the user says so.
+
+use opendtf_protocol::profile::PrinterProfile;
+use opendtf_usb::travel::TravelOutcome;
+
+use crate::State;
+use crate::print::ManualOp;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TravelUi {
+    /// What will happen; Start needs "I'm at the printer".
+    Confirm { at_printer: bool },
+    /// The walk is running (Stop asked: `stopping`).
+    Running { stopping: bool },
+    /// Done: the result to save or discard.
+    Done(TravelOutcome),
+    /// It couldn't run or finish.
+    Failed(String),
+}
+
+impl State {
+    /// Measure…: ask first.
+    pub fn travel_ask(&mut self) {
+        if let Err(e) = self.manual_ready() {
+            self.message = Some(format!("Carriage travel: {e}"));
+            return;
+        }
+        self.travel_ui = Some(TravelUi::Confirm { at_printer: false });
+    }
+
+    pub fn travel_toggle_at_printer(&mut self) {
+        if let Some(TravelUi::Confirm { at_printer }) = &mut self.travel_ui {
+            *at_printer = !*at_printer;
+        }
+    }
+
+    /// Start: the walk on the print worker.
+    pub fn travel_start(&mut self) {
+        if !matches!(self.travel_ui, Some(TravelUi::Confirm { at_printer: true })) {
+            return;
+        }
+        let _ = crate::print::take_travel_result();
+        if let Err(e) = self.manual_ready() {
+            self.travel_ui = Some(TravelUi::Failed(e.into()));
+            return;
+        }
+        crate::support::info("carriage travel: measuring");
+        self.manual(ManualOp::MeasureTravel);
+        self.travel_ui = Some(
+            if self.print_flow.manual() == Some(ManualOp::MeasureTravel) {
+                TravelUi::Running { stopping: false }
+            } else {
+                TravelUi::Failed(
+                    self.message
+                        .clone()
+                        .unwrap_or_else(|| "The measurement couldn't start.".into()),
+                )
+            },
+        );
+    }
+
+    /// Stop: before the next step; then home and capped, nothing saved.
+    pub fn travel_stop(&mut self) {
+        if let crate::PrintFlow::Manual {
+            op: ManualOp::MeasureTravel,
+            progress,
+        } = &self.print_flow
+        {
+            progress.control.cancel();
+        }
+        if let Some(TravelUi::Running { stopping }) = &mut self.travel_ui {
+            *stopping = true;
+        }
+    }
+
+    /// The walk ended: show its outcome. True when the screen changes.
+    pub fn tick_travel(&mut self) -> bool {
+        if !matches!(self.travel_ui, Some(TravelUi::Running { .. }))
+            || self.print_flow.manual() == Some(ManualOp::MeasureTravel)
+        {
+            return false;
+        }
+        let stopped = matches!(self.travel_ui, Some(TravelUi::Running { stopping: true }));
+        self.travel_ui = Some(match crate::print::take_travel_result() {
+            Some(out) if stopped => TravelUi::Failed(format!(
+                "Stopped. {}",
+                match &out.returned {
+                    Ok(()) => "The carriage is home and capped; nothing was saved.".to_string(),
+                    Err(e) => format!(
+                        "The carriage couldn't go home ({e}): switch the printer off, slide the \
+                         carriage back home by hand, then switch it on."
+                    ),
+                }
+            )),
+            Some(out) => {
+                crate::support::info(format!(
+                    "carriage travel: last clear {:?}, stopped {:?}",
+                    out.last_clear, out.stopped
+                ));
+                TravelUi::Done(out)
+            }
+            None => TravelUi::Failed(
+                self.message
+                    .clone()
+                    .unwrap_or_else(|| "The measurement didn't finish.".into()),
+            ),
+        });
+        true
+    }
+
+    /// Save the measured travel to printer.toml.
+    pub fn travel_save(&mut self) {
+        let Some(TravelUi::Done(out)) = &self.travel_ui else {
+            return;
+        };
+        let Some(m) = out.max_travel else {
+            self.travel_ui = None;
+            return;
+        };
+        let saved = PrinterProfile::default_path()
+            .ok_or_else(|| "no settings folder".to_string())
+            .and_then(|p| PrinterProfile { max_travel: m }.save_to(&p));
+        self.travel_ui = None;
+        self.message = Some(match saved {
+            Ok(()) => {
+                crate::support::info(format!("carriage travel: saved {m}"));
+                format!(
+                    "Carriage travel saved: {} counts.",
+                    crate::view_prefs::fmt_thousands(m)
+                )
+            }
+            Err(e) => format!("Couldn't save the carriage travel: {e}"),
+        });
+    }
+
+    pub fn travel_close(&mut self) {
+        if !matches!(self.travel_ui, Some(TravelUi::Running { .. })) {
+            self.travel_ui = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opendtf_usb::travel::TravelIo;
+
+    /// The outcome slot is one per process: these tests take turns.
+    static SLOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A carriage that simply can't go past `end` (the original M1630:
+    /// Ben's stopped at 12 020 / 12 040 with no end-sensor reading).
+    struct Short {
+        pos: i32,
+        end: i32,
+        moves: Vec<i32>,
+        homed: bool,
+    }
+
+    impl TravelIo for Short {
+        fn position(&mut self) -> Result<i32, String> {
+            Ok(self.pos)
+        }
+        fn status(&mut self) -> Result<u8, String> {
+            Ok(if self.pos <= 15 { 0x13 } else { 0x19 })
+        }
+        fn move_to(&mut self, to: i32) -> Result<i32, String> {
+            self.moves.push(to);
+            self.pos = (to + 3).min(self.end);
+            Ok(self.pos)
+        }
+        fn home_and_cap(&mut self, _log: &mut dyn FnMut(&str)) -> Result<(), String> {
+            self.pos = 2;
+            self.homed = true;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_short_carriage_is_measured_from_inside_its_travel() {
+        let _turn = SLOT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = Short {
+            pos: 4,
+            end: 12_030,
+            moves: Vec::new(),
+            homed: false,
+        };
+        crate::print::measure_travel(&mut c, &mut |_| {}).unwrap();
+        let out = crate::print::take_travel_result().expect("an outcome");
+        // The first move is the approach to 10 000, never the Pro's 13 000.
+        assert_eq!(c.moves[0], crate::print::TRAVEL_MEASURE_FROM);
+        assert!(
+            c.moves.iter().all(|m| *m <= 12_070),
+            "stops at the first missed step"
+        );
+        assert_eq!(out.last_clear, Some(12_030));
+        assert_eq!(out.max_travel, Some(12_000));
+        assert!(out.stopped.unwrap().contains("12030"));
+        assert!(c.homed);
+    }
+
+    #[test]
+    fn a_pro_with_its_end_sensor_measures_near_13_800() {
+        let _turn = SLOT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = opendtf_usb::travel::sim::SimCarriage::at_home(Some(13_800));
+        let r = crate::print::measure_travel(&mut c, &mut |_| {});
+        let out = crate::print::take_travel_result().expect("an outcome");
+        assert!(
+            r.is_err(),
+            "the latched board can't go home: told to power-cycle"
+        );
+        assert_eq!(out.last_clear, Some(13_780));
+        assert_eq!(out.max_travel, Some(13_750));
+    }
+
+    #[test]
+    fn start_needs_at_the_printer_and_a_ready_printer() {
+        let mut s = State::new();
+        s.prefs.prefs.printer_tools = true;
+        s.travel_ask();
+        assert_eq!(s.travel_ui, None, "no printer: not even asked");
+        s.travel_ui = Some(TravelUi::Confirm { at_printer: false });
+        s.travel_start();
+        assert_eq!(s.travel_ui, Some(TravelUi::Confirm { at_printer: false }));
+        s.travel_toggle_at_printer();
+        s.travel_start();
+        assert!(
+            matches!(s.travel_ui, Some(TravelUi::Failed(_))),
+            "no printer: it says so instead of moving"
+        );
+        s.travel_close();
+        assert_eq!(s.travel_ui, None);
+    }
+
+    #[test]
+    fn the_result_shows_when_the_walk_ends_and_running_cant_be_closed() {
+        let _turn = SLOT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = State::new();
+        s.travel_ui = Some(TravelUi::Running { stopping: false });
+        s.travel_close();
+        assert!(
+            s.travel_ui.is_some(),
+            "the walk can't be dismissed, only stopped"
+        );
+        let mut c = Short {
+            pos: 4,
+            end: 12_030,
+            moves: Vec::new(),
+            homed: false,
+        };
+        crate::print::measure_travel(&mut c, &mut |_| {}).unwrap();
+        assert!(s.tick_travel());
+        assert!(matches!(s.travel_ui, Some(TravelUi::Done(ref o)) if o.max_travel == Some(12_000)));
+    }
+}
