@@ -6902,7 +6902,10 @@ mod tests {
             here,
             "the UI thread drew no glyphs"
         );
-        assert!(ui.as_millis() < 50, "the change returned at once ({ui:?})");
+        // Drawing on the UI thread takes hundreds of ms; 250 leaves room for
+        // a busy shared CI runner (53 ms once, 2026-12-26). The glyph count
+        // above is the exact check.
+        assert!(ui.as_millis() < 250, "the change returned at once ({ui:?})");
         wait(&mut s);
         let it = &s.items[0];
         assert_eq!(it.text.as_ref().unwrap().color, [0, 120, 255]);
