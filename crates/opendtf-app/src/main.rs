@@ -24,6 +24,7 @@
 mod align;
 #[cfg(test)]
 mod bg_tests;
+mod choke;
 mod color;
 mod colorpick;
 mod compare;
@@ -87,6 +88,7 @@ mod updater;
 mod usb_ports;
 mod view;
 mod view_align;
+mod view_choke;
 mod view_edit;
 mod view_export;
 mod view_gang;
@@ -1530,7 +1532,7 @@ pub struct State {
     pub sched: schedule::Phase,
     /// The print worker's result for the scheduled step that ran.
     pub sched_result: Option<Result<(), String>>,
-    /// Settings › Maintenance: the schedule whose editor is open.
+    /// Settings › Schedule: the schedule whose editor is open.
     pub sched_edit: Option<usize>,
     /// Printer menu › Full maintenance…: its confirmation is open.
     pub full_maint_confirm: bool,
@@ -1551,6 +1553,7 @@ pub struct State {
     pub travel_ui: Option<travel_ui::TravelUi>,
     /// "Which block's lines are straight?" after the alignment strip.
     pub align_pick: Option<align::AlignPick>,
+    pub choke_pick: Option<choke::ChokePick>,
     /// A run's next step has waited for a busy printer since then.
     pub sched_wait: Option<std::time::Instant>,
     /// Settings › Connection › USB ports: the new port to ask about.
@@ -1807,6 +1810,7 @@ impl Default for State {
             waste_answer: None,
             travel_ui: None,
             align_pick: None,
+            choke_pick: None,
             sched_wait: None,
             port_prompt: None,
             port_prompt_later: Vec::new(),
@@ -1992,6 +1996,7 @@ impl State {
             || self.waste_answer.is_some()
             || self.travel_ui.is_some()
             || self.align_pick.is_some()
+            || self.choke_pick.is_some()
             || self.cancel_confirm
             || self.driver_close_confirm
             || self.jog_open
@@ -2619,6 +2624,13 @@ impl State {
                 {
                     let current = plan.home_adjust;
                     self.align_printed(speed, current);
+                }
+                // The white choke test printed: ask which block is cleanest.
+                if let PrintFlow::Printing { plan, .. } = &self.print_flow
+                    && let Some(current) = plan.choke_test
+                    && done.is_ok()
+                {
+                    self.choke_printed(current);
                 }
                 // Ink into the waste bottle.
                 if let Some(op) = maint

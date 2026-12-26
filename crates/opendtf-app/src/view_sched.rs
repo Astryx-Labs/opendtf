@@ -1,4 +1,4 @@
-//! Settings › Printer › Maintenance: the Scheduled maintenance card (its
+//! Settings › Printer › Schedule: the Scheduled maintenance card (its
 //! schedules and their editor) and the Maintenance history card. The
 //! scheduler itself is [`crate::schedule`].
 

@@ -433,6 +433,9 @@ pub struct Plan {
     /// The two-way alignment test at this speed (a ready-made job like the
     /// nozzle check: no cut, never queued).
     pub align: Option<PrintSpeed>,
+    /// The white choke test, printed around this inflation (a sheet-like
+    /// job through the RIP; afterwards OpenDTF asks which block is cleanest).
+    pub choke_test: Option<i32>,
     /// White ink volume the passes were woven with.
     pub white_volume: WhiteVolume,
     /// Feather (weave step) the passes were woven with.
@@ -473,6 +476,7 @@ impl Plan {
             warnings: Vec::new(),
             nozzle_check: false,
             align: None,
+            choke_test: None,
             white_volume: WhiteVolume::Normal,
             feather: WeaveStep::Standard,
             direction: PrintDirection::Bidirectional,
@@ -515,6 +519,7 @@ pub fn nozzle_check_job() -> Prepared {
         warnings: Vec::new(),
         nozzle_check: true,
         align: None,
+        choke_test: None,
         white_volume: WhiteVolume::Normal,
         feather: WeaveStep::Standard,
         direction: PrintDirection::Bidirectional,
@@ -556,6 +561,7 @@ pub fn align_test_job(speed: PrintSpeed, current: i32) -> Prepared {
         warnings: Vec::new(),
         nozzle_check: true,
         align: Some(speed),
+        choke_test: None,
         white_volume: WhiteVolume::Normal,
         feather: WeaveStep::Standard,
         direction: PrintDirection::Bidirectional,
@@ -722,6 +728,7 @@ pub fn weave_sheet(
         warnings: Vec::new(),
         nozzle_check: false,
         align: None,
+        choke_test: None,
         white_volume,
         feather: weave.step,
         direction: weave.direction,

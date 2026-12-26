@@ -364,19 +364,50 @@ impl State {
             self.set_width_at(i, w, true);
         }
         self.sync_fields();
-        self.message = Some(match (sel.len(), self.item()) {
+        let made = match (sel.len(), self.item()) {
             (1, Some(it)) => format!(
-                "{} fits {}: {}.",
+                "{} fits {}: {}",
                 design_name(&it.name, self.shirt_sizes()),
                 z.name,
                 self.fmt_pair(it.w_mm, it.h_mm())
             ),
             (n, _) => format!(
-                "{n} designs fit {} (max {}).",
+                "{n} designs fit {} (max {})",
                 z.name,
                 self.fmt_pair(z.w_mm, z.h_mm)
             ),
-        });
+        };
+        // A design that grew into a neighbor: re-nest, as the size order
+        // does (its own undo step), unless auto-nesting is off.
+        if self.prefs.prefs.size_order_nest && self.boxes_touch(&sel) {
+            self.message = Some(match self.nest_in_step() {
+                crate::gang::NestStep::Done(m) => format!("{made}, re-nested: {m}"),
+                crate::gang::NestStep::Started => {
+                    format!("{made}. Re-nesting by shape… (its own undo step)")
+                }
+                crate::gang::NestStep::Skipped => format!("{made}."),
+            });
+        } else {
+            self.message = Some(format!("{made}."));
+        }
+    }
+
+    /// Whether any of `sel` now overlaps another item's box (closer than
+    /// half the spacing).
+    fn boxes_touch(&self, sel: &[usize]) -> bool {
+        let pad = self.spacing_mm * 0.5;
+        let r = |it: &crate::Item| [it.x_mm, it.y_mm, it.x_mm + it.w_mm, it.y_mm + it.h_mm()];
+        sel.iter().any(|&i| {
+            let a = r(&self.items[i]);
+            self.items.iter().enumerate().any(|(j, b)| {
+                let b = r(b);
+                j != i
+                    && a[0] < b[2] + pad
+                    && b[0] < a[2] + pad
+                    && a[1] < b[3] + pad
+                    && b[1] < a[3] + pad
+            })
+        })
     }
 
     /// The canvas preview for the hovered size, while the menu is open.
@@ -953,6 +984,45 @@ mod tests {
         let it = &s.items[0];
         assert!(close(it.w_mm / IN, 10.5), "{}", it.w_mm / IN);
         assert!(close(it.h_mm() / IN, 5.25), "{}", it.h_mm() / IN);
+    }
+
+    #[test]
+    fn a_design_that_grows_into_a_neighbor_is_re_nested() {
+        let mut s = one(4.5, 7.35);
+        s.gang.mode = crate::gang::Mode::Boxes;
+        let img = RgbaImage::from_pixel(400, 400, image::Rgba([0, 0, 0, 255]));
+        let mut next = Item::new("next.png", img, 4.0 * IN);
+        next.x_mm = s.items[0].x_mm + 4.5 * IN + s.spacing_mm;
+        next.y_mm = s.items[0].y_mm;
+        s.items.push(next);
+        s.set_selection(vec![0]);
+        s.apply_shirt_size(0, 2);
+        let t = s
+            .items
+            .iter()
+            .position(|it| it.name == "tiger.png")
+            .unwrap();
+        // (Nesting may turn it; either way its long side is 12.5 in.)
+        let long = s.items[t].h_mm().max(s.items[t].w_mm) / IN;
+        assert!(close(long, 12.5), "{long}");
+        assert!(!s.boxes_touch(&[0, 1]), "re-nested apart");
+        assert!(
+            s.message.as_deref().unwrap_or("").contains("re-nested"),
+            "{:?}",
+            s.message
+        );
+
+        // With auto-nest off it stays where it grew.
+        let mut s = one(4.5, 7.35);
+        s.prefs.prefs.size_order_nest = false;
+        let img = RgbaImage::from_pixel(400, 400, image::Rgba([0, 0, 0, 255]));
+        let mut next = Item::new("next.png", img, 4.0 * IN);
+        next.x_mm = s.items[0].x_mm + 4.5 * IN + s.spacing_mm;
+        next.y_mm = s.items[0].y_mm;
+        s.items.push(next);
+        s.set_selection(vec![0]);
+        s.apply_shirt_size(0, 2);
+        assert!(s.boxes_touch(&[0]));
     }
 
     #[test]

@@ -33,7 +33,7 @@
     <li><span class="n">8</span><a href="#printing">Printing</a>
       <ol><li><a href="#output">Output settings</a></li><li><a href="#print-dialog">The Print dialog</a></li><li><a href="#during">During a print</a></li><li><a href="#queue">The job queue</a></li><li><a href="#history">Print history</a></li><li><a href="#hotfolder">The hot folder</a></li></ol></li>
     <li><span class="n">9</span><a href="#maintenance">Maintenance</a>
-      <ol><li><a href="#moving">Moving the film and carriage</a></li><li><a href="#long-prints">Head cleaning during long prints</a></li><li><a href="#scheduled">Scheduled maintenance</a></li><li><a href="#full-maintenance">Full maintenance</a></li><li><a href="#white-ink-timing">White ink stirring and circulation</a></li><li><a href="#alignment">Two-way alignment</a></li></ol></li>
+      <ol><li><a href="#moving">Moving the film and carriage</a></li><li><a href="#long-prints">Head cleaning during long prints</a></li><li><a href="#scheduled">Scheduled maintenance</a></li><li><a href="#full-maintenance">Full maintenance</a></li><li><a href="#white-ink-timing">White ink stirring and circulation</a></li><li><a href="#alignment">Two-way alignment</a></li><li><a href="#choke-test">White choke test</a></li></ol></li>
     <li><span class="n">10</span><a href="#settings">Settings reference</a></li>
     <li><span class="n">11</span><a href="#costs">Costs and estimates</a>
       <ol><li><a href="#pricing">Pricing</a></li></ol></li>
@@ -274,7 +274,7 @@
   <li><b>Align and distribute</b> to each other (<span class="ui">Selection</span>) or to the media (<span class="ui">Media</span>).</li>
   <li><b>Copies</b> adds more of the selected item. <b>Step and repeat</b> fills rows and columns.</li>
   <li><b>Auto-nest</b> packs everything onto the least film, by bounding box or by the artwork's real shape, with rotation.</li>
-  <li><b>Media:</b> a roll (13 in / 330 mm, 30 cm, 24 in / 610 mm, 60 cm, or custom) or a cut sheet (A4, A3, A3+, Letter, Tabloid, 13 × 19 in or custom). The <b>gap</b> between items is in Settings → New sheets → Media &amp; layout; the start margin (<span class="ui">Print start from home</span>) is in Settings → Printer → Calibration.</li>
+  <li><b>Media:</b> a roll (13 in / 330 mm, 30 cm, 24 in / 610 mm, 60 cm, or custom) or a cut sheet (A4, A3, A3+, Letter, Tabloid, 13 × 19 in or custom). The <b>gap</b> between items is in Settings → Sheets &amp; jobs → Media &amp; layout; the start margin (<span class="ui">Print start from home</span>) is in Settings → Printer → Calibration.</li>
   <li><b>Long prints:</b> on a roll, a print can be as long as the film. OpenDTF streams it to the printer instead of building one huge job file. The sheet itself still has to fit in memory: OpenDTF uses at most a quarter of the computer's RAM for it (on an 8 GB computer, a 13-inch sheet about 3 m long). A longer sheet gets a message; print it as shorter sheets.</li>
 </ul>
 <figure><img src="../screenshots/gang-sheet.png" alt="Shape-aware auto-nest"><figcaption>Shape-aware auto-nest with rotation.</figcaption></figure>
@@ -295,7 +295,7 @@
 </ul>
 <figure><img src="img/shirt-size-order.jpg" alt="One copy per shirt size"><figcaption>One copy per size for the tiger: 2 Youth M, 3 Adult M, 5 Adult L, 2 Adult XL and 2 Adult 2X, 14 copies in 5 sizes.</figcaption></figure>
 <h3 id="shirt-size-settings">Your sizes</h3>
-<p><span class="ui">Edit sizes…</span> in the menu opens <b>Settings → New sheets → Shirt sizes</b>: the largest print area for each size. Common sizes are built in; change them to match your blanks.</p>
+<p><span class="ui">Edit sizes…</span> in the menu opens <b>Settings → Sheets &amp; jobs → Shirt sizes</b>: the largest print area for each size. Common sizes are built in; change them to match your blanks.</p>
 <table>
   <tr><th>Adult</th><th>Max W × H</th><th>Youth</th><th>Max W × H</th></tr>
   <tr><td>Adult S</td><td>10 × 12 in</td><td>Youth XS</td><td>8 × 12 in</td></tr>
@@ -313,7 +313,7 @@
   <li>A value that differs from the built-in size is outlined in amber, and the line under the cards names the changed sizes. <b>Double-click</b> a value to put it back; <span class="ui">Reset to defaults</span> brings back all the built-in groups and sizes.</li>
   <li>A size must be more than 0 and at most 60 in (1524 mm); anything else is refused with a message and the size keeps its value.</li>
 </ul>
-<figure><img src="img/prefs-shirt-sizes.jpg" alt="Settings, Shirt sizes"><figcaption>Settings → New sheets → Shirt sizes, with Youth XL widened to 11.5 in and a Toddler group added.</figcaption></figure>
+<figure><img src="img/prefs-shirt-sizes.jpg" alt="Settings, Shirt sizes"><figcaption>Settings → Sheets &amp; jobs → Shirt sizes, with Youth XL widened to 11.5 in and a Toddler group added.</figcaption></figure>
 
 <h2 id="snap">Snapping, smart guides and the grid</h2>
 <p>When you drag or resize an item, its edges and center snap to nearby lines, and <b>smart guides</b> show what it lined up with and the distances. Snap is on by default.</p>
@@ -441,7 +441,7 @@
   <tr><td>Inverse</td><td>Only where the artwork is pure white.</td></tr>
 </table>
 <ul>
-  <li><b>Inflation:</b> <span class="ui">Choke</span> pulls the white in from the edges, so it doesn't peek out; <span class="ui">Spread</span> pushes it out.</li>
+  <li><b>Inflation:</b> <span class="ui">Choke</span> pulls the white in from the edges, so it doesn't peek out; <span class="ui">Spread</span> pushes it out. Not sure how much? <span class="ui">Print test…</span> beside Edges prints the white choke test (chapter 9).</li>
   <li><b>Under darks</b> reduces white under dark areas. With it on, <b>Knockout</b> leaves colors at or below that darkness with no white at all, so a dark shirt shows through as the black (10 % by default). Set Knockout to <span class="ui">Off</span> to keep the reduced white under black too.</li>
   <li><b>Halftone white</b> screens the underbase for lighter, softer large prints.</li>
   <li><b>White volume:</b> <span class="ui">Normal</span> or <span class="ui">Double</span>.</li>
@@ -476,7 +476,7 @@
   <tr><td>Start margin</td><td>Where printing begins, measured from the carriage's home end (Colorbox's default: 105 mm).</td></tr>
   <tr><td>Feather</td><td><span class="ui">Standard</span> or <span class="ui">Fine</span>: how passes blend, to hide banding.</td></tr>
   <tr><td>Direction</td><td><span class="ui">Both ways</span> (faster) or <span class="ui">One way</span>.</td></tr>
-  <tr><td>Speed</td><td><span class="ui">High</span>, <span class="ui">Medium</span> or <span class="ui">Low</span>. Slower speeds print sharper fine detail and take longer: each pass takes about 1.35× as long at Medium and about 2× as long at Low. The estimates include it. New sheets use the speed in Settings → New sheets → Print defaults.</td></tr>
+  <tr><td>Speed</td><td><span class="ui">High</span>, <span class="ui">Medium</span> or <span class="ui">Low</span>. Slower speeds print sharper fine detail and take longer: each pass takes about 1.35× as long at Medium and about 2× as long at Low. The estimates include it. New sheets use the speed in Settings → Sheets &amp; jobs → Print defaults.</td></tr>
   <tr><td>Automatic cutter</td><td>Cuts the film after the print.</td></tr>
 </table>
 <p><b>Undo covers these settings too.</b> Every change to the sheet's print settings (Output, White, Ink volume, Color, Media, the gap and the garment preview) is an undo step, named in the Edit menu, for example <span class="ui">Undo White mode</span>. A whole slider drag is one step, and a preset is one step. App preferences and printer calibration aren't part of undo.</p>
@@ -547,7 +547,7 @@
 <figure><img src="img/queue-history.jpg" alt="Print history"><figcaption>The print history: Reprint, Open and this week's totals.</figcaption></figure>
 
 <h2 id="hotfolder">The hot folder</h2>
-<p>A hot folder turns files saved into a folder into new jobs in the queue: for example, designs exported from another program or dropped in by a coworker. Set it up in <b>Settings → New sheets → Hot folder</b>:</p>
+<p>A hot folder turns files saved into a folder into new jobs in the queue: for example, designs exported from another program or dropped in by a coworker. Set it up in <b>Settings → Sheets &amp; jobs → Hot folder</b>:</p>
 <table class="wrap">
   <tr><th>Setting</th><th>What it does</th></tr>
   <tr><td>Watch a hot folder</td><td>Turns watching on. PNG, JPEG, TIFF, PDF, SVG and ZIP files, and OpenDTF projects, are taken about 2 seconds after they finish saving.</td></tr>
@@ -556,12 +556,12 @@
   <tr><td>Move processed files</td><td>On: queued files move into a <code>Done</code> folder, and files that can't be read move into <code>Failed</code> with a note saying why. Off: files stay where they are, and files already in the folder are left alone.</td></tr>
 </table>
 <div class="callout tip"><b>The hot folder never starts a print</b>Hot-folder sheets only join the queue, with the media and print defaults of new sheets. They print when you start the queue, or when it's already running, after the same safety checks as any other job.</div>
-<figure><img src="img/prefs-hot-folder.jpg" alt="Settings, Hot folder"><figcaption>Settings → New sheets → Hot folder.</figcaption></figure>
+<figure><img src="img/prefs-hot-folder.jpg" alt="Settings, Hot folder"><figcaption>Settings → Sheets &amp; jobs → Hot folder.</figcaption></figure>
 
 <!-- ───────────────────────────────── 9 ───────────────────────────────── -->
 <h1 class="chapter" id="maintenance"><span class="num">9</span>Maintenance</h1>
-<p class="lede">The printer menu has the everyday steps. <b>Settings → Printer → Maintenance</b> has them too, plus automatic cleaning during long prints and scheduled maintenance for the days you don't print.</p>
-<figure><img src="img/prefs-maintenance.jpg" alt="Settings, Maintenance"><figcaption>Settings → Printer → Maintenance.</figcaption></figure>
+<p class="lede">The printer menu has the everyday steps. <b>Settings → Printer → Maintenance</b> has them too, plus automatic cleaning during long prints. <b>Settings → Printer → Schedule</b> runs care on its own for the days you don't print, and <b>Settings → Printer → Ink &amp; waste</b> keeps the white ink moving and tracks the waste bottle.</p>
+<figure><img src="img/prefs-maintenance.jpg" alt="Settings, Maintenance"><figcaption>Settings → Printer → Maintenance: Run now, then automatic head cleaning during long prints.</figcaption></figure>
 <table class="wrap">
   <tr><th>Step</th><th>Time</th><th>What it does</th></tr>
   <tr><td>Full maintenance</td><td>≈ 2 min</td><td>Two head cleanings, a nozzle check, then the film 5 cm forward. It ends capped.</td></tr>
@@ -593,19 +593,19 @@
 </table>
 
 <h2 id="daily-offer">Start the day with Full maintenance</h2>
-<p>The first time the printer is ready on a day with no print, nozzle check or maintenance yet, OpenDTF asks <span class="ui">Start the day with Full maintenance?</span>, with when the last maintenance was: <span class="ui">Run full maintenance</span>, <span class="ui">Not today</span> or <span class="ui">Don't ask again</span>. It asks once a day at most, and never while something prints, runs or waits in the queue. Turn it off with <span class="ui">Offer Full maintenance on the day's first connect</span> in <b>Settings → Maintenance</b>.</p>
+<p>The first time the printer is ready on a day with no print, nozzle check or maintenance yet, OpenDTF asks <span class="ui">Start the day with Full maintenance?</span>, with when the last maintenance was: <span class="ui">Run full maintenance</span>, <span class="ui">Not today</span> or <span class="ui">Don't ask again</span>. It asks once a day at most, and never while something prints, runs or waits in the queue. Turn it off with <span class="ui">Offer Full maintenance on the day's first connect</span> in <b>Settings → Printer → Schedule</b>.</p>
 
 <h2 id="waste-bottle">The waste ink bottle</h2>
-<p>Every head cleaning, power flush and ink load (and every cleaning during a long print) pumps ink into the waste bottle. <b>Settings → Maintenance → Waste ink bottle</b> keeps count since you last emptied it, for example <span class="ui">Since Sunday, Dec 20: 14 head cleanings, 2 power flushes</span>.</p>
+<p>Every head cleaning, power flush and ink load (and every cleaning during a long print) pumps ink into the waste bottle. <b>Settings → Printer → Ink &amp; waste → Waste ink bottle</b> keeps count since you last emptied it, for example <span class="ui">Since Sunday, Dec 20: 14 head cleanings, 2 power flushes</span>.</p>
 <p>OpenDTF knows how long each one runs the pump, but not how many milliliters that is on your printer, so it <b>learns</b>. When you empty the bottle, press <span class="ui">I emptied it…</span> and say how full it was: <span class="ui">¼</span>, <span class="ui">½</span>, <span class="ui">¾</span> or <span class="ui">Full</span> (or <span class="ui">Not sure, just reset</span>). From then on the card shows an estimate, for example <span class="ui">About 60 % full · ≈ 9 cleanings until full</span>, and each emptying refines it. Before the first, it shows counts only, never a made-up percentage.</p>
 <p>At your warning level (<span class="ui">70 %</span>, <span class="ui">80 %</span> or <span class="ui">90 %</span>) the status bar shows <span class="ui">Waste bottle ≈ 85 % full</span>, and <a href="#scheduled">scheduled maintenance</a> waits (and then skips) instead of overfilling it. Your own cleanings still run.</p>
 
 <h2 id="long-prints">Head cleaning during long prints</h2>
-<p>Like Colorbox, OpenDTF cleans the head every <b>800 printed passes</b>, counted across jobs. You can choose Off, 400, 800 or 1600 in Settings → Maintenance. It waits for a safe point: after a pass that ends at the home side, and between items on a gang sheet when one is close. Then it parks, caps, cleans (≈ 45 s) and continues. <b>The film doesn't move, so the print stays in register.</b> The page also shows <span class="ui">Passes since last clean</span> (with <span class="ui">Reset</span>). Any head cleaning or power flush resets the count.</p>
+<p>Like Colorbox, OpenDTF cleans the head every <b>800 printed passes</b>, counted across jobs. You can choose Off, 400, 800 or 1600 in Settings → Printer → Maintenance. It waits for a safe point: after a pass that ends at the home side, and between items on a gang sheet when one is close. Then it parks, caps, cleans (≈ 45 s) and continues. <b>The film doesn't move, so the print stays in register.</b> The page also shows <span class="ui">Passes since last clean</span> (with <span class="ui">Reset</span>). Any head cleaning or power flush resets the count.</p>
 
 <h2 id="scheduled">Scheduled maintenance</h2>
-<p>An idle head dries out. <b>Scheduled maintenance</b> runs a head clean, a nozzle check and a film feed on its own, at set times, even overnight, so the head stays healthy on days you don't print. Turn on <span class="ui">Run maintenance on a schedule</span> in <b>Settings → Printer → Maintenance</b>. A schedule is ready to go: <b>every day at 1:00 AM and 1:00 PM</b>, a head clean, then a nozzle check, then 10 cm of film. Thanks to Ben for the idea.</p>
-<figure><img src="img/prefs-maint-schedule.jpg" alt="Scheduled maintenance and its editor"><figcaption>A schedule and its editor: when it runs, its steps, and what happens if the printer is busy.</figcaption></figure>
+<p>An idle head dries out. <b>Scheduled maintenance</b> runs a head clean, a nozzle check and a film feed on its own, at set times, even overnight, so the head stays healthy on days you don't print. Turn on <span class="ui">Run maintenance on a schedule</span> in <b>Settings → Printer → Schedule</b>. A schedule is ready to go: <b>every day at 1:00 AM and 1:00 PM</b>, a head clean, then a nozzle check, then 10 cm of film. Thanks to Ben for the idea.</p>
+<figure><img src="img/prefs-maint-schedule.jpg" alt="Scheduled maintenance and its editor"><figcaption>Settings → Printer → Schedule: a schedule and its editor: when it runs, its steps, and what happens if the printer is busy.</figcaption></figure>
 <p>Each schedule shows when it runs, its steps, and when it runs next. <span class="ui">Edit…</span> opens its editor; <span class="ui">Run now</span> runs it at once; its switch turns just that schedule off. Add up to four with <span class="ui">+ Add schedule</span>.</p>
 <table class="wrap">
   <tr><th>In the editor</th><th>Choices</th></tr>
@@ -617,7 +617,7 @@
 <p><b>In the status bar.</b> The heads-up counts down with <span class="ui">Skip this time</span> and <span class="ui">Run now</span>. While a run waits for the printer, it says so, with <span class="ui">Skip this time</span>. During the run it shows the step, for example <span class="ui">step 2 of 4: Nozzle check</span>, with <span class="ui">Stop</span>. A head clean can't be stopped halfway, so Stop finishes the step that's running, skips the rest, and caps the head.</p>
 <p>Every step is the Printer menu's own operation, with the same safe moves. If a step fails, the run stops there and the banner says what to check; nothing else moves.</p>
 <p><b>Maintenance history</b>, under the schedules, lists the last runs and whether each was done, ran late, was skipped, missed or failed, plus head cleanings and nozzle checks from the Printer menu. It keeps 90 days, and the support bundle includes it.</p>
-<p id="keep-awake"><b>Keeping the computer awake.</b> With <span class="ui">Keep this computer awake for schedules</span> on (Settings → Maintenance, on by default), the computer doesn't go to sleep from 30 minutes before a run until it's done; the screen still can. On battery power, with a run due in the next 12 hours, the status bar warns <span class="ui">On battery: maintenance at 1:00 AM may not run</span>: plug it in. A laptop whose lid is closed may still sleep.</p>
+<p id="keep-awake"><b>Keeping the computer awake.</b> With <span class="ui">Keep this computer awake for schedules</span> on (Settings → Printer → Schedule, on by default), the computer doesn't go to sleep from 30 minutes before a run until it's done; the screen still can. On battery power, with a run due in the next 12 hours, the status bar warns <span class="ui">On battery: maintenance at 1:00 AM may not run</span>: plug it in. A laptop whose lid is closed may still sleep.</p>
 <p>With the heads-up on, a run starts a minute after its time: the 60-second heads-up comes first.</p>
 
 <h2 id="white-ink-timing">White ink stirring and circulation</h2>
@@ -626,12 +626,12 @@
   <li><b>Stirring</b> mixes the white ink tank. Lancelot default: <b>60 s every 30 min</b>.</li>
   <li><b>Circulation</b> moves white ink through the lines. Lancelot default: <b>60 s every 1438 min</b> (23 h 58 min, about once a day).</li>
 </ul>
-<p>Set both in <b>Settings → Printer → White ink</b>. Run times are in <b>seconds</b> (10 to 120 s); intervals are in <b>minutes</b>, from the start of one run to the start of the next (1 min to 24 h). A value outside those ranges is shown in red and not used; the setting keeps its previous value. A card you've changed shows <span class="ui">Changed</span> and its own <span class="ui">Reset</span>; double-click <span class="ui">Run</span> or <span class="ui">every</span> to reset just that value, or use <span class="ui">Reset to Lancelot defaults</span> for both cards.</p>
+<p>Set both in <b>Settings → Printer → Ink &amp; waste</b>. Run times are in <b>seconds</b> (10 to 120 s); intervals are in <b>minutes</b>, from the start of one run to the start of the next (1 min to 24 h). A value outside those ranges is shown in red and not used; the setting keeps its previous value. A card you've changed shows <span class="ui">Changed</span> and its own <span class="ui">Reset</span>; double-click <span class="ui">Run</span> or <span class="ui">every</span> to reset just that value, or use <span class="ui">Reset to Lancelot defaults</span> for both cards.</p>
 <p><b>When a change applies.</b> If the printer is started and idle, OpenDTF sends the new timing at once and the page says <span class="ui">Sent to the printer at</span> and the time. If a print, cleaning or move is running, it's sent right after that finishes. If the printer is off or not started, the change is saved and goes out with the next start-up. A new stirring timing takes effect right away; for circulation, the next run comes one full interval after the change.</p>
 <p><b>Stir and circulate after start-up</b> (on by default): every time OpenDTF starts the printer, whether you just switched it on or it was already on when OpenDTF connected, the white ink is stirred and circulated once, right away, for your run times; then your timing above applies again. OpenDTF does this by briefly writing a short interval to the printer's timers, since writing a timer starts its run at once. A reconnect within 30 minutes doesn't do it again. The printer's <b>White Ink Stirring</b> and <b>Cycle</b> switches must be on for either to run.</p>
 <p>OpenDTF pauses stirring and circulation while it prints, cleans or moves the head or film, and turns them back on afterwards with your timing, like Colorbox. The printer keeps its schedule when no computer is connected.</p>
 <div class="callout tip"><b>Print rarely?</b>Stirring and circulation only run while the printer is switched on. Leave it on between print days, or use the printer's holiday mode for long breaks.</div>
-<figure><img src="img/prefs-white-ink.jpg" alt="Settings, White ink"><figcaption>Settings → Printer → White ink.</figcaption></figure>
+<figure><img src="img/prefs-white-ink.jpg" alt="Settings, Ink &amp; waste"><figcaption>Settings → Printer → Ink &amp; waste: white ink stirring and circulation, then the waste ink bottle.</figcaption></figure>
 
 <h2 id="alignment">Two-way alignment</h2>
 <p>When printing both ways, the passes coming back must land exactly on the passes going out. <b>Settings → Printer → Calibration → Two-way alignment</b> has one value per speed, in steps of 1/720 in (0.035 mm). Each speed starts at Colorbox's values, and Medium is already corrected.</p>
@@ -641,7 +641,16 @@
   <li>In <span class="ui">Which block's lines are straight?</span>, pick that block's number and click <span class="ui">Set … to …</span>. The numbers are the values themselves, around the current one, so the block you pick is the value that's set. Between two blocks? Pick either, and print the test again to check.</li>
 </ol>
 <p>The <b>+</b> and <b>−</b> buttons still nudge a speed by one step; <b>+</b> moves the returning passes away from the capping side.</p>
-<figure><img src="img/prefs-calibration.jpg" alt="Calibration"><figcaption>Settings → Printer → Calibration: two-way alignment per speed with Print test…, the carriage travel with Measure…, and the print start.</figcaption></figure>
+<figure><img src="img/prefs-calibration.jpg" alt="Calibration"><figcaption>Settings → Printer → Calibration: two-way alignment per speed with Print test…, white edges with the white choke test, the carriage travel with Measure…, and the print start.</figcaption></figure>
+
+<h2 id="choke-test">White choke test</h2>
+<p>Inflation sets how far the white underbase sits inside the color edge (<b>choke</b>) or outside it (<b>spread</b>), in steps of 1/720 in (0.035 mm). The right amount depends on your film, powder and press: too much spread leaves a white halo around colors on dark shirts, and too much choke leaves a dark rim inside them. The test finds it with one strip.</p>
+<ol class="steps">
+  <li>Load film, then click <span class="ui">Print test…</span> beside <b>Edges</b> in the White section, or in <b>Settings → Printer → Calibration → White edges</b>, and <span class="ui">Print</span>. It prints 9 blocks, each a red circle, a blue box and a thin yellow line, from <b>C12</b> (Choke 12 px, 0.42 mm) through <b>0</b> to <b>S12</b> (Spread 12 px), about 40 mm of film. It uses the open sheet's white settings, so it matches your prints; the sheet itself isn't changed.</li>
+  <li>Powder, cure and press the strip on a dark scrap shirt, as you would a real transfer. Judge it on the shirt, not on the film.</li>
+  <li>In <span class="ui">Which block has the cleanest edges?</span>, pick the block with no white line around the colors and no dark rim inside them, and click <span class="ui">Set inflation to …</span>. That sets the open sheet's inflation; with <span class="ui">Also use it for new sheets</span> checked (the default), new sheets start with it too, as shown on the White edges card.</li>
+</ol>
+<p>Run it again when you change film, powder or white ink. Between two blocks? Pick either, or set any value with the Inflation slider.</p>
 
 <h2 id="travel">Carriage travel</h2>
 <p>How far the carriage can go from home sets the printable width. <b>Settings → Printer → Calibration → Carriage</b> shows it, with <span class="ui">Measured</span> or <span class="ui">Not measured</span>. A printer that hasn't been measured uses the M1630 Pro's travel; other printers, like the original M1630, can stop shorter, so measure once before printing wide sheets. Prints that would go further are stopped in Preflight, before anything moves.</p>
@@ -660,8 +669,8 @@
 <ol class="legend">
   <li><b>Search</b> every page: type a word ("white", "cutter", "usb") to see only the pages that have it.</li>
   <li><b>App:</b> General, Appearance, Printer tools and Updates.</li>
-  <li><b>New sheets:</b> Media &amp; layout, Shirt sizes, Print defaults and the Hot folder.</li>
-  <li><b>Printer:</b> Connection, Calibration, Maintenance, White ink and Panel &amp; cutter (hidden when the printer tools are off).</li>
+  <li><b>Sheets &amp; jobs:</b> Media &amp; layout, Shirt sizes, Print defaults and the Hot folder.</li>
+  <li><b>Printer:</b> Connection, Calibration, Maintenance, Schedule, Ink &amp; waste and Panel &amp; cutter (hidden when the printer tools are off).</li>
   <li><b>Business:</b> Costs and Pricing.</li>
   <li><b>The open page</b> and what it's for.</li>
   <li><b>Done.</b> There's nothing to save: every change applies at once.</li>
@@ -673,16 +682,17 @@
   <tr><td>Appearance</td><td>Theme: Dark, Light or System. The canvas around the sheet stays neutral gray in either theme, so artwork colors read the same.</td></tr>
   <tr><td>Printer tools</td><td>I print on a Lancelot M1630 Pro (on, or off for design and export only; chapter 2) · Windows: Install driver… if it's missing · Linux: the USB permission command if the rule is missing</td></tr>
   <tr><td>Updates</td><td>Install updates automatically (on by default) · Check for updates (on by default) · the current status · Restart to install · Check now · Skip this version</td></tr>
-  <tr><td colspan="2"><b>New sheets</b></td></tr>
+  <tr><td colspan="2"><b>Sheets &amp; jobs</b></td></tr>
   <tr><td>Media &amp; layout</td><td>Roll or sheet · roll width or sheet size · gap between items · Apply to this sheet</td></tr>
   <tr><td>Shirt sizes</td><td>Groups (Adult, Youth, your own) and each size's Max W and Max H · + Add size · + Add group · double-click a value to reset it · Reset to defaults (chapter 5)</td></tr>
   <tr><td>Print defaults</td><td>Print speed for new sheets · Apply to this sheet</td></tr>
   <tr><td>Hot folder</td><td>Watch a hot folder · folder · layout of new files · move processed files (chapter 8)</td></tr>
   <tr><td colspan="2"><b>Printer</b></td></tr>
   <tr><td>Connection</td><td>Printer status · start-up script (built in) · Fast head start-up (on by default) · settings folder · last start-up and its time · USB driver switch (Windows)</td></tr>
-  <tr><td>Calibration</td><td>Two-way alignment per speed, with a test print · carriage travel (Measure…) · print start from home</td></tr>
-  <tr><td>Maintenance</td><td>Clean during long prints (Off, 400, 800 or 1600 passes) · passes since last clean · scheduled maintenance: schedules, their steps and busy rules · Run now: nozzle check, head cleaning, power flush, load ink · maintenance history</td></tr>
-  <tr><td>White ink</td><td>Stirring: run time (s) and interval (min), Lancelot default 60 s every 30 min · Circulation: run time (s) and interval (min), Lancelot default 60 s every 1438 min · Reset to Lancelot defaults (or each card's Reset). Sent to a started, idle printer at once, else at its next start-up</td></tr>
+  <tr><td>Calibration</td><td>Two-way alignment per speed, with a test print · white edges: the inflation new sheets start with, and the white choke test · carriage travel (Measure…) · print start from home</td></tr>
+  <tr><td>Maintenance</td><td>Run now: nozzle check, head cleaning, power flush, load ink · clean during long prints (Off, 400, 800 or 1600 passes) · passes since last clean</td></tr>
+  <tr><td>Schedule</td><td>Scheduled maintenance: schedules, their steps and busy rules · maintenance history · keep this computer awake for schedules · offer Full maintenance on the day's first connect</td></tr>
+  <tr><td>Ink &amp; waste</td><td>White ink stirring: run time (s) and interval (min), Lancelot default 60 s every 30 min · Circulation: run time (s) and interval (min), Lancelot default 60 s every 1438 min · Reset to Lancelot defaults (or each card's Reset). Sent to a started, idle printer at once, else at its next start-up · stir and circulate after start-up · waste ink bottle: what went in since you emptied it, I emptied it…, warning level</td></tr>
   <tr><td>Panel &amp; cutter</td><td>Keep the printer's panel on the ready screen, so its front-panel keys work while OpenDTF runs · Manual cutter (the printer's Film Cutting Switch)</td></tr>
   <tr><td colspan="2"><b>Business</b></td></tr>
   <tr><td>Costs</td><td>Ink and film prices for the cost estimates (chapter 11)</td></tr>
@@ -728,7 +738,7 @@
   <li><b>Install updates automatically</b> (on by default, also after updating from 1.3): a new stable release downloads in the background while you work, and installs when you <b>restart</b> or the next time you <b>quit</b> OpenDTF. The status bar then shows <span class="ui">Update ready</span>; its <span class="ui">Restart to install</span> quits (asking about unsaved changes first, as on any quit), installs and opens the new version. Nothing pops up over your work.</li>
   <li><b>Check for updates</b>: off, OpenDTF never contacts GitHub and nothing downloads or installs. You can still check by hand with <span class="ui">Check now</span> or <b>Help → Check for Updates…</b>.</li>
 </ul>
-<figure><img src="img/prefs-updates.jpg" alt="Settings › Updates"><figcaption>Settings → Updates: OpenDTF 1.5.1 downloaded, its signature verified, ready to install.</figcaption></figure>
+<figure><img src="img/prefs-updates.jpg" alt="Settings › Updates"><figcaption>Settings → Updates: a new version downloaded, its signature verified, ready to install.</figcaption></figure>
 <p><b>The signature check.</b> Every release is signed by the OpenDTF project when it is built. Before installing, OpenDTF checks that signature with the project's key built into the app, then checks the downloaded file against the signed checksums. If anything doesn't match, the download is deleted, nothing is installed, and Settings → Updates says it <span class="ui">couldn't be verified</span>; OpenDTF tries again later. Downloads come only from GitHub.</p>
 <p><b>While printing.</b> An update never installs while the printer is printing, cleaning or moving, while the queue has jobs, or while a print or maintenance dialog is open. The chip then reads <span class="ui">Update after printing</span>, and <span class="ui">Restart to install</span> waits until the printer is idle. Quitting during a print leaves the update for the next quit.</p>
 <figure class="half"><img src="img/update-waiting-print.jpg" alt="Update after printing"><figcaption>A job prints: the update waits.</figcaption></figure>
@@ -794,7 +804,7 @@
   <tr><td>"usb: endpoint already in use" (Windows)</td><td>Fixed in 1.0.0-rc.14. Update to the latest release.</td></tr>
   <tr><td>Thin lines print doubled in two-way printing</td><td>Tune that speed's two-way alignment (chapter 9).</td></tr>
   <tr><td>Colors fade or band</td><td>Run a nozzle check, then a head cleaning. For stubborn clogs, a power flush.</td></tr>
-  <tr><td>A white halo around designs</td><td>Ghost pixels: run Preflight's fix, or use Remove background → Edges.</td></tr>
+  <tr><td>A white halo around designs</td><td>Ghost pixels: run Preflight's fix, or use Remove background → Edges. A thin, even white line around every color: too much spread; run the white choke test (chapter 9).</td></tr>
   <tr><td>Sluggish on a small laptop (Intel N95, N100)</td><td>Preparing a print uses all of the computer's cores, so it's slower on small laptops. Plug in and set Windows' power mode to Best performance; update the Intel graphics driver; close other programs. See the Windows guide's small-laptops section.</td></tr>
   <tr><td>"The sheet is too long for this computer's memory"</td><td>OpenDTF uses at most a quarter of the RAM for a sheet. Split it into shorter sheets; the job queue prints them one after another.</td></tr>
   <tr><td>"Queue paused: … stopped at pass …"</td><td>A job stopped on an error or a cancel. Read the reason in the banner, fix it, then choose <span class="ui">Restart this job</span> or <span class="ui">Skip to next</span>.</td></tr>

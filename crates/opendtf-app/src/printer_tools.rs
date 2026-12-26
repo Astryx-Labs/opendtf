@@ -718,7 +718,7 @@ mod tests {
         assert!(rt.state.printer_tools());
         assert_eq!(rt.state.service_spawns, 1);
         // Turned off from a printer page: the page moves to Printer tools.
-        rt.state.prefs_open_page(Page::WhiteInk);
+        rt.state.prefs_open_page(Page::InkWaste);
         rt.state.set_printer_tools(false);
         assert_eq!(rt.state.prefs.page, Page::PrinterTools);
 

@@ -43,7 +43,8 @@ pub enum Page {
     Connection,
     Calibration,
     Maintenance,
-    WhiteInk,
+    Schedule,
+    InkWaste,
     Panel,
     Costs,
     Pricing,
@@ -51,7 +52,7 @@ pub enum Page {
 
 impl Page {
     /// Sidebar order.
-    pub const ALL: [Page; 15] = [
+    pub const ALL: [Page; 16] = [
         Page::General,
         Page::Appearance,
         Page::PrinterTools,
@@ -63,22 +64,26 @@ impl Page {
         Page::Connection,
         Page::Calibration,
         Page::Maintenance,
-        Page::WhiteInk,
+        Page::Schedule,
+        Page::InkWaste,
         Page::Panel,
         Page::Costs,
         Page::Pricing,
     ];
     /// Sidebar groups, in order.
-    pub const GROUPS: [&'static str; 4] = ["App", "New sheets", "Printer", "Business"];
+    pub const GROUPS: [&'static str; 4] = ["App", "Sheets & jobs", "Printer", "Business"];
 
     pub fn group(self) -> &'static str {
         match self {
             Page::General | Page::Appearance | Page::PrinterTools | Page::Updates => "App",
-            Page::Media | Page::ShirtSizes | Page::PrintDefaults | Page::HotFolder => "New sheets",
+            Page::Media | Page::ShirtSizes | Page::PrintDefaults | Page::HotFolder => {
+                "Sheets & jobs"
+            }
             Page::Connection
             | Page::Calibration
             | Page::Maintenance
-            | Page::WhiteInk
+            | Page::Schedule
+            | Page::InkWaste
             | Page::Panel => "Printer",
             Page::Costs | Page::Pricing => "Business",
         }
@@ -97,7 +102,8 @@ impl Page {
             Page::Connection => "Connection",
             Page::Calibration => "Calibration",
             Page::Maintenance => "Maintenance",
-            Page::WhiteInk => "White ink",
+            Page::Schedule => "Schedule",
+            Page::InkWaste => "Ink & waste",
             Page::Panel => "Panel & cutter",
             Page::Costs => "Costs",
             Page::Pricing => "Pricing",
@@ -119,13 +125,16 @@ impl Page {
             Page::PrintDefaults => "How new sheets print, until you change them in Output.",
             Page::HotFolder => "Artwork saved into a folder joins the queue as a new sheet.",
             Page::Connection => "The printer and how OpenDTF starts it.",
-            Page::Calibration => "Line the prints up with your machine.",
-            Page::Maintenance => {
-                "Keep the head healthy on long runs, and run the printer's maintenance steps."
+            Page::Calibration => {
+                "Match OpenDTF to this printer and your film. Each test prints one strip; pick \
+                 the best block."
             }
-            Page::WhiteInk => {
-                "The printer stirs and circulates white ink on its own timer so the pigment \
-                 doesn't settle. Set how often."
+            Page::Maintenance => {
+                "Run the printer's maintenance steps, and clean the head during long prints."
+            }
+            Page::Schedule => "Care that runs on its own, and what keeps it running.",
+            Page::InkWaste => {
+                "Keep white ink moving, and know when the waste bottle needs emptying."
             }
             Page::Panel => "The printer's front panel and its Film Cutting Switch.",
             Page::Costs => "Prices for the ink, film and cost estimates.",
@@ -246,6 +255,9 @@ impl Page {
                 "purge",
                 "load ink",
                 "clog",
+                "run now",
+            ],
+            Page::Schedule => &[
                 "scheduled maintenance",
                 "schedule",
                 "overnight",
@@ -255,12 +267,12 @@ impl Page {
                 "daily",
                 "awake",
                 "sleep",
+                "battery",
+            ],
+            Page::InkWaste => &[
                 "waste ink bottle",
                 "waste",
                 "emptied",
-                "battery",
-            ],
-            Page::WhiteInk => &[
                 "white ink",
                 "after start-up",
                 "stirring",
@@ -416,6 +428,9 @@ pub struct Prefs {
     /// Print speed of a new sheet.
     #[serde(with = "crate::project::print_speed")]
     pub print_speed: opendtf_protocol::pass::PrintSpeed,
+    /// White inflation of a new sheet, 720 dpi px (negative: choke). Set
+    /// by the white choke test or Settings › Calibration › White edges.
+    pub inflate_px: i32,
     /// Display units: inches (true) or millimeters.
     pub inch: bool,
     /// Gap between items (auto-nest, new items), mm.
@@ -514,7 +529,7 @@ pub struct Prefs {
     pub shirt_sizes: crate::shirt::ShirtSizes,
     /// One copy per size…: auto-nest the sheet after adding (on by default).
     pub size_order_nest: bool,
-    /// Settings › Maintenance › Scheduled maintenance (off by default).
+    /// Settings › Schedule › Scheduled maintenance (off by default).
     pub maint_schedule_on: bool,
     /// The schedules (a twice-a-day one is ready to switch on).
     pub maint_schedules: Vec<crate::schedule::Schedule>,
@@ -527,20 +542,20 @@ pub struct Prefs {
     /// When the printer last printed or ran maintenance, seconds since 1970
     /// (for "after N hours idle").
     pub last_printer_activity: i64,
-    /// Settings › White ink: stir and circulate about a minute after every
+    /// Settings › Ink & waste: stir and circulate about a minute after every
     /// start-up (on by default).
     pub white_kick: bool,
     /// Windows, advanced: Settings › Connection › USB ports (off by default).
     pub usb_ports: crate::usb_ports::UsbPorts,
-    /// Settings › Maintenance: offer Full maintenance on the day's first
+    /// Settings › Schedule: offer Full maintenance on the day's first
     /// connect (on by default; `daily.rs`).
     pub daily_offer: bool,
     /// When it was last offered, seconds since 1970 (once a day).
     pub daily_offered: i64,
-    /// Settings › Maintenance: keep the computer awake from 30 minutes
+    /// Settings › Schedule: keep the computer awake from 30 minutes
     /// before a scheduled run until it's done (on by default).
     pub keep_awake: bool,
-    /// Settings › Maintenance › Waste ink bottle (`waste.rs`).
+    /// Settings › Ink & waste › Waste ink bottle (`waste.rs`).
     pub waste: crate::waste::Waste,
 }
 
@@ -664,6 +679,7 @@ impl Default for Prefs {
             media: Media::default(),
             margin_mm: crate::Print::default().margin_mm,
             print_speed: opendtf_protocol::pass::PrintSpeed::High,
+            inflate_px: 0,
             inch: true,
             gap_mm: 5.0,
             theme: Theme::Dark,
@@ -893,6 +909,9 @@ impl State {
             s.set_print(|pr| {
                 pr.margin_mm = p.margin_mm;
                 pr.speed = p.print_speed;
+                pr.inflate_px = p
+                    .inflate_px
+                    .clamp(-crate::choke::INFLATE_MAX, crate::choke::INFLATE_MAX);
             });
             s.spacing_mm = p.gap_mm;
         });
@@ -1186,9 +1205,11 @@ mod tests {
         s.prefs_step(1);
         assert_eq!(
             s.prefs.page,
-            Page::WhiteInk,
-            "between Maintenance and Panel"
+            Page::Schedule,
+            "between Maintenance and Ink & waste"
         );
+        s.prefs_step(1);
+        assert_eq!(s.prefs.page, Page::InkWaste);
         s.prefs_step(1);
         assert_eq!(s.prefs.page, Page::Panel);
         s.prefs.select = Some("prefs-autosave");
@@ -1230,20 +1251,16 @@ mod tests {
                 "install updates automatically",
             ),
             ("snap", Page::General, "grid"),
-            ("white_ink", Page::WhiteInk, "stirring"),
-            ("white_ink", Page::WhiteInk, "circulation"),
-            (
-                "maint_schedule_on",
-                Page::Maintenance,
-                "scheduled maintenance",
-            ),
-            ("maint_schedules", Page::Maintenance, "schedule"),
-            ("maint_history", Page::Maintenance, "maintenance history"),
+            ("white_ink", Page::InkWaste, "stirring"),
+            ("white_ink", Page::InkWaste, "circulation"),
+            ("maint_schedule_on", Page::Schedule, "scheduled maintenance"),
+            ("maint_schedules", Page::Schedule, "schedule"),
+            ("maint_history", Page::Schedule, "maintenance history"),
             ("usb_ports", Page::Connection, "usb ports"),
-            ("white_kick", Page::WhiteInk, "after start-up"),
-            ("daily_offer", Page::Maintenance, "first connect"),
-            ("keep_awake", Page::Maintenance, "awake"),
-            ("waste", Page::Maintenance, "waste ink bottle"),
+            ("white_kick", Page::InkWaste, "after start-up"),
+            ("daily_offer", Page::Schedule, "first connect"),
+            ("keep_awake", Page::Schedule, "awake"),
+            ("waste", Page::InkWaste, "waste ink bottle"),
         ];
         for (field, page, word) in place {
             assert!(
@@ -1266,6 +1283,7 @@ mod tests {
             },
             margin_mm: 80.0,
             print_speed: opendtf_protocol::pass::PrintSpeed::Medium,
+            inflate_px: -3,
             inch: false,
             gap_mm: 3.0,
             theme: Theme::Light,

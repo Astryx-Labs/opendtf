@@ -1754,6 +1754,8 @@ pub const SCENES: &[Scene] = &[
     ("travel-running", scene_travel_running),
     ("align-confirm", scene_align_confirm),
     ("align-pick", scene_align_pick),
+    ("choke-confirm", scene_choke_confirm),
+    ("choke-pick", scene_choke_pick),
     ("travel-done-pro", scene_travel_done_pro),
     ("waste-learned", scene_waste_learned),
     ("waste-dialog", scene_waste_dialog),
@@ -1771,6 +1773,14 @@ pub const SCENES: &[Scene] = &[
         prefs_page(s, crate::prefs::Page::Maintenance)
     }),
     ("prefs-maint-schedule", |s| scene_maint_schedule(s, false)),
+    ("prefs-schedule", |s| scene_maint_schedule(s, false)),
+    ("prefs-schedule-edit", |s| scene_maint_schedule(s, true)),
+    ("prefs-schedule-page", |s| {
+        prefs_page(s, crate::prefs::Page::Schedule)
+    }),
+    ("prefs-ink-waste", |s| {
+        prefs_page(s, crate::prefs::Page::InkWaste)
+    }),
     ("prefs-usb-ports-off", |s| scene_usb_ports(s, 0)),
     ("prefs-usb-ports", |s| scene_usb_ports(s, 1)),
     ("prefs-usb-ports-changed", |s| scene_usb_ports(s, 2)),
@@ -2160,10 +2170,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.8.2");
+    s.scene_version = Some("1.8.3");
     let r = crate::update::Release {
-        tag: "v1.8.3".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.3".into(),
+        tag: "v1.8.4".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.4".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2184,13 +2194,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.8.3 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.8.4 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.8.3 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.8.4 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2228,9 +2238,9 @@ fn scene_daily_offer(s: &mut State) {
     s.daily_open = true;
 }
 
-/// Settings › Maintenance with a learned waste bottle at 84 %.
+/// Settings › Ink & waste with a learned waste bottle at 84 %.
 fn scene_waste_learned(s: &mut State) {
-    prefs_page(s, crate::prefs::Page::Maintenance);
+    prefs_page(s, crate::prefs::Page::InkWaste);
     let now = crate::queue::now_ms() / 1000;
     s.prefs.prefs.waste = crate::waste::Waste {
         since: now - 4 * 86_400,
@@ -2246,7 +2256,7 @@ fn scene_waste_learned(s: &mut State) {
 
 /// "How full was the bottle?"
 fn scene_waste_dialog(s: &mut State) {
-    prefs_page(s, crate::prefs::Page::Maintenance);
+    prefs_page(s, crate::prefs::Page::InkWaste);
     let now = crate::queue::now_ms() / 1000;
     for _ in 0..14 {
         s.prefs
@@ -2337,18 +2347,18 @@ fn scene_whats_new_ahead(s: &mut State) {
     }
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.8.3".
+/// The first launch after an update: "What's new in OpenDTF 1.8.4".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.8.3".into(),
-        from: "1.8.2".into(),
+        version: "1.8.4".into(),
+        from: "1.8.3".into(),
         notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.8.2...v1.8.3"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.8.3...v1.8.4"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.3".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.4".into(),
         ahead: false,
     });
 }
@@ -2467,7 +2477,7 @@ fn maint_schedule_prefs(s: &mut State) {
 
 fn scene_maint_schedule(s: &mut State, edit: bool) {
     maint_schedule_prefs(s);
-    prefs_page(s, crate::prefs::Page::Maintenance);
+    prefs_page(s, crate::prefs::Page::Schedule);
     if edit {
         s.sched_edit = Some(0);
     }
@@ -2591,10 +2601,10 @@ fn scene_prefs_shirt_sizes_edited(s: &mut State) {
     s.sync_shirt_fields(true);
 }
 
-/// Settings › White ink on a started, idle printer: the Lancelot defaults,
+/// Settings › Ink & waste on a started, idle printer: the Lancelot defaults,
 /// sent at 6:52 PM today.
 fn scene_prefs_white_ink(s: &mut State) {
-    prefs_page(s, crate::prefs::Page::WhiteInk);
+    prefs_page(s, crate::prefs::Page::InkWaste);
     s.usb = Some("M1630 Pro".into());
     s.link = device::Link::Ready;
     let now = std::time::SystemTime::now()
@@ -2608,11 +2618,11 @@ fn scene_prefs_white_ink(s: &mut State) {
     }
 }
 
-/// Settings › White ink with the printer off: the stirring changed (every
+/// Settings › Ink & waste with the printer off: the stirring changed (every
 /// 20 min, "Changed" and "Reset"), 200 s typed for the circulation run
 /// (refused, red), saved for the next start-up.
 fn scene_prefs_white_ink_offline(s: &mut State) {
-    prefs_page(s, crate::prefs::Page::WhiteInk);
+    prefs_page(s, crate::prefs::Page::InkWaste);
     s.link = device::Link::Absent;
     s.commit_white_field(crate::prefs::W_STIR_EVERY, Some(20.0));
     s.commit_white_field(crate::prefs::W_LOOP_FOR, Some(200.0));
@@ -3309,4 +3319,31 @@ fn scene_scroll_nest_after(s: &mut State) {
     render_all_now(s);
     (s.zoom, s.pan) = (zoom, pan);
     scroll_report(s, "nest after");
+}
+
+/// The white choke test's print confirmation (the strip prepared through the
+/// RIP with the sheet's white settings).
+fn scene_choke_confirm(s: &mut State) {
+    scene_sheet(s);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
+    let job = crate::choke::choke_job(
+        s.print.inflate_px,
+        s.choke_settings(),
+        s.roll_mm,
+        s.print.mirror,
+        s.print.margin_mm,
+        s.job_weave(),
+    );
+    if let Ok(mut p) = job.prepare(s.print.auto_cut, 0.0) {
+        p.plan.choke_test = Some(s.print.inflate_px);
+        s.print_flow = crate::PrintFlow::Confirm(Box::new(p));
+    }
+}
+
+/// "Which block has the cleanest edges?" with Choke 3 picked.
+fn scene_choke_pick(s: &mut State) {
+    scene_sheet(s);
+    s.choke_printed(0);
+    s.choke_choose(-3);
 }

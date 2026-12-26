@@ -1,6 +1,6 @@
 //! "Start the day with Full maintenance?": on the day's first connect with
 //! no print, nozzle check or maintenance yet today, OpenDTF offers Full
-//! maintenance once (Settings › Maintenance turns the offer off).
+//! maintenance once (Settings › Schedule turns the offer off).
 
 use crate::State;
 use crate::device::Link;
@@ -75,7 +75,7 @@ impl State {
         self.daily_open = false;
         self.set_prefs(|p| p.daily_offer = false);
         self.message =
-            Some("OpenDTF won't offer Full maintenance again (Settings › Maintenance).".into());
+            Some("OpenDTF won't offer Full maintenance again (Settings › Schedule).".into());
     }
 
     /// "Yesterday, 4:12 PM": the last good maintenance (a check, a cleaning,

@@ -1,5 +1,5 @@
 //! The Settings window (⌘,): a sidebar of pages grouped by what you're doing
-//! (App, New sheets, Printer, Business) with a search, and one page of
+//! (App, Sheets & jobs, Printer, Business) with a search, and one page of
 //! setting cards at a time. Every change applies and saves at once
 //! (`State::set_prefs`); new-sheet defaults apply to the next new sheet
 //! (File → New) and the next launch.
@@ -298,7 +298,8 @@ pub(crate) fn page_key(p: Page) -> &'static str {
         Page::Connection => "connection",
         Page::Calibration => "calibration",
         Page::Maintenance => "maintenance",
-        Page::WhiteInk => "white-ink",
+        Page::Schedule => "schedule",
+        Page::InkWaste => "ink-waste",
         Page::Panel => "panel",
         Page::Costs => "costs",
         Page::Pricing => "pricing",
@@ -341,8 +342,9 @@ fn page_body(s: &State, k: &Kit, layer: &mut Vec<El>, p: Page) -> Vec<El> {
         Page::HotFolder => hot_folder(s, k),
         Page::Connection => connection(s, k),
         Page::Calibration => calibration(s, k),
-        Page::Maintenance => maintenance(s, k, layer),
-        Page::WhiteInk => white_ink(s, k),
+        Page::Maintenance => maintenance(s, k),
+        Page::Schedule => schedule(s, k, layer),
+        Page::InkWaste => ink_waste(s, k),
         Page::Panel => panel_page(s, k),
         Page::Costs => costs(s, k),
         Page::Pricing => crate::view_pricing::page(s, k),
@@ -610,7 +612,7 @@ fn appearance(s: &State, k: &Kit) -> Vec<El> {
     )]
 }
 
-// ── New sheets ────────────────────────────────────────────────────────
+// ── Sheets & jobs ─────────────────────────────────────────────────────
 
 fn media_page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     let p = &s.prefs.prefs;
@@ -1162,8 +1164,46 @@ fn calibration(s: &State, k: &Kit) -> Vec<El> {
     }
     vec![
         card(Some(card_title("Two-way alignment")), bidi),
+        white_edges_card(s, k),
         card(Some(card_title("Carriage")), carriage),
     ]
+}
+
+/// Calibration › White edges: the inflation new sheets start with, and the
+/// white choke test that finds it.
+fn white_edges_card(s: &State, k: &Kit) -> El {
+    let v = s.prefs.prefs.inflate_px;
+    let control = row()
+        .gap(10.0)
+        .center_y()
+        .child(value_text(crate::choke::value_text_mm(v)).key("prefs-inflate-default"))
+        .child(
+            Button::new("Print test…")
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .on_press(|s: &mut State| {
+                    s.close_prefs();
+                    s.request_choke_test();
+                })
+                .build(k)
+                .key("prefs-choke-test"),
+        );
+    card(
+        Some(card_title("White edges")),
+        vec![
+            setting(
+                "White inflation for new sheets",
+                "How far the white sits inside the color (choke) or outside it (spread). \
+                 Change it per sheet in White.",
+                control,
+            ),
+            card_note(
+                "Print test… prints 9 blocks from Choke 12 to Spread 12 px with this sheet's \
+                 white settings. Press it on a dark scrap shirt and pick the cleanest edge. \
+                 Run it again when you change film, powder or white ink.",
+            ),
+        ],
+    )
 }
 
 pub(crate) fn fmt_thousands(v: impl std::fmt::Display) -> String {
@@ -1210,7 +1250,7 @@ fn stepper(s: &State, k: &Kit, speed: opendtf_protocol::pass::PrintSpeed) -> El 
         .child(step("+", 1, format!("bidi-{}-plus", speed.name())))
 }
 
-fn maintenance(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
+fn maintenance(s: &State, k: &Kit) -> Vec<El> {
     use crate::print::{CLEAN_EVERY_CHOICES, MaintOp};
     let every = s.prefs.prefs.clean_every_passes;
     let since = s.passes_since_clean();
@@ -1375,6 +1415,12 @@ fn maintenance(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
             ),
         ],
     );
+    vec![now.key("maint-card-now"), auto.key("maint-card-auto")]
+}
+
+/// Settings › Schedule: scheduled maintenance, its history, and what keeps
+/// it running (keep-awake, the day's first-connect offer).
+fn schedule(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     let offer = s.prefs.prefs.daily_offer;
     let awake = s.prefs.prefs.keep_awake;
     let daily = card(
@@ -1408,19 +1454,21 @@ fn maintenance(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
             ),
         ],
     );
-    let mut cards = vec![
-        crate::view_waste::card_el(s, k).key("maint-card-waste"),
-        auto.key("maint-card-auto"),
-    ];
-    cards.extend(
-        crate::view_sched::cards(s, k, layer)
-            .into_iter()
-            .enumerate()
-            .map(|(i, c)| c.key(format!("maint-card-sched-{i}"))),
-    );
-    cards.push(daily.key("maint-card-daily"));
-    cards.push(now.key("maint-card-now"));
+    let mut cards: Vec<El> = crate::view_sched::cards(s, k, layer)
+        .into_iter()
+        .enumerate()
+        .map(|(i, c)| c.key(format!("maint-card-sched-{i}")))
+        .collect();
     cards.push(crate::view_sched::history(s, k).key("maint-card-history"));
+    cards.push(daily.key("maint-card-daily"));
+    cards
+}
+
+/// Settings › Ink & waste: white ink stirring and circulation, then the
+/// waste ink bottle.
+fn ink_waste(s: &State, k: &Kit) -> Vec<El> {
+    let mut cards = white_ink(s, k);
+    cards.push(crate::view_waste::card_el(s, k).key("maint-card-waste"));
     cards
 }
 
@@ -1761,6 +1809,11 @@ mod tests {
             prefs::pages_for("power flush", true),
             vec![Page::Maintenance]
         );
+        assert_eq!(prefs::pages_for("waste", true), vec![Page::InkWaste]);
+        assert_eq!(prefs::pages_for("awake", true), vec![Page::Schedule]);
+        assert!(prefs::pages_for("stir", true).contains(&Page::InkWaste));
+        assert!(prefs::pages_for("schedule", true).contains(&Page::Schedule));
+        assert!(!prefs::pages_for("schedule", true).contains(&Page::Maintenance));
         assert_eq!(prefs::pages_for("ALIGN", true), vec![Page::Calibration]);
         assert!(prefs::pages_for("driver", true).contains(&Page::Connection));
         assert!(prefs::pages_for("theme", true).contains(&Page::Appearance));
@@ -1819,7 +1872,7 @@ mod tests {
         fn app(f: impl FnOnce(&mut State)) -> Runtime<State> {
             let mut s = State::default();
             s.open_prefs();
-            s.prefs_open_page(Page::WhiteInk);
+            s.prefs_open_page(Page::InkWaste);
             f(&mut s);
             let mut rt = Runtime::new(s, view::view, (1440.0, 900.0), Env::new(true, 1.0));
             rt.frame(0.0);
@@ -1851,6 +1904,46 @@ mod tests {
             for _ in 0..5 {
                 rt.frame(1.0 / 60.0);
             }
+        }
+
+        #[test]
+        fn each_card_shows_on_its_new_page() {
+            // (page, cards it shows, cards it no longer shows)
+            let cases: [(Page, &[&str], &[&str]); 3] = [
+                (
+                    Page::Maintenance,
+                    &["maint-card-now", "maint-card-auto"],
+                    &["maint-card-waste", "maint-card-daily", "maint-card-history"],
+                ),
+                (
+                    Page::Schedule,
+                    &[
+                        "maint-card-sched-0",
+                        "maint-card-history",
+                        "maint-card-daily",
+                    ],
+                    &["maint-card-now", "maint-card-waste"],
+                ),
+                (
+                    Page::InkWaste,
+                    &["prefs-white-stir", "prefs-white-kick", "maint-card-waste"],
+                    &["maint-card-now", "maint-card-daily"],
+                ),
+            ];
+            for (page, shown, gone) in cases {
+                let rt = app(|s| s.prefs_open_page(page));
+                for k in shown {
+                    assert!(find(&rt, k).is_some(), "{page:?} should show {k}");
+                }
+                for k in gone {
+                    assert!(find(&rt, k).is_none(), "{page:?} should not show {k}");
+                }
+            }
+            // Run now comes first on Maintenance.
+            let rt = app(|s| s.prefs_open_page(Page::Maintenance));
+            let now = find(&rt, "maint-card-now").unwrap();
+            let auto = find(&rt, "maint-card-auto").unwrap();
+            assert!(now[1] < auto[1], "Run now above automatic cleaning");
         }
 
         #[test]

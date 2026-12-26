@@ -1,4 +1,4 @@
-//! Settings › Maintenance › Waste ink bottle, and "How full was the
+//! Settings › Ink & waste › Waste ink bottle, and "How full was the
 //! bottle?" (`waste.rs`).
 
 use rune::tok::type_;

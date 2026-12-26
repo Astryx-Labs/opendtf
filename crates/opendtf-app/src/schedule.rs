@@ -1,4 +1,4 @@
-//! Scheduled maintenance (Settings › Printer › Maintenance): a head clean,
+//! Scheduled maintenance (Settings › Printer › Schedule): a head clean,
 //! a nozzle check and a film feed at set times, every few hours, or after
 //! the printer has sat idle, so the head stays healthy on days nobody
 //! prints. Thanks to Ben for the idea.

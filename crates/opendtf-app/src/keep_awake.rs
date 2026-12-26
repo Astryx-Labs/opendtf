@@ -1,4 +1,4 @@
-//! Settings › Maintenance › "Keep this computer awake for schedules": from
+//! Settings › Schedule › "Keep this computer awake for schedules": from
 //! [`AHEAD_SECS`] before a scheduled run until it's done, the computer doesn't
 //! go to sleep (the screen still can). On battery power, a notice warns that
 //! a run may not happen.

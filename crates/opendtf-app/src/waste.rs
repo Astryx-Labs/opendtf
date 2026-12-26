@@ -1,4 +1,4 @@
-//! Settings › Maintenance › Waste ink bottle: an estimate that learns.
+//! Settings › Ink & waste › Waste ink bottle: an estimate that learns.
 //!
 //! Every head cleaning, power flush and ink load pumps ink into the waste
 //! bottle, and OpenDTF knows how long each runs the pump (measured on the

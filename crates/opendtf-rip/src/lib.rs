@@ -7,6 +7,7 @@
 pub mod art_halftone;
 pub mod bgmask;
 pub mod builtin_m1630;
+pub mod choke_sheet;
 pub mod color;
 pub mod edit;
 pub mod export;

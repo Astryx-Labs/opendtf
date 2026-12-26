@@ -124,9 +124,13 @@ impl State {
         match n {
             Notice::Queue => self.jobs.ui.open = true,
             Notice::Update => self.update_open = true,
-            Notice::Battery | Notice::Waste => {
+            Notice::Battery => {
                 self.open_prefs();
-                self.prefs_open_page(crate::prefs::Page::Maintenance);
+                self.prefs_open_page(crate::prefs::Page::Schedule);
+            }
+            Notice::Waste => {
+                self.open_prefs();
+                self.prefs_open_page(crate::prefs::Page::InkWaste);
             }
         }
     }
@@ -185,5 +189,15 @@ mod tests {
         assert!(s.update_open);
         assert_eq!(s.first_notice(&all), Some(Notice::Update));
         assert_eq!(s.first_notice(&[Notice::Queue]), Some(Notice::Queue));
+    }
+
+    #[test]
+    fn waste_and_battery_notices_open_the_page_that_holds_them() {
+        let mut s = State::new();
+        s.open_notice(Notice::Waste);
+        assert!(s.prefs.open);
+        assert_eq!(s.prefs.page, crate::prefs::Page::InkWaste);
+        s.open_notice(Notice::Battery);
+        assert_eq!(s.prefs.page, crate::prefs::Page::Schedule);
     }
 }

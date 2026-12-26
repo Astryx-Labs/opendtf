@@ -135,7 +135,7 @@ pub struct Shared {
     pub hands_off: bool,
     /// Settings → "Fast head start-up (experimental)" (off by default).
     pub fast_startup: bool,
-    /// Settings › White ink › "Stir and circulate after start-up": the
+    /// Settings › Ink & waste › "Stir and circulate after start-up": the
     /// start-up writes both white-ink timers with a 1-minute interval, so
     /// each runs about a minute after the printer is ready, then the user's
     /// timing goes back ([`white_kick_hold`]).

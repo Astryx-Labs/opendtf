@@ -2660,7 +2660,20 @@ fn white(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             |s: &mut State| s.set_print(|p| p.spot_invert = !p.spot_invert),
         ));
     }
-    body = body.child(view_kit::group_label("Edges")).child(
+    let mut edges = row()
+        .w_full()
+        .center_y()
+        .child(view_kit::group_label("Edges"));
+    if s.printer_tools() {
+        // Find the inflation with one strip (Settings › Calibration has it too).
+        edges = edges.child(el().grow(1.0)).child(
+            rune_kit::Link::new("Print test…")
+                .on_press(|s: &mut State| s.request_choke_test())
+                .build(k)
+                .key("white-choke-test"),
+        );
+    }
+    body = body.child(edges).child(
         // ±180 px at 720 dpi = ±0.25 in, the manual's recommended maximum.
         SliderRow::new(
             "inflation",
@@ -3733,7 +3746,7 @@ fn waste_words(s: &State) -> String {
     format!("Waste bottle ≈ {:.0} % full", f * 100.0)
 }
 
-/// The waste bottle notice as a chip: opens Settings › Maintenance.
+/// The waste bottle notice as a chip: opens Settings › Ink & waste.
 fn waste_chip(s: &State) -> El {
     let t = waste_words(s);
     row()
@@ -3750,7 +3763,7 @@ fn waste_chip(s: &State) -> El {
         .hover(c(0x463c26))
         .cursor(Cursor::Pointer)
         .help(
-            "Empty the waste ink bottle, then Settings › Maintenance › I emptied it. Scheduled \
+            "Empty the waste ink bottle, then Settings › Ink & waste › I emptied it. Scheduled \
              maintenance waits until then."
                 .to_string(),
         )
@@ -3770,7 +3783,7 @@ fn battery_words(s: &State) -> String {
     }
 }
 
-/// The battery notice as a chip: opens Settings › Maintenance.
+/// The battery notice as a chip: opens Settings › Schedule.
 fn battery_chip(s: &State) -> El {
     let t = battery_words(s);
     row()
@@ -4036,6 +4049,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     crate::view_waste::dialog(s, &k, &mut layer);
     crate::view_travel::dialog(s, &k, &mut layer);
     crate::view_align::dialog(s, &k, &mut layer);
+    crate::view_choke::dialog(s, &k, &mut layer);
     // Key releases reach the root wherever focus is (Space ends the hand).
     rune_kit::root(body, layer)
         .on_key_up(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| crate::keys::on_key_up(s, ev))

@@ -324,13 +324,13 @@ fn glyph(c: char) -> [u8; 7] {
 }
 
 /// Width of `s` at capital height `cap`, inches.
-fn text_width(s: &str, cap: f32) -> f32 {
+pub(crate) fn text_width(s: &str, cap: f32) -> f32 {
     let n = s.chars().count() as f32;
     (n * 6.0 - 1.0).max(0.0) * cap / 7.0
 }
 
 /// The lit cells of `s` set at (`x`, `y`) (top-left, inches) as rectangles.
-fn text_rects(s: &str, x: f32, y: f32, cap: f32) -> Vec<[f32; 4]> {
+pub(crate) fn text_rects(s: &str, x: f32, y: f32, cap: f32) -> Vec<[f32; 4]> {
     let u = cap / 7.0;
     let mut v = Vec::new();
     for (i, c) in s.chars().enumerate() {

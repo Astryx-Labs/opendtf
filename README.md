@@ -31,7 +31,7 @@ OpenDTF is an independent project, not affiliated with Lancelot or Colorbox. The
 - **Shirt sizes in one click.** Select a design and pick a size under Shirt size in the options bar: it's fitted inside that size's largest print area, proportions kept, with a preview on the sheet first. For an order, One copy per size… adds one copy of the design per size ("tiger · Adult L") and auto-nests the sheet. Adult and Youth sizes are built in; Settings › Shirt sizes holds your own blanks and groups (Toddler, Hoodie, Tote…).
 - **Halftones and knockouts for softer, lighter prints.** Turn solid areas into halftone dots, knock out the garment color, and halftone the white underbase under large designs, so prints feel softer, breathe better and use less ink. Preview it all live on the shirt color.
 - **A modern RIP.** Non-destructive image editing, background removal that clears several areas in one cutout (each with its own color and tolerance), gang sheets with shape-aware nesting, and a live preview of every ink channel, built in.
-- **Scheduled maintenance.** A head clean, a nozzle check and a film feed on their own at set times, every few hours or after the printer sits idle, even overnight, so the head stays healthy on days you don't print. Runs only when the printer is idle, gives a 60-second heads-up you can skip, always ends capped, and keeps a 90-day maintenance history. Settings › Printer › Maintenance. Thanks to Ben for the idea. For a routine on demand, **Printer menu › Full maintenance** runs two head cleanings, a nozzle check and a 5 cm feed in one go, and every start-up now stirs and circulates the white ink once. OpenDTF can offer Full maintenance on the day's first connect, keeps the computer awake for a scheduled run (and warns on battery), and tracks the **waste ink bottle**, learning from your emptyings how fast your printer fills it. Help › Printable care checklist prints a one-page routine to keep by the printer.
+- **Scheduled maintenance.** A head clean, a nozzle check and a film feed on their own at set times, every few hours or after the printer sits idle, even overnight, so the head stays healthy on days you don't print. Runs only when the printer is idle, gives a 60-second heads-up you can skip, always ends capped, and keeps a 90-day maintenance history. Settings › Printer › Schedule. Thanks to Ben for the idea. For a routine on demand, **Printer menu › Full maintenance** runs two head cleanings, a nozzle check and a 5 cm feed in one go, and every start-up now stirs and circulates the white ink once. OpenDTF can offer Full maintenance on the day's first connect, keeps the computer awake for a scheduled run (and warns on battery), and tracks the **waste ink bottle**, learning from your emptyings how fast your printer fills it. Help › Printable care checklist prints a one-page routine to keep by the printer.
 - **A USB port for each program (Windows, advanced).** On a PC that also runs Colorbox, give one USB port OpenDTF's driver and another Colorbox's, then choose the software by moving the cable: no driver switching, and it survives restarts. Settings › Printer › Connection › USB ports lists every port the printer has used, asks about new ones and tells you if Windows changes one.
 - **Know your costs before you print.** Ink, film, time and cost for every print, plus preflight checks that catch low-resolution art and ghost pixels (semi-transparent edges that print as a speckled white halo).
 - **Stays up to date by itself.** New stable releases download in the background and install when you restart or quit OpenDTF, never while the printer is printing, cleaning or moving, or while the queue has jobs. Every update is checked against the OpenDTF project's signature first, and nothing unsigned is installed. Turn it off in Settings › Updates.
@@ -53,7 +53,7 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | 720 × 1440 dpi weave, CMYK + white | ✓ | ✓ | ✓ |
 | White modes: under color, fill, gradient ±, spot channel, inverse | ✓ | ? | ✓ |
 | White ink volume: normal or double | ✓ | ? | ✓ |
-| Choke and spread (white inflation) | ✓ | ? (Epson only) | ✓ |
+| Choke and spread (white inflation) | ✓ | ? (Epson only) | ✓ (with a one-strip choke test print) |
 | Feathering | ✓ | — (Hoson only, not the M1630 Pro) | ✓ (Standard and Fine) |
 | Bidirectional or unidirectional printing | ✓ | — (Hoson only, not the M1630 Pro) | ✓ |
 | Automatic and manual film cutter | ✓ | — (not for the M1630 Pro) | ✓ |
@@ -92,7 +92,7 @@ Colorbox Pro v1.2 is the RIP and driver bundle that ships with the M1630 Pro. NX
 | Open folders, ZIP files and multipage PDFs in one go | ? | ✓ | ✓ |
 | Print speed (Low / Medium / High) | ✓ | — (Hoson only, not the M1630 Pro) | ✓ (both directions) |
 | Printer start-up, measured on the same printer: from power-on / printer already on | ≈ 66 s / ≈ 11 s | — (not for the M1630 Pro) | ≈ 64 s / ≈ 10 s (waits for the printer's own ready signal) |
-| White ink stirring and circulation timing | — (fixed in a config file) | — (not for the M1630 Pro) | ✓ (Settings › White ink) |
+| White ink stirring and circulation timing | — (fixed in a config file) | — (not for the M1630 Pro) | ✓ (Settings › Ink & waste) |
 | Two-way alignment per speed | ✓ (factory-mode calibration) | — (not for the M1630 Pro) | ✓ (in Settings, Medium aligned out of the box) |
 | Waste ink bottle estimate | ? | ? | ✓ (learns how fast your printer fills it; warns, and schedules wait) |
 | Updates itself | ? | ? | ✓ (signed releases, installs on restart or quit, never while printing; Windows from 1.5) |
@@ -111,9 +111,9 @@ How OpenDTF's artwork tools compare with popular halftone and knockout software.
 | Fade / tone control | Levels, histogram, gamma | Shadow color boost | Separation and underbase curves | Fade curve (black point, gamma, white point) and presets |
 | Knock out the shirt color | ✓ (white, color or black shirt) | ✓ (any color) | ✓ (black, white or colored shirt; click a color) | ✓ (any color; pick it from the sheet) |
 | Preview on the shirt color | ✓ | ? | ✓ (background image) | ✓ |
-| White underbase choke | ✓ (0–2 px) | ? | ✓ | ✓ (choke and spread) |
+| White underbase choke | ✓ (0–2 px) | ? | ✓ | ✓ (choke and spread, with a one-strip choke test print) |
 | Halftoned white underbase | ? | ? | ? | ✓ |
-| Halftone test sheet | Downloadable LPI sheet | ? | Choke and ink charts, no LPI sheet | Built-in LPI test sheet |
+| Halftone test sheet | Downloadable LPI sheet | ? | Choke and ink charts, no LPI sheet | Built-in LPI test sheet and white choke test |
 | Export for other printers or vendors | ✓ (PNG; white as a separate layer or channel) | ✓ (PNG, no semi-transparent pixels) | ✓ (PDF) | ✓ (PNG or TIFF, 300 dpi, vendor check) |
 | Gang sheets | ✓ | ? | ✓ | ✓ |
 | Prints directly to a DTF printer | — | — | ✓ (many models, licensed per printer) | ✓ (Lancelot M1630 Pro) |
