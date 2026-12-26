@@ -340,7 +340,7 @@ fn page_body(s: &State, k: &Kit, layer: &mut Vec<El>, p: Page) -> Vec<El> {
         Page::ShirtSizes => crate::view_shirt::page(s, k),
         Page::PrintDefaults => print_defaults(s, k),
         Page::HotFolder => hot_folder(s, k),
-        Page::Connection => connection(s, k),
+        Page::Connection => connection(s, k, layer),
         Page::Calibration => calibration(s, k),
         Page::Maintenance => maintenance(s, k),
         Page::Schedule => schedule(s, k, layer),
@@ -855,6 +855,7 @@ fn link_status(s: &State) -> String {
         Link::Absent => "Not connected".to_string(),
         Link::Ready => "Ready".to_string(),
         Link::NeedScript => "Needs start-up; no script saved yet".to_string(),
+        Link::NeedModel => "Choose the printer model to start it".to_string(),
         Link::Starting { percent } => format!("Starting… {percent}%"),
         Link::Failed(e) => format!("Start-up failed: {e}"),
         Link::Checking => "Checking…".to_string(),
@@ -867,7 +868,99 @@ fn link_status(s: &State) -> String {
     }
 }
 
-fn connection(s: &State, k: &Kit) -> Vec<El> {
+/// A model as the Printer model menu lists it ("M1630 (beta)").
+fn model_choice_name(m: opendtf_protocol::model::PrinterModel) -> String {
+    if m.beta() {
+        format!("{} (beta)", m.label())
+    } else {
+        m.label().to_string()
+    }
+}
+
+/// Settings › Connection: which printer this is, and what that sets.
+fn model_card(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    use opendtf_protocol::model::PrinterModel;
+    let names: Vec<String> = PrinterModel::ALL
+        .into_iter()
+        .map(model_choice_name)
+        .collect();
+    let refs: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
+    let cur = s
+        .prefs
+        .prefs
+        .printer_model
+        .and_then(|m| PrinterModel::ALL.iter().position(|x| *x == m))
+        .map(|i| refs[i]);
+    let choose = Select::new("prefs-model", &refs)
+        .label("Printer model")
+        .appearance(SelectAppearance::Field)
+        .width(SELECT_W)
+        .current(cur.or(Some("Choose…")))
+        .open(s.prefs.select == Some("prefs-model"))
+        .on_toggle(|s: &mut State| toggle_select(s, "prefs-model"))
+        .on_close(|s: &mut State| s.prefs.select = None)
+        .on_choose(|s: &mut State, v: &str, _| {
+            s.prefs.select = None;
+            if let Some(m) = PrinterModel::ALL
+                .into_iter()
+                .find(|m| model_choice_name(*m) == v)
+            {
+                s.set_printer_model(m);
+            }
+        })
+        .build(k, layer);
+    let m = s.printer_model();
+    let (profile, _) = opendtf_protocol::profile::PrinterProfile::load();
+    let travel = format!(
+        "{} counts · {}",
+        fmt_thousands(profile.effective_max_travel()),
+        if profile.max_travel != opendtf_protocol::motion::DEFAULT_MAX_TRAVEL {
+            "measured"
+        } else {
+            "not measured"
+        }
+    );
+    let fact = |k_: &str, v: String| {
+        col()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .gap(3.0)
+            .child(text(k_.to_string()).font(CAPTION).color(muted()))
+            .child(text(v).font(BODY).color(txt()).w_full().wrap())
+    };
+    let facts = row()
+        .w_full()
+        .px(18.0)
+        .py(12.0)
+        .gap(16.0)
+        .child(fact("Carriage travel", travel))
+        .child(fact("Motion", m.motion_text().to_string()))
+        .child(fact("Ink pump", m.pump_text().to_string()))
+        .child(fact("Cutter", m.cutter_text().to_string()));
+    let mut rows = vec![setting(
+        "Printer model",
+        "Printers with the same board look alike over USB, so OpenDTF asks. The model sets the \
+         carriage speed and travel, the ink pump and the cutter.",
+        choose,
+    )];
+    if s.prefs.prefs.printer_model.is_some() {
+        rows.push(facts);
+    } else {
+        rows.push(card_note(
+            "Not chosen yet: printing and maintenance wait until you choose.",
+        ));
+    }
+    if m.beta() && s.prefs.prefs.printer_model.is_some() {
+        rows.push(card_note(
+            "M1630 support is in beta: printing, cleaning and Measure… use its own settings, \
+             tested on a user's printer. Measure the carriage travel before printing wide.",
+        ));
+    }
+    card(None, rows).key("prefs-model-card")
+}
+
+fn connection(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     if s.prefs.scene_usb_only {
         return vec![driver_card(s, k), crate::view_usb_ports::card_el(s, k)];
     }
@@ -875,7 +968,7 @@ fn connection(s: &State, k: &Kit) -> Vec<El> {
     let last = s.device.lock().ok().and_then(|d| d.last_startup.clone());
     let script = device::script_saved();
     let (dot, _) = crate::view::link_chip(s);
-    let name = s.usb.clone().unwrap_or_else(|| "M1630 Pro".into());
+    let name = s.printer_name();
     let started = if script {
         "started with your recorded start-up"
     } else {
@@ -911,12 +1004,13 @@ fn connection(s: &State, k: &Kit) -> Vec<El> {
         );
     let mut out = vec![
         status_card,
+        model_card(s, k, layer),
         card(
             Some(card_title("Start-up")),
             vec![
                 setting(
                     "Start-up script",
-                    "OpenDTF starts the M1630 Pro with its own generated start-up. A \
+                    "OpenDTF starts the printer with its own generated start-up. A \
                      startup-script.bin in the settings folder overrides it; delete the file to \
                      go back to the built-in one.",
                     value_text(if script { "Recorded" } else { "Built in" }),
@@ -1082,10 +1176,18 @@ fn calibration(s: &State, k: &Kit) -> Vec<El> {
     let travel = profile.effective_max_travel();
     let calibrated = profile.max_travel != DEFAULT_MAX_TRAVEL;
     let mut bidi = vec![];
-    for speed in PrintSpeed::ALL {
+    // The original M1630 prints at one speed (its jobs use the Medium value).
+    let one_speed = !s.printer_model().has_speeds();
+    let speeds: &[PrintSpeed] = if one_speed {
+        &[PrintSpeed::Medium]
+    } else {
+        &PrintSpeed::ALL
+    };
+    for &speed in speeds {
         bidi.push(setting(
-            speed.label(),
+            if one_speed { "M1630" } else { speed.label() },
             match speed {
+                _ if one_speed => "Two-way printing (one speed on the M1630 for now).",
                 PrintSpeed::High => "Two-way printing at High speed.",
                 PrintSpeed::Medium => "Two-way printing at Medium speed.",
                 PrintSpeed::Low => "Two-way printing at Low speed.",
@@ -1763,18 +1865,26 @@ fn panel_page(s: &State, k: &Kit) -> Vec<El> {
                     |s: &mut State| s.set_prefs(|p| p.keep_alive = !p.keep_alive),
                 ),
             ),
-            setting(
-                "Manual cutter (Film Cutting Switch)",
-                "Hold the printer's Film Cutting Switch for a moment to cut the film where it is \
-                 (no feed). Off: the switch is ignored. Needs the panel setting above.",
-                switch(
-                    k,
-                    "manual-cutter",
+            if s.printer_model().has_cutter() {
+                setting(
                     "Manual cutter (Film Cutting Switch)",
-                    p.manual_cutter,
-                    |s: &mut State| s.set_prefs(|p| p.manual_cutter = !p.manual_cutter),
-                ),
-            ),
+                    "Hold the printer's Film Cutting Switch for a moment to cut the film where it \
+                     is (no feed). Off: the switch is ignored. Needs the panel setting above.",
+                    switch(
+                        k,
+                        "manual-cutter",
+                        "Manual cutter (Film Cutting Switch)",
+                        p.manual_cutter,
+                        |s: &mut State| s.set_prefs(|p| p.manual_cutter = !p.manual_cutter),
+                    ),
+                )
+            } else {
+                setting(
+                    "Manual cutter (Film Cutting Switch)",
+                    "OpenDTF doesn't drive the M1630's cutter yet: cut the film by hand.",
+                    value_text("Off"),
+                )
+            },
         ],
     )]
 }

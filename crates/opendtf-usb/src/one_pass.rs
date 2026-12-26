@@ -270,7 +270,9 @@ impl<'s, 'g> PassSource<'s, 'g> {
                 "the pass source ended after {k} of {n} passes"
             )));
         };
-        if pass != *want {
+        // The model is the printer's (set on the validated plan), not the
+        // source's.
+        if pass.with_model(want.model) != *want {
             return Err(PassError::Check(format!(
                 "pass {k}: geometry {pass:?} differs from the validated plan {want:?}"
             )));
@@ -973,6 +975,13 @@ impl Printer {
         ctl: &JobControl,
         direction: PrintDirection,
     ) -> Result<(), PassError> {
+        // The printer decides the print motion: every pass gets this
+        // printer's model (profile and overrun), whatever made it.
+        let geometry: Vec<Pass> = geometry
+            .iter()
+            .map(|p| p.with_model(self.model()))
+            .collect();
+        let geometry = &geometry[..];
         // Validate everything before anything moves (no I/O on refusal).
         let feed_plans = match validate_job_dir(geometry, feeds, &self.limits, direction) {
             Ok(f) => f,
@@ -1320,7 +1329,8 @@ impl Printer {
 
         // 3. Head-board set-up (constants identical in every captured job).
         log("head-board set-up (5 s pause as the driver does)");
-        self.write(&[(0x401E, 0x02)])?; // cap pump ON (vendor: ~5 s during the pause)
+        // Cap pump ON (vendor: ~5 s during the pause), this model's pump bit.
+        self.write(&[(0x401E, self.model().pump_bit())])?;
         let pump_on = self.now();
         self.write(&[(0x401F, 0x00)])?;
         self.write(&[(0x412C, 0xCE), (0x412D, 0xFF)])?;
@@ -1406,7 +1416,13 @@ impl Printer {
                 // Unidirectional: after an away pass the carriage returns
                 // home-ward to this pass's pre-roll, nothing armed.
                 let ret = uni && k > 0 && pass.pre_roll() < cmd_counts(cmd);
-                let profile = if ret { PROFILE_RETURN } else { PROFILE_SLOW };
+                // The original M1630's fast return isn't decoded: it returns
+                // with the slow profile (the Pro's is unchanged).
+                let profile = if ret && self.model().has_speeds() {
+                    PROFILE_RETURN
+                } else {
+                    PROFILE_SLOW
+                };
                 self.fast_move(&mut cmd, pass.pre_roll(), profile, &[])?;
                 if ret {
                     self.wait_profile_done()?;
@@ -1615,6 +1631,7 @@ mod tests {
             origin: DEFAULT_ORIGIN,
             speed: opendtf_protocol::pass::PrintSpeed::High,
             home_adjust: 0,
+            model: opendtf_protocol::model::PrinterModel::Pro,
         }
     }
 

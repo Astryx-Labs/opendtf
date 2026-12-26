@@ -40,6 +40,7 @@ fn job_at(n: usize, speed: PrintSpeed) -> Job {
                 origin: DEFAULT_ORIGIN,
                 speed,
                 home_adjust: 0,
+                model: opendtf_protocol::model::PrinterModel::Pro,
             };
             let b = p.empty_buffer();
             (p, b)
@@ -626,6 +627,7 @@ fn uni_job_at(n: usize, speed: PrintSpeed) -> Job {
                 origin: DEFAULT_ORIGIN,
                 speed,
                 home_adjust: 0,
+                model: opendtf_protocol::model::PrinterModel::Pro,
             };
             let b = p.empty_buffer();
             (p, b)
@@ -1439,4 +1441,105 @@ fn the_confirmed_cap_never_waits_longer_than_the_fixed_one() {
         "fell back to the fixed wait: {t_conf} ms"
     );
     assert!(sim2.lock().unwrap().capped_now());
+}
+
+fn digest(s: &Sim) -> u64 {
+    crate::maint::tests::writes_digest(&s.writes)
+}
+
+#[test]
+fn a_pro_job_sends_exactly_what_1_8_3_sent() {
+    let ctl = Arc::new(JobControl::new());
+    let (r, _, sim, _) = run(6, &ctl, |_, _, _| {});
+    assert!(r.is_ok());
+    let high = digest(&sim.lock().unwrap());
+    let ctl = Arc::new(JobControl::new());
+    let (r, _, sim, _) = run_at(4, PrintSpeed::Medium, &ctl, |_, _, _| {});
+    assert!(r.is_ok());
+    let medium = digest(&sim.lock().unwrap());
+    // Digests of 1.8.3 (main b2bf3f8), same jobs.
+    assert_eq!(
+        (high, medium),
+        (0xe73b_0056_3ede_65ce, 0x5183_b181_92c9_b5cd),
+        "the Pro's job writes changed: {high:#x} {medium:#x}"
+    );
+}
+
+#[test]
+fn an_original_job_uses_its_own_print_move_overrun_and_pump_bit() {
+    use opendtf_protocol::model::{ORIGINAL_OVERRUN, ORIGINAL_PRINT_PROFILE, PrinterModel};
+    let (mut p, sim) = sim_printer(13_600);
+    p.set_model(PrinterModel::Original);
+    sim.lock().unwrap().model = PrinterModel::Original;
+    // The job's passes come from a Pro-made source: the printer's model wins.
+    let passes = job(4);
+    let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
+    let mut it = passes.clone().into_iter();
+    let mut next = || it.next();
+    let mut lines = Vec::new();
+    let ctl = JobControl::new();
+    let r = p.print_stream_ctl(
+        &geometry,
+        &[202; 4],
+        &mut next,
+        &mut |l| lines.push(l.to_string()),
+        &ctl,
+    );
+    drop(p);
+    let s = sim.lock().unwrap();
+    assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+    assert!(s.violations.is_empty(), "{:#?}", s.violations);
+    assert_safe(&s, &lines);
+    // Every print move used the original's profile.
+    let print_moves: Vec<&String> = s
+        .events
+        .iter()
+        .filter(|e| e.contains(&format!("tab {}", ORIGINAL_PRINT_PROFILE.table_len)))
+        .collect();
+    assert_eq!(print_moves.len(), 4, "{:#?}", s.events);
+    assert!(
+        print_moves
+            .iter()
+            .all(|e| e.contains(&format!("div {}", ORIGINAL_PRINT_PROFILE.divider)))
+    );
+    // No Pro print move (only the slow positioning profile may use table 1600).
+    for d in opendtf_protocol::pass::PRINT_DIVIDERS {
+        assert!(!s.events.iter().any(|e| e.contains(&format!("div {d}"))));
+    }
+    // The pump only ever with bit 3.
+    assert!(
+        s.writes
+            .iter()
+            .filter(|w| w.addr == 0x401E)
+            .all(|w| w.val == 0 || w.val == 0x08)
+    );
+    // The carriage reached the wider overrun on the first away pass.
+    let g0 = geometry[0].with_model(PrinterModel::Original);
+    assert!(
+        s.x_max >= g0.run_out() as f64 - 30.0,
+        "{} vs {}",
+        s.x_max,
+        g0.run_out()
+    );
+    assert_eq!(g0.run_out() - g0.fire_end(), ORIGINAL_OVERRUN);
+}
+
+#[test]
+fn the_original_refuses_to_cut_before_anything_moves() {
+    let (mut p, sim) = sim_printer(13_000);
+    p.set_model(opendtf_protocol::model::PrinterModel::Original);
+    sim.lock().unwrap().model = opendtf_protocol::model::PrinterModel::Original;
+    let before = sim.lock().unwrap().writes.len();
+    let ctl = JobControl::new();
+    let r = p.cut(&mut |_| {}, &ctl);
+    assert!(r.is_err());
+    assert!(format!("{}", r.unwrap_err()).contains("by hand"));
+    let s = sim.lock().unwrap();
+    assert!(
+        s.writes[before..]
+            .iter()
+            .all(|w| w.addr != 0x401E || w.val == 0),
+        "no cutter write"
+    );
+    assert!(s.violations.is_empty(), "{:#?}", s.violations);
 }

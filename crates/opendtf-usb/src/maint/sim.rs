@@ -70,6 +70,10 @@ pub struct Rec {
 pub struct Sim {
     /// Virtual clock, ms.
     pub t: u64,
+    /// The printer model simulated: which `0x401E` bit runs its pump and
+    /// which print moves it accepts. A pump bit of another model is a
+    /// violation.
+    pub model: opendtf_protocol::model::PrinterModel,
     regs: HashMap<u16, u8>,
     /// Tray height above its sensor (steps).
     pub tray: f64,
@@ -198,6 +202,7 @@ impl Sim {
         ]);
         Self {
             t: 0,
+            model: opendtf_protocol::model::PrinterModel::Pro,
             regs,
             tray: TRAY_MAX as f64,
             x: 2.0,
@@ -620,7 +625,7 @@ impl Sim {
     }
 
     pub fn pump_on(&self) -> bool {
-        self.reg(0x401E) & 0x02 != 0
+        self.reg(0x401E) & self.model.pump_bit() != 0
     }
 
     pub fn pump_total(&self) -> u64 {
@@ -805,8 +810,9 @@ impl Sim {
             // A print move uses exactly one of the captured print dividers
             // (High / Medium / Low), and only while a pass is armed.
             let print_div = opendtf_protocol::pass::PrintSpeed::from_divider(div);
+            let is_print = self.model.is_print_profile(tab, div);
             if let Some(a) = self.armed
-                && (print_div.is_none() || tab != 1600 || a.away != away)
+                && (!is_print || a.away != away)
             {
                 self.violate(format!(
                     "carriage move with a pass armed that is not its print move (divider {div}, away {away})"
@@ -827,7 +833,7 @@ impl Sim {
             }
             let per_step = match tab {
                 400 => 0.41,
-                1600 => div as f64 / 2.0e8,
+                1600 | 3202 => div as f64 / 2.0e8,
                 // The cutter profile (div 77 743 178): ≈ 4 400 steps/s.
                 850 => div as f64 / 3.4e8,
                 _ => 10.0,
@@ -835,7 +841,7 @@ impl Sim {
             self.events.push(format!(
                 "x {} {len} tab {tab}{}",
                 if away { "away" } else { "home" },
-                if tab == 1600 {
+                if tab == 1600 || tab == 3202 {
                     format!(" div {div}")
                 } else {
                     String::new()
@@ -870,8 +876,22 @@ impl Sim {
         self.regs.insert(a, v);
         match a {
             0x401E => {
-                let on = v & 0x02 != 0;
-                let was = before & 0x02 != 0;
+                use opendtf_protocol::model::PrinterModel;
+                let bit = self.model.pump_bit();
+                if v & PrinterModel::ANY_PUMP_BITS & !bit != 0 {
+                    self.violate(format!(
+                        "401E={v:#04x}: another model's pump bit on a {}",
+                        self.model.label()
+                    ));
+                }
+                if v & 0x10 != 0 && !self.model.has_cutter() {
+                    self.violate(format!(
+                        "401E={v:#04x}: the cutter on a {}, whose cutter isn't driven",
+                        self.model.label()
+                    ));
+                }
+                let on = v & bit != 0;
+                let was = before & bit != 0;
                 if on && !was {
                     if self.motion.is_some() {
                         self.violate("pump on while a motor moves".into());
@@ -906,7 +926,8 @@ impl Sim {
                     self.cutter_runs.push(ran);
                     self.events.push(format!("cutter off ({ran} ms)"));
                 }
-                if v & !0x12 != 0 {
+                // Documented: this model's pump bit and the Pro's cutter (0x10).
+                if v & !(0x10 | self.model.pump_bit()) != 0 {
                     self.violate(format!("401E={v:#04x}: undocumented bits"));
                 }
             }
@@ -965,6 +986,9 @@ impl Sim {
 impl MaintIo for Sim {
     fn loop_on_writes(&self) -> [(u16, u8); 5] {
         self.white_ink.loop_on()
+    }
+    fn model(&self) -> opendtf_protocol::model::PrinterModel {
+        self.model
     }
     fn rd(&mut self, addr: u16) -> Result<u8, PrinterError> {
         self.op()?;

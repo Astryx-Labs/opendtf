@@ -1725,7 +1725,9 @@ impl State {
     /// The cut and the gap after a queued job: the queue's setting, or the
     /// sheet's own automatic cut.
     pub fn between_jobs(&self, sheet_cut: bool) -> (bool, f64) {
-        let cut = sheet_cut || self.jobs.between == Between::Cut;
+        // Never on a printer whose cutter OpenDTF doesn't drive.
+        let cut =
+            (sheet_cut || self.jobs.between == Between::Cut) && self.printer_model().has_cutter();
         (cut, if cut { 0.0 } else { GAP_MM })
     }
 

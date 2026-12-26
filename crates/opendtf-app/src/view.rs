@@ -137,13 +137,14 @@ pub(crate) fn link_chip(s: &State) -> (u32, String) {
     if let Some((op, _)) = s.print_flow.maintaining() {
         return (0x4c8dff, op.running().into());
     }
-    let name = s.usb.clone().unwrap_or_else(|| "Printer".into());
+    let name = s.printer_name();
     match &s.link {
         Link::Absent => (0x6b7280, "Printer not connected".into()),
         Link::Checking => (0x9aa1ad, format!("{name} · checking…")),
         Link::Ready => (0x4cc38a, format!("{name} ready")),
         Link::Starting { percent } => (0x4c8dff, format!("Starting printer… {percent}%")),
         Link::NeedScript => (0xe0a030, format!("{name} · not started")),
+        Link::NeedModel => (0xe0a030, format!("{name} · which printer is it?")),
         Link::Unverified(r) => (0xe0a030, format!("{name} · status {:02X}", r.r400f)),
         Link::NotReady(_) => (0xe0a030, format!("{name} · not started")),
         Link::InUse if cfg!(windows) => (0xe0a030, format!("{name} · uses another driver?")),
@@ -532,7 +533,7 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
         r
     };
     let busy = idle && ok;
-    let name = s.usb.clone().unwrap_or_else(|| "Printer".into());
+    let name = s.printer_name();
     let state = match &ready {
         Ok(()) => "Ready".to_string(),
         Err(_) => link_chip(s).1,
@@ -1110,7 +1111,7 @@ fn daily_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !s.daily_open {
         return;
     }
-    let name = s.usb.clone().unwrap_or_else(|| "printer".into());
+    let name = s.printer_name();
     let body = col()
         .w_full()
         .gap(12.0)
@@ -3348,30 +3349,39 @@ fn output(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 "Unidirectional: prints moving away from home only, ≈ 1.75× the time, tighter registration",
             ),
         ))
-        .child(view_kit::segmented_row(
-            "Speed",
-            view_kit::Segmented::new(
-                "speed",
-                &["High", "Medium", "Low"],
-                Some(s.print.speed as usize),
-                |s: &mut State, i| {
-                    s.set_print(|p| p.speed = PrintSpeed::ALL[i.min(2)])
-                },
+        .child(if s.printer_model().has_speeds() {
+            view_kit::segmented_row(
+                "Speed",
+                view_kit::Segmented::new(
+                    "speed",
+                    &["High", "Medium", "Low"],
+                    Some(s.print.speed as usize),
+                    |s: &mut State, i| {
+                        s.set_print(|p| p.speed = PrintSpeed::ALL[i.min(2)])
+                    },
+                )
+                .help(0, "Fastest (Colorbox High)")
+                .help(1, "Slower speeds print sharper fine detail and take longer: ≈ 1.35× per pass")
+                .help(2, "Slower speeds print sharper fine detail and take longer: ≈ 2× per pass"),
             )
-            .help(0, "Fastest (Colorbox High)")
-            .help(1, "Slower speeds print sharper fine detail and take longer: ≈ 1.35× per pass")
-            .help(2, "Slower speeds print sharper fine detail and take longer: ≈ 2× per pass"),
-        ))
+        } else {
+            view_kit::info_row("Speed", "One speed on the M1630 (beta)").key("speed-one")
+        })
         // ── Finishing
         .child(view_kit::group_label("Finishing"))
-        .child(view_kit::switch_row(
-            k,
-            "auto-cut",
-            "Automatic cutter",
-            Some("After the job: feed 100 mm, cut, back 60 mm"),
-            s.print.auto_cut,
-            |s: &mut State| s.set_print(|p| p.auto_cut = !p.auto_cut),
-        ))
+        .child(if s.printer_model().has_cutter() {
+            view_kit::switch_row(
+                k,
+                "auto-cut",
+                "Automatic cutter",
+                Some("After the job: feed 100 mm, cut, back 60 mm"),
+                s.print.auto_cut,
+                |s: &mut State| s.set_print(|p| p.auto_cut = !p.auto_cut),
+            )
+        } else {
+            view_kit::info_row("Automatic cutter", "Not on the M1630 yet: cut by hand")
+                .key("auto-cut-none")
+        })
         // ── Job
         .child(view_kit::group_label("Job"))
         .child(view_kit::info_row("Resolution", "720 × 1440 dpi"))
@@ -4050,6 +4060,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     crate::view_travel::dialog(s, &k, &mut layer);
     crate::view_align::dialog(s, &k, &mut layer);
     crate::view_choke::dialog(s, &k, &mut layer);
+    crate::view_model::dialog(s, &k, &mut layer);
     // Key releases reach the root wherever focus is (Space ends the hand).
     rune_kit::root(body, layer)
         .on_key_up(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| crate::keys::on_key_up(s, ev))

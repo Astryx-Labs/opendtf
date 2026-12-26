@@ -313,7 +313,7 @@ impl crate::State {
             (bottom - top) as f64
         };
         let passes = passes_for(span, weave);
-        let cut = self.print.auto_cut && passes > 0;
+        let cut = self.auto_cut() && passes > 0;
         Estimate {
             ink_ml: fired_ml(pl, volume),
             film_mm: film_for(passes, weave)

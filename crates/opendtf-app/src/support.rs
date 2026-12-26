@@ -340,6 +340,7 @@ pub fn link_label(l: &crate::device::Link) -> String {
         Link::Checking => "checking".into(),
         Link::Ready => "ready".into(),
         Link::NeedScript => "needs start-up".into(),
+        Link::NeedModel => "waiting for the printer model to be chosen".into(),
         Link::Unverified(r) => format!("unverified status {r}"),
         Link::NotReady(r) => format!("not finished its own start-up after 120 s ({r})"),
         Link::InUse => "in use by another program".into(),
@@ -385,7 +386,7 @@ pub fn observe(s: &State) {
         }
         if s.usb != seen.model {
             match &s.usb {
-                Some(m) => info(format!("printer on USB: {m}")),
+                Some(_) => info(format!("printer on USB: {}", s.printer_name())),
                 None => info("printer left USB"),
             }
             seen.model = s.usb.clone();
@@ -584,6 +585,13 @@ impl State {
                 }
             }
         }
+        // The printer profile (the measured carriage travel).
+        if let Some(path) = opendtf_protocol::profile::PrinterProfile::default_path()
+            && let Ok(t) = fs::read_to_string(path)
+        {
+            let t: String = t.lines().map(|l| r.redact(l) + "\n").collect();
+            files.push(("settings/printer.toml".into(), t.into_bytes()));
+        }
         zip_stored(&files)
     }
 
@@ -604,6 +612,29 @@ impl State {
             "Printer",
             self.usb.clone().unwrap_or_else(|| "none on USB".into()),
         );
+        line(
+            "Printer model",
+            match p.printer_model {
+                Some(m) if m.beta() => format!("{} (beta)", m.label()),
+                Some(m) => m.label().to_string(),
+                None => "not chosen".into(),
+            },
+        );
+        {
+            let (profile, _) = opendtf_protocol::profile::PrinterProfile::load();
+            line(
+                "Carriage travel",
+                format!(
+                    "{} counts ({})",
+                    profile.effective_max_travel(),
+                    if profile.max_travel != opendtf_protocol::motion::DEFAULT_MAX_TRAVEL {
+                        "measured"
+                    } else {
+                        "not measured"
+                    }
+                ),
+            );
+        }
         line(
             "Printer state",
             Redactor::for_app(None).redact(&link_label(&self.link)),

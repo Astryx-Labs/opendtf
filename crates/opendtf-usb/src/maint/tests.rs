@@ -980,3 +980,87 @@ fn pump_is_off_after_an_error_at_every_point_of_the_power_flush() {
     }
     assert!(errors > 50, "{errors}");
 }
+
+/// FNV-1a over every write (address, value), in order: a stable fingerprint
+/// of what an operation sends.
+pub(crate) fn writes_digest(writes: &[Rec]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for w in writes {
+        for b in [(w.addr >> 8) as u8, w.addr as u8, w.val] {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h
+}
+
+#[test]
+fn the_pro_clean_and_flush_send_exactly_what_1_8_3_sent() {
+    let mut sim = Sim::capped();
+    let (r, _) = run_clean(&mut sim);
+    assert!(r.is_ok());
+    let clean = writes_digest(&sim.writes);
+    let mut sim = Sim::capped();
+    assert!(power_flush(&mut sim, &mut |_| {}).is_ok());
+    let flush = writes_digest(&sim.writes);
+    // Digests of 1.8.3 (main b2bf3f8), same scenarios.
+    assert_eq!(
+        (clean, flush),
+        (PRO_CLEAN_183, PRO_FLUSH_183),
+        "the Pro's maintenance writes changed: {clean:#x} {flush:#x}"
+    );
+}
+const PRO_CLEAN_183: u64 = 0x311c_aa75_0c1a_4f42;
+const PRO_FLUSH_183: u64 = 0xb4dd_ec0a_8dbb_b7d4;
+
+#[test]
+fn the_original_cleans_with_its_own_pump_bit_and_wellprints_timings() {
+    let mut sim = Sim::capped();
+    sim.model = opendtf_protocol::model::PrinterModel::Original;
+    let (r, lines) = run_clean(&mut sim);
+    assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+    assert_safe(&sim);
+    // Pump on only ever with bit 3; never the Pro's bit 1 or the cutter.
+    for w in sim.writes.iter().filter(|w| w.addr == 0x401E) {
+        assert!(w.val == 0x00 || w.val == 0x08, "401E={:#04x}", w.val);
+    }
+    let runs: Vec<u64> = sim.pump_runs.clone();
+    assert_eq!(runs.len(), 3, "{runs:?}");
+    for (got, want) in runs.iter().zip([
+        ORIGINAL_CLEAN_PULSE_MS,
+        ORIGINAL_CLEAN_DRAIN_MS,
+        ORIGINAL_CLEAN_MIC_MS,
+    ]) {
+        assert!(*got >= want && *got <= want + PUMP_OVERRUN_MS, "{runs:?}");
+    }
+    assert!(sim.capped_now(), "ends capped");
+    assert!(sim.writes.iter().all(|w| !is_flash(w.addr)));
+}
+
+#[test]
+fn the_original_flushes_with_one_capped_run_and_no_clean() {
+    let mut sim = Sim::capped();
+    sim.model = opendtf_protocol::model::PrinterModel::Original;
+    let mut lines = Vec::new();
+    let r = power_flush(&mut sim, &mut |l: &str| lines.push(l.to_string()));
+    assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+    assert_safe(&sim);
+    assert_eq!(sim.pump_runs.len(), 1, "{:?}", sim.pump_runs);
+    let ran = sim.pump_runs[0];
+    assert!((ORIGINAL_FLUSH_MS..=ORIGINAL_FLUSH_MS + PUMP_OVERRUN_MS).contains(&ran));
+    assert!(
+        sim.writes
+            .iter()
+            .all(|w| w.addr != 0x401E || w.val & 0x02 == 0)
+    );
+    assert!(sim.capped_now());
+}
+
+#[test]
+fn a_pro_pump_write_on_an_original_is_a_violation() {
+    // The simulator itself catches the wrong bit (guards the guard).
+    let mut sim = Sim::capped();
+    sim.model = opendtf_protocol::model::PrinterModel::Original;
+    let _ = sim.wr(&[(0x401E, 0x02)]);
+    assert!(!sim.violations.is_empty());
+}

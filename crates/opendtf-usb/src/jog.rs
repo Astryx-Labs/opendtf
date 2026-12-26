@@ -146,7 +146,16 @@ pub fn plan_feed_moves(mm: f64) -> Result<Vec<YFeed>, String> {
 impl Printer {
     fn ready_for_manual(&mut self, what: &str) -> Result<(), PassError> {
         self.pump_off()?;
-        let st = self.read(&[0x400F, 0x40A0])?;
+        let mut st = self.read(&[0x400F, 0x40A0])?;
+        // The original M1630 reports "settling" (0x18) for up to ~1.2 s after
+        // a move: wait it out instead of calling the motor busy.
+        let t0 = self.now();
+        while crate::travel::status_settling(st[0])
+            && self.now() - t0 < std::time::Duration::from_millis(crate::travel::SETTLE_MAX_MS)
+        {
+            self.sleep(std::time::Duration::from_millis(20));
+            st = self.read(&[0x400F, 0x40A0])?;
+        }
         if crate::printer::status_blocking(st[0]) {
             return Err(PassError::Check(format!(
                 "{what} refused: the printer reports a blocking state (400f={:#04x}); cover open?",

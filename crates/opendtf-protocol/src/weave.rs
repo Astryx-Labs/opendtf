@@ -288,6 +288,8 @@ pub struct WeaveParams {
     /// Two-way alignment for this job's speed, in encoder counts, carried
     /// into every [`Pass`] (home-ward fire start only).
     pub home_adjust: i32,
+    /// The printer model, carried into every [`Pass`] (its print move).
+    pub model: crate::model::PrinterModel,
 }
 
 impl From<WhiteVolume> for WeaveParams {
@@ -304,7 +306,14 @@ impl WeaveParams {
             direction,
             speed: crate::pass::PrintSpeed::High,
             home_adjust: 0,
+            model: crate::model::PrinterModel::Pro,
         }
+    }
+
+    /// The same weave for another printer model.
+    pub const fn with_model(mut self, model: crate::model::PrinterModel) -> Self {
+        self.model = model;
+        self
     }
 
     /// The same weave with a two-way alignment adjustment (clamped to
@@ -773,6 +782,7 @@ fn pass_for(v: WeaveParams, n: u32, xmin: u32, xmax: u32, width: u32) -> Pass {
         origin: crate::pass::DEFAULT_ORIGIN,
         speed: v.speed,
         home_adjust: v.home_adjust,
+        model: v.model,
     }
 }
 
@@ -2071,6 +2081,7 @@ mod tests {
             origin: DEFAULT_ORIGIN,
             speed,
             home_adjust: 0,
+            model: crate::model::PrinterModel::Pro,
         };
         // Home-ward fire start X1 + 3550 / 3548 / 3546: the vendor's High and
         // Low (CAPTURE012 §1.1), Medium live-aligned (+9 on the vendor's 3539);

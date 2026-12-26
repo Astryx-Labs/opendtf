@@ -60,6 +60,7 @@ mod prefs;
 mod presets;
 mod pricing;
 mod print;
+mod printer_model;
 mod printer_tools;
 mod project;
 mod proof;
@@ -95,6 +96,7 @@ mod view_gang;
 mod view_halftone;
 mod view_kit;
 mod view_lpi;
+mod view_model;
 mod view_options;
 mod view_prefs;
 mod view_preview;
@@ -1554,6 +1556,10 @@ pub struct State {
     /// "Which block's lines are straight?" after the alignment strip.
     pub align_pick: Option<align::AlignPick>,
     pub choke_pick: Option<choke::ChokePick>,
+    /// "Which printer is this?" put off this session ("Not now").
+    pub model_ask_dismissed: bool,
+    /// The model question's current choice.
+    pub model_pick: Option<printer_model::Pick>,
     /// A run's next step has waited for a busy printer since then.
     pub sched_wait: Option<std::time::Instant>,
     /// Settings › Connection › USB ports: the new port to ask about.
@@ -1811,6 +1817,8 @@ impl Default for State {
             travel_ui: None,
             align_pick: None,
             choke_pick: None,
+            model_ask_dismissed: false,
+            model_pick: None,
             sched_wait: None,
             port_prompt: None,
             port_prompt_later: Vec::new(),
@@ -1997,6 +2005,7 @@ impl State {
             || self.travel_ui.is_some()
             || self.align_pick.is_some()
             || self.choke_pick.is_some()
+            || self.model_ask_open()
             || self.cancel_confirm
             || self.driver_close_confirm
             || self.jog_open
@@ -2192,7 +2201,7 @@ impl State {
         // history keep of this job.
         let job = self.snapshot_job();
         let input = job.input.clone().expect("a new snapshot has its input");
-        let auto_cut = self.print.auto_cut;
+        let auto_cut = self.auto_cut();
         self.print_now = Some(job);
         self.prepare_job.request(
             ((*input).clone(), auto_cut),
@@ -2304,9 +2313,25 @@ impl State {
     /// The weave a print of this sheet uses: the sheet's settings plus the
     /// two-way alignment saved for its speed.
     pub fn job_weave(&self) -> WeaveParams {
+        let model = self.printer_model();
+        // The original M1630 prints at one speed for now (Wellprint's move,
+        // closest to Medium: its head-row offsets and home-ward fire start).
+        let speed = if model.has_speeds() {
+            self.print.speed
+        } else {
+            opendtf_protocol::pass::PrintSpeed::Medium
+        };
         self.print
             .weave()
-            .with_home_adjust(self.prefs.prefs.bidi_adjust_for(self.print.speed))
+            .with_speed(speed)
+            .with_home_adjust(self.prefs.prefs.bidi_adjust_for(speed))
+            .with_model(model)
+    }
+
+    /// The sheet's automatic cutter, on a printer whose cutter OpenDTF
+    /// drives (never on the original M1630 yet).
+    pub fn auto_cut(&self) -> bool {
+        self.print.auto_cut && self.printer_model().has_cutter()
     }
 
     /// Passes printed since the last completed head clean: the running
@@ -2678,7 +2703,8 @@ impl State {
                                     now.last.clone()
                                 }
                                 print::ManualOp::MeasureTravel => {
-                                    "Carriage travel measured; head capped.".to_string()
+                                    // The dialog says whether it measured.
+                                    "Carriage travel walk ended; head capped.".to_string()
                                 }
                             })
                         }
@@ -5639,6 +5665,24 @@ impl State {
     }
 
     /// The sheet's white mode.
+    /// The printer's name for the UI: the chosen model's ("M1630 Pro",
+    /// "M1630"), "M1630-series printer" before one is chosen, "Printer"
+    /// with none on USB.
+    pub fn printer_name(&self) -> String {
+        match (self.usb.as_ref(), self.prefs.prefs.printer_model) {
+            (None, Some(m)) => m.label().to_string(),
+            (None, None) => "Printer".to_string(),
+            (Some(_), Some(m)) => m.label().to_string(),
+            (Some(_), None) => crate::device::SERIES_NAME.to_string(),
+        }
+    }
+
+    /// The printer model in use (the Pro until one is chosen; nothing is
+    /// driven then: [`Self::refuse_no_model`]).
+    pub fn printer_model(&self) -> opendtf_protocol::model::PrinterModel {
+        self.prefs.prefs.printer_model.unwrap_or_default()
+    }
+
     pub fn white_mode(&self) -> WhiteMode {
         WhiteMode::from_index(self.print.white_mode)
     }

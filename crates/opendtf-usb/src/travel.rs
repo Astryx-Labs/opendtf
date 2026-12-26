@@ -47,8 +47,35 @@ pub fn status_clear(v: u8) -> bool {
     v == 0x19 || v == 0x13
 }
 
+/// `0x400F` while the carriage is still moving (0x10) or settling (0x18)
+/// after a move. The original M1630 reports 0x18 for 0.08–1.2 s after its
+/// carriage stops (Wellprint capture, 2026-12-26) before 0x19 (at rest).
+pub fn status_settling(v: u8) -> bool {
+    v == 0x10 || v == 0x18
+}
+
+/// Longest wait for the settling state to end after a move.
+pub const SETTLE_MAX_MS: u64 = 2_000;
+const SETTLE_POLL_MS: u64 = 20;
+
+/// `0x400F` once the carriage has settled: read again while it reports
+/// moving or settling, up to [`SETTLE_MAX_MS`]. Returns the last value
+/// (still a settling one if it never ended; the caller then stops).
+pub fn settled_status(io: &mut dyn TravelIo) -> Result<u8, String> {
+    let mut v = io.status()?;
+    let mut waited = 0;
+    while status_settling(v) && waited < SETTLE_MAX_MS {
+        io.pause(SETTLE_POLL_MS);
+        waited += SETTLE_POLL_MS;
+        v = io.status()?;
+    }
+    Ok(v)
+}
+
 /// What the test needs from the printer.
 pub trait TravelIo {
+    /// Plain wait (between status polls).
+    fn pause(&mut self, _ms: u64) {}
     /// Latched carriage position at rest.
     fn position(&mut self) -> Result<i32, String>;
     /// `0x400F`.
@@ -200,13 +227,19 @@ fn walk(io: &mut dyn TravelIo, targets: &[i32], log: &mut dyn FnMut(&str)) -> Tr
                 break;
             }
         };
-        let st = match io.status() {
+        let st = match settled_status(io) {
             Ok(v) => v,
             Err(e) => {
                 stopped = Some(format!("status read at {got} failed: {e}"));
                 break;
             }
         };
+        if status_settling(st) {
+            stopped = Some(format!(
+                "the carriage didn't settle within {SETTLE_MAX_MS} ms at {got} (400f={st:#04x})"
+            ));
+            break;
+        }
         if !status_clear(st) {
             stopped = Some(format!("end sensor: 400f={st:#04x} at {got} (target {t})"));
             break;
@@ -232,6 +265,9 @@ fn walk(io: &mut dyn TravelIo, targets: &[i32], log: &mut dyn FnMut(&str)) -> Tr
 }
 
 impl TravelIo for Printer {
+    fn pause(&mut self, ms: u64) {
+        self.sleep(std::time::Duration::from_millis(ms));
+    }
     fn position(&mut self) -> Result<i32, String> {
         self.wait_settled(
             std::time::Duration::from_millis(200),
@@ -409,6 +445,10 @@ pub mod sim {
         pub latched: bool,
         pub moves: Vec<i32>,
         pub homed: bool,
+        /// Status reads after each move that report 0x18 (settling), as the
+        /// original M1630 does.
+        pub settle_reads: u32,
+        settling_left: u32,
     }
 
     impl SimCarriage {
@@ -419,6 +459,8 @@ pub mod sim {
                 latched: false,
                 moves: Vec::new(),
                 homed: false,
+                settle_reads: 0,
+                settling_left: 0,
             }
         }
     }
@@ -428,6 +470,10 @@ pub mod sim {
             Ok(self.pos)
         }
         fn status(&mut self) -> Result<u8, String> {
+            if self.settling_left > 0 && !self.latched {
+                self.settling_left -= 1;
+                return Ok(0x18);
+            }
             Ok(if self.latched {
                 0x17
             } else if self.pos <= 15 {
@@ -443,6 +489,7 @@ pub mod sim {
             let m = plan_x_with(self.pos, to, &TRAVEL_LIMITS, PROFILE_SLOW)
                 .map_err(|e| e.to_string())?;
             self.moves.push(m.to);
+            self.settling_left = self.settle_reads;
             // A small lag past the target, as on the printer.
             let reach = to + 7;
             match self.sensor_at {
@@ -547,6 +594,24 @@ mod tests {
             out.returned.is_err(),
             "latched: return is reported, not hidden"
         );
+    }
+
+    #[test]
+    fn a_settling_carriage_is_waited_for_not_taken_for_the_end() {
+        // The original M1630: 0x18 for a while after every move.
+        let mut sim = SimCarriage::at_home(None);
+        sim.settle_reads = 30; // 30 × 20 ms = 0.6 s
+        let mut log = |_: &str| {};
+        let out = run_travel_walk(&mut sim, 10_000, 11_500, 100, 30, 11_600, &mut log).unwrap();
+        assert!(out.stopped.is_none(), "{:?}", out.stopped);
+        assert!(out.last_clear.is_some());
+        // Settling that never ends stops the walk with a reason, nothing saved
+        // past it.
+        let mut sim = SimCarriage::at_home(None);
+        sim.settle_reads = 1_000;
+        let out = run_travel_walk(&mut sim, 10_000, 11_500, 100, 30, 11_600, &mut log).unwrap();
+        assert_eq!(out.last_clear, None);
+        assert!(out.stopped.unwrap().contains("didn't settle"));
     }
 
     #[test]

@@ -186,7 +186,7 @@ impl State {
             self.print.mirror,
             self.print.margin_mm,
             self.job_weave(),
-            self.print.auto_cut,
+            self.auto_cut(),
         );
         self.prepare_job.request(
             job,

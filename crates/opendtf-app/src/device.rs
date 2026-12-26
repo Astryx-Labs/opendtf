@@ -83,6 +83,9 @@ pub enum Link {
     /// The printer is busy with its own routine (power-on homing or
     /// cleaning): wait, never interrupt it.
     Busy,
+    /// On USB, but which printer it is hasn't been chosen yet: nothing is
+    /// started or moved until it is ("Which printer is this?").
+    NeedModel,
     /// Start-up running.
     Starting {
         percent: u32,
@@ -157,6 +160,9 @@ pub struct Shared {
     /// printer and ends, between two of its steps (never during a
     /// start-up or a send; the app only asks while the printer is idle).
     pub stop: bool,
+    /// The printer model from Settings; `None` = not chosen: the start-up
+    /// waits ([`Link::NeedModel`]).
+    pub model: Option<opendtf_protocol::model::PrinterModel>,
 }
 
 impl Default for Shared {
@@ -183,6 +189,7 @@ impl Default for Shared {
             white_sent: None,
             alive: false,
             stop: false,
+            model: Some(opendtf_protocol::model::PrinterModel::Pro),
         }
     }
 }
@@ -224,16 +231,21 @@ impl Drop for StartGuard {
     }
 }
 
-/// Is the M1630 Pro board (04b4:00f1) on the bus? Read-only.
+/// Is an M1630-series board (04b4:00f1: the M1630 Pro and the original
+/// M1630 look the same over USB) on the bus? Read-only. The name shown is
+/// the chosen model's ([`crate::State::printer_name`]).
 pub fn probe_printer() -> Option<String> {
     opendtf_usb::probe(opendtf_usb::CYPRESS_VID)
         .ok()
         .and_then(|devs| {
             devs.iter()
                 .find(|d| d.product_id == 0x00f1)
-                .map(|_| "M1630 Pro".to_string())
+                .map(|_| SERIES_NAME.to_string())
         })
 }
+
+/// What an M1630-series board is called before its model is chosen.
+pub const SERIES_NAME: &str = "M1630-series printer";
 
 /// Why the printer can't be opened although it is on USB. On Windows that is
 /// usually the driver: OpenDTF needs WinUSB, which the installer sets up.
@@ -878,6 +890,14 @@ impl Service {
             self.check_needed = false;
             self.gate = None;
             return self.set_link(Link::Unverified(regs));
+        }
+        // Which printer is it? Nothing starts until the user says (read
+        // again each tick; the ready wait starts once a model is chosen).
+        if self.shared.lock().is_ok_and(|s| s.model.is_none()) {
+            drop(p);
+            self.gate = None;
+            self.check_needed = true;
+            return self.set_link(Link::NeedModel);
         }
         let (since, gate) = self
             .gate

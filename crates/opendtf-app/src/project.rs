@@ -340,6 +340,33 @@ pub mod print_speed {
     }
 }
 
+/// The printer model in the preferences: its key, or null when not chosen
+/// yet. A file from before 1.8.4 has no field: [`printer_model::pro`].
+pub mod printer_model {
+    use opendtf_protocol::model::PrinterModel;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    /// Everyone updating from before 1.8.4 has an M1630 Pro.
+    pub fn pro() -> Option<PrinterModel> {
+        Some(PrinterModel::Pro)
+    }
+
+    pub fn serialize<S: Serializer>(v: &Option<PrinterModel>, s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            Some(m) => s.serialize_str(m.key()),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<PrinterModel>, D::Error> {
+        Ok(match Option::<String>::deserialize(d)? {
+            // An unknown key (a newer OpenDTF): ask again rather than guess.
+            Some(k) => PrinterModel::from_key(&k),
+            None => None,
+        })
+    }
+}
+
 /// Which sources go into the file as PNG copies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Embed {

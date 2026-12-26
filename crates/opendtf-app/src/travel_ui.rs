@@ -95,11 +95,34 @@ impl State {
                 }
             )),
             Some(out) => {
+                // Plain words, no quotes: the support bundle keeps them
+                // (its name filter blanks anything quoted).
                 crate::support::info(format!(
-                    "carriage travel: last clear {:?}, stopped {:?}",
-                    out.last_clear, out.stopped
+                    "carriage travel: last clear {}; {}",
+                    out.last_clear
+                        .map_or_else(|| "none".to_string(), |c| c.to_string()),
+                    out.stopped.as_deref().map_or_else(
+                        || "walked to the end of the range".to_string(),
+                        |s| { format!("stopped: {s}") }
+                    )
                 ));
-                TravelUi::Done(out)
+                match out.last_clear {
+                    Some(_) => TravelUi::Done(out),
+                    // Not one step cleared: nothing measured.
+                    None => TravelUi::Failed(format!(
+                        "Measuring didn't finish: {}. Nothing was saved. {}",
+                        out.stopped
+                            .as_deref()
+                            .unwrap_or("the carriage didn't clear the first step"),
+                        match &out.returned {
+                            Ok(()) => "The carriage is home and capped.".to_string(),
+                            Err(e) => format!(
+                                "The carriage couldn't go home ({e}): switch the printer off, \
+                                 slide the carriage back home by hand, then switch it on."
+                            ),
+                        }
+                    )),
+                }
             }
             None => TravelUi::Failed(
                 self.message
@@ -253,5 +276,26 @@ mod tests {
         crate::print::measure_travel(&mut c, &mut |_| {}).unwrap();
         assert!(s.tick_travel());
         assert!(matches!(s.travel_ui, Some(TravelUi::Done(ref o)) if o.max_travel == Some(12_000)));
+    }
+
+    #[test]
+    fn a_walk_that_clears_nothing_says_measuring_didnt_finish_with_the_reason() {
+        let _turn = SLOT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = State::new();
+        s.travel_ui = Some(TravelUi::Running { stopping: false });
+        // Settling that never ends (the original M1630, before 1.8.4's wait
+        // would have been one): nothing is cleared.
+        let mut c = opendtf_usb::travel::sim::SimCarriage::at_home(None);
+        c.settle_reads = 10_000;
+        let _ = crate::print::measure_travel(&mut c, &mut |_| {});
+        assert!(s.tick_travel());
+        match &s.travel_ui {
+            Some(TravelUi::Failed(m)) => {
+                assert!(m.starts_with("Measuring didn't finish"), "{m}");
+                assert!(m.contains("didn't settle"), "{m}");
+                assert!(m.contains("Nothing was saved"), "{m}");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

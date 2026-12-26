@@ -1766,6 +1766,16 @@ pub const SCENES: &[Scene] = &[
         prefs_page(s, crate::prefs::Page::PrintDefaults)
     }),
     ("prefs-connection", scene_prefs_printer),
+    ("prefs-connection-model", scene_prefs_printer),
+    ("prefs-connection-original", |s| {
+        scene_prefs_printer(s);
+        s.prefs.prefs.printer_model = Some(opendtf_protocol::model::PrinterModel::Original);
+    }),
+    ("model-ask", scene_model_ask),
+    ("calibration-original", |s| {
+        prefs_page(s, crate::prefs::Page::Calibration);
+        s.prefs.prefs.printer_model = Some(opendtf_protocol::model::PrinterModel::Original);
+    }),
     ("prefs-calibration", |s| {
         prefs_page(s, crate::prefs::Page::Calibration)
     }),
@@ -2170,10 +2180,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.8.3");
+    s.scene_version = Some("1.8.4");
     let r = crate::update::Release {
-        tag: "v1.8.4".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.4".into(),
+        tag: "v1.8.5".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.5".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2194,13 +2204,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.8.4 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.8.5 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.8.4 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.8.5 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2347,18 +2357,18 @@ fn scene_whats_new_ahead(s: &mut State) {
     }
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.8.4".
+/// The first launch after an update: "What's new in OpenDTF 1.8.5".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.8.4".into(),
-        from: "1.8.3".into(),
+        version: "1.8.5".into(),
+        from: "1.8.4".into(),
         notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.8.3...v1.8.4"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.8.4...v1.8.5"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.4".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.5".into(),
         ahead: false,
     });
 }
@@ -3346,4 +3356,15 @@ fn scene_choke_pick(s: &mut State) {
     scene_sheet(s);
     s.choke_printed(0);
     s.choke_choose(-3);
+}
+
+/// "Which printer is this?": a printer just connected, M1630 picked.
+fn scene_model_ask(s: &mut State) {
+    scene_sheet(s);
+    s.usb = Some(crate::device::SERIES_NAME.into());
+    s.link = device::Link::NeedModel;
+    s.prefs.prefs.printer_model = None;
+    s.model_choose(crate::printer_model::Pick::Model(
+        opendtf_protocol::model::PrinterModel::Original,
+    ));
 }

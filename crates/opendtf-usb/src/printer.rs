@@ -62,6 +62,9 @@ pub struct Printer {
     /// circulation back on (after a clean, a job, a cut) uses its loop
     /// timing. The vendor's until [`Printer::set_white_ink`].
     white_ink: crate::maint::WhiteTiming,
+    /// Which printer this is (pump bit, cutter, print motion). The M1630
+    /// Pro until [`Printer::set_model`].
+    model: opendtf_protocol::model::PrinterModel,
 }
 
 fn hexs(b: &[u8]) -> String {
@@ -80,6 +83,17 @@ impl Printer {
     /// Use this white-ink timing from now on wherever the circulation is
     /// turned back on (an invalid one falls back to the vendor's). Nothing
     /// is sent: see [`Printer::white_timing_set`] for that.
+    /// Drive this printer as `model` from now on (its pump bit, cutter and
+    /// print motion). Nothing is sent.
+    pub fn set_model(&mut self, model: opendtf_protocol::model::PrinterModel) {
+        self.model = model;
+    }
+
+    /// The printer model in use ([`Printer::set_model`]).
+    pub fn model(&self) -> opendtf_protocol::model::PrinterModel {
+        self.model
+    }
+
     pub fn set_white_ink(&mut self, t: crate::maint::WhiteTiming) {
         self.white_ink = t.or_default();
     }
@@ -110,6 +124,7 @@ impl Printer {
             profile_warning,
             cancel_prompt_shown: false,
             white_ink: crate::maint::WhiteTiming::default(),
+            model: opendtf_protocol::model::PrinterModel::Pro,
         };
         p.drain();
         Ok(p)
@@ -127,6 +142,7 @@ impl Printer {
             profile_warning: None,
             cancel_prompt_shown: false,
             white_ink: crate::maint::WhiteTiming::default(),
+            model: opendtf_protocol::model::PrinterModel::Pro,
         };
         p.drain();
         p

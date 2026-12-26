@@ -505,6 +505,9 @@ impl Plan {
 /// testing all 180 nozzles of every ink row (same as `opendtf nozzle-check`).
 pub fn nozzle_check_job() -> Prepared {
     let (pass, buf) = opendtf_protocol::pass::nozzle_check();
+    // The printer's own motion (the job code applies it too): Preflight
+    // checks the targets it will really reach.
+    let pass = pass.with_model(model());
     let plan = Plan {
         passes: 1,
         est_secs: SECS_PER_PASS + SETUP_SECS,
@@ -543,7 +546,7 @@ pub fn nozzle_check_job() -> Prepared {
 /// setting `current`.
 pub fn align_test_job(speed: PrintSpeed, current: i32) -> Prepared {
     let made = opendtf_protocol::pass::align_test(speed, current);
-    let geometry: Vec<Pass> = made.iter().map(|m| m.0).collect();
+    let geometry: Vec<Pass> = made.iter().map(|m| m.0.with_model(model())).collect();
     let min = geometry.iter().map(Pass::pre_roll).min().unwrap_or(0);
     let max = geometry.iter().map(Pass::run_out).max().unwrap_or(0);
     let bytes: u64 = made.iter().map(|m| m.1.len() as u64).sum();
@@ -894,6 +897,22 @@ pub fn set_white_ink(t: opendtf_usb::maint::WhiteTiming) {
 /// The timing in use (the Lancelot defaults until the preferences load).
 pub fn white_ink() -> opendtf_usb::maint::WhiteTiming {
     WHITE_INK.lock().ok().and_then(|w| *w).unwrap_or_default()
+}
+
+/// The printer model from the preferences, for every printer the app opens
+/// (`None`: not chosen yet; the app refuses printing and maintenance then).
+static MODEL: Mutex<Option<opendtf_protocol::model::PrinterModel>> = Mutex::new(None);
+
+pub fn set_model(m: Option<opendtf_protocol::model::PrinterModel>) {
+    if let Ok(mut w) = MODEL.lock() {
+        *w = m;
+    }
+}
+
+/// The model in use; the Pro if none is set (the app never drives an
+/// unset printer: [`crate::State::refuse_no_model`]).
+pub fn model() -> opendtf_protocol::model::PrinterModel {
+    MODEL.lock().ok().and_then(|w| *w).unwrap_or_default()
 }
 
 /// "pass k/N: …" → k.
@@ -1639,6 +1658,7 @@ pub fn open_printer() -> Result<opendtf_usb::printer::Printer, String> {
                 // Restores after a clean, a job or a cut use the user's
                 // circulation timing.
                 p.set_white_ink(white_ink());
+                p.set_model(model());
                 return Ok(p);
             }
             Err(e @ PrinterError::Usb(UsbError::NotFound(..))) => return Err(e.to_string()),
@@ -2582,7 +2602,11 @@ mod tests {
         let woven = |v: WhiteVolume| {
             weave::encode_with(&job, v).iter().fold(seed, |acc, p| {
                 let acc = fnv(acc, &p.n.to_le_bytes());
-                let acc = fnv(acc, format!("{:?}", p.pass).as_bytes());
+                // The pass as 1.8.3 printed it (the Pro's model field, added
+                // in 1.8.4, is left out so the lock still compares with it).
+                let pass = format!("{:?}", p.pass).replace(", model: Pro", "");
+                assert!(!pass.contains("model"), "{pass}");
+                let acc = fnv(acc, pass.as_bytes());
                 fnv(acc, &p.buf)
             })
         };

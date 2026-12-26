@@ -361,6 +361,14 @@ impl Printer {
         log: &mut dyn FnMut(&str),
         ctl: &JobControl,
     ) -> Result<CutReport, PassError> {
+        // Only on a printer whose cutter OpenDTF drives (the original M1630's
+        // is untested): refused before anything is read or moved.
+        if !self.model().has_cutter() {
+            return Err(PassError::Check(format!(
+                "OpenDTF doesn't drive the {}'s cutter yet: cut the film by hand",
+                self.model().label()
+            )));
+        }
         if ctl.cancel_requested() {
             return Err(PassError::Canceled);
         }
@@ -467,6 +475,12 @@ impl Printer {
             return Err(PassError::Check(format!(
                 "cut: the pump bit is set (401E={v:#04x}); cutter not switched on"
             )));
+        }
+        // Belt and braces: never on a model without a driven cutter.
+        if !self.model().has_cutter() {
+            return Err(PassError::Check(
+                "cut: this printer's cutter isn't driven".into(),
+            ));
         }
         log(&format!("[35%] cut: cutter on, traverse to {end}"));
         self.write(&[(0x401E, CUTTER_BIT), (0x401F, 0x00)])?;

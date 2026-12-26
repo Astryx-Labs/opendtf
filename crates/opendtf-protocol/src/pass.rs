@@ -172,6 +172,10 @@ pub struct Pass {
     /// only (a per-speed user calibration, clamped to ±[`HOME_ADJUST_MAX`]).
     /// It moves where the home-ward pass fires, never the buffer contents.
     pub home_adjust: i32,
+    /// The printer model the pass is for: its print move's profile and
+    /// overrun ([`crate::model::PrinterModel`]). The job code sets it from
+    /// the printer it drives ([`Pass::with_model`]).
+    pub model: crate::model::PrinterModel,
 }
 
 /// The largest two-way alignment adjustment, in encoder counts (1/720 in).
@@ -221,16 +225,16 @@ impl Pass {
     /// Where the carriage must stand before the pass (pre-roll point).
     pub fn pre_roll(&self) -> i32 {
         match self.direction {
-            Direction::Away => self.fire_start() - OVERRUN,
-            Direction::Toward => self.fire_start() + OVERRUN,
+            Direction::Away => self.fire_start() - self.model.overrun(),
+            Direction::Toward => self.fire_start() + self.model.overrun(),
         }
     }
 
     /// Where the print move ends (run-out point).
     pub fn run_out(&self) -> i32 {
         match self.direction {
-            Direction::Away => self.fire_end() + OVERRUN,
-            Direction::Toward => self.fire_end() - OVERRUN,
+            Direction::Away => self.fire_end() + self.model.overrun(),
+            Direction::Toward => self.fire_end() - self.model.overrun(),
         }
     }
 
@@ -256,7 +260,13 @@ impl Pass {
 
     /// The print move's profile at this pass's speed.
     pub const fn print_profile(&self) -> Profile {
-        self.speed.print_profile()
+        self.model.print_profile(self.speed)
+    }
+
+    /// The same pass for another printer model.
+    pub const fn with_model(mut self, model: crate::model::PrinterModel) -> Self {
+        self.model = model;
+        self
     }
 
     pub fn empty_buffer(&self) -> Vec<u8> {
@@ -314,6 +324,7 @@ pub fn test_block(width: u32, row: HeadRow, drop: Drop, direction: Direction) ->
         origin: DEFAULT_ORIGIN,
         speed: PrintSpeed::High,
         home_adjust: 0,
+        model: crate::model::PrinterModel::Pro,
     };
     let mut buf = pass.empty_buffer();
     for x in 0..width {
@@ -336,6 +347,7 @@ pub fn staircase(row: HeadRow, direction: Direction) -> (Pass, Vec<u8>) {
         origin: DEFAULT_ORIGIN,
         speed: PrintSpeed::High,
         home_adjust: 0,
+        model: crate::model::PrinterModel::Pro,
     };
     let mut buf = pass.empty_buffer();
     let base = row.nozzles().start;
@@ -375,6 +387,7 @@ pub fn nozzle_check() -> (Pass, Vec<u8>) {
         origin: DEFAULT_ORIGIN,
         speed: PrintSpeed::High,
         home_adjust: 0,
+        model: crate::model::PrinterModel::Pro,
     };
     let mut buf = pass.empty_buffer();
     for (i, &row) in ORDER.iter().enumerate() {
@@ -468,6 +481,7 @@ pub fn align_test(speed: PrintSpeed, current: i32) -> Vec<(Pass, Vec<u8>)> {
         } else {
             0
         },
+        model: crate::model::PrinterModel::Pro,
     };
     let away = geometry(Direction::Away);
     let toward = geometry(Direction::Toward);
@@ -564,6 +578,7 @@ mod tests {
             origin: DEFAULT_ORIGIN,
             speed: PrintSpeed::High,
             home_adjust: 0,
+            model: crate::model::PrinterModel::Pro,
         };
         assert_eq!(p.columns(), 584);
         assert_eq!(p.fire_start(), 3571);
@@ -604,6 +619,7 @@ mod tests {
             origin: DEFAULT_ORIGIN,
             speed: PrintSpeed::High,
             home_adjust: 0,
+            model: crate::model::PrinterModel::Pro,
         };
         assert_eq!(p.fire_start(), 64 + 2976);
         assert_eq!(p.fire_end(), 64 + 2976 + (117 - 64 + 563));

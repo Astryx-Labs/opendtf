@@ -36,6 +36,14 @@ use opendtf_protocol::pass::HEAD_CONSTANTS;
 use crate::keys::{DRAIN_WAIT_MS, HOST_CTRL, KEY_ACK, KEY_IDLE, KEY_REG, is_key_code};
 use crate::printer::{Printer, PrinterError};
 
+/// The original M1630's pump runs, from Wellprint on a user's printer
+/// (2026-12-26 capture): the clean's capped pulse, drain and head-block run
+/// (no final drain), and its power flush (one capped run, no clean after).
+pub const ORIGINAL_CLEAN_PULSE_MS: u64 = 300;
+pub const ORIGINAL_CLEAN_DRAIN_MS: u64 = 4_100;
+pub const ORIGINAL_CLEAN_MIC_MS: u64 = 8_000;
+pub const ORIGINAL_FLUSH_MS: u64 = 7_600;
+
 /// Longest single pump run (vendor max 8.079 s, CAPTURE006 §4).
 pub const PUMP_MAX_RUN_MS: u64 = 8_100;
 /// Most pump time per operation (vendor clean 18.46–18.53 s).
@@ -123,6 +131,10 @@ pub trait MaintIo {
     fn loop_on_writes(&self) -> [(u16, u8); 5] {
         opendtf_protocol::startup_m1630::WHITE_LOOP_ON
     }
+    /// The printer model (its pump bit and maintenance timings).
+    fn model(&self) -> opendtf_protocol::model::PrinterModel {
+        opendtf_protocol::model::PrinterModel::Pro
+    }
 }
 
 impl MaintIo for Printer {
@@ -149,6 +161,9 @@ impl MaintIo for Printer {
     }
     fn loop_on_writes(&self) -> [(u16, u8); 5] {
         self.white_ink().loop_on()
+    }
+    fn model(&self) -> opendtf_protocol::model::PrinterModel {
+        Printer::model(self)
     }
 }
 
@@ -194,7 +209,10 @@ pub fn guarded_write<L: MaintIo + ?Sized>(io: &mut L, w: &[(u16, u8)], allow: Al
     Ok(())
 }
 
-const PUMP_ON: [(u16, u8); 2] = [(0x401E, 0x02), (0x401F, 0x00)];
+/// The pump-on writes for this printer's model (`0x401E` = its pump bit).
+fn pump_on<L: MaintIo + ?Sized>(io: &L) -> [(u16, u8); 2] {
+    [(0x401E, io.model().pump_bit()), (0x401F, 0x00)]
+}
 const PUMP: Allow = Allow {
     pump: true,
     de: false,
@@ -207,7 +225,7 @@ pub fn pump_off_io<L: MaintIo + ?Sized>(io: &mut L) -> R<()> {
     a?;
     b?;
     let v = io.rd(0x401E)?;
-    if v & 0x02 != 0 {
+    if v & opendtf_protocol::model::PrinterModel::ANY_PUMP_BITS != 0 {
         return Err(MaintError::Check(format!(
             "pump still on after the off write (401E={v:#04x})"
         )));
@@ -227,7 +245,8 @@ impl<'a, L: MaintIo + ?Sized> PumpGuard<'a, L> {
     fn start(io: &'a mut L) -> R<Self> {
         let g = PumpGuard { io, on: true };
         // On error, `g` drops here and switches the pump off.
-        guarded_write(&mut *g.io, &PUMP_ON, PUMP)?;
+        let on = pump_on(&*g.io);
+        guarded_write(&mut *g.io, &on, PUMP)?;
         Ok(g)
     }
     fn io(&mut self) -> &mut L {
@@ -818,8 +837,16 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
     /// The head clean from the capped suction pulse on (idle motor already
     /// stopped): pulse, soak, wipe, drains, head block, idle motor back, cap.
     fn clean_after_idle_stop(&mut self, capped: bool) -> R<()> {
+        let original = self.io.model() == opendtf_protocol::model::PrinterModel::Original;
         if capped {
-            self.pump(300, "capped pulse")?;
+            self.pump(
+                if original {
+                    ORIGINAL_CLEAN_PULSE_MS
+                } else {
+                    300
+                },
+                "capped pulse",
+            )?;
         } else {
             self.say("not capped: no capped pulse");
         }
@@ -855,15 +882,32 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
 
         self.step(50.0, "drain");
         self.step(62.5, "drain 4 s, cap open");
-        self.pump(4_000, "drain, tray at the sensor")?;
+        self.pump(
+            if original {
+                ORIGINAL_CLEAN_DRAIN_MS
+            } else {
+                4_000
+            },
+            "drain, tray at the sensor",
+        )?;
 
         self.step(75.0, "tray to 2000, pump 8 s with the head block");
         self.tray_up(TRAY_CLEAN)?;
-        self.pump_mic(8_000)?;
+        self.pump_mic(if original {
+            ORIGINAL_CLEAN_MIC_MS
+        } else {
+            8_000
+        })?;
 
-        self.step(87.5, "tray down, drain 6 s");
-        self.tray_down()?;
-        self.pump(6_000, "drain, tray at the sensor")?;
+        if original {
+            // Wellprint's clean on the original ends here (no final drain).
+            self.step(87.5, "tray down");
+            self.tray_down()?;
+        } else {
+            self.step(87.5, "tray down, drain 6 s");
+            self.tray_down()?;
+            self.pump(6_000, "drain, tray at the sensor")?;
+        }
 
         self.step(100.0, "idle motor restore, cap");
         self.idle_motor_restore()?;
@@ -892,6 +936,21 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
         self.h = Some(TRAY_CAP);
         self.pump_limit_ms = POWER_FLUSH_PUMP_MAX_MS;
 
+        if self.io.model() == opendtf_protocol::model::PrinterModel::Original {
+            // The original M1630, as Wellprint flushes it: one capped run.
+            self.step(10.0, "idle motor stop, pump 7.6 s through the cap");
+            self.idle_motor_stop()?;
+            self.pump(ORIGINAL_FLUSH_MS, "power flush, capped (original M1630)")?;
+            self.io.hold(125)?;
+            pump_off_io(self.io)?;
+            self.step(100.0, "idle motor restore");
+            self.idle_motor_restore()?;
+            self.say(&format!(
+                "power flush done: pump {:.1} s in total, head capped",
+                self.pump_used_ms as f64 / 1000.0
+            ));
+            return Ok(());
+        }
         self.step(5.0, "idle motor stop, pump 5 s through the cap");
         self.idle_motor_stop()?;
         self.pump(POWER_FLUSH_PUMP_MS, "power flush, capped")?;
@@ -1156,4 +1215,4 @@ impl Printer {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

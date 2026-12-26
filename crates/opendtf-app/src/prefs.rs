@@ -124,7 +124,7 @@ impl Page {
             }
             Page::PrintDefaults => "How new sheets print, until you change them in Output.",
             Page::HotFolder => "Artwork saved into a folder joins the queue as a new sheet.",
-            Page::Connection => "The printer and how OpenDTF starts it.",
+            Page::Connection => "The printer, which model it is, and how OpenDTF starts it.",
             Page::Calibration => {
                 "Match OpenDTF to this printer and your film. Each test prints one strip; pick \
                  the best block."
@@ -218,6 +218,12 @@ impl Page {
             ],
             Page::Connection => &[
                 "printer",
+                "printer model",
+                "model",
+                "m1630",
+                "original",
+                "pro",
+                "beta",
                 "status",
                 "start-up",
                 "startup script",
@@ -428,6 +434,14 @@ pub struct Prefs {
     /// Print speed of a new sheet.
     #[serde(with = "crate::project::print_speed")]
     pub print_speed: opendtf_protocol::pass::PrintSpeed,
+    /// Which printer this is (Settings › Connection, or the question when a
+    /// printer first connects). `None` on a new install until chosen;
+    /// preferences from before 1.8.4 load as the M1630 Pro.
+    #[serde(
+        default = "crate::project::printer_model::pro",
+        with = "crate::project::printer_model"
+    )]
+    pub printer_model: Option<opendtf_protocol::model::PrinterModel>,
     /// White inflation of a new sheet, 720 dpi px (negative: choke). Set
     /// by the white choke test or Settings › Calibration › White edges.
     pub inflate_px: i32,
@@ -679,6 +693,7 @@ impl Default for Prefs {
             media: Media::default(),
             margin_mm: crate::Print::default().margin_mm,
             print_speed: opendtf_protocol::pass::PrintSpeed::High,
+            printer_model: Some(opendtf_protocol::model::PrinterModel::Pro),
             inflate_px: 0,
             inch: true,
             gap_mm: 5.0,
@@ -798,7 +813,11 @@ impl Prefs {
             }
             return (l.value, FirstLaunch::Existing);
         }
-        let mut p = Self::default();
+        // A new install: which printer is asked when one first connects.
+        let mut p = Self {
+            printer_model: None,
+            ..Self::default()
+        };
         match installer {
             Some(on) => {
                 p.printer_tools = on;
@@ -1024,7 +1043,9 @@ impl State {
     fn push_keep_alive(&mut self) {
         let white = self.prefs.prefs.white_ink.timing();
         crate::print::set_white_ink(white);
+        crate::print::set_model(self.prefs.prefs.printer_model);
         if let Ok(mut d) = self.device.lock() {
+            d.model = self.prefs.prefs.printer_model;
             d.keep_alive = self.prefs.prefs.keep_alive;
             d.manual_cutter = self.prefs.prefs.manual_cutter;
             d.fast_startup = self.prefs.prefs.fast_startup;
@@ -1283,6 +1304,7 @@ mod tests {
             },
             margin_mm: 80.0,
             print_speed: opendtf_protocol::pass::PrintSpeed::Medium,
+            printer_model: Some(opendtf_protocol::model::PrinterModel::Original),
             inflate_px: -3,
             inch: false,
             gap_mm: 3.0,

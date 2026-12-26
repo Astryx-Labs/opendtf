@@ -28,10 +28,22 @@ impl State {
     /// A printer command while the printer tools are off: say so and refuse
     /// (`true`).
     pub fn refuse_printer_off(&mut self) -> bool {
-        if self.printer_tools() {
+        if !self.printer_tools() {
+            self.message = Some(OFF.into());
+            return true;
+        }
+        self.refuse_no_model()
+    }
+
+    /// Printing, maintenance and moves wait until the user has said which
+    /// printer this is: refuse with a message and ask again.
+    pub fn refuse_no_model(&mut self) -> bool {
+        if self.prefs.prefs.printer_model.is_some() {
             return false;
         }
-        self.message = Some(OFF.into());
+        self.message =
+            Some("Choose which printer this is first (Settings › Printer › Connection).".into());
+        self.model_ask_dismissed = false;
         true
     }
 

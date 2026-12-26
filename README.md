@@ -196,7 +196,7 @@ How OpenDTF's artwork tools compare with popular halftone and knockout software.
 ## Printers
 
 - **Lancelot M1630 Pro** (13" roll, single Epson XP600 head): fully supported and tested.
-- **Lancelot M1630 (original)**: work in progress, not ready to rely on yet. It starts up and moves with OpenDTF, but its ink pump doesn't run yet, so cleanings, ink loads and prints aren't safe to use. Measure its carriage travel first (Settings › Printer › Calibration › Measure…): it's shorter than the M1630 Pro's. Thanks to Benjamin Freedman for gathering the information.
+- **Lancelot M1630 (original)**: beta. Choose **M1630** when OpenDTF asks which printer it is (or in Settings › Printer › Connection): it then sends the pump signal the original expects, with its own cleaning times and carriage motion (one speed), and leaves the cutter off. Its settings come from a USB capture of the vendor's Wellprint software and haven't been tried on a real M1630 yet; measure its carriage travel first (Settings › Printer › Calibration › Measure…). Thanks to Benjamin Freedman for the captures.
 - **Sister models:** printers sold under other brands, such as B Transfer's, appear to be the same machine with the same control board, and are likely to work. They haven't been tested yet. If you have one, please [tell us how it goes](https://github.com/Astryx-Labs/opendtf/issues).
 
 ## Install
