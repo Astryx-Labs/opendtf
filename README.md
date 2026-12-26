@@ -1,7 +1,6 @@
 # OpenDTF
 
-[![CI](https://github.com/Astryx-Labs/opendtf/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Astryx-Labs/opendtf/actions/workflows/ci.yml)
-[![Release build](https://github.com/Astryx-Labs/opendtf/actions/workflows/release.yml/badge.svg)](https://github.com/Astryx-Labs/opendtf/actions/workflows/release.yml)
+[![CI and release](https://github.com/Astryx-Labs/opendtf/actions/workflows/pipeline.yml/badge.svg?branch=main)](https://github.com/Astryx-Labs/opendtf/actions/workflows/pipeline.yml)
 [![Latest release](https://img.shields.io/github/v/release/Astryx-Labs/opendtf?include_prereleases&sort=semver&label=release)](https://github.com/Astryx-Labs/opendtf/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Astryx-Labs/opendtf/total?label=downloads)](https://github.com/Astryx-Labs/opendtf/releases)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL%20v3-blue)](LICENSE)

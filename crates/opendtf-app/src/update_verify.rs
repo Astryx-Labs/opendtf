@@ -437,7 +437,7 @@ pub mod tests {
     /// comment, and a stable release can't be published unsigned.
     #[test]
     fn the_release_workflow_signs_what_the_app_verifies() {
-        let wf = include_str!("../../../.github/workflows/release.yml");
+        let wf = include_str!("../../../.github/workflows/pipeline.yml");
         assert!(wf.contains("secrets.OPENDTF_UPDATE_SIGNING_KEY"));
         assert!(wf.contains(&format!("-m dist/{SUMS_NAME} -x dist/{SIG_NAME}")));
         assert_eq!(

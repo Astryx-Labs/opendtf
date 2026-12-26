@@ -1,152 +1,142 @@
-name: release
+name: pipeline
 
-# Builds macOS, Windows and Linux packages when a SemVer tag is pushed
-# (v1.0.0, or a pre-release such as v1.1.0-beta.1) and publishes them as a
-# GitHub release. The tag must match the workspace version in Cargo.toml, or be
-# a pre-release of it (v1.0.0-rc.1 for version 1.0.0): release candidates are
-# then built from exactly the commit the final tag will use.
+# One run per push: test once, and when Cargo.toml's version has no release
+# yet, build every package, sign, publish the GitHub release and create its
+# tag at the commit that was tested. Nothing is tested twice: the release
+# builds wait on this run's tests. Pull requests run the tests only.
+#
+# Release candidates: run this workflow by hand on main with `rc` set (for
+# example rc.1). It releases v<version>-rc.1 as a pre-release, offered only
+# to people who installed one; Cargo.toml keeps the plain version, and a
+# later push of that version releases it for everyone.
 on:
   push:
-    tags:
-      - "v[0-9]+.[0-9]+.[0-9]+"
-      - "v[0-9]+.[0-9]+.[0-9]+-*"
+    branches: [main]
+    # Docs-only pushes (the site reads them from main) need no build.
+    paths-ignore:
+      - "README.md"
+      - "docs/**"
+      - "tools/annotate/**"
+  pull_request:
+    paths-ignore:
+      - "README.md"
+      - "docs/**"
+      - "tools/annotate/**"
+  workflow_dispatch:
+    inputs:
+      rc:
+        description: "Release candidate suffix, e.g. rc.1 (empty: no release, tests only)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
+# Runs on main wait their turn, so two quick pushes can't both release the
+# same version; a pull request's newer run replaces its older one.
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   OPENDTF_TOOLCHAIN: "1.99.1"
-  # Stamped into the app and CLI (About, --version): the release as tagged,
-  # e.g. v1.0.0-rc.9, and the commit (crates/opendtf-protocol/src/version.rs).
-  OPENDTF_BUILD_VERSION: ${{ github.ref_name }}
   OPENDTF_BUILD_COMMIT: ${{ github.sha }}
 
 jobs:
+  # The version in Cargo.toml, and whether it still needs a release: a push
+  # to main whose version has no tag yet.
   version:
-    name: check version
+    name: version
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
       tag: ${{ steps.v.outputs.tag }}
+      ref: ${{ steps.v.outputs.ref }}
       prerelease: ${{ steps.v.outputs.prerelease }}
+      release: ${{ steps.v.outputs.release }}
     steps:
       - uses: actions/checkout@v4
       - id: v
         shell: bash
         run: |
-          tag="${GITHUB_REF_NAME#v}"
-          if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::tag $GITHUB_REF_NAME is not SemVer (vMAJOR.MINOR.PATCH[-pre])"; exit 1
+          v="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p;}' Cargo.toml)"
+          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Cargo.toml version $v is not SemVer"; exit 1
           fi
-          cargo_v="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p;}' Cargo.toml)"
-          if [ "$tag" != "$cargo_v" ] && [[ "$tag" != "$cargo_v"-* ]]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match the workspace version $cargo_v in Cargo.toml"; exit 1
+          rc="${{ github.event.inputs.rc }}"
+          if [ -n "$rc" ] && ! [[ "$rc" =~ ^[0-9A-Za-z.-]+$ ]]; then
+            echo "::error::rc must look like rc.1"; exit 1
           fi
-          # Packages are named after the Cargo version; the release after the tag.
-          echo "version=$cargo_v" >> "$GITHUB_OUTPUT"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          if [[ "$tag" == *-* ]]; then echo "prerelease=true"; else echo "prerelease=false"; fi >> "$GITHUB_OUTPUT"
+          tag="$v"; [ -n "$rc" ] && tag="$v-$rc"
+          prerelease=false; [[ "$tag" == *-* ]] && prerelease=true
+          # A release: a push to main, or a release candidate started by
+          # hand on main, whose tag doesn't exist yet.
+          release=false
+          if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            if [ "${{ github.event_name }}" = "push" ] || { [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "$rc" ]; }; then
+              if [ -z "$(git ls-remote --tags origin "refs/tags/v$tag")" ]; then release=true; fi
+            fi
+          fi
+          {
+            echo "version=$v"
+            echo "tag=$tag"
+            echo "ref=v$tag"
+            echo "prerelease=$prerelease"
+            echo "release=$release"
+          } >> "$GITHUB_OUTPUT"
+          echo "version $v, tag v$tag, release: $release"
 
-  test:
+  core:
     name: test (${{ matrix.os }})
     needs: version
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        # macOS runs the core crates in its own job below (one Mac runner
+        # per CI run instead of two).
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      # The action's ref names the toolchain (keep it equal to OPENDTF_TOOLCHAIN).
       - uses: dtolnay/rust-toolchain@1.99.1
+        with: { components: "clippy, rustfmt" }
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libudev-dev libxkbcommon-dev libwayland-dev
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev
       - uses: Swatinem/rust-cache@v2
-      # The core crates on Linux and Windows. macOS runs them, and the app's
-      # tests (they render text and images), in its own build job below.
-      - run: cargo +${{ env.OPENDTF_TOOLCHAIN }} test --release
-      # The update helper, really started the way the app starts it (a
-      # DETACHED_PROCESS PowerShell died before running a line in 1.4.0).
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      # The update helper, really started the way the app starts it.
       - if: runner.os == 'Windows'
-        run: cargo +${{ env.OPENDTF_TOOLCHAIN }} test --release -p opendtf-app --bin opendtf-app the_windows_
+        run: cargo test -p opendtf-app --bin opendtf-app the_windows_
 
-  # Apple silicon first. GitHub's free Apple silicon runners are often out
-  # of capacity (community discussion #211885): a job not picked up within
-  # GitHub's queue limit is cancelled before any step runs. Then the Intel
-  # job below builds the same universal app instead, in the same run.
+  # macOS on the Intel runner for now, as in release.yml: GitHub's free
+  # Apple silicon runners are often out of capacity (community discussion
+  # #211885), the job is cancelled before any step runs, and the Intel
+  # fallback didn't trigger after such a cancel (to be fixed with a test
+  # workflow before going back to Apple silicon first).
+  app:
+    name: test (macOS, core + app)
+    needs: version
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with: { components: clippy }
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy -p opendtf-app --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo test -p opendtf-app
+
   macos:
     name: macOS (universal)
-    needs: [version, test]
-    # Apple silicon first (much faster); when it has no capacity or fails,
-    # macos-intel below builds instead (fallback-test.yml, 2026-12-25: a
-    # failed and a cancelled first job both started it).
-    runs-on: macos-26
-    env:
-      # Developer ID signing and notarization run only when these secrets are
-      # set (see docs/RELEASING.md); otherwise the app is signed ad hoc.
-      SIGNING: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.APPLE_API_KEY_P8 != '' }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.99.1
-        with:
-          targets: aarch64-apple-darwin, x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
-      # The tests, here so a release waits for one Mac runner, not two.
-      - run: cargo +${{ env.OPENDTF_TOOLCHAIN }} test --release
-      - run: cargo +${{ env.OPENDTF_TOOLCHAIN }} test --release -p opendtf-app
-      - name: import the Developer ID certificate
-        if: env.SIGNING == 'true'
-        env:
-          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-        run: |
-          keychain="$RUNNER_TEMP/signing.keychain-db"
-          kc_pw="$(openssl rand -base64 24)"
-          echo "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security create-keychain -p "$kc_pw" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$kc_pw" "$keychain"
-          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERTIFICATE_PASSWORD" \
-            -A -t cert -f pkcs12 -k "$keychain"
-          security set-key-partition-list -S apple-tool:,apple: -k "$kc_pw" "$keychain" >/dev/null
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          rm -f "$RUNNER_TEMP/cert.p12"
-          echo "$APPLE_API_KEY_P8" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
-          echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
-      - name: build (and sign + notarize when configured)
-        env:
-          UNIVERSAL: "1"
-          MACOS_SIGN_IDENTITY: ${{ env.SIGNING == 'true' && secrets.MACOS_SIGN_IDENTITY || '' }}
-          NOTARIZE: ${{ env.SIGNING == 'true' && '1' || '' }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
-        run: packaging/macos/build.sh
-      - name: remove the signing keychain and key
-        if: always() && env.SIGNING == 'true'
-        run: |
-          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
-          rm -f "$RUNNER_TEMP/AuthKey.p8"
-      - run: |
-          v="${{ needs.version.outputs.version }}"
-          mkdir -p dist
-          cp "target/release/bundle/OpenDTF-$v.dmg" "dist/OpenDTF-$v-macos-universal.dmg"
-          ( cd target/release/bundle && ditto -c -k --keepParent OpenDTF.app "$GITHUB_WORKSPACE/dist/OpenDTF-$v-macos-universal.zip" )
-      - uses: actions/upload-artifact@v4
-        with: { name: macos-arm64-runner, path: dist/*, if-no-files-found: error }
-
-  macos-intel:
-    name: macOS (universal, Intel runner fallback)
-    needs: [version, test, macos]
-    # Whenever the Apple silicon job ended without success: cancelled for
-    # want of a runner, timed out, or failed (a real error fails here too;
-    # a rerun costs one Intel build). always(), not !cancelled(): GitHub
-    # counts a cancelled dependency as cancelled(), which skipped this
-    # fallback. Tested by hand with fallback-test.yml.
-    if: ${{ always() && needs.version.result == 'success' && needs.test.result == 'success' && needs.macos.result != 'success' && needs.macos.result != 'skipped' }}
+    needs: [version, core, app]
+    if: needs.version.outputs.release == 'true'
     runs-on: macos-26-intel
     env:
+      OPENDTF_BUILD_VERSION: ${{ needs.version.outputs.ref }}
       # Developer ID signing and notarization run only when these secrets are
       # set (see docs/RELEASING.md); otherwise the app is signed ad hoc.
       SIGNING: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.APPLE_API_KEY_P8 != '' }}
@@ -156,9 +146,6 @@ jobs:
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
-      # The tests, here so a release waits for one Mac runner, not two.
-      - run: cargo +${{ env.OPENDTF_TOOLCHAIN }} test --release
-      - run: cargo +${{ env.OPENDTF_TOOLCHAIN }} test --release -p opendtf-app
       - name: import the Developer ID certificate
         if: env.SIGNING == 'true'
         env:
@@ -198,11 +185,12 @@ jobs:
           cp "target/release/bundle/OpenDTF-$v.dmg" "dist/OpenDTF-$v-macos-universal.dmg"
           ( cd target/release/bundle && ditto -c -k --keepParent OpenDTF.app "$GITHUB_WORKSPACE/dist/OpenDTF-$v-macos-universal.zip" )
       - uses: actions/upload-artifact@v4
-        with: { name: macos-intel-runner, path: dist/*, if-no-files-found: error }
+        with: { name: macos, path: dist/*, if-no-files-found: error }
 
   linux:
     name: Linux (${{ matrix.arch }})
-    needs: [version, test]
+    needs: [version, core, app]
+    if: needs.version.outputs.release == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -210,6 +198,8 @@ jobs:
           - { arch: x86_64, runner: ubuntu-22.04 }
           - { arch: aarch64, runner: ubuntu-22.04-arm }
     runs-on: ${{ matrix.runner }}
+    env:
+      OPENDTF_BUILD_VERSION: ${{ needs.version.outputs.ref }}
     steps:
       - uses: actions/checkout@v4
       # The action's ref names the toolchain (keep it equal to OPENDTF_TOOLCHAIN).
@@ -230,7 +220,7 @@ jobs:
       # stable one (1.4.0~rc.1-1 < 1.4.0-1), so apt upgrades rc users to
       # the stable release. The file name keeps the Cargo version.
       - run: |
-          tag="${{ github.ref_name }}"; v="${{ needs.version.outputs.version }}"
+          tag="${{ needs.version.outputs.ref }}"; v="${{ needs.version.outputs.version }}"
           args=()
           if [[ "$tag" == *-* ]]; then args=(--deb-version "${v}~${tag#*-}-1"); fi
           cargo +${{ env.OPENDTF_TOOLCHAIN }} deb -p opendtf-app --no-build "${args[@]}"
@@ -248,8 +238,11 @@ jobs:
 
   windows:
     name: Windows (x86_64)
-    needs: [version, test]
+    needs: [version, core, app]
+    if: needs.version.outputs.release == 'true'
     runs-on: windows-latest
+    env:
+      OPENDTF_BUILD_VERSION: ${{ needs.version.outputs.ref }}
     steps:
       - uses: actions/checkout@v4
       # The action's ref names the toolchain (keep it equal to OPENDTF_TOOLCHAIN).
@@ -308,7 +301,7 @@ jobs:
           OPENDTF_DXC_DIR: ${{ runner.temp }}\dxc
           OPENDTF_WDI_SIMPLE: ${{ github.workspace }}\libwdi\x64\Release\examples\wdi-simple.exe
           OPENDTF_LIBWDI_DIR: ${{ github.workspace }}\libwdi
-          OPENDTF_RELEASE_TAG: ${{ github.ref_name }}
+          OPENDTF_RELEASE_TAG: ${{ needs.version.outputs.ref }}
       # The one-line installer, end to end on Windows PowerShell 5.1 (what
       # users have): install from the zip just built, check the app, Start
       # menu and Settings > Apps entries, uninstall, check it's all gone.
@@ -373,10 +366,7 @@ jobs:
 
   publish:
     name: publish release
-    needs: [version, macos, macos-intel, linux, windows]
-    # One of the two macOS jobs built the app (the other was cancelled or
-    # skipped); everything else must have passed.
-    if: ${{ always() && needs.version.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success' && (needs.macos.result == 'success' || needs.macos-intel.result == 'success') }}
+    needs: [version, macos, linux, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -401,7 +391,7 @@ jobs:
           SIGNING_KEY: ${{ secrets.OPENDTF_UPDATE_SIGNING_KEY }}
           SIGNING_PASSWORD: ${{ secrets.OPENDTF_UPDATE_SIGNING_PASSWORD }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.version.outputs.ref }}
         run: |
           set -euo pipefail
           missing() {
@@ -428,8 +418,31 @@ jobs:
           # The app's own key must accept it, or no one gets this update.
           minisign -V -p "$pub" -m dist/SHA256SUMS.txt -x dist/SHA256SUMS.txt.sig
           cat dist/SHA256SUMS.txt.sig
+      # Latest only if this version is at least the current Latest's: an
+      # older release finishing late (1.8.1 after 1.8.2, 2026-12-26) must
+      # not take it, or updates and the installer would offer it.
+      - name: should this release become Latest?
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NEW: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          cur=$(gh api "repos/$GH_REPO/releases/latest" --jq '.tag_name' 2>/dev/null || true)
+          cur="${cur#v}"; cur="${cur%%-*}"
+          make=true
+          if [ "$PRERELEASE" = "true" ]; then make=false
+          elif [ -n "$cur" ] && [ "$(printf '%s\n%s\n' "$cur" "$NEW" | sort -V | tail -1)" != "$NEW" ]; then make=false
+          fi
+          echo "current Latest ${cur:-none}, this ${NEW}: make Latest $make"
+          echo "make=$make" >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@v2
         with:
+          make_latest: ${{ steps.latest.outputs.make }}
+          # The tag is made here, at the commit that was tested and built.
+          tag_name: ${{ needs.version.outputs.ref }}
+          target_commitish: ${{ github.sha }}
           name: OpenDTF ${{ needs.version.outputs.tag }}
           prerelease: ${{ needs.version.outputs.prerelease == 'true' }}
           generate_release_notes: true
@@ -437,7 +450,7 @@ jobs:
           body: |
             **Downloads**
             - **macOS** (Apple silicon and Intel): `OpenDTF-…-macos-universal.dmg`. Signed and notarized by Apple when the release was built with signing credentials; otherwise right-click the app → Open the first time.
-            - **Windows**: in PowerShell, `irm https://github.com/Astryx-Labs/opendtf/releases/download/${{ github.ref_name }}/install.ps1 | iex` (no SmartScreen prompt), or `OpenDTF-…-windows-x86_64-setup.exe` (installer; it also installs the printer's USB driver, so it asks for administrator rights), or the portable `OpenDTF-…-windows-x86_64.zip` (run `driver\install-driver.ps1` once). The installer isn't code-signed yet, so Windows SmartScreen may warn: click More info → Run anyway.
+            - **Windows**: in PowerShell, `irm https://github.com/Astryx-Labs/opendtf/releases/download/${{ needs.version.outputs.ref }}/install.ps1 | iex` (no SmartScreen prompt), or `OpenDTF-…-windows-x86_64-setup.exe` (installer; it also installs the printer's USB driver, so it asks for administrator rights), or the portable `OpenDTF-…-windows-x86_64.zip` (run `driver\install-driver.ps1` once). The installer isn't code-signed yet, so Windows SmartScreen may warn: click More info → Run anyway.
             - **Linux**: the `.AppImage`, the `.deb`, or the tarball. The `.deb` and the tarball's `install.sh` add the udev rule for USB access.
 
             `SHA256SUMS.txt` lists the checksum of every file; `SHA256SUMS.txt.sig` is its minisign signature (the key OpenDTF's automatic updates check, `crates/opendtf-app/update-key.pub`).
@@ -455,7 +468,7 @@ jobs:
           # No latest yet, or the latest is itself a release candidate.
           latest=$(gh api "repos/$GH_REPO/releases/latest" --jq '.tag_name' 2>/dev/null || true)
           if [ -z "$latest" ] || [[ "$latest" == *-* ]]; then
-            gh release edit "${{ github.ref_name }}" --prerelease=false --latest
+            gh release edit "${{ needs.version.outputs.ref }}" --prerelease=false --latest
           fi
 
   # The real user flow, after publishing: download install.ps1 from the
@@ -463,17 +476,14 @@ jobs:
   # PowerShell 5.1). The build job's test installs from a local zip.
   install-from-release:
     name: install from the published release (Windows)
-    needs: [publish]
-    # Explicit: one macOS job is always cancelled or skipped, which would
-    # otherwise skip this job too.
-    if: ${{ always() && needs.publish.result == 'success' }}
+    needs: [version, publish]
     runs-on: windows-latest
     steps:
       - name: irm install.ps1 | install, then uninstall
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $url = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/install.ps1"
+          $url = "https://github.com/${{ github.repository }}/releases/download/${{ needs.version.outputs.ref }}/install.ps1"
           $script = Join-Path $env:RUNNER_TEMP 'install.ps1'
           Invoke-RestMethod $url -OutFile $script
           $dir = Join-Path $env:RUNNER_TEMP 'OpenDTF'
@@ -491,7 +501,7 @@ jobs:
   update-from-previous:
     name: update from the previous release (Windows, ${{ matrix.kind }})
     needs: [version, publish]
-    if: ${{ always() && needs.publish.result == 'success' && needs.version.outputs.prerelease != 'true' }}
+    if: needs.version.outputs.prerelease != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -505,7 +515,7 @@ jobs:
       - name: install the previous release, start it, let it update itself
         shell: powershell
         run: |
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/windows/e2e-update.ps1 -Repo '${{ github.repository }}' -New '${{ github.ref_name }}' -Kind '${{ matrix.kind }}'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/windows/e2e-update.ps1 -Repo '${{ github.repository }}' -New '${{ needs.version.outputs.ref }}' -Kind '${{ matrix.kind }}'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: logs
         if: always()

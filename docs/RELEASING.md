@@ -1,28 +1,24 @@
 # Releasing
 
-Releases are built by GitHub Actions (`.github/workflows/release.yml`) when a [SemVer](https://semver.org) tag is pushed.
+One GitHub Actions workflow (`.github/workflows/pipeline.yml`) tests every push and pull request, and releases when the version in `Cargo.toml` has no release yet. The release builds wait on that same run's tests, so nothing is tested twice, and the tag is created at the commit that was tested and built.
 
-| Tag | Result |
+| What you do | Result |
 |---|---|
-| `v1.0.0` | A release |
-| `v1.0.0-rc.1` | A pre-release (release candidate) of the version in `Cargo.toml`, built from the same commit the final tag will use |
-| `v1.1.0-beta.1` | A pre-release |
+| Push to `main` with a new version in `Cargo.toml` (say `1.8.3`) | Tests, then the release `v1.8.3` and its tag |
+| Push to `main` without changing the version | Tests only |
+| Run the workflow by hand on `main` with `rc` = `rc.1` | Tests, then the pre-release `v1.8.3-rc.1` (offered only to people who installed a test version) |
+| Open a pull request | Tests only |
 
 ## Steps
 
-1. Set the version in `Cargo.toml` under `[workspace.package]`, for example `version = "1.0.0"`. Run `cargo check` so `Cargo.lock` updates, then commit.
-2. Tag and push:
+1. Set the version in `Cargo.toml` under `[workspace.package]`, for example `version = "1.8.3"`. Run `cargo check` so `Cargo.lock` updates, then commit.
+2. Push to `main`. There's no tag to push: the workflow creates it when the release is published. If a test fails, nothing is built or tagged; fix it and push again.
 
-   ```sh
-   git tag -a v1.0.0 -m "OpenDTF 1.0.0"
-   git push origin v1.0.0
-   ```
-
-   To try the packages first, push a release candidate (`v1.0.0-rc.1`) from the same commit, test the downloads, then tag `v1.0.0` on that commit.
+   To try the packages first, run the workflow by hand (Actions → pipeline → Run workflow) on `main` with `rc` set to `rc.1`, test the downloads, then push the version for everyone.
 3. The workflow runs these steps:
-   1. It checks that the tag is SemVer and equals the `Cargo.toml` version, or is a pre-release of it (`v1.0.0-rc.1` for `1.0.0`; the packages are then named `1.0.0` and the GitHub release is marked pre-release). Otherwise it stops.
-   2. It runs the tests on Linux, macOS and Windows. On Windows it also starts the real update helper the way an automatic update does (a hidden console), so an update that couldn't run on users' PCs, as in 1.4.0, fails the release instead.
-   3. It builds the packages:
+   1. It reads the version from `Cargo.toml` and checks whether `v<version>` (or `v<version>-<rc>`) already exists. Only a push to `main`, or a release candidate run by hand on `main`, whose tag doesn't exist yet, releases.
+   2. It runs the tests once on Linux, Windows and macOS (Intel), with clippy and rustfmt. On Windows it also starts the real update helper the way an automatic update does (a hidden console), so an update that couldn't run on users' PCs, as in 1.4.0, stops the release.
+   3. For a release, it builds the packages (macOS on the Intel runner, which has always been available; GitHub's free Apple silicon runners often weren't):
 
       | Platform | Files |
       |---|---|
