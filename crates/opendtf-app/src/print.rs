@@ -430,6 +430,9 @@ pub struct Plan {
     pub warnings: Vec<String>,
     /// This job is the nozzle check, not a sheet.
     pub nozzle_check: bool,
+    /// The two-way alignment test at this speed (a ready-made job like the
+    /// nozzle check: no cut, never queued).
+    pub align: Option<PrintSpeed>,
     /// White ink volume the passes were woven with.
     pub white_volume: WhiteVolume,
     /// Feather (weave step) the passes were woven with.
@@ -469,6 +472,7 @@ impl Plan {
             blocker: None,
             warnings: Vec::new(),
             nozzle_check: false,
+            align: None,
             white_volume: WhiteVolume::Normal,
             feather: WeaveStep::Standard,
             direction: PrintDirection::Bidirectional,
@@ -510,6 +514,7 @@ pub fn nozzle_check_job() -> Prepared {
         blocker: None,
         warnings: Vec::new(),
         nozzle_check: true,
+        align: None,
         white_volume: WhiteVolume::Normal,
         feather: WeaveStep::Standard,
         direction: PrintDirection::Bidirectional,
@@ -520,9 +525,56 @@ pub fn nozzle_check_job() -> Prepared {
         drops: Default::default(),
     };
     Prepared {
-        source: Source::Single { buf },
+        source: Source::Ready { bufs: vec![buf] },
         passes: vec![(0, pass)],
         feeds: vec![0],
+        plan,
+    }
+}
+
+/// The two-way alignment test at `speed` as a ready-to-print job: two passes
+/// over the same band with no feed between
+/// ([`opendtf_protocol::pass::align_test`]), the return pass at the current
+/// setting `current`.
+pub fn align_test_job(speed: PrintSpeed, current: i32) -> Prepared {
+    let made = opendtf_protocol::pass::align_test(speed, current);
+    let geometry: Vec<Pass> = made.iter().map(|m| m.0).collect();
+    let min = geometry.iter().map(Pass::pre_roll).min().unwrap_or(0);
+    let max = geometry.iter().map(Pass::run_out).max().unwrap_or(0);
+    let bytes: u64 = made.iter().map(|m| m.1.len() as u64).sum();
+    let plan = Plan {
+        passes: geometry.len(),
+        est_secs: SECS_PER_PASS * geometry.len() as f64 + SETUP_SECS,
+        film_mm: 0.0,
+        print_mm: 21.0,
+        ink_width_mm: geometry[0].columns() as f64 / opendtf_usb::jog::COUNTS_PER_MM,
+        min_target: min,
+        max_target: max,
+        max_travel: PrinterProfile::load().0.effective_max_travel(),
+        buffer_bytes: bytes,
+        blocker: None,
+        warnings: Vec::new(),
+        nozzle_check: true,
+        align: Some(speed),
+        white_volume: WhiteVolume::Normal,
+        feather: WeaveStep::Standard,
+        direction: PrintDirection::Bidirectional,
+        speed,
+        home_adjust: current,
+        auto_cut: false,
+        gap_mm: 0.0,
+        drops: Default::default(),
+    };
+    Prepared {
+        source: Source::Ready {
+            bufs: made.into_iter().map(|m| m.1).collect(),
+        },
+        passes: geometry
+            .iter()
+            .enumerate()
+            .map(|(i, g)| (i as u32, *g))
+            .collect(),
+        feeds: vec![0; geometry.len()],
         plan,
     }
 }
@@ -537,8 +589,8 @@ enum Source {
         volume: WeaveParams,
         origin: i32,
     },
-    /// One ready-made pass (the nozzle check).
-    Single { buf: Vec<u8> },
+    /// Ready-made passes (the nozzle check, the alignment test).
+    Ready { bufs: Vec<Vec<u8>> },
     /// Blocked: nothing kept.
     None,
 }
@@ -669,6 +721,7 @@ pub fn weave_sheet(
         blocker: None,
         warnings: Vec::new(),
         nozzle_check: false,
+        align: None,
         white_volume,
         feather: weave.step,
         direction: weave.direction,
@@ -1647,8 +1700,13 @@ fn run_on(
     }
     let geometry: Vec<Pass> = prep.passes.iter().map(|g| g.1).collect();
     (match &prep.source {
-        Source::Single { buf } => {
-            printer.print_passes_ctl(&[(geometry[0], buf.as_slice())], &prep.feeds, log, ctl)
+        Source::Ready { bufs } => {
+            let passes: Vec<(Pass, &[u8])> = geometry
+                .iter()
+                .copied()
+                .zip(bufs.iter().map(Vec::as_slice))
+                .collect();
+            printer.print_passes_ctl(&passes, &prep.feeds, log, ctl)
         }
         Source::Sheet {
             header,

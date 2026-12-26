@@ -1088,13 +1088,27 @@ fn calibration(s: &State, k: &Kit) -> Vec<El> {
                 PrintSpeed::Medium => "Two-way printing at Medium speed.",
                 PrintSpeed::Low => "Two-way printing at Low speed.",
             },
-            stepper(s, k, speed),
+            row()
+                .gap(10.0)
+                .center_y()
+                .child(
+                    Button::new("Print test…")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Small)
+                        .on_press(move |s: &mut State| {
+                            s.close_prefs();
+                            s.request_align_test(speed);
+                        })
+                        .build(k)
+                        .key(format!("prefs-align-test-{}", speed as usize)),
+                )
+                .child(stepper(s, k, speed)),
         ));
     }
     bidi.push(card_note(
-        "If thin vertical lines print doubled at a speed, nudge that speed and print them \
-         again. One step is 1/720 in (0.035 mm); + moves the passes coming back away from the \
-         capping side.",
+        "Print test… prints one strip of 21 numbered blocks at that speed, both ways. Pick \
+         the block whose lines look like one line, and OpenDTF sets that value. One step is \
+         1/720 in (0.035 mm); + moves the passes coming back away from the capping side.",
     ));
     let travel_row = setting(
         "Carriage travel",

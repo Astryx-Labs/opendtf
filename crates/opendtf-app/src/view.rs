@@ -735,7 +735,9 @@ fn plan_rows(s: &State, p: &Plan) -> El {
             } else {
                 "Orientation"
             },
-            if p.nozzle_check {
+            if p.align.is_some() {
+                "21 blocks, both ways, black only"
+            } else if p.nozzle_check {
                 "All 180 nozzles × 6 ink rows"
             } else if s.print.mirror {
                 "Mirrored for transfer"
@@ -745,7 +747,9 @@ fn plan_rows(s: &State, p: &Plan) -> El {
         ))
         .child(kv(
             "Passes",
-            if p.nozzle_check {
+            if p.align.is_some() {
+                format!("2 · out and back at {}, one band of film", p.speed.label())
+            } else if p.nozzle_check {
                 "1 · single pass, large drops".to_string()
             } else {
                 format!("{} · 8-pass weave, 720 × 1440", p.passes)
@@ -925,7 +929,15 @@ fn print_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .key("print-go"),
         );
     let nozzle = matches!(&s.print_flow, PrintFlow::Confirm(p) if p.plan.nozzle_check);
-    let title = if nozzle {
+    let align = match &s.print_flow {
+        PrintFlow::Confirm(p) => p.plan.align,
+        _ => None,
+    };
+    let align_title;
+    let title = if let Some(sp) = align {
+        align_title = format!("Print the {} alignment test?", sp.label());
+        align_title.as_str()
+    } else if nozzle {
         "Print a nozzle check?"
     } else {
         "Print this sheet?"
@@ -4023,6 +4035,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     crate::view_usb_ports::new_port_dialog(s, &k, &mut layer);
     crate::view_waste::dialog(s, &k, &mut layer);
     crate::view_travel::dialog(s, &k, &mut layer);
+    crate::view_align::dialog(s, &k, &mut layer);
     // Key releases reach the root wherever focus is (Space ends the hand).
     rune_kit::root(body, layer)
         .on_key_up(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| crate::keys::on_key_up(s, ev))

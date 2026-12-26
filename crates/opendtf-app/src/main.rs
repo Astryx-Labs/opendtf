@@ -21,6 +21,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
+mod align;
 #[cfg(test)]
 mod bg_tests;
 mod color;
@@ -85,6 +86,7 @@ mod update_verify;
 mod updater;
 mod usb_ports;
 mod view;
+mod view_align;
 mod view_edit;
 mod view_export;
 mod view_gang;
@@ -1547,6 +1549,8 @@ pub struct State {
     pub waste_answer: Option<Option<usize>>,
     /// Settings › Calibration › Measure… (`travel_ui.rs`).
     pub travel_ui: Option<travel_ui::TravelUi>,
+    /// "Which block's lines are straight?" after the alignment strip.
+    pub align_pick: Option<align::AlignPick>,
     /// A run's next step has waited for a busy printer since then.
     pub sched_wait: Option<std::time::Instant>,
     /// Settings › Connection › USB ports: the new port to ask about.
@@ -1802,6 +1806,7 @@ impl Default for State {
             battery_warn: None,
             waste_answer: None,
             travel_ui: None,
+            align_pick: None,
             sched_wait: None,
             port_prompt: None,
             port_prompt_later: Vec::new(),
@@ -1986,6 +1991,7 @@ impl State {
             || self.daily_open
             || self.waste_answer.is_some()
             || self.travel_ui.is_some()
+            || self.align_pick.is_some()
             || self.cancel_confirm
             || self.driver_close_confirm
             || self.jog_open
@@ -2606,6 +2612,14 @@ impl State {
                     PrintFlow::Printing { plan, .. } if !plan.nozzle_check => Some(plan.clone()),
                     _ => None,
                 };
+                // The alignment strip printed: ask which block lined up.
+                if let PrintFlow::Printing { plan, .. } = &self.print_flow
+                    && let Some(speed) = plan.align
+                    && done.is_ok()
+                {
+                    let current = plan.home_adjust;
+                    self.align_printed(speed, current);
+                }
                 // Ink into the waste bottle.
                 if let Some(op) = maint
                     && done.is_ok()

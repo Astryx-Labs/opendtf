@@ -399,6 +399,128 @@ pub fn nozzle_check() -> (Pass, Vec<u8>) {
     (pass, buf)
 }
 
+/// The two-way alignment test: offsets −[`ALIGN_RANGE`]..=+ALIGN_RANGE.
+pub const ALIGN_RANGE: i32 = 10;
+/// Columns between blocks (8 mm at 720 dpi).
+const ALIGN_PITCH: u32 = 227;
+/// Columns before the first block.
+const ALIGN_LEFT: u32 = 40;
+/// Line spacing within a block (1 mm) and each line's width (0.1 mm).
+const ALIGN_LINE_GAP: u32 = 28;
+const ALIGN_LINE_W: u32 = 3;
+/// Nozzles that print the labels (7 per glyph row, ≈ 5 mm tall), the top
+/// lines and the bottom lines (68 each, ≈ 9.6 mm).
+const ALIGN_LABEL_Q: std::ops::Range<u32> = 0..35;
+const ALIGN_TOP_Q: std::ops::Range<u32> = 40..108;
+const ALIGN_BOTTOM_Q: std::ops::Range<u32> = 108..176;
+/// Label glyph cell: columns per glyph column, nozzles per glyph row, and
+/// the advance per character.
+const GLYPH_COL: u32 = 6;
+const GLYPH_ROW: u32 = 7;
+const GLYPH_ADVANCE: u32 = 24;
+
+/// 3×5 digits and a minus sign, rows top to bottom, bit 2 = left column.
+const GLYPHS: [(char, [u8; 5]); 12] = [
+    ('0', [7, 5, 5, 5, 7]),
+    ('1', [2, 6, 2, 2, 7]),
+    ('2', [7, 1, 7, 4, 7]),
+    ('3', [7, 1, 7, 1, 7]),
+    ('4', [5, 5, 7, 1, 1]),
+    ('5', [7, 4, 7, 1, 7]),
+    ('6', [7, 4, 7, 5, 7]),
+    ('7', [7, 1, 1, 1, 1]),
+    ('8', [7, 5, 7, 5, 7]),
+    ('9', [7, 5, 7, 1, 7]),
+    ('-', [0, 0, 7, 0, 0]),
+    ('+', [0, 2, 7, 2, 0]),
+];
+
+/// A block's label, as the app shows it: "−3", "0", "+4".
+pub fn align_label(v: i32) -> String {
+    match v {
+        0 => "0".into(),
+        v if v > 0 => format!("+{v}"),
+        v => format!("-{}", -v),
+    }
+}
+
+/// The two-way alignment test at `speed`: two passes over the same band of
+/// film with no feed between, both on the K row. The AWAY pass prints each
+/// block's label and the top half of its three lines (nozzles 32–89); the
+/// TOWARD pass, with `home_adjust` = the current setting `current`, prints
+/// the bottom halves (nozzles 90–147), block `d` shifted `d` columns, so a
+/// block prints straight where `current + d` is the right setting. Blocks
+/// are labelled with that value, `current − 10` … `current + 10`, so the
+/// one to pick is the one to set. ≈ 172 × 25 mm.
+pub fn align_test(speed: PrintSpeed, current: i32) -> Vec<(Pass, Vec<u8>)> {
+    let current = clamp_home_adjust(current);
+    let blocks = (2 * ALIGN_RANGE + 1) as u32;
+    // Room past the last block for its shifted lines.
+    let width = ALIGN_LEFT + blocks * ALIGN_PITCH + ALIGN_RANGE as u32 + 40;
+    let geometry = |direction| Pass {
+        x0: 0,
+        x1: width,
+        direction,
+        origin: DEFAULT_ORIGIN,
+        speed,
+        home_adjust: if direction == Direction::Toward {
+            current
+        } else {
+            0
+        },
+    };
+    let away = geometry(Direction::Away);
+    let toward = geometry(Direction::Toward);
+    let mut a = away.empty_buffer();
+    let mut b = toward.empty_buffer();
+    for i in 0..blocks {
+        let d = i as i32 - ALIGN_RANGE;
+        let s = ALIGN_LEFT + i * ALIGN_PITCH + ALIGN_RANGE as u32;
+        for line in 0..3 {
+            for w in 0..ALIGN_LINE_W {
+                let x = s + line * ALIGN_LINE_GAP + w;
+                for q in ALIGN_TOP_Q {
+                    away.set_dot(&mut a, x, HeadRow::K, q, Drop::Large);
+                }
+                let xb = (x as i32 + d) as u32;
+                for q in ALIGN_BOTTOM_Q {
+                    toward.set_dot(&mut b, xb, HeadRow::K, q, Drop::Large);
+                }
+            }
+        }
+        // The label above the block: 3×5 glyphs, each cell GLYPH_COL columns
+        // × GLYPH_ROW nozzles.
+        let label = align_label(current + d);
+        let mut gx = s;
+        for ch in label.chars() {
+            let Some((_, rows)) = GLYPHS.iter().find(|g| g.0 == ch) else {
+                continue;
+            };
+            for (r, bits) in rows.iter().enumerate() {
+                for c in 0..3u32 {
+                    if bits & (4 >> c) == 0 {
+                        continue;
+                    }
+                    for dx in 0..GLYPH_COL {
+                        for dq in 0..GLYPH_ROW {
+                            let q = ALIGN_LABEL_Q.start + r as u32 * GLYPH_ROW + dq;
+                            away.set_dot(
+                                &mut a,
+                                gx + c * GLYPH_COL + dx,
+                                HeadRow::K,
+                                q,
+                                Drop::Large,
+                            );
+                        }
+                    }
+                }
+            }
+            gx += GLYPH_ADVANCE;
+        }
+    }
+    vec![(away, a), (toward, b)]
+}
+
 /// Head-board constants, identical in all 15 captured jobs (meaning unknown).
 pub const HEAD_CONSTANTS: [(u16, u8); 18] = [
     (0x4120, 0x34),
@@ -498,5 +620,35 @@ mod tests {
             // Only K bytes (byte pair 0,1 of each 16-byte group) are used.
             assert!(buf.iter().enumerate().all(|(i, b)| *b == 0 || i % 16 < 2));
         }
+    }
+
+    #[test]
+    fn align_test_shifts_each_block_and_labels_the_value_to_set() {
+        let passes = align_test(PrintSpeed::High, -3);
+        assert_eq!(passes.len(), 2);
+        let (away, a) = &passes[0];
+        let (toward, b) = &passes[1];
+        assert_eq!(away.direction, Direction::Away);
+        assert_eq!(toward.direction, Direction::Toward);
+        assert_eq!(
+            toward.home_adjust, -3,
+            "the return pass carries the current setting"
+        );
+        assert_eq!(away.home_adjust, 0);
+        // Only the K row prints, in both passes.
+        assert!(
+            a.iter()
+                .chain(b.iter())
+                .enumerate()
+                .all(|(i, v)| *v == 0 || i % 16 < 2)
+        );
+        // 21 blocks × 3 lines × 3 columns × 68 nozzles × 2 planes coming back.
+        let bits: u32 = b.iter().map(|v| v.count_ones()).sum();
+        assert_eq!(bits, 21 * 3 * 3 * 68 * 2);
+        assert_eq!(align_label(-3 - 10), "-13");
+        assert_eq!(align_label(7), "+7");
+        assert_eq!(align_label(0), "0");
+        // Narrow enough for any printer's travel.
+        assert!(away.columns() < 6880);
     }
 }

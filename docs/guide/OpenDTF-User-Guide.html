@@ -12,7 +12,7 @@
   <h1>User Guide</h1>
   <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
-  <div class="meta"><span>Version 1.8.1</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
+  <div class="meta"><span>Version 1.8.2</span><span>December 2026</span><span>github.com/Astryx-Labs/opendtf</span></div>
 </section>
 
 <nav class="toc">
@@ -636,11 +636,12 @@
 <h2 id="alignment">Two-way alignment</h2>
 <p>When printing both ways, the passes coming back must land exactly on the passes going out. <b>Settings → Printer → Calibration → Two-way alignment</b> has one value per speed, in steps of 1/720 in (0.035 mm). Each speed starts at Colorbox's values, and Medium is already corrected.</p>
 <ol class="steps">
-  <li>Print an image of thin vertical lines, both ways, at the speed you want to check.</li>
-  <li>Look closely, with a loupe or a zoomed phone photo. A single, clean line is aligned; doubled or zig-zag lines need a nudge.</li>
-  <li>Nudge that speed with <b>+</b> or <b>−</b>, print again, and repeat until the lines merge. <b>+</b> moves the returning passes away from the capping side.</li>
+  <li>Load film, then click <span class="ui">Print test…</span> beside the speed you want to check, and <span class="ui">Print</span>. It prints one strip of 21 numbered blocks in black, both ways, on one band of film: about 15 seconds, ending capped. Feed a little film first if something was printed there.</li>
+  <li>Look closely, with a loupe or a zoomed phone photo. In each block, the top half of the lines printed going out and the bottom half coming back. Find the block where the halves meet in one straight line.</li>
+  <li>In <span class="ui">Which block's lines are straight?</span>, pick that block's number and click <span class="ui">Set … to …</span>. The numbers are the values themselves, around the current one, so the block you pick is the value that's set. Between two blocks? Pick either, and print the test again to check.</li>
 </ol>
-<figure><img src="img/prefs-calibration.jpg" alt="Calibration"><figcaption>Settings → Printer → Calibration: two-way alignment per speed, the carriage travel with Measure…, and the print start.</figcaption></figure>
+<p>The <b>+</b> and <b>−</b> buttons still nudge a speed by one step; <b>+</b> moves the returning passes away from the capping side.</p>
+<figure><img src="img/prefs-calibration.jpg" alt="Calibration"><figcaption>Settings → Printer → Calibration: two-way alignment per speed with Print test…, the carriage travel with Measure…, and the print start.</figcaption></figure>
 
 <h2 id="travel">Carriage travel</h2>
 <p>How far the carriage can go from home sets the printable width. <b>Settings → Printer → Calibration → Carriage</b> shows it, with <span class="ui">Measured</span> or <span class="ui">Not measured</span>. A printer that hasn't been measured uses the M1630 Pro's travel; other printers, like the original M1630, can stop shorter, so measure once before printing wide sheets. Prints that would go further are stopped in Preflight, before anything moves.</p>
@@ -679,7 +680,7 @@
   <tr><td>Hot folder</td><td>Watch a hot folder · folder · layout of new files · move processed files (chapter 8)</td></tr>
   <tr><td colspan="2"><b>Printer</b></td></tr>
   <tr><td>Connection</td><td>Printer status · start-up script (built in) · Fast head start-up (on by default) · settings folder · last start-up and its time · USB driver switch (Windows)</td></tr>
-  <tr><td>Calibration</td><td>Two-way alignment per speed · carriage travel (Measure…) · print start from home</td></tr>
+  <tr><td>Calibration</td><td>Two-way alignment per speed, with a test print · carriage travel (Measure…) · print start from home</td></tr>
   <tr><td>Maintenance</td><td>Clean during long prints (Off, 400, 800 or 1600 passes) · passes since last clean · scheduled maintenance: schedules, their steps and busy rules · Run now: nozzle check, head cleaning, power flush, load ink · maintenance history</td></tr>
   <tr><td>White ink</td><td>Stirring: run time (s) and interval (min), Lancelot default 60 s every 30 min · Circulation: run time (s) and interval (min), Lancelot default 60 s every 1438 min · Reset to Lancelot defaults (or each card's Reset). Sent to a started, idle printer at once, else at its next start-up</td></tr>
   <tr><td>Panel &amp; cutter</td><td>Keep the printer's panel on the ready screen, so its front-panel keys work while OpenDTF runs · Manual cutter (the printer's Film Cutting Switch)</td></tr>

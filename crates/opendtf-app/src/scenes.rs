@@ -1751,6 +1751,10 @@ pub const SCENES: &[Scene] = &[
     ("daily-offer", scene_daily_offer),
     ("travel-confirm", scene_travel_confirm),
     ("travel-done", scene_travel_done),
+    ("travel-running", scene_travel_running),
+    ("align-confirm", scene_align_confirm),
+    ("align-pick", scene_align_pick),
+    ("travel-done-pro", scene_travel_done_pro),
     ("waste-learned", scene_waste_learned),
     ("waste-dialog", scene_waste_dialog),
     ("update-waiting-print", scene_update_waiting_print),
@@ -2156,10 +2160,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.8.1");
+    s.scene_version = Some("1.8.2");
     let r = crate::update::Release {
-        tag: "v1.8.2".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.2".into(),
+        tag: "v1.8.3".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.3".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2180,13 +2184,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.8.2 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.8.3 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.8.2 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.8.3 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2270,6 +2274,54 @@ fn scene_travel_done(s: &mut State) {
     ));
 }
 
+/// The travel walk under way (the step log line the dialog reads).
+fn scene_travel_running(s: &mut State) {
+    prefs_page(s, crate::prefs::Page::Calibration);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
+    let progress = crate::print::Progress {
+        last: "clear at 11830 (400f=0x19)".into(),
+        ..Default::default()
+    };
+    s.print_flow = crate::PrintFlow::Manual {
+        op: crate::print::ManualOp::MeasureTravel,
+        progress,
+    };
+    s.travel_ui = Some(crate::travel_ui::TravelUi::Running { stopping: false });
+}
+
+/// The result of a real walk on an M1630 Pro (2026-12-25): OpenDTF's
+/// limit reached, no end found.
+fn scene_travel_done_pro(s: &mut State) {
+    prefs_page(s, crate::prefs::Page::Calibration);
+    s.travel_ui = Some(crate::travel_ui::TravelUi::Done(
+        opendtf_usb::travel::TravelOutcome {
+            last_clear: Some(13_929),
+            stopped: None,
+            max_travel: Some(13_899),
+            returned: Ok(()),
+        },
+    ));
+}
+
+/// The High alignment test's print confirmation.
+fn scene_align_confirm(s: &mut State) {
+    scene_sheet(s);
+    s.usb = Some("M1630 Pro".into());
+    s.link = device::Link::Ready;
+    s.print_flow = crate::PrintFlow::Confirm(Box::new(crate::print::align_test_job(
+        opendtf_protocol::pass::PrintSpeed::High,
+        0,
+    )));
+}
+
+/// "Which block's lines are straight?" with −8 picked.
+fn scene_align_pick(s: &mut State) {
+    scene_sheet(s);
+    s.align_printed(opendtf_protocol::pass::PrintSpeed::High, 0);
+    s.align_choose(-8);
+}
+
 /// The travel dialog's confirmation.
 fn scene_travel_confirm(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Calibration);
@@ -2285,18 +2337,18 @@ fn scene_whats_new_ahead(s: &mut State) {
     }
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.8.2".
+/// The first launch after an update: "What's new in OpenDTF 1.8.3".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.8.2".into(),
-        from: "1.8.1".into(),
+        version: "1.8.3".into(),
+        from: "1.8.2".into(),
         notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.8.1...v1.8.2"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.8.2...v1.8.3"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.2".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.3".into(),
         ahead: false,
     });
 }
