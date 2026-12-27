@@ -195,11 +195,11 @@ How OpenDTF's artwork tools compare with popular halftone and knockout software.
 
 ## Printers
 
-OpenDTF drives each printer through a **printer profile**: a short file of values (pump signal and timings, print motion, carriage travel, print start, cutter) checked against safety limits, with a status of Stable, Beta or Alpha. See [docs/PRINTER-PROFILES.md](docs/PRINTER-PROFILES.md) to try one or add your printer.
+OpenDTF drives each printer through a **printer profile**: a short file of values (pump signal and timings, print motion, carriage travel, print start, cutter) checked against safety limits, with a status of Stable, Beta or Alpha. See [docs/PRINTER-PROFILES.md](docs/PRINTER-PROFILES.md) for the format and how to try one; submitting new printers opens soon.
 
 - **Lancelot M1630 Pro** (13" roll, single Epson XP600 head): Stable, fully supported.
 - **Lancelot M1630 (original)**: Alpha. Not yet tried on a real M1630: watch the first head clean and the first print. Choose **M1630** when OpenDTF asks which printer it is (or in Settings › Printer › Connection): it then sends the pump signal the original expects, with its own cleaning times and carriage motion (one speed), and leaves the cutter off. Its settings come from a USB capture of the vendor's Wellprint software; measure its carriage travel first (Settings › Printer › Calibration › Measure…). Thanks to Benjamin Freedman for the captures.
-- **Sister models:** printers sold under other brands, such as B Transfer's, appear to be the same machine with the same control board, and are likely to work. They haven't been tested yet. If you have one, please [tell us how it goes](https://github.com/Astryx-Labs/opendtf/issues); a printer profile is how it would be added.
+- **Sister models:** printers sold under other brands, such as B Transfer's, appear to be the same machine with the same control board, and are likely to work. They haven't been tested yet. If you have one, please [tell us how it goes](https://github.com/Astryx-Labs/opendtf/issues).
 
 ## Install
 
@@ -232,7 +232,7 @@ The first time you open OpenDTF, it asks one question:
 2. **M1630 (alpha):** the original M1630. Not yet tried on a real M1630: watch the first head clean and the first print. The cutter stays off for now.
 3. **No printer:** knockouts, halftones, nesting, export, proofs and pricing, with no printer menus or driver.
 4. **Keep OpenDTF up to date automatically:** on by default (see [Updates](#updates) below).
-5. **Continue.** Choosing a printer also sets the printer model, so OpenDTF doesn't ask again. You can change all of it later in Settings. The Windows installer answers the first question for you.
+5. **Continue.** Choosing a printer also sets its printer profile, so OpenDTF doesn't ask again. You can change all of it later in Settings. The Windows installer answers the first question for you.
 
 ### 3. Connect the printer
 

@@ -1,6 +1,6 @@
 # Printer profiles
 
-OpenDTF drives printers through **profiles**: short text files that say how one printer differs from another on the same kind of controller board. This guide explains the format, the safety limits, what the statuses mean, and how to add a printer, whether you write the profile yourself or send us what we need to write it.
+OpenDTF drives printers through **profiles**: short text files that say how one printer differs from another on the same kind of controller board. This guide explains the format, the safety limits, what the statuses mean, and how to check and try a profile. Submitting new printers opens soon.
 
 ## How it fits together
 
@@ -92,50 +92,11 @@ Each line is marked ✓ (passed), ! (a note, for example "cutter not present: au
    - the two-way alignment test.
 5. Save a support bundle (**Help › Export support bundle…**) after the tests.
 
-## How to capture a new printer
+## Adding a new printer
 
-A capture records the USB traffic between the printer's own software and the printer. It's how OpenDTF learned both M1630 models. We only ever read captures for values (which register starts the pump, how long each run lasts, how the carriage moves); we never disassemble or decompile the vendor's software or firmware, and never ship vendor files. See [docs/CLEAN_ROOM.md](CLEAN_ROOM.md).
+**Submitting new printers opens soon.** We're still setting up a private way to send us what a new printer needs, so please don't send USB captures yet. The format, limits and check above stay the same, and you can already try a profile file on your own printer (see [Trying a profile on your printer](#trying-a-profile-on-your-printer)).
 
-**Keep it private: read this before you record anything.** A capture records everything that passes over that USB controller, including:
-- **the raster data of whatever is printed**, so any test print must be a test pattern or your own test design, **never customer artwork**;
-- **the names, and sometimes serial numbers, of other USB devices** on the same controller;
-- **keystrokes**, if a keyboard shares the controller: don't type passwords while it runs, and plug the printer into a port away from the keyboard if you can.
-
-Captures are shared privately, **never attached to a public issue or pull request**.
-
-**What you need:**
-- the printer, with its own software (the vendor app) installed and working;
-- **USBPcap** (free, from its official site) on the Windows PC that drives the printer;
-- about 45 minutes.
-
-**Steps:**
-1. Install USBPcap and restart the PC. Close OpenDTF; the printer should use the vendor's driver.
-2. Before each action, note the exact time and what you're about to do, for example with a small script that appends a timestamped line to a text file.
-3. Start one capture per action, do the action in the vendor app, wait until the printer is quiet, then stop the capture. Capture:
-   - switching the printer on, until the vendor app shows it ready;
-   - one normal head clean, and a strong clean or power flush if the app has one;
-   - a nozzle check;
-   - an ink load, only if you'd do one anyway;
-   - a small print with white, of a test pattern or your own test design (never customer artwork), noting the print speed and settings;
-   - anything else you use: film feed, white ink stirring, capping.
-4. Also send: a support bundle from OpenDTF, photos of the printer's label and control board, and screenshots of the vendor app's print and maintenance settings.
-
-From the capture we read the pump bit and run times, the print move (table and divider), the overrun, the settle behavior and the travel the vendor app uses, and turn them into a profile.
-
-## Submitting a printer
-
-**Path A: a pull request** (if you're comfortable with GitHub)
-1. Copy `profiles/TEMPLATE.toml` to `profiles/<maker>-<model>.toml` and fill it in.
-2. Run `opendtf profile check` until it passes, and test it on your printer as above.
-3. Open a pull request with the profile, the check's output, your test list and what happened, and photos of the test prints. Leave the status `alpha`; the team sets `beta` after reviewing your test bundles.
-4. CI checks every profile, so one that fails a limit can't be merged.
-
-**Path B: a "New printer" issue** (for printer owners who aren't developers)
-1. Open a **New printer** issue with the printer's name, photos of its label and board, and your support bundle.
-2. Share the captures **privately**, with the shared folder or upload link we reply with, never as an attachment on the issue.
-3. We draft the profile from your data and send you an alpha profile file to test. When it works, we submit it, crediting you.
-
-Either way, only the profile, the check output, test notes and print photos are public. Captures, and anything with names, serial numbers or file paths, stay private.
+A printer on a controller board OpenDTF doesn't know needs a new backend (code) first; [open an issue](https://github.com/Astryx-Labs/opendtf/issues) if you'd like to plan one with us.
 
 ## License
 

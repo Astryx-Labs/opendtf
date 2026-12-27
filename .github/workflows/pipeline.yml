@@ -99,6 +99,20 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      # The capture helper on Windows PowerShell 5.1 (what printer owners
+      # have): it parses, and its USBPcap-output and pcap code passes its own
+      # checks (no USBPcap or admin needed).
+      - name: capture helper
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $f = 'tools\capture\opendtf-capture.ps1'
+          $errs = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errs) | Out-Null
+          if ($errs) { throw "${f}: $($errs -join '; ')" }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File $f -SelfTest
+          if ($LASTEXITCODE) { throw "opendtf-capture.ps1 -SelfTest exited $LASTEXITCODE" }
       - uses: dtolnay/rust-toolchain@1.99.1
         with: { components: "clippy, rustfmt" }
       - if: runner.os == 'Linux'

@@ -27,7 +27,7 @@ If you test on a real printer, say so in the PR, with the model, what you ran an
 
 ## 3. Adding a printer
 
-Most printers need only a **printer profile**: a TOML file of values (pump signal and timings, print motion, carriage travel, print start, cutter) for a controller board OpenDTF already has a backend for. Start from [`profiles/TEMPLATE.toml`](profiles/TEMPLATE.toml), check it with `opendtf profile check`, test it on your printer (a loaded profile is always alpha), and open a pull request with your test notes and print photos. Never attach USB captures publicly; share them privately. The full guide, including how to capture a printer and the "New printer" issue for non-developers, is [docs/PRINTER-PROFILES.md](docs/PRINTER-PROFILES.md).
+Most printers need only a **printer profile**: a TOML file of values (pump signal and timings, print motion, carriage travel, print start, cutter) for a controller board OpenDTF already has a backend for. **Submitting new printers opens soon**: we're setting up a private way to receive what a new printer needs, so please don't send USB captures yet. The format, the limits and `opendtf profile check` are in [docs/PRINTER-PROFILES.md](docs/PRINTER-PROFILES.md), with [`profiles/TEMPLATE.toml`](profiles/TEMPLATE.toml) as a starting point.
 
 A printer on a board OpenDTF doesn't know needs a new **backend** (code), with simulator tests and the hardware safety rules above. Open an issue first so we can plan it together.
 

@@ -33,7 +33,7 @@ OpenDTF runs on 64-bit **Windows 10 and 11**. You can keep Colorbox installed ne
 
 3. Answer the questions:
    - **Do you accept these terms?** Type `y`. It's the [Disclaimer](#disclaimer).
-   - **Which printer do you use from this PC?** Press Enter (or type `1`) for the **M1630 Pro**, or `2` for the original **M1630** (beta): either installs the printer's driver (the same one), Windows asks for administrator rights once, and OpenDTF starts set to that printer. Type `3` if you only design and export files: no driver is installed and OpenDTF starts with its printer tools off. If Colorbox is open, close it first (see [Switching](#switching-between-opendtf-and-colorbox)).
+   - **Which printer do you use from this PC?** Press Enter (or type `1`) for the **M1630 Pro**, or `2` for the original **M1630** (alpha): either installs the printer's driver (the same one), Windows asks for administrator rights once, and OpenDTF starts set to that printer. Type `3` if you only design and export files: no driver is installed and OpenDTF starts with its printer tools off. If Colorbox is open, close it first (see [Switching](#switching-between-opendtf-and-colorbox)).
    - **Open OpenDTF now?** Press Enter.
 
 What it does:
@@ -47,7 +47,7 @@ Because PowerShell downloads the files itself, **none of the warnings below appe
 
 Download `OpenDTF-…-windows-x86_64-setup.exe` from the [latest release](https://github.com/Astryx-Labs/opendtf/releases/latest) and open it.
 - It installs for all users in `Program Files`, so it asks for administrator rights.
-- It includes the printer driver as a checkbox, on by default: **I print on a Lancelot M1630 or M1630 Pro from this PC: install its USB driver**, with **M1630 Pro** (the default) or **M1630 (beta)** under it, so OpenDTF starts set to that printer. If you only design and export files for another printer or a transfer vendor, untick it: no driver is installed, and OpenDTF starts with its printer tools off (no printer menus, and it never connects to a printer) without asking. You can turn them on later in **Settings → Printer tools**. Updating over an installed OpenDTF never changes that setting.
+- It includes the printer driver as a checkbox, on by default: **I print on a Lancelot M1630 or M1630 Pro from this PC: install its USB driver**, with **M1630 Pro** (the default) or **M1630 (alpha)** under it, so OpenDTF starts set to that printer. If you only design and export files for another printer or a transfer vendor, untick it: no driver is installed, and OpenDTF starts with its printer tools off (no printer menus, and it never connects to a printer) without asking. You can turn them on later in **Settings → Printer tools**. Updating over an installed OpenDTF never changes that setting.
 - It isn't code-signed, so Edge and Windows warn first: see [Download warnings](#download-warnings-edge-and-smartscreen).
 
 ### Portable (.zip)
