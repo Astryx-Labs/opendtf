@@ -94,7 +94,9 @@ function Repair-PcapFile([string]$Path) {
     $bytes = [IO.File]::ReadAllBytes($Path)
     if ($bytes.Length -lt 24) { return -1 }
     $magic = [BitConverter]::ToUInt32($bytes, 0)
-    if ($magic -ne 0xa1b2c3d4) { return -1 }
+    # 2712847316 = 0xa1b2c3d4: PowerShell reads hex literals that size as a
+    # negative Int32, so the magic number is written in decimal.
+    if ($magic -ne [uint32]2712847316) { return -1 }
     $pos = 24
     $records = 0
     while ($pos + 16 -le $bytes.Length) {
@@ -139,7 +141,7 @@ function Invoke-SelfTest {
         $hdr = [byte[]](0xd4,0xc3,0xb2,0xa1, 2,0, 4,0, 0,0,0,0, 0,0,0,0, 0xff,0xff,0,0, 249,0,0,0)
         $rec = [byte[]](0,0,0,0, 0,0,0,0, 4,0,0,0, 4,0,0,0, 1,2,3,4)
         $cut = [byte[]](0,0,0,0, 0,0,0,0, 8,0,0,0, 8,0,0,0, 1,2)
-        [IO.File]::WriteAllBytes($tmp, $hdr + $rec + $cut)
+        [IO.File]::WriteAllBytes($tmp, [byte[]]($hdr + $rec + $cut))
         $n = Repair-PcapFile $tmp
         Check ($n -eq 1) 'pcap keeps the whole record'
         Check ((Get-Item $tmp).Length -eq 44) 'pcap cut-off record removed'
