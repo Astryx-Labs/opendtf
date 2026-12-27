@@ -94,6 +94,47 @@ impl Intent {
     }
 }
 
+/// sRGB artwork → an RGB output profile, for printers driven through their
+/// own driver (system printers). Built once per job; it
+/// holds no cache, so pages can share it across threads.
+pub struct RgbOutput {
+    xf: Transform<[u8; 3], [u8; 3], GlobalContext, DisallowCache>,
+}
+
+impl RgbOutput {
+    /// Black point compensation is on, except for absolute colorimetric.
+    pub fn new(dest: &IccProfile, intent: Intent) -> Result<Self, ColorError> {
+        if !dest.is_rgb() {
+            return Err(ColorError::Profile(format!(
+                "{} isn't an RGB profile (a desktop printer's driver takes RGB)",
+                dest.name
+            )));
+        }
+        let flags = if intent == Intent::AbsoluteColorimetric {
+            Flags::NO_CACHE
+        } else {
+            Flags::NO_CACHE | Flags::BLACKPOINT_COMPENSATION
+        };
+        let src = Builtin::Srgb.profile().open();
+        let xf = Transform::new_flags_context(
+            GlobalContext::new(),
+            &src,
+            PixelFormat::RGB_8,
+            &dest.open(),
+            PixelFormat::RGB_8,
+            intent.lcms(),
+            flags,
+        )
+        .map_err(|e| ColorError::Profile(format!("can't build the output transform: {e}")))?;
+        Ok(Self { xf })
+    }
+
+    /// Convert pixels in place.
+    pub fn apply(&self, px: &mut [[u8; 3]]) {
+        self.xf.transform_in_place(px);
+    }
+}
+
 // ── profiles ──────────────────────────────────────────────────────────
 
 /// A validated ICC profile kept as bytes (cheap to share, hashable for the

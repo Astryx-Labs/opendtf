@@ -11,7 +11,7 @@ use rune::{
 };
 use rune_kit::{
     Button, ButtonVariant, Dialog, IconButton, Kit, NumberField, Placement, Popover, Progress,
-    SegmentedControl,
+    SegmentedControl, Select, SelectAppearance,
 };
 
 use crate::device::Link;
@@ -858,11 +858,296 @@ fn notice(t: &str, color: Color) -> El {
         )
 }
 
+/// The print dialog's Printer row is shown once a system printer is added
+/// (M1630-only users see the dialog as before).
+pub fn printer_row_shown(s: &State) -> bool {
+    !s.sys_printers().is_empty()
+}
+
+/// The Printer row's entries: the M1630 (not with the printer tools off),
+/// then each added printer, with their states.
+pub fn printer_choices(s: &State) -> Vec<String> {
+    let mut names = Vec::new();
+    if s.printer_tools() {
+        let (_, m1630_state) = link_chip(s);
+        names.push(format!("{} · {}", s.printer_name(), m1630_state));
+    }
+    for p in s.sys_printers() {
+        names.push(format!(
+            "{} · {}",
+            p.display_name(),
+            s.sys_state(&p.name).label()
+        ));
+    }
+    names
+}
+
+/// The print dialog's Printer row: the M1630 and each added printer, with
+/// its state. Its list goes into `pops` (drawn above the dialog).
+fn printer_row(s: &State, k: &Kit, pops: &mut Vec<El>) -> Option<El> {
+    if !printer_row_shown(s) {
+        return None;
+    }
+    let names = printer_choices(s);
+    // With the printer tools off the M1630 isn't listed: the first entry
+    // is the first system printer.
+    let skip = usize::from(!s.printer_tools());
+    let cur = match &s.sys.dialog {
+        Some(d) => s
+            .sys_printers()
+            .iter()
+            .position(|p| p.name == d.printer)
+            .map_or(0, |i| i + 1),
+        None => 0,
+    };
+    let current = names[cur.saturating_sub(skip).min(names.len() - 1)].clone();
+    let choices = names.clone();
+    let sel = Select::new("print-printer", &names)
+        .label("Printer")
+        .appearance(SelectAppearance::Field)
+        .width(340.0)
+        .current(Some(current.as_str()))
+        .open(s.sys.select == Some("print-printer"))
+        .on_toggle(|s: &mut State| {
+            s.sys.select = if s.sys.select == Some("print-printer") {
+                None
+            } else {
+                Some("print-printer")
+            }
+        })
+        .on_close(|s: &mut State| s.sys.select = None)
+        .on_choose(move |s: &mut State, v: &str, _| {
+            if let Some(i) = choices.iter().position(|n| n == v) {
+                s.choose_sheet_printer(i + skip);
+            }
+        })
+        .build(k, pops);
+    Some(
+        row()
+            .key("print-printer-row")
+            .w_full()
+            .gap(12.0)
+            .center_y()
+            .child(label("Printer").grow(1.0))
+            .child(sel),
+    )
+}
+
+/// Page indices (print order, row by row) placed as the pages join on the
+/// table: row by row, and right to left when the pages are mirrored.
+pub fn sys_page_layout(n: usize, cols: usize, mirror: bool) -> Vec<usize> {
+    let cols = cols.max(1);
+    let mut out = Vec::with_capacity(n);
+    for start in (0..n).step_by(cols) {
+        let row: Vec<usize> = (start..(start + cols).min(n)).collect();
+        if mirror {
+            out.extend(row.into_iter().rev());
+        } else {
+            out.extend(row);
+        }
+    }
+    out
+}
+
+/// The print dialog with a system printer chosen: paper, page previews,
+/// the summary, a blocker if there is one, Cancel / Print.
+fn sys_print_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    use opendtf_protocol::paper::Paper;
+    let Some(d) = &s.sys.dialog else {
+        return;
+    };
+    let mut pops = Vec::new();
+    let row_ = printer_row(s, k, &mut pops);
+    let names: Vec<String> = Paper::PRESETS.iter().map(|p| p.label()).collect();
+    let mut paper_names = names.clone();
+    if !Paper::PRESETS.contains(&d.paper) {
+        paper_names.push(d.paper.label());
+    }
+    let cur = d.paper.label();
+    let paper = Select::new("print-paper", &paper_names)
+        .label("Paper")
+        .appearance(SelectAppearance::Field)
+        .width(340.0)
+        .current(Some(cur.as_str()))
+        .open(s.sys.select == Some("print-paper"))
+        .on_toggle(|s: &mut State| {
+            s.sys.select = if s.sys.select == Some("print-paper") {
+                None
+            } else {
+                Some("print-paper")
+            }
+        })
+        .on_close(|s: &mut State| s.sys.select = None)
+        .on_choose(|s: &mut State, v: &str, _| {
+            if let Some(p) = Paper::PRESETS.iter().find(|p| p.label() == v) {
+                s.set_sys_paper(*p);
+            } else {
+                s.sys.select = None;
+            }
+        })
+        .build(k, &mut pops);
+    let paper_row = row()
+        .key("print-paper-row")
+        .w_full()
+        .gap(12.0)
+        .center_y()
+        .child(label("Paper").grow(1.0))
+        .child(paper);
+    let planned = s.sys_planned();
+    let (pages, blocker) = match planned.map(|p| &p.result) {
+        Some(Ok(pg)) => (Some(pg), None),
+        Some(Err(e)) => (None, Some(e.clone())),
+        None => (None, None),
+    };
+    let previews = match pages {
+        Some(pg) => {
+            // Laid out as the pages join on the table: mirrored, the
+            // pieces swap sides, so the columns run right to left.
+            let cols = pg.cols.max(1);
+            let order = sys_page_layout(pg.thumbs.len(), cols, pg.mirror);
+            let small = pg.thumbs.len() > 1;
+            let (tw, th) = if pg.thumbs.len() > 4 {
+                (64.0, 83.0)
+            } else {
+                (96.0, 124.0)
+            };
+            let mut grid = col().gap(6.0);
+            for line in order.chunks(cols).take(3) {
+                grid = grid.child(row().gap(6.0).children(line.iter().map(|&i| {
+                    let mut cell = el()
+                        .size(tw, th)
+                        .role("img")
+                        .label(format!("Page {}", i + 1))
+                        .child(
+                            el().w_full()
+                                .h_full()
+                                .pixels_fit(&pg.thumbs[i], SurfaceFit::Fit),
+                        );
+                    if small {
+                        cell = cell.child(
+                            el().absolute(4.0, 4.0)
+                                .px(5.0)
+                                .py(1.0)
+                                .radius(4.0)
+                                .fill(c(0x23272f))
+                                .child(
+                                    text(format!("{}", i + 1))
+                                        .font(view_kit::CAPTION)
+                                        .color(txt()),
+                                ),
+                        );
+                    }
+                    cell
+                })));
+            }
+            row()
+                .key("print-pages")
+                .w_full()
+                .padding(12.0)
+                .radius(8.0)
+                .fill(c(0x121419))
+                .border(1.0, view_kit::line())
+                .center()
+                .child(grid)
+        }
+        None if blocker.is_none() => col()
+            .w_full()
+            .gap(10.0)
+            .child(label("Laying out the pages…"))
+            .child(Progress::new(None).build(k)),
+        None => el(),
+    };
+    let summary = pages.map(|pg| {
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(
+                text(format!(
+                    "{} {} · 100%{}",
+                    pg.count,
+                    if pg.count == 1 { "page" } else { "pages" },
+                    if pg.mirror { " · mirrored" } else { "" }
+                ))
+                .font(type_::LABEL)
+                .color(txt()),
+            )
+            .children((pg.count > 1).then(|| {
+                text("Trim the margin on the edges that join, then butt the pages together.")
+                    .key("print-split-note")
+                    .font(view_kit::CAPTION)
+                    .color(muted())
+            }))
+            .children(s.sheet_wants_white().then(|| {
+                text("No white ink on this printer")
+                    .key("print-no-white")
+                    .font(view_kit::CAPTION)
+                    .color(muted())
+            }))
+    });
+    let red = blocker.map(|b| {
+        text(b)
+            .key("print-blocker")
+            .role("alert")
+            .font(type_::LABEL)
+            .color(c(0xf06b6b))
+            .w_full()
+            .wrap()
+    });
+    let can = pages.is_some() && !s.sys.sending;
+    let actions = row()
+        .w_full()
+        .px(16.0)
+        .py(12.0)
+        .gap(8.0)
+        .justify_end()
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.close_sys_print())
+                .build(k)
+                .key("print-cancel"),
+        )
+        .child(
+            Button::new("Print")
+                .variant(ButtonVariant::Contrast)
+                .disabled(!can)
+                .on_press(|s: &mut State| s.confirm_sys_print())
+                .build(k)
+                .key("print-go"),
+        );
+    Dialog::new("print-confirm", "Print this sheet?")
+        .description("Prints at 100% through the printer's own driver.")
+        .width(520.0)
+        .fit()
+        .body_padded(true)
+        .open(true)
+        .on_close(|s: &mut State| s.close_sys_print())
+        .child(
+            col()
+                .w_full()
+                .gap(14.0)
+                .children(row_)
+                .child(paper_row)
+                .child(previews)
+                .children(summary)
+                .children(red),
+        )
+        .footer(actions)
+        .build(k, layer);
+    layer.extend(pops);
+}
+
 /// "Print sheet" confirmation: the plan, the safety question, Print / Cancel.
 fn print_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    if s.sys.dialog.is_some() {
+        sys_print_dialog(s, k, layer);
+        return;
+    }
     if !s.print_flow.dialog_open() {
         return;
     }
+    let mut pops = Vec::new();
+    let printer = printer_row(s, k, &mut pops);
     let (body, can_print) = match &s.print_flow {
         PrintFlow::Confirm(prep) => (plan_rows(s, &prep.plan), prep.plan.printable()),
         PrintFlow::Refused(e) => (notice(e, c(0xf06b6b)), false),
@@ -954,12 +1239,14 @@ fn print_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             col()
                 .w_full()
                 .gap(14.0)
+                .children(printer)
                 .children(checks)
                 .child(body)
                 .children(ask),
         )
         .footer(actions)
         .build(k, layer);
+    layer.extend(pops);
 }
 
 /// A print error, verbatim, until dismissed.
@@ -1703,7 +1990,8 @@ fn control_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 }
 
 /// Design only (printer tools off): Preflight joined to Export… (File ›
-/// Export…) in place of the printer menu and Print sheet.
+/// Export…) in place of the printer menu and Print sheet; Print sheet
+/// for the system printers once one is added.
 fn export_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let check = preflight_chip(s, k, layer, "before exporting", "ready to export");
     let has_items = !s.items.is_empty();
@@ -1731,6 +2019,35 @@ fn export_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             .cursor(Cursor::Pointer)
             .on_press(|s: &mut State| s.open_export());
     }
+    // A system printer added: Print sheet returns next to Export….
+    let print = s.desktop_print_only().then(|| {
+        let mut seg = bar_seg(
+            "print-desktop",
+            if has_items {
+                "Print the sheet on a printer on this computer (⌘P)"
+            } else {
+                "Add artwork first"
+            }
+            .to_string(),
+            if has_items { c(0xdadde2) } else { c(0x343944) },
+            if has_items { c(0xeceef1) } else { c(0x343944) },
+        )
+        .px(14.0)
+        .border_sides([0.0, 0.0, 0.0, 1.0], c(0xb9bdc4))
+        .child(text("Print sheet").font(type_::LABEL).color(if has_items {
+            c(0x111317)
+        } else {
+            muted()
+        }));
+        if has_items {
+            seg = seg
+                .role("button")
+                .label("Print sheet")
+                .cursor(Cursor::Pointer)
+                .on_press(|s: &mut State| s.request_print());
+        }
+        seg
+    });
     row()
         .key("control-bar")
         .gap(6.0)
@@ -1745,7 +2062,8 @@ fn export_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .center_y()
                 .clip_rounded(7.0)
                 .children(check)
-                .child(export),
+                .child(export)
+                .children(print),
         )
 }
 
@@ -4048,6 +4366,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     view_edit::help_dialog(s, &k, &mut layer);
     crate::view_project::dialogs(s, &k, &mut layer);
     crate::view_prefs::dialog(s, &k, &mut layer);
+    crate::view_prefs::sub_dialogs(s, &k, &mut layer);
     crate::view_gang::dialogs(s, &k, &mut layer);
     crate::view_shirt::order_dialog(s, &k, &mut layer);
     crate::view_lpi::dialog(s, &k, &mut layer);

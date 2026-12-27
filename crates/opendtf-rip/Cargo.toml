@@ -13,6 +13,8 @@ publish.workspace = true
 image.workspace = true
 thiserror.workspace = true
 opendtf-protocol.workspace = true
+# Windows printing through GDI (a no-op crate elsewhere).
+opendtf-win.workspace = true
 # LittleCMS (MIT), built from its bundled C source (no system library needed).
 lcms2 = { version = "6.3", features = ["static"] }
 roxmltree = "0.21"

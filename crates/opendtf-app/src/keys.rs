@@ -120,7 +120,7 @@ pub fn is_printer_action(a: Action) -> bool {
 /// Whether `a` may run in this mode: in design only the printer's
 /// shortcuts are free (and do nothing).
 pub fn allowed(s: &State, a: Action) -> bool {
-    s.printer_tools() || !is_printer_action(a)
+    s.printer_tools() || !is_printer_action(a) || (a == Action::Print && s.desktop_print_only())
 }
 
 /// [`SHORTCUTS`] as the sheet shows them: without the printer's rows in

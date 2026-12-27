@@ -75,6 +75,7 @@ mod snap;
 mod status_bar;
 mod store;
 mod support;
+mod sysprint;
 mod textart;
 mod textedit;
 mod theme;
@@ -1598,6 +1599,11 @@ pub struct State {
     pub lpi: lpi::LpiUi,
     /// File › Export… (`export.rs`).
     pub export: export::ExportUi,
+    /// Printers on the computer's own driver (`sysprint.rs`).
+    pub sys: sysprint::SysUi,
+    /// The added system printer this sheet prints on (saved in the
+    /// project); `None` is the M1630.
+    pub sheet_printer: Option<String>,
     /// File › Customer proof… (`proof.rs`).
     pub proof: proof::ProofUi,
     /// Settings › Pricing's fields (`pricing.rs`).
@@ -1842,6 +1848,8 @@ impl Default for State {
             ko: knockout_ui::KoUi::default(),
             lpi: lpi::LpiUi::default(),
             export: export::ExportUi::default(),
+            sys: sysprint::SysUi::default(),
+            sheet_printer: None,
             proof: proof::ProofUi::default(),
             pricing_fields: pricing::Fields::default(),
             shirt: shirt::ShirtUi::default(),
@@ -2004,6 +2012,7 @@ impl State {
     pub fn modal_open(&self) -> bool {
         self.project.dialog_open()
             || self.print_flow.dialog_open()
+            || self.sys.dialog.is_some()
             || matches!(self.print_flow, PrintFlow::MaintConfirm(_))
             || self.help.is_some()
             || self.maint_open
@@ -2197,6 +2206,18 @@ impl State {
     /// print always matches the edit stacks.
     pub fn request_print(&mut self) {
         self.jobs.ui.add_menu = false;
+        // Printer tools off with a desktop printer added: only desktop
+        // printers (the M1630 stays hidden).
+        if self.desktop_print_only() && self.sheet_sys_printer().is_none() {
+            self.sheet_printer = self.sys_printers().first().map(|p| p.name.clone());
+        }
+        // A sheet set to a printer on the computer's own driver.
+        if self.sheet_sys_printer().is_some() {
+            if self.sys.dialog.is_none() && !self.print_flow.dialog_open() {
+                self.open_sys_print();
+            }
+            return;
+        }
         if self.refuse_printer_off() || !self.idle() {
             return;
         }
@@ -5639,6 +5660,7 @@ impl State {
         }
         changed |= self.poll_nest();
         changed |= self.poll_export();
+        changed |= self.poll_sys();
         changed |= self.poll_proof();
         changed
     }
@@ -6533,6 +6555,7 @@ fn main() {
             s.queue_prep.set_waker(waker.clone());
             s.gang.job.set_waker(waker.clone());
             s.export.set_waker(waker.clone());
+            s.sys.set_waker(waker.clone());
             s.proof.set_waker(waker.clone());
             s.waker = Some(waker.clone());
             if !headless() {

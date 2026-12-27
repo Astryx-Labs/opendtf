@@ -41,6 +41,7 @@ pub enum Page {
     PrintDefaults,
     HotFolder,
     Connection,
+    Printers,
     Calibration,
     Maintenance,
     Schedule,
@@ -52,7 +53,7 @@ pub enum Page {
 
 impl Page {
     /// Sidebar order.
-    pub const ALL: [Page; 16] = [
+    pub const ALL: [Page; 17] = [
         Page::General,
         Page::Appearance,
         Page::PrinterTools,
@@ -62,6 +63,7 @@ impl Page {
         Page::PrintDefaults,
         Page::HotFolder,
         Page::Connection,
+        Page::Printers,
         Page::Calibration,
         Page::Maintenance,
         Page::Schedule,
@@ -80,6 +82,7 @@ impl Page {
                 "Sheets & jobs"
             }
             Page::Connection
+            | Page::Printers
             | Page::Calibration
             | Page::Maintenance
             | Page::Schedule
@@ -100,6 +103,7 @@ impl Page {
             Page::PrintDefaults => "Print defaults",
             Page::HotFolder => "Hot folder",
             Page::Connection => "Connection",
+            Page::Printers => "Printers",
             Page::Calibration => "Calibration",
             Page::Maintenance => "Maintenance",
             Page::Schedule => "Schedule",
@@ -124,7 +128,8 @@ impl Page {
             }
             Page::PrintDefaults => "How new sheets print, until you change them in Output.",
             Page::HotFolder => "Artwork saved into a folder joins the queue as a new sheet.",
-            Page::Connection => "The printer, its profile, and how OpenDTF starts it.",
+            Page::Connection => "Your M1630: how it's connected and started.",
+            Page::Printers => "Printers on this computer. Pick one in the Print dialog.",
             Page::Calibration => {
                 "Match OpenDTF to this printer and your film. Each test prints one strip; pick \
                  the best block."
@@ -244,6 +249,26 @@ impl Page {
                 "port",
                 "settings folder",
             ],
+            Page::Printers => &[
+                "printer",
+                "printers",
+                "add a printer",
+                "system printer",
+                "printers on this computer",
+                "proof",
+                "epson",
+                "ecotank",
+                "canon",
+                "sublimation",
+                "paper",
+                "margins",
+                "mirror",
+                "icc",
+                "color profile",
+                "resolution",
+                "split pages",
+                "tiling",
+            ],
             Page::Calibration => &[
                 "two-way alignment",
                 "bidirectional",
@@ -361,8 +386,11 @@ impl Page {
     /// A page that is only about printing on the M1630 Pro, hidden while
     /// the printer tools are off: the Printer section, Print defaults (the
     /// print speed) and the Hot folder (it fills the print queue).
+    /// Printers stays: a design-only shop may still print on a printer on
+    /// this computer.
     pub fn is_printer(self) -> bool {
-        self.group() == "Printer" || matches!(self, Page::PrintDefaults | Page::HotFolder)
+        (self.group() == "Printer" && self != Page::Printers)
+            || matches!(self, Page::PrintDefaults | Page::HotFolder)
     }
 }
 
@@ -592,6 +620,10 @@ pub struct Prefs {
     pub keep_awake: bool,
     /// Settings › Ink & waste › Waste ink bottle (`waste.rs`).
     pub waste: crate::waste::Waste,
+    /// Settings › Connection: printers on the computer's own driver, added
+    /// to print sheets on (`sysprint.rs`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sys_printers: Vec<crate::sysprint::SysPrinter>,
 }
 
 /// The white-ink timing the user set: run times in seconds, intervals in
@@ -763,6 +795,7 @@ impl Default for Prefs {
             daily_offered: 0,
             keep_awake: true,
             waste: crate::waste::Waste::default(),
+            sys_printers: Vec::new(),
         }
     }
 }
@@ -900,12 +933,12 @@ pub struct PrefsUi {
     pub fields: [NumberFieldState; 7],
     /// An open select ("prefs-media", "prefs-autosave").
     pub select: Option<&'static str>,
-    /// Screenshot scenes only: the Connection page shows just its USB
-    /// cards (a scene can't scroll the page).
-    pub scene_usb_only: bool,
-    /// Screenshots only: Connection without the printer profile card, so the
-    /// Windows driver switch fits in the picture.
-    pub scene_no_profile_card: bool,
+    /// Settings › Printers: the printer whose Edit… dialog is open.
+    pub sys_edit: Option<usize>,
+    /// Settings › Connection: the USB ports dialog (Windows).
+    pub ports_open: bool,
+    /// Settings › Connection: the printer profile's Change… dialog.
+    pub profile_change_open: bool,
     /// White ink: run and interval fields (see the `W_*` indices).
     pub white_fields: [NumberFieldState; 4],
     /// White ink: an out-of-range value typed into a field (shown with an
@@ -938,8 +971,9 @@ impl Default for PrefsUi {
             query: rune::TextEdit::new(""),
             fields: std::array::from_fn(|_| NumberFieldState::new(None)),
             select: None,
-            scene_usb_only: false,
-            scene_no_profile_card: false,
+            sys_edit: None,
+            ports_open: false,
+            profile_change_open: false,
             white_fields: std::array::from_fn(|_| NumberFieldState::new(None)),
             white_bad: [None; 4],
             profile_details: false,
@@ -1473,6 +1507,7 @@ mod tests {
                 learned: 1,
                 ..Default::default()
             },
+            sys_printers: vec![crate::sysprint::SysPrinter::new("EPSON ET-2800 Series")],
         }
     }
 

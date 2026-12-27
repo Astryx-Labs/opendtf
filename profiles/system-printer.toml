@@ -1,0 +1,22 @@
+# Any printer on this computer, driven through the computer's own printer
+# driver: OpenDTF sends the finished page at 100% and the driver does the
+# dots. For proofs, regular color prints, transfer paper and more. For
+# sublimation or other transfer paper, turn mirror on. Set the driver to "No
+# color adjustment" when you use an ICC profile.
+
+[printer]
+id = "system-printer"
+name = "System printer"
+short_name = "System printer"
+status = "alpha"
+backend = "system"
+version = "1.0"
+tested_by = ""
+
+[page]
+paper = "letter"
+margin_in = 0.12
+dpi = 300
+mirror = false
+white = "none"
+# icc = "printer.icc"   # optional, in OpenDTF's settings folder

@@ -70,6 +70,10 @@ Unknown fields are refused, so a typo can't silently do nothing.
 
 Things no profile can do, whatever it says: write the board's flash, replay captured motion, or skip pump-off on every exit, the arrival check after every move, or Preflight's travel and width checks.
 
+## Printers on this computer (`system`)
+
+Printers on the computer's own driver use backend `system` and a `[page]` section instead of the board sections: `paper`, `margin_in`, `dpi` (300, 600 or 720), `mirror`, `white = "none"` and an optional `icc` file name. The built-in one is `profiles/system-printer.toml` (Alpha). How to use these printers is in the user guide, under Printers on this computer.
+
 ## Checking a profile
 
 ```sh

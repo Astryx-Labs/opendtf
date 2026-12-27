@@ -231,6 +231,33 @@ pub fn scene_art(shot: &str) -> Vec<std::path::PathBuf> {
     v
 }
 
+/// One approved design from `OPENDTF_SCENE_ART/<shot>/<stem>.*`, if there.
+pub fn scene_art_named(shot: &str, stem: &str) -> Option<std::path::PathBuf> {
+    scene_art(shot)
+        .into_iter()
+        .find(|p| p.file_stem().and_then(|s| s.to_str()) == Some(stem))
+}
+
+/// A sheet with one design `w_in` wide at the top-left: the approved
+/// `real-sheet/<stem>` when `OPENDTF_SCENE_ART` has it, else the test art.
+fn one_design_sheet(s: &mut State, stem: &str, w_in: f32) {
+    match scene_art_named("real-sheet", stem) {
+        Some(p) => s.add(&[p]),
+        None => {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-images");
+            s.add(&[root.join("gradient-circle.png")]);
+        }
+    }
+    s.items.truncate(1);
+    if let Some(it) = s.items.first_mut() {
+        it.w_mm = w_in * 25.4;
+        it.x_mm = 5.0;
+        it.y_mm = 5.0;
+    }
+    render_all_now(s);
+    s.select(None);
+}
+
 /// A small shop's batch of orders on one roll, from the real art in
 /// `OPENDTF_SCENE_ART`: two full-front photos, a tiger cut-out, two text
 /// designs and the pocket / sleeve cut-outs with copies. `nested`: shape-aware
@@ -687,6 +714,83 @@ fn scene_print_confirm(s: &mut State) {
         }
         Err(e) => PrintFlow::Refused(e),
     };
+}
+
+/// An Epson added as a system printer, mirrored for sublimation (a made-up list:
+/// scenes never ask the computer).
+fn seed_epson(s: &mut State) {
+    s.sys.fake = Some(crate::sysprint::fake_printers());
+    s.prefs.prefs.sys_printers = vec![crate::sysprint::SysPrinter {
+        description: "EPSON ET-2800 Series".into(),
+        mirror: true,
+        ..crate::sysprint::SysPrinter::new("EPSON_ET_2800_Series")
+    }];
+}
+
+/// Headless: the print dialog with the Epson chosen: paper, the mirrored
+/// page preview, the summary.
+fn scene_print_system_epson(s: &mut State) {
+    seed_epson(s);
+    // A paper proof: Mirror off (the default), Ride Local readable.
+    s.prefs.prefs.sys_printers[0].mirror = false;
+    one_design_sheet(s, "ride-local", 7.0);
+    s.sheet_printer = Some("EPSON_ET_2800_Series".into());
+    s.request_print();
+}
+
+/// Headless: the print dialog with the Epson set to Split pages and a
+/// sheet wider than Letter: two pages in the preview.
+fn scene_print_system_split(s: &mut State) {
+    seed_epson(s);
+    s.prefs.prefs.sys_printers[0].tile = true;
+    // 10.5 in wide: two Letter pages side by side, mirrored.
+    one_design_sheet(s, "made-of-sunshine", 10.5);
+    s.sheet_printer = Some("EPSON_ET_2800_Series".into());
+    s.request_print();
+}
+
+/// Headless: the print dialog with the M1630 chosen and an Epson added:
+/// today's dialog with the Printer row on top.
+fn scene_print_system_m1630(s: &mut State) {
+    seed_epson(s);
+    scene_print_confirm(s);
+}
+
+/// Headless: Settings › Printers with the Epson (ready) and the Canon (no
+/// paper) added.
+fn scene_prefs_system_printer(s: &mut State) {
+    seed_epson(s);
+    s.prefs
+        .prefs
+        .sys_printers
+        .push(crate::sysprint::SysPrinter {
+            description: "Canon G3070 series".into(),
+            mirror: false,
+            ..crate::sysprint::SysPrinter::new("Canon_G3070_series")
+        });
+    scene_prefs(s);
+    s.prefs.page = crate::prefs::Page::Printers;
+}
+
+/// Headless: Settings › Connection with Change… open: both profiles, the
+/// M1630 Pro chosen.
+fn scene_prefs_profile_change(s: &mut State) {
+    scene_prefs(s);
+    s.prefs.page = crate::prefs::Page::Connection;
+    s.prefs.profile_change_open = true;
+}
+
+/// Headless: Settings › Printers, the Epson's Edit… dialog.
+fn scene_prefs_system_printer_edit(s: &mut State) {
+    scene_prefs_system_printer(s);
+    s.prefs.sys_edit = Some(0);
+}
+
+/// Headless: Settings › Printers with none added.
+fn scene_prefs_printers_empty(s: &mut State) {
+    s.sys.fake = Some(crate::sysprint::fake_printers());
+    scene_prefs(s);
+    s.prefs.page = crate::prefs::Page::Printers;
 }
 
 /// Headless: "Print sheet" with feather Fine, unidirectional, and the
@@ -1625,6 +1729,13 @@ pub const SCENES: &[Scene] = &[
     ("photo-dark", scene_photo_dark),
     ("photo-dark-white", scene_photo_dark_white),
     ("print-confirm", scene_print_confirm),
+    ("print-system-epson", scene_print_system_epson),
+    ("print-system-m1630", scene_print_system_m1630),
+    ("print-system-split", scene_print_system_split),
+    ("prefs-system-printer", scene_prefs_system_printer),
+    ("prefs-system-printer-edit", scene_prefs_system_printer_edit),
+    ("prefs-printers-empty", scene_prefs_printers_empty),
+    ("prefs-profile-change", scene_prefs_profile_change),
     ("print-confirm-double", scene_print_confirm_double),
     ("print-confirm-fine", scene_print_confirm_fine),
     ("output-feather-dir-cutter", scene_output_feather_dir_cutter),
@@ -2183,10 +2294,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.9.1");
+    s.scene_version = Some("1.10.0");
     let r = crate::update::Release {
-        tag: "v1.9.2".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.9.2".into(),
+        tag: "v1.10.1".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.10.1".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2207,13 +2318,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.9.2 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.10.1 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.9.2 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.10.1 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2360,18 +2471,18 @@ fn scene_whats_new_ahead(s: &mut State) {
     }
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.9.2".
+/// The first launch after an update: "What's new in OpenDTF 1.10.1".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.9.2".into(),
-        from: "1.9.1".into(),
+        version: "1.10.1".into(),
+        from: "1.10.0".into(),
         notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.9.1...v1.9.2"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.10.0...v1.10.1"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.9.2".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.10.1".into(),
         ahead: false,
     });
 }
@@ -2380,7 +2491,6 @@ fn scene_whats_new(s: &mut State) {
 /// without the printer profile card so the switch fits in the picture.
 fn scene_prefs_driver(s: &mut State) {
     scene_prefs_printer(s);
-    s.prefs.scene_no_profile_card = true;
     crate::driver::demo();
 }
 
@@ -2410,7 +2520,7 @@ fn scene_usb_ports(s: &mut State, which: u8) {
             DriverKind::OpenDtf
         })
     });
-    s.prefs.scene_usb_only = true;
+    s.prefs.ports_open = true;
     // The printer is in port 7: shown as connected.
     s.usb = Some("M1630 Pro".into());
     s.link = device::Link::Ready;

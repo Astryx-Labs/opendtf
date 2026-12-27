@@ -9,6 +9,7 @@ pub mod display;
 pub mod job;
 pub mod model;
 pub mod motion;
+pub mod paper;
 pub mod pass;
 pub mod printers;
 pub mod profile;

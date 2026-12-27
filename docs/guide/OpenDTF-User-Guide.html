@@ -12,7 +12,7 @@
   <h1>User Guide</h1>
   <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
-  <div class="meta"><span>Version 1.9.1</span><span>December 2026</span><span>opendtf.dev</span></div>
+  <div class="meta"><span>Version 1.10.0</span><span>December 2026</span><span>opendtf.dev</span></div>
 </section>
 
 <nav class="toc">
@@ -68,7 +68,7 @@
 <!-- ───────────────────────────────── 2 ───────────────────────────────── -->
 <h1 class="chapter" id="start"><span class="num">2</span>Getting started</h1>
 <p class="lede">OpenDTF is DTF artwork prep for any printer, and a complete RIP for the <b>Lancelot M1630 Pro</b> (a 13-inch roll printer with one Epson XP600 head). It is free and open source, and runs natively on macOS, Windows and Linux. Knock out, halftone and nest your designs, then export print-ready files and gang sheets for any DTF printer or transfer vendor (<a href="#export">Export for other printers and vendors</a>), or print directly to a Lancelot M1630 Pro over USB.</p>
-<p>Editing and export work with no printer connected or set up. OpenDTF drives the Lancelot M1630 Pro directly, and the original M1630 as an alpha profile; other printers and vendors get a file.</p>
+<p>Editing and export work with no printer connected or set up. OpenDTF drives the Lancelot M1630 Pro directly, and the original M1630 as an alpha profile. Any printer on this computer can print sheets in alpha through the computer's own printer driver (see <a href="#system-printing">Printers on this computer</a>). Other DTF printers get a file.</p>
 
 <h2 id="install">Install</h2>
 <p>Every release is on the <a href="https://github.com/Astryx-Labs/opendtf/releases/latest">Releases page</a>.</p>
@@ -100,6 +100,7 @@
 <figure class="half"><img src="img/getting-started.jpg" alt="Getting started"><figcaption>Help → Getting started: the six steps from a blank sheet to a print.</figcaption></figure>
 <p><b>The window</b> opens inside the screen's usable area: never under the Windows taskbar (on any edge), the macOS menu bar or Dock, or a Linux panel. A window that wouldn't fit, or that was left on a monitor that's no longer connected, is moved and shrunk onto a screen with its title bar in reach; on a screen smaller than 1024 × 640 points it opens maximized.</p>
 <p><b>Settings → Printer → Connection</b> shows how the last start-up went, with its time (<span class="ui">Last start-up</span>; also written to <code>startup.log</code> in the settings folder).</p>
+<p><b>Start-up</b> on the same page says <span class="ui">Built in</span> (OpenDTF generates the start-up itself) or <span class="ui">Recorded</span>: a <code>startup-script.bin</code> in the settings folder overrides the built-in start-up; delete the file to go back to it. <span class="ui">Show in Finder</span> (Windows: <span class="ui">Show in Explorer</span>, Linux: <span class="ui">Open folder</span>) opens the settings folder.</p>
 <p><b>Fast head start-up</b>, on the same page, makes the built-in start-up quicker by sending the head settings in fewer transfers. It's on by default. Every value is still read back and checked; if anything differs, the start-up stops, the head is capped, and OpenDTF turns the option off and uses the standard start-up from then on.</p>
 <p>Color works out of the box: OpenDTF has a <b>built-in M1630 profile</b>. If you have the printer's profile package (<code>.pmm</code>), OpenDTF finds and loads it on its own; you can also choose it under <span class="ui">Color</span>.</p>
 
@@ -110,7 +111,7 @@
   <li>Pick <span class="ui">M1630 Pro</span> (stable), <span class="ui">M1630</span> (alpha), or <span class="ui">My printer isn't listed</span> (OpenDTF then leaves the printer alone; support for adding new printers opens soon). Then <span class="ui">Use …</span>.</li>
   <li><span class="ui">Not now</span> keeps the printer connected, but printing, maintenance and moves wait until a profile is chosen.</li>
 </ol>
-<p>Change it any time in <b>Settings → Printer → Connection → Printer profile</b> (not while the printer is busy): click a profile in the list. Each one shows its status, where it comes from and its version, and the card shows what the chosen profile sets: carriage travel, motion, ink pump and cutter. <span class="ui">Details…</span> shows every value. If you used OpenDTF before 1.8.4, it's already set to M1630 Pro and you're never asked.</p>
+<p>Change it any time in <b>Settings → Printer → Connection → Printer profile</b> (not while the printer is busy): <span class="ui">Change…</span> lists the profiles; click one. Each one shows its status, where it comes from and its version. The card shows the chosen profile in one line (carriage travel, pump timing, built in or loaded from a file), and <span class="ui">Details…</span> shows every value, including motion and the cutter. If you used OpenDTF before 1.8.4, it's already set to M1630 Pro and you're never asked.</p>
 <table>
   <tr><th>Status</th><th>Meaning</th></tr>
   <tr><td><b>Stable</b></td><td>Tested by the OpenDTF team on the real printer.</td></tr>
@@ -118,7 +119,7 @@
   <tr><td><b>Alpha</b></td><td>Values from a capture or a draft, not yet tried on the real printer. Watch the first moves, the first head clean and the first print.</td></tr>
 </table>
 <p><b>Trying a new printer:</b> <span class="ui">Load a profile file…</span> loads a printer profile someone made for a printer on the same board (see <code>docs/PRINTER-PROFILES.md</code> in the OpenDTF repository for the format; submitting new printers opens soon). OpenDTF checks it first and refuses it if any value is outside its limits. A loaded profile is always <b>Alpha</b>; OpenDTF keeps a copy in its settings folder, and the first time it would move the printer it asks <span class="ui">Try this profile on the printer?</span>. Stay at the printer with a hand near the power switch for the first moves, the first head clean and the first print.</p>
-<p>Under the list: <span class="ui">OpenDTF comes with no warranty (AGPL v3). Alpha and beta profiles haven't been tested by the OpenDTF team.</span> <span class="ui">Disclaimer</span> opens the full terms (see also <a href="#safety">Safety first</a>).</p>
+<p>Under the list in <span class="ui">Change…</span>: <span class="ui">No warranty (AGPL v3). Alpha and beta profiles haven't been tested by the OpenDTF team.</span> <span class="ui">Disclaimer</span> opens the full terms (see also <a href="#safety">Safety first</a>).</p>
 <figure><img src="img/prefs-connection.jpg" alt="Connection, with the printer profile"><figcaption>Settings → Printer → Connection: the printer, its profile and what the profile sets, and the start-up.</figcaption></figure>
 <table>
   <tr><th></th><th>M1630 Pro</th><th>M1630 (alpha)</th></tr>
@@ -150,11 +151,11 @@
   <tr><td>Lancelot (CyUSB3, installed with Colorbox)</td><td>Colorbox</td></tr>
 </table>
 <p><b>Do you need this?</b> Only on a Windows PC that also runs Colorbox, which is usually the Lancelot laptop that ships with the printer. On a Windows PC without Colorbox, on a Mac and on Linux, OpenDTF sets up the printer once and you never switch.</p>
-<p>You can keep Colorbox installed and switch either way at any time, in <b>Settings → Printer → Connection</b>: <span class="ui">Use with OpenDTF</span> or <span class="ui">Switch back to Lancelot (Colorbox)</span>. Windows asks for administrator rights for each switch.</p>
+<p>You can keep Colorbox installed and switch either way at any time, in <b>Settings → Printer → Connection → USB driver</b>: <span class="ui">Use with OpenDTF</span> or <span class="ui">Switch back to Lancelot (Colorbox)</span>. Windows asks for administrator rights for each switch.</p>
 <div class="callout warn"><b>Close Colorbox before you switch</b>Colorbox's background driver keeps the printer busy. If it's still running, Windows can't switch the printer right away and may ask for a restart. OpenDTF checks for Colorbox and its <code>C_M1630 Pro_Driver</code> helper before Windows asks for permission. If they're running, it offers <span class="ui">Close Colorbox and install driver…</span>: after you confirm, it closes Colorbox the way clicking X does (save your work in Colorbox first), stops the helper, and only then switches the driver. If Colorbox doesn't close, nothing is changed; close it yourself and try again. Every switch ends with a message: done, installed for when you plug in the printer, Windows didn't get permission, or a code to send us with <b>Help → Export support bundle…</b>.</div>
 <figure><img src="../screenshots/windows-driver.png" alt="Settings, Printer, Connection"><figcaption>Settings → Printer → Connection: which driver the printer uses, and the switch buttons (Windows only).</figcaption></figure>
 <h3 id="usb-ports">One USB port for OpenDTF, another for Colorbox</h3>
-<p>The M1630 Pro has no USB serial number, so Windows keeps a <b>separate driver for each USB port</b> it has been plugged into. Turn on <span class="ui">Assign USB ports to OpenDTF and Colorbox</span> in <b>Settings → Printer → Connection → USB ports</b> (advanced, off by default), give one port OpenDTF's driver and another Lancelot's, and then choose the software by moving the cable. It survives unplugging and restarting the PC.</p>
+<p>The M1630 Pro has no USB serial number, so Windows keeps a <b>separate driver for each USB port</b> it has been plugged into. Open <b>Settings → Printer → Connection → USB driver → Ports…</b> (advanced) and turn on <span class="ui">Assign USB ports to OpenDTF and Colorbox</span> (off by default), give one port OpenDTF's driver and another Lancelot's, and then choose the software by moving the cable. It survives unplugging and restarting the PC.</p>
 <figure><img src="img/annotated-usb-ports.jpg" alt="Settings, Connection, USB ports, with its parts numbered"><figcaption>USB ports: port 7 for OpenDTF (the printer is in it now) and port 3 for Colorbox.</figcaption></figure>
 <ol class="legend">
   <li><b>The port the switch acts on:</b> the USB driver card names the port the printer is in.</li>
@@ -521,6 +522,31 @@
 </ol>
 <div class="callout warn"><b>The printer will move</b>Check that the film is loaded and that you're at the printer before you press Print.</div>
 
+<h2 id="system-printing">Printers on this computer</h2>
+<p>OpenDTF can also print a sheet on any printer set up on this computer (a <b>system printer</b>), through the computer's own printer driver: proofs, regular color prints, transfer paper, and more. For example, an Epson with sublimation ink for mugs and shirts: turn <span class="ui">Mirror</span> on. The sheet prints <b>at 100%</b> (never scaled to fit), with <b>no white</b>: a printer like this has no white ink, and clear areas stay paper. The pages come from the same artwork as <a href="#export">Export</a>, with halftones and knockouts as you made them. This is <b>alpha</b> (see below).</p>
+<ol class="steps">
+  <li>Set the printer up in your computer's printer settings first, as for any program.</li>
+  <li>In <b>Settings → Printer → Printers</b>, press <span class="ui">Add a printer…</span> and pick it from this computer's printers. It's added with the System printer settings: the printer's default paper (Letter, or A4 where that's its default), 0.12 in margins, 300 dpi, Mirror off. The page is there even with the printer tools off: then <span class="ui">Print sheet</span> comes back next to <span class="ui">Export…</span> for these printers (the M1630 stays hidden).</li>
+  <li>In the printer's own settings (its driver), turn <b>color adjustment off</b> (or color management off) and choose <b>high quality</b>, once.</li>
+  <li>Press <span class="ui">Print sheet</span>. Once a printer is added, the Print dialog has a <span class="ui">Printer</span> row at the top: choose the printer there. Each sheet remembers the printer it printed on (saved in the project); a new sheet starts on the M1630.</li>
+</ol>
+<p>With a system printer chosen, the dialog shows <span class="ui">Paper</span> (the printer's paper unless you pick another), small previews of each page as it will print, and <span class="ui">1 page · 100%</span> (with <span class="ui">· mirrored</span> when Mirror is on). If the sheet has white set to print, it adds <span class="ui">No white ink on this printer</span>. A sheet bigger than the paper shows one red line with both sizes; choose a bigger paper, or turn on Split pages. <span class="ui">Print</span> sends it to the printer and the status bar shows the job number.</p>
+<figure><img src="img/print-system.jpg" alt="The Print dialog with a printer on this computer chosen"><figcaption>The Print dialog with the Epson chosen: paper, the page preview, and the summary.</figcaption></figure>
+<p><b>Edit…</b> on a printer's row in Settings → Printer → Printers sets:</p>
+<table class="wrap">
+  <tr><th>Setting</th><th>What it does</th></tr>
+  <tr><td>Paper</td><td>Letter, Legal, Tabloid, 13 × 19 in, A4, A3 or A3+.</td></tr>
+  <tr><td>Margins</td><td>The edge the printer can't print: none (borderless), 0.12, 0.25 or 0.5 in.</td></tr>
+  <tr><td>Resolution</td><td>300 dpi suits most prints; 600 or 720 dpi for fine work.</td></tr>
+  <tr><td>Color profile</td><td>An ICC profile for the printer, its ink and paper (optional). Without one, colors go out as sRGB.</td></tr>
+  <tr><td>Mirror</td><td>On for sublimation and other transfer paper; off for prints read as they are.</td></tr>
+  <tr><td>Split pages</td><td>For sheets bigger than the paper: the sheet prints on several pages, edge to edge, at 100%. The Print dialog shows the pages numbered and placed as they join. Trim the margin on the edges that join, then butt the pages together.</td></tr>
+</table>
+<p><span class="ui">Print a size test</span> prints the 100 mm square described below. <span class="ui">Remove printer</span> takes it off the list (sheets set to it go back to the M1630). Each printer's row shows its paper and resolution, and its state from the computer: Ready, Printing, No paper, Off, Needs attention or Unknown.</p>
+<figure><img src="img/prefs-printers.jpg" alt="Settings, Printer, Printers"><figcaption>Settings → Printer → Printers: each printer, its settings in one line, and its state.</figcaption></figure>
+<p><b>Check the size once.</b> In the printer's <span class="ui">Edit…</span>, press <span class="ui">Print a size test</span>: it prints a 100 mm square with 1 cm marks, on that printer's paper with its margins and mirror. Measure it: it should be 100 mm both ways. If it comes out smaller, look for "fit to page" or a borderless enlargement in the printer's settings. From the command line, <code>opendtf print-system --ruler 100 --send</code> does the same (leave out <code>--send</code> to only see what it would do).</p>
+<div class="callout warn"><b>Alpha: what's been tried</b>Tried on a Mac with an Epson ET-2803, where the 100 mm ruler page measured 10 cm. Not yet tried on real equipment: Windows, Linux, ICC color profiles, and pressing onto fabric.</div>
+
 <h2 id="during">During a print</h2>
 <ul>
   <li><b>Pause</b> stops after the current pass. After a minute, the head is capped so it doesn't dry out. Press again to resume.</li>
@@ -717,7 +743,8 @@
   <tr><td>Print defaults</td><td>Print speed for new sheets · Apply to this sheet</td></tr>
   <tr><td>Hot folder</td><td>Watch a hot folder · folder · layout of new files · move processed files (see <a href="#printing">Printing</a>)</td></tr>
   <tr><td colspan="2"><b>Printer</b></td></tr>
-  <tr><td>Connection</td><td>Printer status · printer profile (M1630 Pro stable, M1630 alpha, or one loaded from a file) with its status and what it sets · start-up script (built in) · Fast head start-up (on by default) · settings folder · last start-up and its time · USB driver switch (Windows)</td></tr>
+  <tr><td>Connection</td><td>The M1630: status · printer profile with its status and a one-line summary (Details…, Change…, Load a profile file…) · start-up (built in or recorded) · Fast head start-up (on by default) · settings folder with the last start-up · USB driver and Ports… (Windows)</td></tr>
+  <tr><td>Printers</td><td>Printers on this computer (also with the printer tools off): Add a printer… · one row each with its paper, resolution and state · Edit…: paper, margins, resolution, color profile, mirror, Split pages, Print a size test, Remove printer (see <a href="#system-printing">Printers on this computer</a>)</td></tr>
   <tr><td>Calibration</td><td>Two-way alignment per speed, with a test print · white edges: the inflation new sheets start with, and the white choke test · carriage travel (Measure…) · print start from home</td></tr>
   <tr><td>Maintenance</td><td>Run now: nozzle check, head cleaning, power flush, load ink · clean during long prints (Off, 400, 800 or 1600 passes) · passes since last clean</td></tr>
   <tr><td>Schedule</td><td>Scheduled maintenance: schedules, their steps and busy rules · maintenance history · keep this computer awake for schedules · offer Full maintenance on the day's first connect</td></tr>

@@ -352,6 +352,65 @@ enum Cmd {
         #[arg(value_parser = parse_hex16)]
         addrs: Vec<u16>,
     },
+    /// Print an image (or a ruler square) through the computer's own printer
+    /// driver, at 100%: any printer on this computer. Without --send it's
+    /// a dry run: it writes the PDF and says what it would send.
+    PrintSystem {
+        /// The image (PNG, JPEG, TIFF, …). Leave out with --ruler.
+        file: Option<PathBuf>,
+        /// Print a ruler square this many mm on a side instead (100 checks
+        /// 100%: measure it).
+        #[arg(long)]
+        ruler: Option<f32>,
+        /// The image's printed width, e.g. 4in or 100mm (default: its pixels
+        /// at 300 ppi).
+        #[arg(long)]
+        width: Option<String>,
+        /// A system profile id (see `opendtf profile list`).
+        #[arg(long, default_value = "system-printer")]
+        profile: String,
+        /// Paper: letter, legal, tabloid, 13x19, a4, a3, a3plus, or WxHin / WxHmm.
+        #[arg(long)]
+        paper: Option<String>,
+        /// Margin on each side, inches.
+        #[arg(long)]
+        margin: Option<f32>,
+        /// 300, 600 or 720.
+        #[arg(long)]
+        dpi: Option<u32>,
+        /// Mirror the page (sublimation and other transfer paper).
+        #[arg(long)]
+        mirror: bool,
+        /// Don't mirror, whatever the profile says.
+        #[arg(long)]
+        no_mirror: bool,
+        /// An RGB output ICC profile (the printer and ink's).
+        #[arg(long)]
+        icc: Option<PathBuf>,
+        /// perceptual or relative.
+        #[arg(long, default_value = "perceptual")]
+        intent: String,
+        /// Split content bigger than the page across pages.
+        #[arg(long)]
+        tile: bool,
+        #[arg(long, default_value_t = 1)]
+        copies: u32,
+        /// The printer's name (default: the computer's default printer).
+        #[arg(long)]
+        printer: Option<String>,
+        /// List the computer's printers and stop.
+        #[arg(long)]
+        list: bool,
+        /// Where the PDF goes.
+        #[arg(long, default_value = ".")]
+        out: PathBuf,
+        /// Really print. Without it nothing is sent.
+        #[arg(long)]
+        send: bool,
+        /// Windows: have the driver print into this file instead of paper.
+        #[arg(long)]
+        to_file: Option<PathBuf>,
+    },
     /// Printer profiles: check a profile file, or list the built-in ones. Read-only.
     Profile {
         #[command(subcommand)]
@@ -493,6 +552,45 @@ fn main() -> Result<()> {
             hlines,
             vlines,
         } => test_job(&out, width, rows, &dots, &hlines, &vlines),
+        Cmd::PrintSystem {
+            file,
+            ruler,
+            width,
+            profile,
+            paper,
+            margin,
+            dpi,
+            mirror,
+            no_mirror,
+            icc,
+            intent,
+            tile,
+            copies,
+            printer,
+            list,
+            out,
+            send,
+            to_file,
+        } => print_system(PrintSystemArgs {
+            file,
+            ruler,
+            width,
+            profile,
+            paper,
+            margin,
+            dpi,
+            mirror,
+            no_mirror,
+            icc,
+            intent,
+            tile,
+            copies,
+            printer,
+            list,
+            out,
+            send,
+            to_file,
+        }),
         Cmd::Profile { cmd } => profile_cmd(cmd),
         Cmd::RegRead { addrs } => reg_read(&addrs),
         Cmd::Position => {
@@ -2340,6 +2438,202 @@ fn hex_bytes(b: &[u8]) -> String {
         .join(" ")
 }
 
+struct PrintSystemArgs {
+    file: Option<PathBuf>,
+    ruler: Option<f32>,
+    width: Option<String>,
+    profile: String,
+    paper: Option<String>,
+    margin: Option<f32>,
+    dpi: Option<u32>,
+    mirror: bool,
+    no_mirror: bool,
+    icc: Option<PathBuf>,
+    intent: String,
+    tile: bool,
+    copies: u32,
+    printer: Option<String>,
+    list: bool,
+    out: PathBuf,
+    send: bool,
+    to_file: Option<PathBuf>,
+}
+
+/// A length like `4in`, `100mm` or `10cm`, in inches.
+fn parse_length_in(s: &str) -> Option<f32> {
+    let t = s.trim().to_ascii_lowercase();
+    let (v, k) = if let Some(v) = t.strip_suffix("mm") {
+        (v, 1.0 / 25.4)
+    } else if let Some(v) = t.strip_suffix("cm") {
+        (v, 1.0 / 2.54)
+    } else if let Some(v) = t.strip_suffix("in") {
+        (v, 1.0)
+    } else {
+        (t.as_str(), 1.0)
+    };
+    let v: f32 = v.trim().parse().ok()?;
+    (v.is_finite() && v > 0.0).then_some(v * k)
+}
+
+/// The page setup from a system profile and the command line.
+fn system_setup(a: &PrintSystemArgs) -> Result<opendtf_rip::sysprint::PageSetup> {
+    use opendtf_protocol::{paper::Paper, printers};
+    use opendtf_rip::color::{IccProfile, Intent};
+    let prof = printers::system_built_in()
+        .iter()
+        .find(|p| p.id == a.profile)
+        .with_context(|| {
+            format!(
+                "no system profile {:?} (see opendtf profile list)",
+                a.profile
+            )
+        })?;
+    let paper = match &a.paper {
+        Some(p) => Paper::parse(p).with_context(|| format!("paper {p:?}"))?,
+        None => prof.paper,
+    };
+    let margin_in = a.margin.unwrap_or(prof.margin_in);
+    if !(0.0..=printers::SYSTEM_MARGIN_MAX_IN).contains(&margin_in) {
+        bail!(
+            "margin {margin_in} in: 0 to {} in",
+            printers::SYSTEM_MARGIN_MAX_IN
+        );
+    }
+    let dpi = a.dpi.unwrap_or(prof.dpi);
+    if !printers::SYSTEM_DPI.contains(&dpi) {
+        bail!("dpi {dpi}: use 300, 600 or 720");
+    }
+    let intent = match a.intent.as_str() {
+        "perceptual" => Intent::Perceptual,
+        "relative" | "relative-colorimetric" => Intent::RelativeColorimetric,
+        o => bail!("intent {o:?}: perceptual or relative"),
+    };
+    let output = match &a.icc {
+        Some(p) => Some((
+            std::sync::Arc::new(
+                IccProfile::load(p).with_context(|| format!("loading {}", p.display()))?,
+            ),
+            intent,
+        )),
+        None => None,
+    };
+    Ok(opendtf_rip::sysprint::PageSetup {
+        paper,
+        margin_in,
+        dpi,
+        mirror: (prof.mirror || a.mirror) && !a.no_mirror,
+        tile: a.tile,
+        output,
+    })
+}
+
+/// `opendtf print-system`.
+fn print_system(a: PrintSystemArgs) -> Result<()> {
+    use opendtf_rip::export::{Canvas, Placement};
+    use opendtf_rip::sysprint::{self, os};
+    if a.list {
+        let ps = os::printers().map_err(anyhow::Error::msg)?;
+        if ps.is_empty() {
+            println!("no printers set up on this computer");
+        }
+        for p in ps {
+            println!("{}{}", p.name, if p.default { "  (default)" } else { "" });
+        }
+        return Ok(());
+    }
+    let setup = system_setup(&a)?;
+    let (canvas, stem) = match (&a.file, a.ruler) {
+        (None, Some(mm)) => {
+            if !(5.0..=250.0).contains(&mm) {
+                bail!("--ruler {mm}: 5 to 250 mm");
+            }
+            (
+                sysprint::ruler_square(mm, setup.dpi),
+                format!("ruler-{mm}mm"),
+            )
+        }
+        (Some(f), None) => {
+            let img = image::open(f)
+                .with_context(|| format!("reading {}", f.display()))?
+                .to_rgba8();
+            let (iw, ih) = img.dimensions();
+            let w_in = match &a.width {
+                Some(w) => parse_length_in(w).with_context(|| format!("width {w:?}"))?,
+                None => iw as f32 / 300.0,
+            };
+            let h_in = w_in * ih as f32 / iw.max(1) as f32;
+            let px = |v: f32| ((v as f64 * setup.dpi as f64).round() as u32).max(1);
+            let (w, h) = (px(w_in), px(h_in));
+            let mut c = Canvas::new(w, h, setup.dpi);
+            c.items.push(Placement {
+                image: std::sync::Arc::new(img),
+                x: 0,
+                y: 0,
+                w,
+                h,
+                dots: false,
+            });
+            let stem = f
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "print".into());
+            (c, stem)
+        }
+        _ => bail!("give an image file or --ruler <mm> (not both)"),
+    };
+    let files = sysprint::write_job(&canvas, &setup, &a.out, &stem).map_err(anyhow::Error::msg)?;
+    println!(
+        "{}: {} page(s), {}, {:.2} in margins, {} dpi, {}{}, at 100%",
+        files.pdf.display(),
+        files.pages,
+        setup.paper.label(),
+        setup.margin_in,
+        setup.dpi,
+        if setup.mirror {
+            "mirrored"
+        } else {
+            "not mirrored"
+        },
+        match &setup.output {
+            Some((p, i)) => format!(", {} ({})", p.name, i.name()),
+            None => ", sRGB".into(),
+        }
+    );
+    let how = match (&a.to_file, a.send) {
+        (Some(f), _) => os::Send::ToFile(f.clone()),
+        (None, true) => os::Send::Print,
+        (None, false) => os::Send::DryRun,
+    };
+    let printer = match &a.printer {
+        Some(p) => p.clone(),
+        None => os::printers()
+            .ok()
+            .and_then(|v| v.into_iter().find(|p| p.default).map(|p| p.name))
+            .unwrap_or_default(),
+    };
+    if printer.is_empty() && how != os::Send::DryRun {
+        bail!("no default printer: pass --printer (see --list)");
+    }
+    let job = os::Job {
+        printer: if printer.is_empty() {
+            "<default printer>".into()
+        } else {
+            printer
+        },
+        title: stem,
+        copies: a.copies,
+    };
+    let sent = os::send(&job, &setup, &canvas, &files, &how).map_err(anyhow::Error::msg)?;
+    match how {
+        os::Send::DryRun => println!(
+            "dry run, nothing sent; --send would run:\n  {}",
+            sent.command
+        ),
+        _ => println!("sent: {}\n  {}", sent.command, sent.output.trim()),
+    }
+    Ok(())
+}
+
 /// `opendtf profile check` / `list`.
 fn profile_cmd(cmd: ProfileCmd) -> Result<()> {
     use opendtf_protocol::printers;
@@ -2365,6 +2659,16 @@ fn profile_cmd(cmd: ProfileCmd) -> Result<()> {
                     p.version
                 );
             }
+            for p in printers::system_built_in() {
+                println!(
+                    "{:<12} {:<22} {:<13} {} {}",
+                    p.key,
+                    p.name,
+                    p.status.label(),
+                    printers::SYSTEM_BACKEND,
+                    p.version
+                );
+            }
             Ok(())
         }
     }
@@ -2374,10 +2678,10 @@ fn profile_cmd(cmd: ProfileCmd) -> Result<()> {
 /// it would always be Alpha).
 fn profile_check_text(text: &str) -> (String, bool) {
     use opendtf_protocol::printers::{self, Status};
-    match printers::check(text, Some("file")) {
+    match printers::check_any(text, Some("file")) {
         Ok((p, notes)) => {
             let mut out = printers::report(&notes);
-            let as_status = match p.status {
+            let as_status = match p.status() {
                 Status::Alpha => "ALPHA".to_string(),
                 s => format!(
                     "{} once shipped built in; as a loaded file, ALPHA",
@@ -2412,5 +2716,27 @@ mod profile_tests {
         assert!(!usable);
         assert!(out.contains("✕ pump.bit 0x10"), "{out}");
         assert!(out.ends_with("NOT USABLE: fix the ✕ lines\n"), "{out}");
+    }
+
+    #[test]
+    fn the_check_reads_system_profiles_too() {
+        let ok = include_str!("../../../profiles/system-printer.toml");
+        let (out, usable) = profile_check_text(ok);
+        assert!(usable, "{out}");
+        assert!(out.contains("✓ backend system"), "{out}");
+        assert!(out.contains("! no output ICC profile"), "{out}");
+        let bad = ok.replacen("dpi = 300", "dpi = 1440", 1);
+        let (out, usable) = profile_check_text(&bad);
+        assert!(!usable);
+        assert!(out.contains("✕ page.dpi 1440"), "{out}");
+    }
+
+    #[test]
+    fn lengths_read_in_any_unit() {
+        assert_eq!(parse_length_in("4in"), Some(4.0));
+        assert_eq!(parse_length_in("4"), Some(4.0));
+        assert!((parse_length_in("100mm").unwrap() - 3.937).abs() < 1e-3);
+        assert!((parse_length_in("2.54cm").unwrap() - 1.0).abs() < 1e-5);
+        assert_eq!(parse_length_in("-1in"), None);
     }
 }

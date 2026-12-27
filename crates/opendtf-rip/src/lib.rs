@@ -21,6 +21,7 @@ pub mod par;
 pub mod resample;
 pub mod separation;
 pub mod spot;
+pub mod sysprint;
 pub mod tone;
 pub mod underbase;
 pub mod vector;

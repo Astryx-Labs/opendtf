@@ -322,7 +322,7 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
         err(
             &mut notes,
             format!(
-                "backend {:?} isn't in OpenDTF (it has: {})",
+                "backend {:?} isn't in OpenDTF (it has: {}, {SYSTEM_BACKEND})",
                 p.backend,
                 BACKENDS.map(|b| b.id).join(", ")
             ),
@@ -766,6 +766,310 @@ pub fn loaded_all() -> Vec<&'static Printer> {
     loaded().read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+// ── printers on the computer's own driver (the "system" backend) ───────
+
+/// The backend id of printers OpenDTF drives through the computer's own
+/// printer driver (any printer on this computer): no USB board, no
+/// motion or pump of ours, so none of the board limits apply.
+pub const SYSTEM_BACKEND: &str = "system";
+
+/// The built-in system-printer profiles.
+const SYSTEM_BUILT_IN: [&str; 1] = [include_str!("../../../profiles/system-printer.toml")];
+
+/// Resolutions a system printer is rendered at, dpi.
+pub const SYSTEM_DPI: [u32; 3] = [300, 600, 720];
+/// The widest margin a system profile may ask for, inches.
+pub const SYSTEM_MARGIN_MAX_IN: f32 = 1.0;
+
+/// A system-printer profile, as read from its TOML file.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SystemProfileFile {
+    pub printer: SystemPrinterSection,
+    #[serde(default)]
+    pub page: PageSection,
+    #[serde(default)]
+    pub text: SystemTextSection,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPrinterSection {
+    pub id: String,
+    pub name: String,
+    pub short_name: Option<String>,
+    pub status: Status,
+    /// Always `system`.
+    pub backend: String,
+    pub version: String,
+    #[serde(default)]
+    pub tested_by: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageSection {
+    /// A paper key (`letter`, `a4`, `13x19`, `8x10in`; see [`crate::paper`]).
+    #[serde(default = "page_paper")]
+    pub paper: String,
+    /// The edge the driver can't print, inches.
+    #[serde(default = "page_margin")]
+    pub margin_in: f32,
+    #[serde(default = "page_dpi")]
+    pub dpi: u32,
+    /// Print mirrored (sublimation and other transfer paper).
+    #[serde(default = "page_mirror")]
+    pub mirror: bool,
+    /// White ink: always `none` on a system printer.
+    #[serde(default = "page_white")]
+    pub white: String,
+    /// An output ICC profile, relative to OpenDTF's settings folder.
+    pub icc: Option<String>,
+}
+
+fn page_paper() -> String {
+    "letter".into()
+}
+fn page_margin() -> f32 {
+    0.12
+}
+fn page_dpi() -> u32 {
+    300
+}
+fn page_mirror() -> bool {
+    true
+}
+fn page_white() -> String {
+    "none".into()
+}
+
+impl Default for PageSection {
+    fn default() -> Self {
+        Self {
+            paper: page_paper(),
+            margin_in: page_margin(),
+            dpi: page_dpi(),
+            mirror: page_mirror(),
+            white: page_white(),
+            icc: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTextSection {
+    pub notes: Option<String>,
+}
+
+/// A checked system-printer profile.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SystemPrinter {
+    pub key: String,
+    pub id: String,
+    pub name: String,
+    pub short_name: String,
+    pub status: Status,
+    pub version: String,
+    pub tested_by: String,
+    pub source: Option<String>,
+    pub paper: crate::paper::Paper,
+    pub margin_in: f32,
+    pub dpi: u32,
+    pub mirror: bool,
+    /// Relative to the settings folder.
+    pub icc: Option<String>,
+    pub notes_text: String,
+    pub warnings: Vec<String>,
+}
+
+/// Check a system-printer profile.
+pub fn check_system(
+    text: &str,
+    source: Option<&str>,
+) -> Result<(SystemPrinter, Vec<Note>), Vec<Note>> {
+    let file: SystemProfileFile = match toml::from_str(text) {
+        Ok(f) => f,
+        Err(e) => {
+            let msg = e.to_string();
+            let first = msg.lines().next().unwrap_or("").trim().to_string();
+            return Err(vec![Note::Error(format!("not a valid profile: {first}"))]);
+        }
+    };
+    let mut notes = Vec::new();
+    let p = &file.printer;
+    let id_ok = !p.id.is_empty()
+        && p.id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !id_ok {
+        err(
+            &mut notes,
+            format!("printer.id {:?}: use lowercase letters, digits and -", p.id),
+        );
+    }
+    if p.name.trim().is_empty() {
+        err(&mut notes, "printer.name is empty".into());
+    }
+    if p.backend != SYSTEM_BACKEND {
+        err(
+            &mut notes,
+            format!(
+                "backend {:?}: a [page] profile is for backend \"system\"",
+                p.backend
+            ),
+        );
+    } else {
+        notes.push(Note::Ok(
+            "backend system: the computer's own printer driver (no USB board limits apply)".into(),
+        ));
+    }
+    let pg = &file.page;
+    let paper = crate::paper::Paper::parse(&pg.paper);
+    match paper {
+        Some(pp) => notes.push(Note::Ok(format!("paper {}", pp.label()))),
+        None => err(
+            &mut notes,
+            format!(
+                "page.paper {:?}: use letter, legal, tabloid, 13x19, a4, a3, a3plus or WxHin",
+                pg.paper
+            ),
+        ),
+    }
+    if !(pg.margin_in.is_finite() && (0.0..=SYSTEM_MARGIN_MAX_IN).contains(&pg.margin_in)) {
+        err(
+            &mut notes,
+            format!(
+                "page.margin_in {}: 0 to {SYSTEM_MARGIN_MAX_IN} in",
+                pg.margin_in
+            ),
+        );
+    } else if let Some(pp) = paper {
+        let (w, h) = pp.size_in();
+        if 2.0 * pg.margin_in >= w.min(h) {
+            err(&mut notes, "page.margin_in leaves no printable area".into());
+        }
+    }
+    if SYSTEM_DPI.contains(&pg.dpi) {
+        notes.push(Note::Ok(format!("{} dpi", pg.dpi)));
+    } else {
+        err(
+            &mut notes,
+            format!("page.dpi {}: use 300, 600 or 720", pg.dpi),
+        );
+    }
+    if pg.white != "none" {
+        err(
+            &mut notes,
+            format!(
+                "page.white {:?}: a system printer has no white ink (use \"none\")",
+                pg.white
+            ),
+        );
+    }
+    let mut warnings = Vec::new();
+    if let Some(icc) = &pg.icc {
+        let bad = icc.is_empty()
+            || icc.starts_with('/')
+            || icc.starts_with('\\')
+            || icc.contains("..")
+            || icc.chars().nth(1) == Some(':');
+        if bad {
+            err(
+                &mut notes,
+                format!("page.icc {icc:?}: a file name in OpenDTF's settings folder"),
+            );
+        } else {
+            notes.push(Note::Ok(format!("output profile {icc}")));
+        }
+    } else {
+        warnings.push("no output ICC profile: colors print as sRGB".to_string());
+    }
+    for w in &warnings {
+        notes.push(Note::Warn(w.clone()));
+    }
+    if notes.iter().any(|n| matches!(n, Note::Error(_))) {
+        return Err(notes);
+    }
+    Ok((
+        SystemPrinter {
+            key: match source {
+                None => p.id.clone(),
+                Some(_) => format!("file:{}", p.id),
+            },
+            id: p.id.clone(),
+            name: p.name.clone(),
+            short_name: p.short_name.clone().unwrap_or_else(|| p.name.clone()),
+            status: p.status,
+            version: p.version.clone(),
+            tested_by: p.tested_by.clone(),
+            source: source.map(str::to_string),
+            paper: paper.expect("checked above"),
+            margin_in: pg.margin_in,
+            dpi: pg.dpi,
+            mirror: pg.mirror,
+            icc: pg.icc.clone(),
+            notes_text: file.text.notes.clone().unwrap_or_default(),
+            warnings,
+        },
+        notes,
+    ))
+}
+
+/// The built-in system-printer profiles, checked once.
+pub fn system_built_in() -> &'static [SystemPrinter] {
+    static P: OnceLock<Vec<SystemPrinter>> = OnceLock::new();
+    P.get_or_init(|| {
+        SYSTEM_BUILT_IN
+            .iter()
+            .map(|t| match check_system(t, None) {
+                Ok((p, _)) => p,
+                Err(n) => panic!("a built-in system profile fails its check: {n:?}"),
+            })
+            .collect()
+    })
+}
+
+/// A checked profile of either kind.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AnyPrinter {
+    /// A printer on a USB board OpenDTF drives itself.
+    Board(Printer),
+    /// A printer on the computer's own driver.
+    System(SystemPrinter),
+}
+
+impl AnyPrinter {
+    pub fn status(&self) -> Status {
+        match self {
+            AnyPrinter::Board(p) => p.status,
+            AnyPrinter::System(p) => p.status,
+        }
+    }
+    pub fn id(&self) -> &str {
+        match self {
+            AnyPrinter::Board(p) => &p.id,
+            AnyPrinter::System(p) => &p.id,
+        }
+    }
+}
+
+/// Check a profile of either kind: `backend = "system"` profiles have a
+/// `[page]` section; every other backend is a board profile.
+pub fn check_any(text: &str, source: Option<&str>) -> Result<(AnyPrinter, Vec<Note>), Vec<Note>> {
+    let backend = toml::from_str::<toml::Table>(text).ok().and_then(|t| {
+        t.get("printer")
+            .and_then(|p| p.get("backend"))
+            .and_then(|b| b.as_str())
+            .map(str::to_string)
+    });
+    if backend.as_deref() == Some(SYSTEM_BACKEND) {
+        check_system(text, source).map(|(p, n)| (AnyPrinter::System(p), n))
+    } else {
+        check(text, source).map(|(p, n)| (AnyPrinter::Board(p), n))
+    }
+}
+
 /// The check's lines, as `opendtf profile check` prints them.
 pub fn report(notes: &[Note]) -> String {
     let mut out = String::new();
@@ -982,18 +1286,63 @@ mod tests {
                 continue;
             }
             let text = std::fs::read_to_string(&f).unwrap();
-            match check(&text, None) {
+            match check_any(&text, None) {
                 Ok((p, _)) => {
                     let name = f.file_name().unwrap().to_string_lossy().to_string();
                     if name != "TEMPLATE.toml" {
-                        assert!(ids.insert(p.id.clone()), "duplicate id {}", p.id);
+                        assert!(ids.insert(p.id().to_string()), "duplicate id {}", p.id());
                     }
                 }
                 Err(notes) => panic!("{}:\n{}", f.display(), report(&notes)),
             }
             n += 1;
         }
-        assert!(n >= 3, "{n} profiles");
+        assert!(n >= 4, "{n} profiles");
+    }
+
+    const SUBLI: &str = SYSTEM_BUILT_IN[0];
+
+    #[test]
+    fn the_system_profile_checks_and_its_limits_refuse() {
+        let (p, notes) = check_system(SUBLI, None).expect("built-in passes");
+        assert_eq!(p.status, Status::Alpha);
+        assert_eq!(p.paper, crate::paper::Paper::Letter);
+        assert!(!p.mirror && p.dpi == 300 && (p.margin_in - 0.12).abs() < 1e-6);
+        assert!(
+            report(&notes).contains("no output ICC profile"),
+            "{}",
+            report(&notes)
+        );
+        assert_eq!(system_built_in().len(), 1);
+        let bad = |from: &str, to: &str| {
+            let t = with(SUBLI, from, to);
+            check_system(&t, None).expect_err(to)
+        };
+        assert!(report(&bad("dpi = 300", "dpi = 1200")).contains("page.dpi 1200"));
+        assert!(report(&bad("white = \"none\"", "white = \"under\"")).contains("no white ink"));
+        assert!(report(&bad("margin_in = 0.12", "margin_in = 2.5")).contains("page.margin_in"));
+        assert!(report(&bad("paper = \"letter\"", "paper = \"napkin\"")).contains("page.paper"));
+        let t = SUBLI.replace("# icc = \"printer.icc\"", "icc = \"../../etc/x.icc\"");
+        assert!(report(&check_system(&t, None).unwrap_err()).contains("page.icc"));
+        // Board fields don't belong in a system profile.
+        let t = format!("{SUBLI}\n[pump]\nbit = 0x02\n");
+        assert!(check_system(&t, None).is_err());
+    }
+
+    #[test]
+    fn check_any_dispatches_on_the_backend() {
+        assert!(matches!(
+            check_any(SUBLI, None),
+            Ok((AnyPrinter::System(_), _))
+        ));
+        assert!(matches!(
+            check_any(PRO, None),
+            Ok((AnyPrinter::Board(_), _))
+        ));
+        // A board profile can't claim the system backend without [page]
+        // (it's checked as a system profile and its board sections refused).
+        let t = with(PRO, "backend = \"wly-fx3\"", "backend = \"system\"");
+        assert!(check_any(&t, None).is_err());
     }
 
     #[test]

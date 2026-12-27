@@ -247,11 +247,10 @@ fn sidebar(s: &State, k: &Kit, pages: &[Page], page: Page) -> El {
                 .w_full()
                 .px(10.0)
                 .gap(6.0)
-                .child(text("PRINTER".to_string()).font(GROUP).color(muted()))
                 .child(
                     text(
-                        "The Printer section, Print defaults and the Hot folder are hidden \
-                         while printer tools are off."
+                        "The M1630's pages, Print defaults and the Hot folder are hidden while \
+                         printer tools are off."
                             .to_string(),
                     )
                     .font(CAPTION)
@@ -282,6 +281,7 @@ pub(crate) fn page_key(p: Page) -> &'static str {
         Page::PrintDefaults => "print-defaults",
         Page::HotFolder => "hot-folder",
         Page::Connection => "connection",
+        Page::Printers => "printers",
         Page::Calibration => "calibration",
         Page::Maintenance => "maintenance",
         Page::Schedule => "schedule",
@@ -327,6 +327,7 @@ fn page_body(s: &State, k: &Kit, layer: &mut Vec<El>, p: Page) -> Vec<El> {
         Page::PrintDefaults => print_defaults(s, k),
         Page::HotFolder => hot_folder(s, k),
         Page::Connection => connection(s, k, layer),
+        Page::Printers => printers_page(s, k),
         Page::Calibration => calibration(s, k),
         Page::Maintenance => maintenance(s, k),
         Page::Schedule => schedule(s, k, layer),
@@ -888,16 +889,146 @@ fn status_line(m: opendtf_protocol::model::PrinterModel) -> String {
     }
 }
 
-/// Settings › Connection: the printer profile, its status and what it sets.
-fn model_card(s: &State, k: &Kit, _layer: &mut Vec<El>) -> El {
+/// The user guide and Windows page sections the cards' "?" buttons open.
+pub const GUIDE_PROFILE: &str = "https://opendtf.dev/docs/guide/getting-started#printer-model";
+pub const GUIDE_STARTUP: &str = "https://opendtf.dev/docs/guide/getting-started#first";
+pub const GUIDE_DRIVER: &str = "https://opendtf.dev/docs/windows#the-printer-driver";
+pub const GUIDE_PRINTERS: &str = "https://opendtf.dev/docs/guide/printing#system-printing";
+
+/// A card title with a small "?" that opens its guide section.
+fn help_title(k: &Kit, title: &str, url: &'static str) -> El {
+    row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(card_title(title))
+        .child(
+            Button::new("?")
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    if tx.open_url(url).is_err() {
+                        s.message = Some(format!("Couldn't open the browser: {url}"));
+                    }
+                })
+                .build(k)
+                .label(format!("Help: {title}"))
+                .key(format!(
+                    "prefs-help-{}",
+                    title.to_lowercase().replace(' ', "-")
+                )),
+        )
+}
+
+/// One line about what a profile sets: travel · pump timing · where from.
+fn profile_summary(m: opendtf_protocol::model::PrinterModel) -> String {
+    use opendtf_protocol::printers::Flush;
+    let p = m.printer();
+    let (profile, _) = opendtf_protocol::profile::PrinterProfile::load();
+    let travel = if profile.max_travel != opendtf_protocol::motion::DEFAULT_MAX_TRAVEL {
+        format!(
+            "{} counts measured",
+            fmt_thousands(profile.effective_max_travel())
+        )
+    } else {
+        format!("{} counts", fmt_thousands(p.travel_default))
+    };
+    let pump = match p.pump.flush {
+        Flush::SoakThenClean => "M1630 Pro pump timing",
+        Flush::CappedRun => "Wellprint pump timing",
+    };
+    let from = if p.source.is_some() {
+        "loaded file"
+    } else {
+        "built in"
+    };
+    format!("{travel} · {pump} · {from}")
+}
+
+/// Settings › Connection: the chosen printer profile, its status, Details…
+/// and Change….
+fn model_card(s: &State, k: &Kit) -> El {
     use opendtf_protocol::model::PrinterModel;
     let chosen = s.prefs.prefs.printer_model;
-    let mut rows = vec![setting(
-        "Printer profile",
-        "Printers with the same board look alike over USB, so OpenDTF asks. The profile sets the \
-         carriage speed and travel, the ink pump and the cutter.",
-        el(),
-    )];
+    let (name, chip, summary) = match chosen {
+        Some(m) => (
+            m.printer().name.clone(),
+            Some(status_chip(m.status())),
+            profile_summary(m),
+        ),
+        None => (
+            "Not chosen yet".to_string(),
+            None,
+            "Printing and maintenance wait until you choose.".to_string(),
+        ),
+    };
+    let details = if s.prefs.profile_details {
+        "Hide details"
+    } else {
+        "Details…"
+    };
+    let mut rows = vec![
+        row()
+            .w_full()
+            .px(18.0)
+            .py(12.0)
+            .gap(12.0)
+            .center_y()
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(3.0)
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .center_y()
+                            .child(text(name).font(BODY).color(txt()))
+                            .children(chip),
+                    )
+                    .child(text(summary).font(CAPTION).color(muted()).w_full().wrap()),
+            )
+            .children(chosen.is_some().then(|| {
+                Button::new(details)
+                    .variant(ButtonVariant::Neutral)
+                    .on_press(|s: &mut State| s.prefs.profile_details = !s.prefs.profile_details)
+                    .build(k)
+                    .key("prefs-profile-details")
+            }))
+            .child(
+                Button::new("Change…")
+                    .variant(ButtonVariant::Neutral)
+                    .on_press(|s: &mut State| s.prefs.profile_change_open = true)
+                    .build(k)
+                    .key("prefs-profile-change"),
+            ),
+    ];
+    if let Some(m) = chosen {
+        if s.prefs.profile_details {
+            rows.push(card_note(profile_details(m)));
+        }
+        if m.status() == opendtf_protocol::printers::Status::Alpha
+            && !matches!(m, PrinterModel::Loaded(_))
+        {
+            rows.push(card_note(
+                "Alpha: watch the first head clean and the first print; measure the carriage \
+                 travel before printing wide.",
+            ));
+        }
+    }
+    card(Some(help_title(k, "Printer profile", GUIDE_PROFILE)), rows).key("prefs-model-card")
+}
+
+/// Change…: every profile for this printer, with its status, and Load a
+/// profile file….
+fn profile_change_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    use opendtf_protocol::model::PrinterModel;
+    if !s.prefs.profile_change_open {
+        return;
+    }
+    let chosen = s.prefs.prefs.printer_model;
+    let mut list = col().w_full().gap(2.0);
     for m in PrinterModel::available() {
         let p = m.printer();
         let on = chosen == Some(m);
@@ -909,16 +1040,17 @@ fn model_card(s: &State, k: &Kit, _layer: &mut Vec<El>) -> El {
             if on { 5.0 } else { 1.5 },
             if on { c(0x4c8dff) } else { c(0x4a505c) },
         );
-        rows.push(
+        list = list.child(
             row()
                 .key(format!("prefs-profile-{}", m.key()))
                 .role("radio")
                 .label(p.name.clone())
                 .focusable(true)
                 .w_full()
-                .px(18.0)
+                .px(12.0)
                 .py(10.0)
                 .gap(12.0)
+                .radius(8.0)
                 .center_y()
                 .fill(if on {
                     c(0x23304a)
@@ -953,114 +1085,65 @@ fn model_card(s: &State, k: &Kit, _layer: &mut Vec<El>) -> El {
                 .on_press(move |s: &mut State| s.set_printer_model(m)),
         );
     }
-    let m = s.printer_model();
-    let (profile, _) = opendtf_protocol::profile::PrinterProfile::load();
-    let travel = format!(
-        "{} counts · {}",
-        fmt_thousands(profile.effective_max_travel()),
-        if profile.max_travel != opendtf_protocol::motion::DEFAULT_MAX_TRAVEL {
-            "measured"
-        } else {
-            "not measured"
-        }
-    );
-    let fact = |k_: &str, v: String| {
-        col()
+    let disclaimer = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(
+            text(
+                "No warranty (AGPL v3). Alpha and beta profiles haven't been tested by the \
+                 OpenDTF team.",
+            )
+            .font(CAPTION)
+            .color(muted())
             .grow(1.0)
             .shrink()
-            .min_w(0.0)
-            .gap(3.0)
-            .child(text(k_.to_string()).font(CAPTION).color(muted()))
-            .child(text(v).font(BODY).color(txt()).w_full().wrap())
-    };
-    if chosen.is_some() {
-        rows.push(
-            row()
-                .w_full()
-                .px(18.0)
-                .py(12.0)
-                .gap(16.0)
-                .child(fact("Carriage travel", travel))
-                .child(fact("Motion", m.motion_text().to_string()))
-                .child(fact("Ink pump", m.pump_text().to_string()))
-                .child(fact("Cutter", m.cutter_text().to_string())),
+            .wrap(),
+        )
+        .child(
+            LinkButton::new("Disclaimer")
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    if tx.open_url(crate::support::DISCLAIMER_URL).is_err() {
+                        s.message = Some(format!(
+                            "Couldn't open the browser: {}",
+                            crate::support::DISCLAIMER_URL
+                        ));
+                    }
+                })
+                .build(k)
+                .key("prefs-profile-disclaimer"),
         );
-    } else {
-        rows.push(card_note(
-            "Not chosen yet: printing and maintenance wait until you choose.",
-        ));
-    }
-    if s.prefs.profile_details && chosen.is_some() {
-        rows.push(card_note(profile_details(m)));
-    }
-    if m.status() == opendtf_protocol::printers::Status::Alpha
-        && chosen.is_some()
-        && !matches!(m, PrinterModel::Loaded(_))
-    {
-        rows.push(card_note(format!(
-            "Alpha profile. Not yet tried on a real {}: watch the first head clean and the first \
-             print, and measure the carriage travel before printing wide.",
-            m.label()
-        )));
-    }
-    let details = if s.prefs.profile_details {
-        "Hide details"
-    } else {
-        "Details…"
-    };
-    rows.push(
-        row()
-            .w_full()
-            .px(18.0)
-            .py(10.0)
-            .gap(8.0)
-            .center_y()
-            .child(
-                col()
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0)
-                    .gap(2.0)
-                    .child(
-                        text(
-                            "OpenDTF comes with no warranty (AGPL v3). Alpha and beta profiles \
-                             haven't been tested by the OpenDTF team.",
-                        )
-                        .font(CAPTION)
-                        .color(muted())
-                        .w_full()
-                        .wrap(),
-                    )
-                    .child(
-                        LinkButton::new("Disclaimer")
-                            .on_press(|s: &mut State, tx: &mut Tx| {
-                                if tx.open_url(crate::support::DISCLAIMER_URL).is_err() {
-                                    s.message = Some(format!(
-                                        "Couldn't open the browser: {}",
-                                        crate::support::DISCLAIMER_URL
-                                    ));
-                                }
-                            })
-                            .build(k)
-                            .key("prefs-profile-disclaimer"),
-                    ),
-            )
-            .child(
-                Button::new(details)
-                    .variant(ButtonVariant::Neutral)
-                    .on_press(|s: &mut State| s.prefs.profile_details = !s.prefs.profile_details)
-                    .build(k)
-                    .key("prefs-profile-details"),
-            )
-            .child(
-                Button::new("Load a profile file…")
-                    .variant(ButtonVariant::Neutral)
-                    .on_press(|s: &mut State, tx: &mut Tx| s.choose_profile_file(tx))
-                    .build(k)
-                    .key("prefs-profile-load"),
-            ),
-    );
-    card(None, rows).key("prefs-model-card")
+    let footer = row()
+        .w_full()
+        .px(16.0)
+        .py(12.0)
+        .gap(8.0)
+        .center_y()
+        .child(
+            Button::new("Load a profile file…")
+                .variant(ButtonVariant::Neutral)
+                .on_press(|s: &mut State, tx: &mut Tx| s.choose_profile_file(tx))
+                .build(k)
+                .key("prefs-profile-load"),
+        )
+        .child(el().grow(1.0))
+        .child(
+            Button::new("Done")
+                .variant(ButtonVariant::Contrast)
+                .on_press(|s: &mut State| s.prefs.profile_change_open = false)
+                .build(k)
+                .key("prefs-profile-done"),
+        );
+    Dialog::new("prefs-profile-change", "Printer profile")
+        .description("Printers on the same board look alike over USB; pick yours.")
+        .width(560.0)
+        .fit()
+        .body_padded(true)
+        .open(true)
+        .on_close(|s: &mut State| s.prefs.profile_change_open = false)
+        .child(col().w_full().gap(12.0).child(list).child(disclaimer))
+        .footer(footer)
+        .build(k, layer);
 }
 
 /// "Details…": the profile's values, read-only.
@@ -1116,21 +1199,50 @@ fn profile_details(m: opendtf_protocol::model::PrinterModel) -> String {
     out
 }
 
-fn connection(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
-    if s.prefs.scene_usb_only {
-        return vec![driver_card(s, k), crate::view_usb_ports::card_el(s, k)];
+/// The settings folder (where start-up files, logs and profiles live).
+fn settings_dir() -> Option<std::path::PathBuf> {
+    opendtf_protocol::startup::default_script_path().and_then(|p| p.parent().map(Into::into))
+}
+
+/// "Show in Finder" / "Show in Explorer" / "Open folder".
+fn open_folder_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Show in Finder"
+    } else if cfg!(windows) {
+        "Show in Explorer"
+    } else {
+        "Open folder"
     }
+}
+
+/// Open a folder in the system's file manager.
+fn open_folder(dir: &std::path::Path) {
+    let prog = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    if let Err(e) = std::process::Command::new(prog).arg(dir).spawn() {
+        crate::support::info(format!("settings: couldn't open the folder: {e}"));
+    }
+}
+
+/// Settings › Printer › Connection: the M1630 only. Status, printer
+/// profile, start-up, and on Windows the USB driver.
+fn connection(s: &State, k: &Kit, _layer: &mut Vec<El>) -> Vec<El> {
     let p = &s.prefs.prefs;
     let last = s.device.lock().ok().and_then(|d| d.last_startup.clone());
     let script = device::script_saved();
     let (dot, _) = crate::view::link_chip(s);
-    let name = s.printer_name();
     let started = if script {
         "started with your recorded start-up"
     } else {
         "started with the built-in start-up"
     };
     let status_card = row()
+        .key("prefs-status-card")
         .w_full()
         .fill(card_fill())
         .border(1.0, line())
@@ -1145,10 +1257,10 @@ fn connection(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
                 .shrink()
                 .min_w(0.0)
                 .gap(3.0)
-                .child(text(name).font(type_::LABEL).color(txt()))
+                .child(text(s.printer_name()).font(BODY).color(txt()))
                 .child(
                     text(if s.link == Link::Ready {
-                        format!("Ready · {started}")
+                        format!("Ready · USB · {started}")
                     } else {
                         link_status(s)
                     })
@@ -1158,27 +1270,22 @@ fn connection(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
                     .wrap(),
                 ),
         );
-    let mut out = vec![status_card];
-    if !s.prefs.scene_no_profile_card {
-        out.push(model_card(s, k, layer));
-    }
-    out.extend([card(
-        Some(card_title("Start-up")),
+    let folder = settings_dir();
+    let startup = card(
+        Some(help_title(k, "Start-up", GUIDE_STARTUP)),
         vec![
             setting(
-                "Start-up script",
-                "OpenDTF starts the printer with its own generated start-up. A \
-                     startup-script.bin in the settings folder overrides it; delete the file to \
-                     go back to the built-in one.",
+                "Start-up",
+                if script {
+                    "Recorded start-up file in the settings folder."
+                } else {
+                    "Built in, generated by OpenDTF."
+                },
                 value_text(if script { "Recorded" } else { "Built in" }),
             ),
             setting(
                 "Fast head start-up",
-                "Sends each head waveform byte's write and read-back in one transfer instead \
-                     of three, for a quicker start-up. Every byte is still read back and checked; \
-                     if anything differs, the start-up stops, the head is capped and OpenDTF \
-                     turns this off and uses the standard start-up next time. Built-in start-up \
-                     only.",
+                "Quicker start-up; every byte is still checked.",
                 switch(
                     k,
                     "prefs-fast-startup",
@@ -1189,27 +1296,486 @@ fn connection(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
             ),
             setting(
                 "Settings folder",
-                "",
-                value_text(
-                    opendtf_protocol::startup::default_script_path()
-                        .and_then(|p| p.parent().map(short_home))
-                        .unwrap_or_else(|| "—".into()),
-                ),
+                &last
+                    .map(|l| format!("Last start-up: {l} (startup.log)"))
+                    .unwrap_or_default(),
+                match folder {
+                    Some(dir) => Button::new(open_folder_label())
+                        .variant(ButtonVariant::Neutral)
+                        .on_press(move |_: &mut State| open_folder(&dir))
+                        .build(k)
+                        .key("prefs-settings-folder"),
+                    None => value_text("—"),
+                },
             ),
-        ]
-        .into_iter()
-        .chain(last.map(|l| {
-            card_note(format!(
-                "Last start-up: {l} (also in startup.log in the settings folder)"
-            ))
-        }))
-        .collect(),
-    )]);
+        ],
+    )
+    .key("prefs-startup-card");
+    let mut out = vec![status_card, model_card(s, k), startup];
     if crate::driver::shown() {
         out.push(driver_card(s, k));
-        out.push(crate::view_usb_ports::card_el(s, k));
     }
     out
+}
+
+/// The USB ports dialog (Windows): the per-port drivers, opened from the
+/// USB driver card's Ports….
+fn ports_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    if !s.prefs.ports_open {
+        return;
+    }
+    Dialog::new("prefs-usb-ports", "USB ports")
+        .description("A driver per USB port: move the cable to pick OpenDTF or Colorbox.")
+        .width(720.0)
+        .fit()
+        .body_padded(true)
+        .open(true)
+        .on_close(|s: &mut State| s.prefs.ports_open = false)
+        .child(crate::view_usb_ports::card_el(s, k))
+        .footer(
+            row().w_full().px(16.0).py(12.0).justify_end().child(
+                Button::new("Done")
+                    .variant(ButtonVariant::Contrast)
+                    .on_press(|s: &mut State| s.prefs.ports_open = false)
+                    .build(k)
+                    .key("prefs-usb-ports-done"),
+            ),
+        )
+        .build(k, layer);
+}
+
+/// Dialogs that open over Settings.
+pub fn sub_dialogs(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    if !s.prefs.open {
+        return;
+    }
+    profile_change_dialog(s, k, layer);
+    ports_dialog(s, k, layer);
+    sys_edit_dialog(s, k, layer);
+}
+
+/// A system printer's state as a word and its color.
+fn sys_state_look(st: opendtf_rip::sysprint::os::PrinterState) -> (&'static str, rune::Color) {
+    use opendtf_rip::sysprint::os::PrinterState as P;
+    match st {
+        P::Ready => ("Ready", green()),
+        P::Printing => ("Printing", accent()),
+        P::NoPaper => ("No paper", amber()),
+        P::Off => ("Off", muted()),
+        P::Attention => ("Needs attention", error_text()),
+        P::Unknown => ("Unknown", muted()),
+    }
+}
+
+/// "Letter · 300 dpi", plus "· mirrored" when on.
+fn sys_summary(p: &crate::sysprint::SysPrinter) -> String {
+    let paper = p.paper();
+    let paper = match paper {
+        opendtf_protocol::paper::Paper::Custom { .. } => paper.label(),
+        _ => paper
+            .label()
+            .split(" (")
+            .next()
+            .unwrap_or_default()
+            .to_string(),
+    };
+    format!(
+        "{paper} · {} dpi{}",
+        p.dpi,
+        if p.mirror { " · mirrored" } else { "" }
+    )
+}
+
+/// Settings › Printer › Printers: printers on this computer, one row
+/// each, Add a printer… and Edit….
+fn printers_page(s: &State, k: &Kit) -> Vec<El> {
+    use crate::sysprint::MAX_PRINTERS;
+    let added = s.sys_printers();
+    let add = Button::new("Add a printer…")
+        .variant(ButtonVariant::Contrast)
+        .disabled(added.len() >= MAX_PRINTERS)
+        .on_press(|s: &mut State| s.open_add_sys_printer())
+        .build(k)
+        .key("prefs-sys-add");
+    // The page header already says what the page is for; an empty page
+    // says it once more, next to the button.
+    let help = Button::new("?")
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            if tx.open_url(GUIDE_PRINTERS).is_err() {
+                s.message = Some(format!("Couldn't open the browser: {GUIDE_PRINTERS}"));
+            }
+        })
+        .build(k)
+        .label("Help: Printers")
+        .key("prefs-help-printers");
+    let mut head = row()
+        .w_full()
+        .gap(12.0)
+        .center_y()
+        .child(
+            text(if added.is_empty() {
+                "Add any printer on this computer to print sheets on it at 100%. For example, an \
+                 Epson with sublimation ink: turn Mirror on."
+            } else {
+                ""
+            })
+            .font(CAPTION)
+            .color(muted())
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .wrap(),
+        )
+        .child(help)
+        .child(add);
+    head = head.key("prefs-sys-head");
+    let mut out = vec![head];
+    if s.sys.add_open {
+        let mut rows = Vec::new();
+        match s.sys_listed() {
+            None => rows.push(card_note("Looking for this computer's printers…")),
+            Some(Err(e)) => rows.push(card_note(format!("Couldn't list the printers: {e}"))),
+            Some(Ok(list)) => {
+                let free: Vec<_> = list
+                    .iter()
+                    .filter(|p| added.iter().all(|a| a.name != p.name))
+                    .collect();
+                if free.is_empty() {
+                    rows.push(card_note(if list.is_empty() {
+                        "This computer has no printers set up yet. Add it in the system's printer \
+                         settings first."
+                    } else {
+                        "Every printer on this computer is added."
+                    }));
+                }
+                for p in free {
+                    let name = p.name.clone();
+                    rows.push(setting(
+                        &p.description,
+                        sys_state_look(p.state).0,
+                        Button::new("Add")
+                            .variant(ButtonVariant::Neutral)
+                            .on_press(move |s: &mut State| s.add_sys_printer(&name))
+                            .build(k),
+                    ));
+                }
+            }
+        }
+        out.push(card(Some(card_title("Printers on this computer")), rows).key("prefs-sys-list"));
+    }
+    if !added.is_empty() {
+        let rows = added
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let (word, col_) = sys_state_look(s.sys_state(&p.name));
+                row()
+                    .key(format!("prefs-sys-row-{i}"))
+                    .w_full()
+                    .px(18.0)
+                    .py(12.0)
+                    .gap(12.0)
+                    .center_y()
+                    .child(el().size(10.0, 10.0).radius(5.0).fill(col_))
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .shrink()
+                            .min_w(0.0)
+                            .gap(3.0)
+                            .child(
+                                row()
+                                    .gap(8.0)
+                                    .center_y()
+                                    .child(text(p.display_name()).font(BODY).color(txt()))
+                                    .child(status_chip(p.status())),
+                            )
+                            .child(text(sys_summary(p)).font(CAPTION).color(muted())),
+                    )
+                    .child(text(word).font(CAPTION).color(col_))
+                    .child(
+                        Button::new("Edit…")
+                            .variant(ButtonVariant::Neutral)
+                            .on_press(move |s: &mut State| {
+                                s.sys.select = None;
+                                s.prefs.sys_edit = Some(i);
+                            })
+                            .build(k)
+                            .key(format!("prefs-sys-edit-{i}")),
+                    )
+            })
+            .collect();
+        out.push(card(None, rows).key("prefs-sys-card"));
+    }
+    out
+}
+
+fn sys_toggle(s: &mut State, key: &'static str) {
+    s.sys.select = if s.sys.select == Some(key) {
+        None
+    } else {
+        Some(key)
+    };
+}
+
+/// Edit…: one printer's paper, margins, resolution, color profile, mirror
+/// and split pages; Remove printer.
+fn sys_edit_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    use crate::sysprint::MARGINS_IN;
+    use opendtf_protocol::paper::Paper;
+    let Some(i) = s.prefs.sys_edit else {
+        return;
+    };
+    let Some(p) = s.sys_printers().get(i) else {
+        return;
+    };
+    let mut pops = Vec::new();
+    let papers: Vec<String> = Paper::PRESETS.iter().map(|p| p.label()).collect();
+    let margins: Vec<String> = MARGINS_IN
+        .iter()
+        .map(|m| crate::sysprint::margin_name(*m))
+        .collect();
+    let dpis: Vec<String> = opendtf_protocol::printers::SYSTEM_DPI
+        .iter()
+        .map(|d| format!("{d} dpi"))
+        .collect();
+    let select = |key: &'static str, label: &str, names: &[String], cur: String| {
+        Select::new(key, names)
+            .label(label.to_string())
+            .appearance(SelectAppearance::Field)
+            .width(SELECT_W)
+            .current(Some(cur.as_str()))
+            .open(s.sys.select == Some(key))
+            .on_toggle(move |s: &mut State| sys_toggle(s, key))
+            .on_close(|s: &mut State| s.sys.select = None)
+    };
+    let paper = select("sys-edit-paper", "Paper", &papers, p.paper().label())
+        .on_choose(move |s: &mut State, v: &str, _| {
+            if let Some(pp) = Paper::PRESETS.iter().find(|p| p.label() == v) {
+                s.edit_sys_printer(i, |q| q.paper = pp.key());
+            }
+        })
+        .build(k, &mut pops);
+    let margin = select(
+        "sys-edit-margin",
+        "Margins",
+        &margins,
+        crate::sysprint::margin_name(p.margin_in),
+    )
+    .on_choose(move |s: &mut State, v: &str, _| {
+        if let Some(m) = MARGINS_IN
+            .iter()
+            .find(|m| crate::sysprint::margin_name(**m) == v)
+        {
+            s.edit_sys_printer(i, |q| q.margin_in = *m);
+        }
+    })
+    .build(k, &mut pops);
+    let dpi = select(
+        "sys-edit-dpi",
+        "Resolution",
+        &dpis,
+        format!("{} dpi", p.dpi),
+    )
+    .on_choose(move |s: &mut State, v: &str, _| {
+        if let Some(d) = opendtf_protocol::printers::SYSTEM_DPI
+            .iter()
+            .find(|d| format!("{d} dpi") == v)
+        {
+            s.edit_sys_printer(i, |q| q.dpi = *d);
+        }
+    })
+    .build(k, &mut pops);
+    let icc_name = p
+        .icc
+        .as_ref()
+        .and_then(|f| f.file_name())
+        .map(|f| f.to_string_lossy().to_string());
+    let icc = row()
+        .gap(8.0)
+        .center_y()
+        .child(value_text(
+            icc_name.clone().unwrap_or_else(|| "None (sRGB)".into()),
+        ))
+        .child(
+            Button::new("Choose…")
+                .variant(ButtonVariant::Neutral)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.choose_sys_icc(i, tx))
+                .build(k)
+                .key("sys-edit-icc"),
+        )
+        .children(icc_name.is_some().then(|| {
+            Button::new("Clear")
+                .variant(ButtonVariant::Ghost)
+                .on_press(move |s: &mut State| s.edit_sys_printer(i, |q| q.icc = None))
+                .build(k)
+        }));
+    let (word, col_) = sys_state_look(s.sys_state(&p.name));
+    let line_row = |name: &str, control: El| {
+        row()
+            .w_full()
+            .py(6.0)
+            .gap(16.0)
+            .center_y()
+            .child(text(name.to_string()).font(BODY).color(txt()).grow(1.0))
+            .child(control)
+    };
+    let body = col()
+        .w_full()
+        .gap(4.0)
+        .child(line_row("Paper", paper))
+        .child(line_row("Margins", margin))
+        .child(line_row("Resolution", dpi))
+        .child(line_row("Color profile", icc))
+        .child(
+            row()
+                .w_full()
+                .py(6.0)
+                .gap(16.0)
+                .center_y()
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(text("Mirror").font(BODY).color(txt()))
+                        .child(
+                            text("On for sublimation and other transfer paper.")
+                                .font(CAPTION)
+                                .color(muted()),
+                        ),
+                )
+                .child(switch(
+                    k,
+                    "sys-edit-mirror",
+                    "Mirror",
+                    p.mirror,
+                    move |s: &mut State| s.edit_sys_printer(i, |q| q.mirror = !q.mirror),
+                )),
+        )
+        .child(
+            row()
+                .w_full()
+                .py(6.0)
+                .gap(16.0)
+                .center_y()
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(text("Split pages").font(BODY).color(txt()))
+                        .child(
+                            text("For sheets bigger than the paper.")
+                                .font(CAPTION)
+                                .color(muted()),
+                        ),
+                )
+                .child(switch(
+                    k,
+                    "sys-edit-tile",
+                    "Split pages",
+                    p.tile,
+                    move |s: &mut State| s.edit_sys_printer(i, |q| q.tile = !q.tile),
+                )),
+        )
+        .child(
+            row()
+                .w_full()
+                .pt(6.0)
+                .gap(16.0)
+                .center_y()
+                .child(
+                    text(
+                        "Prints a 100 mm square with 1 cm marks. Measure it: it should be 100 mm \
+                         both ways.",
+                    )
+                    .font(CAPTION)
+                    .color(muted())
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .wrap(),
+                )
+                .child(
+                    Button::new("Print a size test")
+                        .variant(ButtonVariant::Neutral)
+                        .disabled(s.sys.sending)
+                        .on_press(move |s: &mut State| s.sys_size_test(i))
+                        .build(k)
+                        .key("sys-edit-size-test"),
+                ),
+        )
+        .child(
+            text(
+                "In the printer's own settings, turn color adjustment off and choose high \
+                 quality once.",
+            )
+            .font(CAPTION)
+            .color(muted())
+            .w_full()
+            .wrap()
+            .pt(8.0),
+        );
+    let footer = row()
+        .w_full()
+        .px(16.0)
+        .py(12.0)
+        .gap(8.0)
+        .center_y()
+        .child(
+            Button::new("Remove printer")
+                .variant(ButtonVariant::Danger)
+                .on_press(move |s: &mut State| {
+                    s.prefs.sys_edit = None;
+                    s.remove_sys_printer(i);
+                })
+                .build(k)
+                .key("sys-edit-remove"),
+        )
+        .child(el().grow(1.0))
+        .child(
+            Button::new("Done")
+                .variant(ButtonVariant::Contrast)
+                .on_press(|s: &mut State| {
+                    s.sys.select = None;
+                    s.prefs.sys_edit = None;
+                })
+                .build(k)
+                .key("sys-edit-done"),
+        );
+    let title = row()
+        .w_full()
+        .gap(10.0)
+        .center_y()
+        .child(
+            text(p.display_name().to_string())
+                .font(rune::tok::type_::TITLE)
+                .color(txt())
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(status_chip(p.status()))
+        .child(text(word).font(CAPTION).color(col_));
+    Dialog::new("sys-edit", p.display_name().to_string())
+        .header(false)
+        .width(560.0)
+        .fit()
+        .body_padded(true)
+        .open(true)
+        .on_close(|s: &mut State| {
+            s.sys.select = None;
+            s.prefs.sys_edit = None;
+        })
+        .child(col().w_full().gap(14.0).child(title).child(body))
+        .footer(footer)
+        .build(k, layer);
+    layer.extend(pops);
 }
 
 /// Windows: which USB driver the printer uses, and the switch between
@@ -1229,12 +1795,7 @@ fn driver_card(s: &State, k: &Kit) -> El {
         (None, Some(k)) => k.describe(),
         (None, None) => "Unknown (Windows didn't say)".to_string(),
     };
-    let title = row()
-        .w_full()
-        .gap(10.0)
-        .center_y()
-        .child(card_title("USB driver"))
-        .child(badge("Windows only", muted()));
+    let title = help_title(k, "USB driver", GUIDE_DRIVER).child(badge("Windows only", muted()));
     // With USB ports on, the switch acts on the port the printer is in.
     let here = s
         .usb_ports_active()
@@ -1248,9 +1809,7 @@ fn driver_card(s: &State, k: &Kit) -> El {
     };
     let mut rows = vec![setting(
         &current,
-        "One driver at a time: OpenDTF prints through WinUSB, Colorbox through the Lancelot \
-         driver. Close Colorbox before you switch, or Windows asks for a restart. You can keep \
-         Colorbox installed.",
+        "One at a time: OpenDTF (WinUSB) or Colorbox (Lancelot). Close Colorbox first.",
         row()
             .gap(12.0)
             .center_y()
@@ -1321,7 +1880,16 @@ fn driver_card(s: &State, k: &Kit) -> El {
     } else if let Some(n) = d.note {
         rows.push(card_note(n).key("prefs-driver-note"));
     }
-    card(Some(title), rows)
+    rows.push(setting(
+        "USB ports",
+        "Advanced: a driver per USB port, for shops running both apps.",
+        Button::new("Ports…")
+            .variant(ButtonVariant::Neutral)
+            .on_press(|s: &mut State| s.prefs.ports_open = true)
+            .build(k)
+            .key("prefs-usb-ports-open"),
+    ));
+    card(Some(title), rows).key("prefs-driver-card")
 }
 
 fn calibration(s: &State, k: &Kit) -> Vec<El> {
@@ -2085,6 +2653,133 @@ mod tests {
         assert!(prefs::pages_for("theme", true).contains(&Page::Appearance));
         assert!(prefs::pages_for("printer", true).contains(&Page::Connection));
         assert!(prefs::pages_for("zzzz nothing", true).is_empty());
+    }
+
+    #[test]
+    fn printers_is_in_the_sidebar_even_with_printer_tools_off() {
+        let on = prefs::pages_for("", true);
+        let i = on.iter().position(|p| *p == Page::Connection).unwrap();
+        assert_eq!(on[i + 1], Page::Printers, "right after Connection");
+        let off = prefs::pages_for("", false);
+        assert!(off.contains(&Page::Printers));
+        assert!(!off.contains(&Page::Connection));
+        assert_eq!(Page::Printers.group(), "Printer");
+    }
+
+    #[test]
+    fn search_finds_the_printers_page() {
+        for q in [
+            "printer",
+            "epson",
+            "sublimation",
+            "paper",
+            "ICC",
+            "color profile",
+        ] {
+            assert!(prefs::pages_for(q, true).contains(&Page::Printers), "{q}");
+            assert!(prefs::pages_for(q, false).contains(&Page::Printers), "{q}");
+        }
+        assert!(prefs::pages_for("printer", true).contains(&Page::Connection));
+    }
+
+    fn app(s: State) -> rune::Runtime<State> {
+        let mut rt = rune::Runtime::new(
+            s,
+            crate::view::view,
+            (1440.0, 900.0),
+            rune::Env::new(true, 1.0),
+        );
+        settle(&mut rt);
+        rt
+    }
+
+    fn settle(rt: &mut rune::Runtime<State>) {
+        rt.invalidate();
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn has(rt: &rune::Runtime<State>, key: &str) -> bool {
+        rt.elements()
+            .into_iter()
+            .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+    }
+
+    fn click(rt: &mut rune::Runtime<State>, key: &str) {
+        let r = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("no {key}"))
+            .rect;
+        let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(rt);
+    }
+
+    #[test]
+    fn connection_is_compact_and_ports_open_in_a_dialog() {
+        let mut s = State::default();
+        s.open_prefs();
+        s.prefs.page = Page::Connection;
+        let mut rt = app(s);
+        for k in [
+            "prefs-status-card",
+            "prefs-model-card",
+            "prefs-startup-card",
+        ] {
+            assert!(has(&rt, k), "{k}");
+        }
+        assert!(
+            !has(&rt, "prefs-sys-add"),
+            "printers moved to their own page"
+        );
+        // Change… opens the profile list with Load a profile file….
+        click(&mut rt, "prefs-profile-change");
+        assert!(rt.state.prefs.profile_change_open);
+        assert!(has(&rt, "prefs-profile-load"));
+        click(&mut rt, "prefs-profile-done");
+        assert!(!rt.state.prefs.profile_change_open);
+        // The USB ports dialog shows the per-port card.
+        rt.state.prefs.ports_open = true;
+        settle(&mut rt);
+        assert!(has(&rt, "prefs-usb-ports-done"));
+        assert!(has(&rt, "usb-ports-on"));
+        click(&mut rt, "prefs-usb-ports-done");
+        assert!(!rt.state.prefs.ports_open);
+    }
+
+    #[test]
+    fn the_edit_dialog_saves_each_change() {
+        let mut s = State::default();
+        s.sys.fake = Some(crate::sysprint::fake_printers());
+        s.prefs.prefs.sys_printers = vec![crate::sysprint::SysPrinter::new("EPSON_ET_2800_Series")];
+        s.open_prefs();
+        s.prefs.page = Page::Printers;
+        let dir = std::env::temp_dir().join(format!("opendtf-sysedit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        s.project.dir = Some(dir.clone());
+        let mut rt = app(s);
+        assert!(has(&rt, "prefs-sys-row-0"));
+        click(&mut rt, "prefs-sys-edit-0");
+        assert_eq!(rt.state.prefs.sys_edit, Some(0));
+        click(&mut rt, "sys-edit-mirror");
+        click(&mut rt, "sys-edit-tile");
+        let saved = prefs::Prefs::load(&dir);
+        assert!(
+            saved.sys_printers[0].mirror && saved.sys_printers[0].tile,
+            "saved at once"
+        );
+        click(&mut rt, "sys-edit-done");
+        assert_eq!(rt.state.prefs.sys_edit, None);
+        click(&mut rt, "prefs-sys-edit-0");
+        click(&mut rt, "sys-edit-remove");
+        assert!(rt.state.sys_printers().is_empty());
+        assert!(prefs::Prefs::load(&dir).sys_printers.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

@@ -505,7 +505,7 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
     // Design only (Settings › Printer tools off): no printing, queue,
     // history or Printer menu.
     if !s.printer_tools() {
-        v = design_only(v);
+        v = design_only(v, s.desktop_print_only());
     }
     v
 }
@@ -519,10 +519,12 @@ fn menu_name(i: &MenuItem<State>) -> Option<&str> {
 
 /// The menus without the printer's items (and without the separators
 /// that would be left doubled).
-fn design_only(v: Vec<MenuItem<State>>) -> Vec<MenuItem<State>> {
+/// With a desktop printer added, File › Print… stays.
+fn design_only(v: Vec<MenuItem<State>>, desktop: bool) -> Vec<MenuItem<State>> {
     let mut out: Vec<MenuItem<State>> = Vec::with_capacity(v.len());
     for i in v {
-        if menu_name(&i) == Some("Printer") || is_printer_item(i.item_id()) {
+        let keep = desktop && i.item_id() == "file-print";
+        if !keep && (menu_name(&i) == Some("Printer") || is_printer_item(i.item_id())) {
             continue;
         }
         if i.is_separator() {

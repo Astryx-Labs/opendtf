@@ -227,6 +227,18 @@ impl FileSpec {
     }
 }
 
+/// The sheet's artwork for the system printer, ready to finish off the UI
+/// thread.
+pub struct SheetArtwork(PlanInput);
+
+impl SheetArtwork {
+    /// Finish pending edits and lay the designs out as they sit: one file's
+    /// worth of artwork, for [`FileSpec::canvas`] at the page setup's dpi.
+    pub fn finish(self) -> Option<FileSpec> {
+        self.0.run().files.into_iter().next()
+    }
+}
+
 /// What the vendor check found in one design's pixels.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Pixelcheck {
@@ -787,12 +799,10 @@ impl State {
         }
     }
 
-    fn export_input(&self) -> PlanInput {
-        let p = self.export_prefs();
-        let idx = self.export_indices();
+    /// The designs at sheet indices `idx`, as the print path has them.
+    fn export_designs(&self, idx: &[usize]) -> Vec<Design> {
         let jobs = self.sheet_jobs();
-        let designs: Vec<Design> = idx
-            .iter()
+        idx.iter()
             .map(|&i| {
                 let it = &self.items[i];
                 let (item, pending) = jobs[i].clone();
@@ -804,7 +814,38 @@ impl State {
                     screened: it.halftone.is_some() || it.edits.knockout.is_some(),
                 }
             })
-            .collect();
+            .collect()
+    }
+
+    /// The whole sheet for a printer on the computer's own driver: every
+    /// design as it sits, cropped to their bounds, with the same images
+    /// and baking as File › Export (`None` on an empty sheet). Finish it
+    /// off the UI thread ([`SheetArtwork::finish`]): pending edits run there.
+    pub fn system_print_artwork(&self) -> Option<SheetArtwork> {
+        if self.items.is_empty() {
+            return None;
+        }
+        let idx: Vec<usize> = (0..self.items.len()).collect();
+        let stem = match self.project_name() {
+            n if n == "Untitled" && idx.len() == 1 => design_stem(&self.items[0]),
+            n if n == "Untitled" => format!("{}-designs", idx.len()),
+            n => sanitize(&n),
+        };
+        Some(SheetArtwork(PlanInput {
+            key: self.export_key(),
+            mode: Mode::Design,
+            each_file: false,
+            designs: self.export_designs(&idx),
+            sheet_mm: self.export_prefs().sheet_mm(),
+            stem,
+            nest: None,
+        }))
+    }
+
+    fn export_input(&self) -> PlanInput {
+        let p = self.export_prefs();
+        let idx = self.export_indices();
+        let designs = self.export_designs(&idx);
         let nest = (p.mode == Mode::Gang).then(|| {
             crate::gang::NestInput::for_export(&self.items, p.sheet_mm(), p.gap_mm, self.gang.turns)
         });
@@ -1683,6 +1724,30 @@ mod tests {
         };
         // An opaque photo: solid everywhere, its own colors.
         assert!(px.chunks(4).all(|p| p[3] == 255));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The system printer gets the whole sheet as it sits, at physical
+    /// size, through the engine: a 4 × 2 in design is 1200 × 600 px at
+    /// 300 dpi, on one mirrored Letter page.
+    #[test]
+    fn the_system_printer_gets_the_sheet_at_physical_size() {
+        use opendtf_rip::sysprint::{self, PageSetup};
+        let mut s = State::default();
+        assert!(s.system_print_artwork().is_none());
+        let mut a = block("a", 4.0 * 25.4, 2.0 * 25.4);
+        a.x_mm = 30.0;
+        a.y_mm = 40.0;
+        s.items.push(a);
+        crate::scenes::render_all_now(&mut s);
+        let spec = s.system_print_artwork().unwrap().finish().unwrap();
+        let setup = PageSetup::sublimation();
+        let c = spec.canvas(setup.dpi as f32);
+        assert_eq!((c.width, c.height), (1200, 600));
+        let dir = temp("sysprint");
+        let files = sysprint::write_job(&c, &setup, &dir, &spec.stem).unwrap();
+        assert_eq!(files.pages, 1);
+        assert!(files.pdf.exists());
         std::fs::remove_dir_all(&dir).ok();
     }
 

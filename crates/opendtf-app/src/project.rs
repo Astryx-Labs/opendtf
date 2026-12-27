@@ -92,6 +92,10 @@ pub struct SheetFile {
     pub spacing_mm: f32,
     pub print: Print,
     pub color: ColorFile,
+    /// The added system printer the sheet prints on (its name); absent is
+    /// the M1630.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub printer: Option<String>,
 }
 
 impl Default for SheetFile {
@@ -101,6 +105,7 @@ impl Default for SheetFile {
             spacing_mm: 5.0,
             print: Print::default(),
             color: ColorFile::default(),
+            printer: None,
         }
     }
 }
@@ -917,6 +922,7 @@ impl State {
                     spacing_mm: self.spacing_mm,
                     print: self.print,
                     color: ColorFile::of(&self.color),
+                    printer: self.sheet_printer.clone(),
                 },
                 items,
                 recovered_from: None,
@@ -1019,6 +1025,7 @@ impl State {
         self.crop = crate::FULL;
         self.project.relink.clear();
         self.project.relink_note = None;
+        self.sheet_printer = None;
     }
 
     /// File → New: an empty, untitled sheet with the Preferences' media,
@@ -1053,6 +1060,7 @@ impl State {
         self.set_print(|p| *p = o.sheet.print);
         // The project's color choices (not saved as the app default).
         o.sheet.color.apply(&mut self.color);
+        self.sheet_printer = o.sheet.printer.clone();
         self.project.embed = o.embed;
         for r in o.items {
             match r {
@@ -1681,6 +1689,7 @@ pub mod tests {
         assert_eq!(t.media, s.media);
         assert_eq!(t.print, s.print);
         assert_eq!(t.color.intent, Intent::Saturation);
+        assert_eq!(t.sheet_printer, None, "M1630 by default");
         assert!(!t.is_dirty(), "a freshly opened project is clean");
         assert_eq!(t.project_name(), "sheet");
         // Any edit makes it dirty; saving clears it.
