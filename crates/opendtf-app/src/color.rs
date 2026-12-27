@@ -51,10 +51,6 @@ pub struct ColorSettings {
     pub reference: Option<ReferenceProfile>,
     /// Intent of the reference chain.
     pub variant: Intent,
-    /// Look for the printer's profile package at launch when none is loaded
-    /// ([`Self::auto_printer`]). Off once the user picks the built-in
-    /// conversion, so that choice sticks.
-    pub auto_profile: bool,
     /// Profiles embedded in loaded artwork, keyed by the decoded image.
     embedded: Vec<(Weak<RgbaImage>, Arc<IccProfile>)>,
     /// Last load error, shown in the Color section.
@@ -70,7 +66,6 @@ impl ColorSettings {
             // The package's own route (reference + device link) is the
             // default; without a reference it falls back to the profile.
             use_reference: true,
-            auto_profile: true,
             ..Default::default()
         }
     }
@@ -111,10 +106,11 @@ impl ColorSettings {
         }
     }
 
-    pub fn printer_name(&self) -> String {
+    /// The loaded profile's name, or the built-in one this printer uses.
+    pub fn printer_name(&self, builtin: opendtf_protocol::printers::ColorBuiltin) -> String {
         self.printer
             .as_ref()
-            .map_or_else(|| "Built-in M1630 profile".into(), |p| p.name.clone())
+            .map_or_else(|| builtin.label().into(), |p| p.name.clone())
     }
 
     pub fn source_index(&self) -> usize {
@@ -210,35 +206,6 @@ impl ColorSettings {
         d
     }
 
-    /// Load the printer's profile package if none is loaded yet and the user
-    /// hasn't chosen the built-in conversion: the printer's software ships
-    /// with one (`.pmm`), and owners usually still have it in Downloads, on
-    /// the Desktop or in the vendor software's folders. Returns the path
-    /// loaded.
-    pub fn auto_printer(&mut self) -> Option<PathBuf> {
-        if !self.wants_auto_printer() {
-            return None;
-        }
-        self.auto_printer_from(printer_candidates())
-    }
-
-    /// No printer profile yet and automatic loading is on: start-up looks
-    /// for a package (see [`ColorSettings::auto_printer`]).
-    pub fn wants_auto_printer(&self) -> bool {
-        self.printer.is_none() && self.auto_profile
-    }
-
-    /// [`ColorSettings::auto_printer`] with the search already done (on a
-    /// worker: [`printer_candidates`]).
-    pub fn auto_printer_from(&mut self, found: Vec<PathBuf>) -> Option<PathBuf> {
-        if !self.wants_auto_printer() {
-            return None;
-        }
-        let path = found.into_iter().find(|p| self.load_printer(p))?;
-        self.error = None;
-        Some(path)
-    }
-
     pub fn load_reference(&mut self, path: &Path) -> bool {
         match ReferenceProfile::load(path) {
             Ok(r) => {
@@ -331,9 +298,6 @@ impl ColorSettings {
         if let Some(r) = &self.reference {
             s += &format!("reference_file={}\n", r.path.display());
         }
-        if !self.auto_profile {
-            s += "auto_profile=0\n";
-        }
         s
     }
 
@@ -363,7 +327,8 @@ impl ColorSettings {
                 "calibration" => self.calibration = flag,
                 "ink_limit" => self.ink_limit = flag,
                 "chain" => self.use_reference = v.trim() == "reference",
-                "auto_profile" => self.auto_profile = flag,
+                // Older files: OpenDTF no longer looks for packages itself.
+                "auto_profile" => {}
                 "variant" => {
                     self.variant = VARIANTS
                         .get(v.trim().parse::<usize>().unwrap_or(0))
@@ -397,92 +362,6 @@ impl ColorSettings {
         }
         let _ = std::fs::write(path, self.to_text());
     }
-}
-
-/// Where printer profile packages usually are: the user's Downloads,
-/// Desktop and Documents (two levels deep), OpenDTF's `profiles` folder, and
-/// on Windows the vendor software's folders. Each entry is
-/// `(folder, depth, only folders whose name looks like the vendor software)`.
-fn profile_search_dirs() -> Vec<(PathBuf, usize, bool)> {
-    let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
-    let home = var(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-    let mut d = Vec::new();
-    if let Some(s) =
-        ColorSettings::settings_path().and_then(|p| p.parent().map(|d| d.join("profiles")))
-    {
-        d.push((s, 1, false));
-    }
-    if let Some(h) = &home {
-        for sub in ["Downloads", "Desktop", "Documents"] {
-            d.push((h.join(sub), 2, false));
-        }
-        d.push((h.clone(), 0, false));
-    }
-    if cfg!(windows) {
-        for k in ["ProgramFiles", "ProgramFiles(x86)", "ProgramData", "PUBLIC"] {
-            if let Some(p) = var(k) {
-                d.push((p, 4, true));
-            }
-        }
-    }
-    d
-}
-
-/// Printer profile packages in the usual places, best first (slow: walks
-/// folders; run it off the UI thread).
-pub fn printer_candidates() -> Vec<PathBuf> {
-    find_printer_packages(&profile_search_dirs())
-}
-
-/// Folder names that look like the printer's software.
-fn vendorish(name: &str) -> bool {
-    let n = name.to_ascii_lowercase();
-    ["colorbox", "printfactory", "lancelot", "m1630", "dtf"]
-        .iter()
-        .any(|k| n.contains(k))
-}
-
-/// `.pmm` packages under `dirs`, best first: names that mention the M1630 /
-/// F1080-DTF profile first, then the newest.
-pub fn find_printer_packages(dirs: &[(PathBuf, usize, bool)]) -> Vec<PathBuf> {
-    fn walk(dir: &Path, depth: usize, vendor_only: bool, out: &mut Vec<PathBuf>) {
-        let Ok(rd) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for e in rd.flatten() {
-            let p = e.path();
-            let name = e.file_name().to_string_lossy().into_owned();
-            if p.is_dir() {
-                if depth > 0 && !name.starts_with('.') && (!vendor_only || vendorish(&name)) {
-                    // Inside the vendor's folder, look everywhere.
-                    walk(&p, depth - 1, false, out);
-                }
-            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pmm")) {
-                out.push(p);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for (d, depth, vendor_only) in dirs {
-        walk(d, *depth, *vendor_only, &mut out);
-    }
-    out.sort();
-    out.dedup();
-    let rank = |p: &PathBuf| {
-        let n = p
-            .file_name()
-            .map(|n| n.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
-        let named = n.contains("m1630") || n.contains("f1080") || n.contains("dtf");
-        let age = std::fs::metadata(p)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .unwrap_or(std::time::Duration::MAX);
-        (!named, age)
-    };
-    out.sort_by_key(rank);
-    out
 }
 
 fn file_name(p: &Path) -> String {
@@ -596,42 +475,25 @@ mod tests {
         assert!(c.use_reference);
     }
 
+    /// Nothing is looked for or loaded on its own: a saved file (loaded on
+    /// purpose) still loads; an old `auto_profile` line changes nothing.
     #[test]
-    fn printer_packages_are_found_in_likely_places_best_first() {
-        let root = std::env::temp_dir().join(format!("opendtf-findpmm-{}", std::process::id()));
-        let (dl, pf) = (
-            root.join("Downloads/Lancelot driver"),
-            root.join("Program Files"),
-        );
-        for d in [&dl, &pf.join("Colorbox/Profiles"), &pf.join("Other app")] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        std::fs::write(dl.join("old-profile.pmm"), b"x").unwrap();
-        std::fs::write(
-            pf.join("Colorbox/Profiles/Colorbox Printer-F1080-DTF.pmm"),
-            b"x",
-        )
-        .unwrap();
-        std::fs::write(pf.join("Other app/unrelated.pmm"), b"x").unwrap();
-        std::fs::write(dl.join("notes.txt"), b"x").unwrap();
-        let found =
-            find_printer_packages(&[(root.join("Downloads"), 2, false), (pf.clone(), 4, true)]);
-        let names: Vec<String> = found
-            .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
-            .collect();
-        // The named package first; the unrelated program's folder is skipped.
-        assert_eq!(names, ["Colorbox Printer-F1080-DTF.pmm", "old-profile.pmm"]);
-        // A user who chose the built-in conversion isn't overridden.
-        let mut c = ColorSettings::new();
-        c.auto_profile = false;
-        assert!(c.auto_printer().is_none());
-        let t = c.to_text();
-        assert!(t.contains("auto_profile=0"));
+    fn only_a_chosen_printer_profile_loads() {
+        let c = ColorSettings::new();
+        assert!(c.printer.is_none(), "a new install uses the built-in");
+        let dir = std::env::temp_dir().join(format!("opendtf-chosen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let icc = dir.join("printer.icc");
+        std::fs::write(&icc, opendtf_rip::color::synthetic::reference_cmyk_icc()).unwrap();
         let mut d = ColorSettings::new();
-        d.apply_text(&t);
-        assert!(!d.auto_profile);
-        std::fs::remove_dir_all(root).ok();
+        d.apply_text("auto_profile=1\n");
+        assert!(d.printer.is_none());
+        assert!(d.load_printer(&icc), "{:?}", d.error);
+        let mut e = ColorSettings::new();
+        e.apply_text(&d.to_text());
+        assert_eq!(e.printer.as_ref().map(|p| p.path.clone()), Some(icc));
+        assert!(!d.to_text().contains("auto_profile"));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

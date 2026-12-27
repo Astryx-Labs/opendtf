@@ -28,7 +28,7 @@ The built-in profiles:
 | Profile | Status |
 |---|---|
 | Lancelot M1630 Pro (`m1630-pro`) | Stable |
-| Lancelot M1630 (`m1630`) | Alpha. Not yet tried on a real M1630: watch the first head clean and the first print. Its values come from a capture of the vendor app. |
+| Lancelot M1630 (`m1630`) | Alpha. It has printed on a real M1630, but print position, Measure… and color still need work. Its values come from a capture of the vendor app. |
 
 ### How a profile moves from alpha to stable
 
@@ -48,6 +48,7 @@ A profile drops back a step if a release changes how it drives the printer in a 
 - **`[motion]`**: `speeds` (`["high", "medium", "low"]` for the backend's decoded print moves, or `["one"]` with this printer's own `print_table` and `print_divider`), `overrun` (run-up and run-out, encoder counts), `fast_return`, `settle_max_ms`.
 - **`[carriage]`**: `travel_default` (until measured), `print_start_mm`, and `origin_offset_counts` (0 if absent): counts added to the print origin so a print start lands where the vendor app's does (the original M1630: 720, from Wellprint's 3 328 for 92 mm).
 - **`[cutter]`**: `present`.
+- **`[color]`**: `builtin`, the built-in color profile used when no profile package is loaded: `"m1630-pro"` (the default when absent) or `"m1630-original"` ([how they were made](../tools/color/BUILTIN_PROFILE.md)). A loaded `.pmm` or `.icc` still takes over.
 - **`[text]`**: optional short lines for Settings.
 
 Unknown fields are refused, so a typo can't silently do nothing.

@@ -770,6 +770,7 @@ pub struct SliderRow {
     help: Option<String>,
     swatch: Option<Color>,
     ends: Option<(String, String, String)>,
+    stacked: bool,
     on: OnChange,
 }
 
@@ -794,6 +795,7 @@ impl SliderRow {
             help: None,
             swatch: None,
             ends: None,
+            stacked: false,
             on: Rc::new(on),
         }
     }
@@ -851,6 +853,13 @@ impl SliderRow {
         self
     }
 
+    /// The label on its own line above the track, for a name too long for
+    /// the label column (it would be cut off there).
+    pub fn stacked(mut self) -> Self {
+        self.stacked = true;
+        self
+    }
+
     pub fn build(self, s: &State, k: &Kit) -> El {
         let (lo, hi) = (*self.range.start(), *self.range.end());
         let span = (hi - lo).max(f32::EPSILON);
@@ -867,10 +876,12 @@ impl SliderRow {
             .unwrap_or_else(|| fmt_value(self.value, self.step, self.unit, signed));
 
         // Label column (double-click resets).
-        let mut name = row()
-            .key(format!("{}-label", self.key))
-            .w(LABEL_W)
-            .h(ROW_H)
+        let mut name = row().key(format!("{}-label", self.key)).w(LABEL_W);
+        if self.stacked {
+            name = row().key(format!("{}-label", self.key)).w_full();
+        }
+        let mut name = name
+            .h(if self.stacked { ROW_H - 8.0 } else { ROW_H })
             .gap(6.0)
             .center_y()
             .children(self.swatch.map(|col| {
@@ -979,10 +990,16 @@ impl SliderRow {
                 ROW_H
             })
             .gap(COL_GAP)
-            .center_y()
-            .child(name)
-            .child(track_el)
-            .child(value_el);
+            .center_y();
+        let (line, above) = if self.stacked {
+            (line.child(track_el).child(value_el), Some(name))
+        } else {
+            (line.child(name).child(track_el).child(value_el), None)
+        };
+        let line = match above {
+            Some(name) => col().w_full().child(name).child(line),
+            None => line,
+        };
         match self.ends {
             None => line,
             Some((l, m, r)) => {

@@ -172,121 +172,173 @@ pub const LATTICE: [[f32; 4]; N * N * N] = [
     [0.0000, 0.0000, 0.0000, 0.0000],
 ];
 
-/// The interpolated, powered inks before the clips (tetrahedral interpolation
-/// as in the fit).
-fn raw(rgb: [u8; 3]) -> [f32; 4] {
-    let cell = cells();
-    let i0 = rgb.map(|v| cell[v as usize].0 as usize);
-    let f = rgb.map(|v| cell[v as usize].1);
-    // Axes by decreasing fraction: the tetrahedron's path from the corner.
-    // This is the order a stable `sort_by(|a, b| f[b].total_cmp(&f[a]))`
-    // gives (unique for a total order: an axis goes before an earlier one
-    // only on a strictly larger fraction), found without branches: the
-    // fractions are noise in a photo, and mispredicted sorting branches
-    // were most of the separation's time.
-    let gt = |a: usize, b: usize| f[a].total_cmp(&f[b]).is_gt() as usize;
-    let rank = [
-        gt(1, 0) + gt(2, 0),
-        1 - gt(1, 0) + gt(2, 1),
-        2 - gt(2, 0) - gt(2, 1),
-    ];
-    let mut ord = [0usize; 3];
-    for (axis, &r) in rank.iter().enumerate() {
-        ord[r] = axis;
-    }
-    let stride = [N * N, N, 1];
-    let mut at = (i0[0] * N + i0[1]) * N + i0[2];
-    let mut acc = LATTICE[at].map(|v| v * (1.0 - f[ord[0]]));
-    for k in 0..3 {
-        at += stride[ord[k]];
-        let w = f[ord[k]] - if k < 2 { f[ord[k + 1]] } else { 0.0 };
-        for (a, v) in acc.iter_mut().zip(LATTICE[at]) {
-            *a += w * v;
+/// A fitted built-in color model: the lattice and its knots, power and
+/// limits. [`PRO`] is the M1630 Pro's; the original M1630's is in
+/// [`crate::builtin_m1630_original`]. Both run the same code.
+pub struct Model {
+    pub knots: [f32; N],
+    pub out_power: f32,
+    pub max_ink: [f32; 4],
+    pub total_limit: f32,
+    pub lattice: &'static [[f32; 4]; N * N * N],
+    cells: std::sync::OnceLock<[(u8, f32); 256]>,
+    powers: std::sync::OnceLock<[f32; 1025]>,
+}
+
+/// The M1630 Pro's model.
+pub static PRO: Model = Model::new(KNOTS, OUT_POWER, MAX_INK, TOTAL_LIMIT, &LATTICE);
+
+impl Model {
+    pub const fn new(
+        knots: [f32; N],
+        out_power: f32,
+        max_ink: [f32; 4],
+        total_limit: f32,
+        lattice: &'static [[f32; 4]; N * N * N],
+    ) -> Self {
+        Self {
+            knots,
+            out_power,
+            max_ink,
+            total_limit,
+            lattice,
+            cells: std::sync::OnceLock::new(),
+            powers: std::sync::OnceLock::new(),
         }
     }
-    acc
-}
 
-/// For each 8-bit level: the lattice cell (lower node) and the position in it.
-fn cells() -> &'static [(u8, f32); 256] {
-    static T: std::sync::OnceLock<[(u8, f32); 256]> = std::sync::OnceLock::new();
-    T.get_or_init(|| {
-        std::array::from_fn(|v| {
-            let x = v as f32 / 255.0;
-            let j = (0..N - 1).rfind(|&j| x >= KNOTS[j]).unwrap_or(0).min(N - 2);
-            let f = ((x - KNOTS[j]) / (KNOTS[j + 1] - KNOTS[j])).clamp(0.0, 1.0);
-            (j as u8, f)
-        })
-    })
-}
-
-/// Raw inks K C M Y (0..=1) for one 8-bit sRGB color.
-pub fn ink(rgb: [u8; 3]) -> [f32; 4] {
-    finish(raw(rgb).map(|v| v.max(0.0).powf(OUT_POWER)))
-}
-
-fn finish(mut v: [f32; 4]) -> [f32; 4] {
-    for (x, m) in v.iter_mut().zip(MAX_INK) {
-        *x = x.clamp(0.0, m);
-    }
-    let total: f32 = v.iter().sum();
-    if total > TOTAL_LIMIT {
-        let s = TOTAL_LIMIT / total;
-        v.iter_mut().for_each(|x| *x *= s);
-    }
-    v
-}
-
-/// `x^OUT_POWER` for x in 0..=1 from a table (the separation's hot path).
-fn power_table() -> &'static [f32; 1025] {
-    static T: std::sync::OnceLock<[f32; 1025]> = std::sync::OnceLock::new();
-    T.get_or_init(|| std::array::from_fn(|i| (i as f32 / 1024.0).powf(OUT_POWER)))
-}
-
-#[inline]
-fn pow_fast(x: f32) -> f32 {
-    let t = power_table();
-    let p = x.clamp(0.0, 1.0) * 1024.0;
-    let i = (p as usize).min(1023);
-    let f = p - i as f32;
-    t[i] + (t[i + 1] - t[i]) * f
-}
-
-/// Separate an RGBA image (8-bit sRGB) into K C M Y planes. Fully
-/// transparent pixels get no ink.
-pub fn separate(img: &RgbaImage) -> Cmyk {
-    // Per pixel, so row bands in parallel give the same bytes.
-    crate::par::separate(img, separate_rows)
-}
-
-/// [`separate`] for RGBA pixels `src` into the matching K C M Y bytes
-/// (left untouched where the pixel is fully transparent).
-pub(crate) fn separate_rows(src: &[u8], [ok, oc, om, oy]: [&mut [u8]; 4]) {
-    let to = |f: f32| (f * 255.0).round().clamp(0.0, 255.0) as u8;
-    // The last color's inks: flat areas repeat a color many times.
-    let mut last: Option<([u8; 3], [u8; 4])> = None;
-    for (i, p) in src.as_chunks::<4>().0.iter().enumerate() {
-        if p[3] == 0 {
-            continue;
+    /// The interpolated inks before the power and the clips (tetrahedral
+    /// interpolation as in the fit).
+    fn raw(&self, rgb: [u8; 3]) -> [f32; 4] {
+        let cell = self.cells();
+        let i0 = rgb.map(|v| cell[v as usize].0 as usize);
+        let f = rgb.map(|v| cell[v as usize].1);
+        // Axes by decreasing fraction: the tetrahedron's path from the corner.
+        // This is the order a stable `sort_by(|a, b| f[b].total_cmp(&f[a]))`
+        // gives (unique for a total order: an axis goes before an earlier one
+        // only on a strictly larger fraction), found without branches: the
+        // fractions are noise in a photo, and mispredicted sorting branches
+        // were most of the separation's time.
+        let gt = |a: usize, b: usize| f[a].total_cmp(&f[b]).is_gt() as usize;
+        let rank = [
+            gt(1, 0) + gt(2, 0),
+            1 - gt(1, 0) + gt(2, 1),
+            2 - gt(2, 0) - gt(2, 1),
+        ];
+        let mut ord = [0usize; 3];
+        for (axis, &r) in rank.iter().enumerate() {
+            ord[r] = axis;
         }
-        let rgb = [p[0], p[1], p[2]];
-        let [k, c, m, y] = match last {
-            Some((l, ink)) if l == rgb => ink,
-            _ => {
-                let ink = finish(raw(rgb).map(pow_fast)).map(to);
-                last = Some((rgb, ink));
-                ink
+        let stride = [N * N, N, 1];
+        let mut at = (i0[0] * N + i0[1]) * N + i0[2];
+        let mut acc = self.lattice[at].map(|v| v * (1.0 - f[ord[0]]));
+        for k in 0..3 {
+            at += stride[ord[k]];
+            let w = f[ord[k]] - if k < 2 { f[ord[k + 1]] } else { 0.0 };
+            for (a, v) in acc.iter_mut().zip(self.lattice[at]) {
+                *a += w * v;
             }
-        };
-        ok[i] = k;
-        oc[i] = c;
-        om[i] = m;
-        oy[i] = y;
+        }
+        acc
     }
+
+    /// For each 8-bit level: the lattice cell (lower node) and the position
+    /// in it.
+    fn cells(&self) -> &[(u8, f32); 256] {
+        self.cells.get_or_init(|| {
+            std::array::from_fn(|v| {
+                let x = v as f32 / 255.0;
+                let j = (0..N - 1)
+                    .rfind(|&j| x >= self.knots[j])
+                    .unwrap_or(0)
+                    .min(N - 2);
+                let f = ((x - self.knots[j]) / (self.knots[j + 1] - self.knots[j])).clamp(0.0, 1.0);
+                (j as u8, f)
+            })
+        })
+    }
+
+    /// Raw inks K C M Y (0..=1) for one 8-bit sRGB color.
+    pub fn ink(&self, rgb: [u8; 3]) -> [f32; 4] {
+        self.finish(self.raw(rgb).map(|v| v.max(0.0).powf(self.out_power)))
+    }
+
+    fn finish(&self, mut v: [f32; 4]) -> [f32; 4] {
+        for (x, m) in v.iter_mut().zip(self.max_ink) {
+            *x = x.clamp(0.0, m);
+        }
+        let total: f32 = v.iter().sum();
+        if total > self.total_limit {
+            let s = self.total_limit / total;
+            v.iter_mut().for_each(|x| *x *= s);
+        }
+        v
+    }
+
+    /// `x^out_power` for x in 0..=1 from a table (the separation's hot path).
+    #[inline]
+    fn pow_fast(&self, x: f32) -> f32 {
+        let t = self
+            .powers
+            .get_or_init(|| std::array::from_fn(|i| (i as f32 / 1024.0).powf(self.out_power)));
+        let p = x.clamp(0.0, 1.0) * 1024.0;
+        let i = (p as usize).min(1023);
+        let f = p - i as f32;
+        t[i] + (t[i + 1] - t[i]) * f
+    }
+
+    /// Separate an RGBA image (8-bit sRGB) into K C M Y planes. Fully
+    /// transparent pixels get no ink.
+    pub fn separate(&self, img: &RgbaImage) -> Cmyk {
+        // Per pixel, so row bands in parallel give the same bytes.
+        crate::par::separate(img, |s, o| self.separate_rows(s, o))
+    }
+
+    /// [`Model::separate`] for RGBA pixels `src` into the matching K C M Y
+    /// bytes (left untouched where the pixel is fully transparent).
+    pub(crate) fn separate_rows(&self, src: &[u8], [ok, oc, om, oy]: [&mut [u8]; 4]) {
+        let to = |f: f32| (f * 255.0).round().clamp(0.0, 255.0) as u8;
+        // The last color's inks: flat areas repeat a color many times.
+        let mut last: Option<([u8; 3], [u8; 4])> = None;
+        for (i, p) in src.as_chunks::<4>().0.iter().enumerate() {
+            if p[3] == 0 {
+                continue;
+            }
+            let rgb = [p[0], p[1], p[2]];
+            let [k, c, m, y] = match last {
+                Some((l, ink)) if l == rgb => ink,
+                _ => {
+                    let ink = self.finish(self.raw(rgb).map(|v| self.pow_fast(v))).map(to);
+                    last = Some((rgb, ink));
+                    ink
+                }
+            };
+            ok[i] = k;
+            oc[i] = c;
+            om[i] = m;
+            oy[i] = y;
+        }
+    }
+}
+
+/// Raw inks K C M Y (0..=1) for one 8-bit sRGB color (the M1630 Pro's).
+pub fn ink(rgb: [u8; 3]) -> [f32; 4] {
+    PRO.ink(rgb)
+}
+
+/// Separate an RGBA image (8-bit sRGB) into K C M Y planes with the M1630
+/// Pro's model. Fully transparent pixels get no ink.
+pub fn separate(img: &RgbaImage) -> Cmyk {
+    PRO.separate(img)
+}
+
+/// [`separate`] for RGBA pixels `src` into the matching K C M Y bytes.
+pub(crate) fn separate_rows(src: &[u8], out: [&mut [u8]; 4]) {
+    PRO.separate_rows(src, out)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use image::Rgba;
 
@@ -355,7 +407,7 @@ mod tests {
     }
 
     /// CIEDE2000 between two Lab colors.
-    fn de2000(a: [f64; 3], b: [f64; 3]) -> f64 {
+    pub(crate) fn de2000(a: [f64; 3], b: [f64; 3]) -> f64 {
         use std::f64::consts::PI;
         let (l1, a1, b1, l2, a2, b2) = (a[0], a[1], a[2], b[0], b[1], b[2]);
         let cb = (a1.hypot(b1) + a2.hypot(b2)) / 2.0;
@@ -424,7 +476,6 @@ mod tests {
     fn close_to_the_reference_route() {
         use crate::color::{
             ColorChain, ColorOptions, Intent, PrinterProfile, ReferenceProfile, SourceProfile,
-            ink_to_lab,
         };
         use std::sync::Arc;
         let pmm = std::env::var("OPENDTF_PMM").expect("OPENDTF_PMM");
@@ -436,79 +487,127 @@ mod tests {
             profile: ReferenceProfile::load(rf.as_ref()).unwrap(),
             variant: Intent::Perceptual,
         };
-        let stats = |name: &str, cols: &[[u8; 3]]| {
-            let r: Vec<[f32; 4]> = cols.iter().map(|&c| o.ink_for(c).unwrap()).collect();
-            let m: Vec<[f32; 4]> = cols.iter().map(|&c| ink(c)).collect();
-            let (lr, lm) = (
-                ink_to_lab(&printer, &r).unwrap(),
-                ink_to_lab(&printer, &m).unwrap(),
-            );
-            let mut d: Vec<f64> = lr.iter().zip(&lm).map(|(a, b)| de2000(*a, *b)).collect();
-            d.sort_by(f64::total_cmp);
-            let mean = d.iter().sum::<f64>() / d.len() as f64;
-            let p95 = d[((d.len() as f64 * 0.95) as usize).min(d.len() - 1)];
-            let max = d[d.len() - 1];
-            println!(
-                "{name:24} n {:5}  ΔE00 mean {mean:5.2}  p95 {p95:5.2}  max {max:5.2}",
-                d.len()
-            );
-            (mean, p95, max)
-        };
-        // A check grid the model was not fitted on (13 levels per axis).
+        let r = accuracy(&printer, |c| o.ink_for(c).unwrap(), ink);
+        let (_, mean, p95, _) = r[0];
+        assert!(mean < 1.5 && p95 < 3.0, "mean {mean} p95 {p95}");
+        let (_, g, _, _) = r[1];
+        assert!(g < 1.5, "grays {g}");
+    }
+
+    /// ΔE2000 of `model` against `reference`, both printed on `printer`,
+    /// per test set: (name, mean, p95, max). The sets: a 13³ check grid
+    /// (no fit uses it), grays every 5 levels, skin tones, primaries,
+    /// saturated mixes and dark warm tones.
+    pub(crate) fn accuracy(
+        printer: &crate::color::PrinterProfile,
+        reference: impl Fn([u8; 3]) -> [f32; 4],
+        model: impl Fn([u8; 3]) -> [f32; 4],
+    ) -> Vec<(&'static str, f64, f64, f64)> {
+        use crate::color::ink_to_lab;
         let lv = |i: u32| ((i * 255) as f64 / 12.0).round() as u8;
         let grid: Vec<[u8; 3]> = (0..13)
             .flat_map(|r| (0..13).flat_map(move |g| (0..13).map(move |b| [lv(r), lv(g), lv(b)])))
             .collect();
-        let (mean, p95, _) = stats("check grid 13^3", &grid);
-        assert!(mean < 1.5 && p95 < 3.0, "mean {mean} p95 {p95}");
         let grays: Vec<[u8; 3]> = (0..=255u8).step_by(5).map(|v| [v, v, v]).collect();
-        let (g, _, _) = stats("grays", &grays);
-        assert!(g < 1.5, "grays {g}");
-        stats(
-            "skin tones",
-            &[
-                [255, 224, 196],
-                [241, 194, 125],
-                [224, 172, 105],
-                [198, 134, 66],
-                [141, 85, 36],
-                [92, 51, 23],
-            ],
-        );
-        stats(
-            "primaries",
-            &[
-                [255, 0, 0],
-                [0, 255, 0],
-                [0, 0, 255],
-                [0, 255, 255],
-                [255, 0, 255],
-                [255, 255, 0],
-            ],
-        );
-        stats(
-            "saturated mixes",
-            &[
-                [255, 128, 0],
-                [128, 0, 255],
-                [0, 128, 255],
-                [255, 0, 128],
-                [128, 255, 0],
-                [0, 255, 128],
-            ],
-        );
-        stats(
-            "dark warm tones",
-            &[
-                [96, 64, 0],
-                [80, 64, 16],
-                [80, 48, 0],
-                [64, 48, 16],
-                [96, 64, 32],
-                [80, 64, 48],
-            ],
-        );
+        let sets: [(&'static str, Vec<[u8; 3]>); 6] = [
+            ("check grid 13^3", grid),
+            ("grays", grays),
+            (
+                "skin tones",
+                vec![
+                    [255, 224, 196],
+                    [241, 194, 125],
+                    [224, 172, 105],
+                    [198, 134, 66],
+                    [141, 85, 36],
+                    [92, 51, 23],
+                ],
+            ),
+            (
+                "primaries",
+                vec![
+                    [255, 0, 0],
+                    [0, 255, 0],
+                    [0, 0, 255],
+                    [0, 255, 255],
+                    [255, 0, 255],
+                    [255, 255, 0],
+                ],
+            ),
+            (
+                "saturated mixes",
+                vec![
+                    [255, 128, 0],
+                    [128, 0, 255],
+                    [0, 128, 255],
+                    [255, 0, 128],
+                    [128, 255, 0],
+                    [0, 255, 128],
+                ],
+            ),
+            (
+                "dark warm tones",
+                vec![
+                    [96, 64, 0],
+                    [80, 64, 16],
+                    [80, 48, 0],
+                    [64, 48, 16],
+                    [96, 64, 32],
+                    [80, 64, 48],
+                ],
+            ),
+        ];
+        sets.iter()
+            .map(|(name, cols)| {
+                let r: Vec<[f32; 4]> = cols.iter().map(|&c| reference(c)).collect();
+                let m: Vec<[f32; 4]> = cols.iter().map(|&c| model(c)).collect();
+                let (lr, lm) = (
+                    ink_to_lab(printer, &r).unwrap(),
+                    ink_to_lab(printer, &m).unwrap(),
+                );
+                let mut d: Vec<f64> = lr.iter().zip(&lm).map(|(a, b)| de2000(*a, *b)).collect();
+                d.sort_by(f64::total_cmp);
+                let mean = d.iter().sum::<f64>() / d.len() as f64;
+                let p95 = d[((d.len() as f64 * 0.95) as usize).min(d.len() - 1)];
+                let max = d[d.len() - 1];
+                println!(
+                    "{name:24} n {:5}  ΔE00 mean {mean:5.2}  p95 {p95:5.2}  max {max:5.2}",
+                    d.len()
+                );
+                (*name, mean, p95, max)
+            })
+            .collect()
     }
+
+    /// A stable checksum of a separation (FNV-1a over K, C, M, Y).
+    pub(crate) fn checksum(s: &Cmyk) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for plane in [&s.k.data, &s.c.data, &s.m.data, &s.y.data] {
+            for &b in plane.iter() {
+                h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        h
+    }
+
+    /// A 64 × 64 sweep through the whole cube.
+    pub(crate) fn sweep() -> RgbaImage {
+        RgbaImage::from_fn(64, 64, |x, y| {
+            Rgba([(x * 4) as u8, (y * 4) as u8, ((x + y) * 2) as u8, 255])
+        })
+    }
+
+    /// The Pro's separation is byte for byte what it was before the model
+    /// was shared with the original M1630 (a hash of a gradient sweep).
+    #[test]
+    fn the_pro_separates_exactly_as_before() {
+        let s = separate(&sweep());
+        assert_eq!(checksum(&s), PRO_SWEEP, "{:#x}", checksum(&s));
+    }
+
+    /// [`the_pro_separates_exactly_as_before`]'s checksum, from the code
+    /// before the shared model (1.11.0).
+    const PRO_SWEEP: u64 = 0xc672_9ab8_a0a3_7cba;
 
     #[test]
     fn deterministic() {

@@ -73,7 +73,9 @@ impl State {
         };
         let key = m.key().to_string();
         crate::support::info(format!("printer profile confirmed: {key}"));
+        let builtin = self.color_builtin();
         self.set_prefs(|p| p.profile_confirmed = Some(key));
+        self.builtin_color_changed(builtin);
         self.message = Some(format!(
             "{} confirmed. Watch the first moves, the first head clean and the first print.",
             m.label()
@@ -191,6 +193,17 @@ impl State {
     /// Refused while the printer works. Switching also moves the print
     /// start to the new model's default if it was at the old one's, and
     /// turns the cutter off on a model without one.
+    /// Re-render every item when the printer change brought another built-in
+    /// color model (and it's in use: no printer profile loaded).
+    fn builtin_color_changed(&mut self, before: opendtf_protocol::printers::ColorBuiltin) {
+        if self.color_builtin() != before && self.color.printer.is_none() {
+            for i in 0..self.items.len() {
+                self.enqueue(i);
+            }
+            self.sheet_changed();
+        }
+    }
+
     pub fn set_printer_model(&mut self, m: PrinterModel) {
         let old = self.prefs.prefs.printer_model;
         if old == Some(m) {
@@ -200,6 +213,7 @@ impl State {
             self.message = Some("The printer is busy. Change the model when it's idle.".into());
             return;
         }
+        let builtin = self.color_builtin();
         let old_margin = old.unwrap_or_default().default_margin_mm();
         let new_margin = m.default_margin_mm();
         let move_margin = (self.prefs.prefs.margin_mm - old_margin).abs() < 0.05;
@@ -218,6 +232,7 @@ impl State {
         if !m.has_cutter() && self.print.auto_cut {
             self.set_print(|pr| pr.auto_cut = false);
         }
+        self.builtin_color_changed(builtin);
         crate::support::info(format!("printer model: {}", m.key()));
         self.message = Some(if matches!(m, PrinterModel::Loaded(_)) {
             format!(
@@ -230,6 +245,8 @@ impl State {
                  team.",
                 m.label()
             )
+        } else if let (true, Some(t)) = (m.untested(), m.printer().status_text.clone()) {
+            format!("Printer profile: {} (alpha). {t}", m.label())
         } else if m.untested() {
             format!(
                 "Printer profile: {} (alpha). Not yet tried on a real {}: watch the first head \
@@ -381,6 +398,45 @@ mod tests {
         s.set_printer_model(PrinterModel::Pro);
         assert_eq!(s.prefs.prefs.margin_mm, 100.0);
         assert_eq!(s.job_weave().model, PrinterModel::Pro);
+    }
+
+    #[test]
+    fn each_model_uses_its_own_built_in_color() {
+        use opendtf_protocol::printers::ColorBuiltin;
+        use opendtf_rip::job::BuiltinColor;
+        let mut s = State::new();
+        s.items.push(crate::Item::new(
+            "art",
+            image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 40, 30, 255])),
+            10.0,
+        ));
+        s.set_printer_model(PrinterModel::Pro);
+        assert_eq!(
+            s.settings_for(&s.items[0]).builtin_color,
+            BuiltinColor::M1630
+        );
+        assert_eq!(
+            s.color.printer_name(s.color_builtin()),
+            "Built-in M1630 Pro profile"
+        );
+        s.set_printer_model(PrinterModel::Original);
+        assert_eq!(s.color_builtin(), ColorBuiltin::M1630Original);
+        let set = s.settings_for(&s.items[0]);
+        assert_eq!(set.builtin_color, BuiltinColor::M1630Original);
+        assert_eq!(
+            crate::render::job_options(&set, 720, 720).builtin_color,
+            BuiltinColor::M1630Original
+        );
+        assert_eq!(
+            s.color.printer_name(s.color_builtin()),
+            "Built-in M1630 profile"
+        );
+        // Old preferences without a model load as the Pro: its built-in.
+        let old: crate::prefs::Prefs = serde_json::from_str(r#"{"margin_mm": 105.0}"#).unwrap();
+        assert_eq!(
+            old.printer_model.unwrap().color_builtin(),
+            ColorBuiltin::M1630Pro
+        );
     }
 
     #[test]

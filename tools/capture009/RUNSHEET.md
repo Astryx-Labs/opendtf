@@ -13,10 +13,10 @@ Speed (Low / Medium / High) and Power ink Flushing come in a later capture. Clea
   - USBPcap with full payload, saved to `captures/009/usb-009-<time>.pcap`.
   - The control-channel taps (21005 and 9100), saved to `captures/009/`.
   - **Leave the capture running while you change settings,** so the taps also record each setting change.
-- **Film:** about 25 cm loaded.
+- **Film:** about 250 mm loaded.
 - **Images:** the shared `capture009-images` folder (`job-A.png` … `job-I.png`).
   - Every job uses its own file. Colorbox reuses a cached job when the image is the same (capture 007), and we need a fresh RIP each time.
-  - All the files contain the same 1 cm KCMYRGW patches.
+  - All the files contain the same 10 mm KCMYRGW patches.
 - **Placement:** each image at **X = 0, Y = 0**. X Margin stays 105.00 and Speed stays **High**.
 - **Settings for every job unless the job says otherwise:**
   - White ink setting "100 % White under any colored pixel"

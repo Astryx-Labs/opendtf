@@ -415,10 +415,8 @@ fn editor(s: &State, k: &Kit, layer: &mut Vec<El>, i: usize, sc: &Schedule) -> E
                 );
             }
             Step::Feed { mm } => {
-                let names: Vec<String> = FEED_MM_CHOICES
-                    .iter()
-                    .map(|m| format!("{} cm", m / 10))
-                    .collect();
+                let names: Vec<String> =
+                    FEED_MM_CHOICES.iter().map(|m| format!("{m} mm")).collect();
                 let names: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
                 r = r.child(
                     Segmented::new(
@@ -685,7 +683,7 @@ pub fn history(s: &State, k: &Kit) -> El {
                             .max_lines(1),
                     )
                     .child(
-                        text(e.what.clone())
+                        text(crate::schedule::history_text(&e.what))
                             .font(BODY)
                             .color(txt())
                             .grow(1.0)

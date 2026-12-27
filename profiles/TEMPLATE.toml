@@ -86,8 +86,14 @@ origin_offset_counts = 0
 # Whether OpenDTF drives the film cutter. Leave false until it's tested.
 present = false
 
+[color]
+# The built-in color used when no profile package is loaded:
+# "m1630-pro" (the default) or "m1630-original".
+builtin = "m1630-pro"
+
 [text]
 # Short lines for Settings › Printer › Connection. Optional.
+# status: one line on where the profile stands, shown with its status.
 motion = "High / Medium / Low"
 pump = "Pump bit 0x02"
 cutter = "Off (cut by hand)"

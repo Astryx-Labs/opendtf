@@ -44,7 +44,7 @@ The vendor app `C_M1630 Pro_Driver.exe` starts together with Colorbox. It listen
 - Bit order within a byte: assumed MSB-first; unverified.
 - The image arrives **already mirrored** (confirmed: patch order is reversed in capture 003), and the white underbase is already computed and choked by the RIP.
 - The raster is the **full-resolution halftone, not split into passes**. The driver app does the 8-pass weaving and the USB framing (layer B).
-- **The job is cropped to the image bounds** (capture 002: 284 × 567 px for a 1 cm square). There is no page-size or offset field, so placement on the film must travel some other way (the :21005 control channel?).
+- **The job is cropped to the image bounds** (capture 002: 284 × 567 px for a 10 mm square). There is no page-size or offset field, so placement on the film must travel some other way (the :21005 control channel?).
 - Capture 002 (fully opaque black square) produced **all-zero data**. Capture 003 prints black fine, so Colorbox most likely auto-removes a uniform background (the corner colour), and on a solid square that is everything. Test images need a transparent margin.
 - **An all-zero job hangs the driver** in state `08A0` indefinitely, and later jobs queue behind it (capture 005, 13:19). Restarting Colorbox/driver clears it. Never send an empty job.
 - There is no compression. Even a mostly-empty page is sent in full (130 MB for 10×10 in).

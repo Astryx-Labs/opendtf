@@ -39,6 +39,9 @@ print_start_mm = 105
 [cutter]
 present = true
 
+[color]
+builtin = "m1630-pro"
+
 [text]
 motion = "Pro speeds (High / Medium / Low)"
 pump = "Pro pump"

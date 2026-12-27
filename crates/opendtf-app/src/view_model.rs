@@ -94,8 +94,8 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             "M1630",
             "ALPHA",
             0xe7b04b,
-            "The original (non-Pro) M1630. Not yet tried on a real M1630: watch the first head \
-             clean and the first print. Its cutter isn't driven.",
+            "The original (non-Pro) M1630. It has printed on a real M1630, but print position, \
+             Measure… and color still need work. Its cutter isn't driven.",
         ))
         .child(choice(
             s,

@@ -371,7 +371,7 @@ fn capitalized(s: &str) -> String {
 enum Content {
     /// The sheet's artwork.
     Sheet(Option<SheetArtwork>),
-    /// The size test: a 100 mm square with 1 cm marks.
+    /// The size test: a 100 mm square with 10 mm marks.
     SizeTest,
 }
 

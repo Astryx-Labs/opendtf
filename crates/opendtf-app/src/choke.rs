@@ -146,6 +146,7 @@ impl State {
             black_knockout: self.print.black_knockout,
             color: None,
             white_screen: self.print.white_screen,
+            builtin_color: self.builtin_color(),
         };
         if s.white_mode == opendtf_rip::underbase::WhiteMode::SpotChannel {
             s.white_mode = opendtf_rip::underbase::WhiteMode::UnderColor;

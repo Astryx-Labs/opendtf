@@ -150,7 +150,7 @@ An exact per-dot replica of the vendor test is not possible (§1, the table's ge
 ## 6. Live print that would confirm it
 
 On one film, same image, Standard, bidirectional, normal white: a solid K block, a flat pink tint (the one
-that striped) and a 50 % gray ramp, each ≥ 3 cm tall.
+that striped) and a 50 % gray ramp, each ≥ 30 mm tall.
 
 1. Print with **main** (old lattice), then with **fix/weave-mask**. Compare under a loupe. Expected if §4 is
    right: the pink stripe texture weakens or turns into even grain; the K hairlines do not change.

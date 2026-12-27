@@ -607,7 +607,7 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
                     "menu-full-maint",
                     "Full maintenance",
                     "≈ 2 min",
-                    "Two head cleanings, a nozzle check, then the film 5 cm forward; ends capped",
+                    "Two head cleanings, a nozzle check, then the film 50 mm forward; ends capped",
                     busy && s.sched == crate::schedule::Phase::Idle,
                     |s| s.request_full_maint(),
                 ))
@@ -1392,7 +1392,7 @@ fn tool_rail(s: &State, k: &Kit) -> El {
 
 /// Confirmation for head cleaning / load ink: what happens, how long, the
 /// safety question, Start / Cancel.
-/// "Run full maintenance?": two cleanings, a nozzle check and 5 cm of film.
+/// "Run full maintenance?": two cleanings, a nozzle check and 50 mm of film.
 /// "Start the day with Full maintenance?" (`daily.rs`).
 fn daily_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !s.daily_open {
@@ -1405,7 +1405,7 @@ fn daily_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(
             text(format!(
                 "The {name} is ready, and there's been no print, nozzle check or maintenance \
-                 today. Full maintenance runs two head cleanings, a nozzle check and 5 cm of \
+                 today. Full maintenance runs two head cleanings, a nozzle check and 50 mm of \
                  film, then caps the head: about 2 minutes."
             ))
             .font(type_::BODY)
@@ -1491,7 +1491,7 @@ fn full_maint_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(step("1", "Head cleaning", "≈ 40 s"))
         .child(step("2", "Head cleaning again", "≈ 40 s"))
         .child(step("3", "Nozzle check", "≈ 20 s"))
-        .child(step("4", "Film 5 cm forward", "≈ 5 s"))
+        .child(step("4", "Film 50 mm forward", "≈ 5 s"))
         .child(step("5", "Home & cap", "≈ 5 s"))
         .child(
             text(
@@ -3035,6 +3035,7 @@ fn white(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             )
             .step(5.0)
             .unit("%")
+            .stacked()
             .shown(if s.print.dark_reduce > 0.0 {
                 format!("{:.0}%", s.print.dark_reduce * 100.0)
             } else {
@@ -3240,7 +3241,6 @@ fn printer_profile_dialog(tx: &mut Tx) {
                 let mut ok = false;
                 s.set_color(|c| {
                     ok = c.load_printer(&f);
-                    c.auto_profile = true;
                     // Like Colorbox: the package's own reference chain
                     // (e.g. ISO Coated v2, Perceptual) when it is installed.
                     if ok {
@@ -3337,7 +3337,7 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .center_y()
         .child(view_kit::label_col("Printer"))
         .child(
-            view_kit::value(cm.printer_name())
+            view_kit::value(cm.printer_name(s.color_builtin()))
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0)
@@ -3345,10 +3345,19 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .help(if managed {
                     "The loaded printer profile package".to_string()
                 } else {
-                    "OpenDTF's built-in M1630 profile, fitted to the printer's own profile package \
-                     (about 1 ΔE from it on average), ink limits included. Load the package \
-                     (.pmm) to use it exactly."
-                        .to_string()
+                    match s.color_builtin() {
+                        opendtf_protocol::printers::ColorBuiltin::M1630Pro => {
+                            "OpenDTF's built-in M1630 Pro profile, fitted to the printer's own \
+                             profile package (about 1 ΔE from it on average), ink limits \
+                             included. Load the package (.pmm) to use it exactly."
+                        }
+                        opendtf_protocol::printers::ColorBuiltin::M1630Original => {
+                            "OpenDTF's built-in M1630 profile, fitted to the M1630's Colorbox \
+                             equipment profile (about 0.9 ΔE from it on average), ink limits \
+                             included. Load a profile to use your own."
+                        }
+                    }
+                    .to_string()
                 }),
         )
         .child(
@@ -3369,7 +3378,6 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                     .on_press(|s: &mut State| {
                         s.set_color(|c| {
                             c.printer = None;
-                            c.auto_profile = false;
                         });
                         s.set_print(|p| p.dot_max = crate::Print::default().dot_max);
                     })

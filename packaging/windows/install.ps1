@@ -282,9 +282,9 @@ if ($DesignOnly) {
     if (-not $prints) {
         Say 'OpenDTF is set up for design and export only.'
     } elseif ($model -eq 'm1630') {
-        Say 'OpenDTF is set up for the original M1630 (alpha). Not yet tried on a real'
-        Say 'M1630: watch the first head clean and the first print. Measure its carriage'
-        Say 'travel first: Settings > Printer > Calibration > Measure...'
+        Say 'OpenDTF is set up for the original M1630 (alpha). It has printed on a real'
+        Say 'M1630, but print position, Measure... and color still need work.'
+        Say 'Measure its carriage travel first: Settings > Printer > Calibration > Measure...'
     }
 }
 if ($prints) {

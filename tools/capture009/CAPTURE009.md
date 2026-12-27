@@ -359,7 +359,7 @@ pre:  job finished and disarmed (40E0=00, 400A=52), carriage parked |count| <= 1
 4. Feather 0–100 → STEP, and feather 100 + double white.
 5. Whether double white forces STEP 16 regardless of feather.
 
-**Extra print needed: yes.** Same setup as 009 (1 cm KCMYRGW patches at X = 0, Y = 0, Speed High, film ≥ 40 cm),
+**Extra print needed: yes.** Same setup as 009 (10 mm KCMYRGW patches at X = 0, Y = 0, Speed High, film ≥ 400 mm),
 but **restart Colorbox after starting both taps** so the 21005 control link is recorded (that shows every
 setting change). One setting change per job, wait until idle (≥ 90 s) between jobs, note the times:
 

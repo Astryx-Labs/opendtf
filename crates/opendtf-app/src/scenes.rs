@@ -1694,6 +1694,7 @@ pub const SCENES: &[Scene] = &[
     ("menu-snap", scene_menu_snap),
     ("color", scene_color),
     ("color-builtin", scene_color_builtin),
+    ("color-builtin-original", scene_color_builtin_original),
     ("color-reference", scene_color_reference),
     #[cfg(feature = "demo-color")]
     ("color-made-up", scene_color_made_up),
@@ -2592,7 +2593,7 @@ fn maint_schedule_prefs(s: &mut State) {
         outcome,
         note: String::new(),
     };
-    let sched = "Scheduled: Head clean → Nozzle check → Feed 10 cm";
+    let sched = "Scheduled: Head clean → Nozzle check → Feed 100 mm";
     s.prefs.prefs.maint_history = vec![
         h(2, sched, Outcome::Done),
         h(14, sched, Outcome::RanLate),
@@ -2631,7 +2632,7 @@ fn scene_sched_running(s: &mut State) {
     maint_schedule_prefs(s);
     s.sched = crate::schedule::Phase::Running {
         idx: 0,
-        what: "Scheduled: Head clean → Nozzle check → Feed 10 cm".into(),
+        what: "Scheduled: Head clean → Nozzle check → Feed 100 mm".into(),
         steps: crate::schedule::run_steps(&s.prefs.prefs.maint_schedules[0].steps),
         next: 1,
         started: true,
@@ -3223,6 +3224,13 @@ fn scene_color_builtin(s: &mut State) {
     s.set_preview(1);
     s.preview_folded = true;
     s.collapsed = [true, true, true, false, true, true];
+}
+
+/// Headless: [`scene_color_builtin`] with the original M1630 chosen (its
+/// own built-in profile).
+fn scene_color_builtin_original(s: &mut State) {
+    s.prefs.prefs.printer_model = Some(opendtf_protocol::model::PrinterModel::Original);
+    scene_color_builtin(s);
 }
 
 /// Headless: the night photo through the printer profile.

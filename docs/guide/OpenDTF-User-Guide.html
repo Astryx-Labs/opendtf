@@ -102,7 +102,7 @@
 <p><b>Settings → Printers → M1630</b> shows how the last start-up went, with its time (<span class="ui">Last start-up</span>; also written to <code>startup.log</code> in the settings folder).</p>
 <p><b>Start-up</b> on the same page says <span class="ui">Built in</span> (OpenDTF generates the start-up itself) or <span class="ui">Recorded</span>: a <code>startup-script.bin</code> in the settings folder overrides the built-in start-up; delete the file to go back to it. <span class="ui">Show in Finder</span> (Windows: <span class="ui">Show in Explorer</span>, Linux: <span class="ui">Open folder</span>) opens the settings folder.</p>
 <p><b>Fast head start-up</b>, on the same page, makes the built-in start-up quicker by sending the head settings in fewer transfers. It's on by default. Every value is still read back and checked; if anything differs, the start-up stops, the head is capped, and OpenDTF turns the option off and uses the standard start-up from then on.</p>
-<p>Color works out of the box: OpenDTF has a <b>built-in M1630 profile</b>. If you have the printer's profile package (<code>.pmm</code>), OpenDTF finds and loads it on its own; you can also choose it under <span class="ui">Color</span>.</p>
+<p>Color works out of the box: OpenDTF has a <b>built-in profile</b> for the M1630 Pro and one for the original M1630. OpenDTF never loads a profile on its own. If you have the printer's profile package (<code>.pmm</code>) or another printer profile (<code>.icc</code>), you can load it with <span class="ui">Color → Printer → Load…</span>.</p>
 
 <h2 id="printer-model">Printer profile</h2>
 <p>The M1630 Pro and the original (non-Pro) M1630 use the same controller board and look identical over USB, so OpenDTF asks which one you have. Each printer has a <b>printer profile</b>: the values that set how the carriage moves, which signal runs the ink pump, and whether OpenDTF drives the cutter. OpenDTF does the driving and checks every value against safety limits.</p>
@@ -130,7 +130,7 @@
   <tr><td>Print start from home</td><td>105 mm</td><td>92 mm (as Wellprint)</td></tr>
   <tr><td>Two-way alignment</td><td>One value per speed</td><td>One value; use Print test…</td></tr>
 </table>
-<div class="callout warn"><b>The M1630 profile is alpha</b>Not yet tried on a real M1630: watch the first head clean and the first print. Its settings come from a user's USB capture of Wellprint on an original M1630. Measure the carriage travel first, and keep an eye on the first prints and the first head clean (ink should reach the waste bottle).</div>
+<div class="callout warn"><b>The M1630 profile is alpha</b>It has printed on a real M1630, but print position, Measure… and color still need work. Its settings come from a user's USB capture of Wellprint on an original M1630. Measure the carriage travel first, and keep an eye on the first prints and the first head clean (ink should reach the waste bottle).</div>
 
 <h2 id="design-only">Printer tools (design only)</h2>
 <p>If you don't print on a Lancelot M1630 or M1630 Pro, turn the printer tools off: <b>Settings → General → Printer tools</b>, switch <span class="ui">I print on a Lancelot M1630 or M1630 Pro</span> off, or untick <b>View → Show printer tools</b>. OpenDTF is then for design and export only:</p>
@@ -206,7 +206,7 @@
   <li><b>Step size</b> for the film (1, 5 or 20 mm); the carriage has its own (5, 20 or 50 mm).</li>
   <li><b>Carriage</b> away from home or back toward it.</li>
   <li><b>Home &amp; cap:</b> parks the carriage and caps the head. Use it after moving the carriage.</li>
-  <li><b>Full maintenance:</b> two head cleanings, a nozzle check and 5 cm of film in one go (<a href="#full-maintenance">Maintenance</a>).</li>
+  <li><b>Full maintenance:</b> two head cleanings, a nozzle check and 50 mm of film in one go (<a href="#full-maintenance">Maintenance</a>).</li>
   <li><b>Maintenance:</b> nozzle check, head cleaning, power flush, load ink and cut film, each with its time (<a href="#maintenance">Maintenance</a>).</li>
 </ol>
 <p>Under the toolbar, the <b>options bar</b> changes with the tool. With Select it shows X, Y, W and H (with a link to keep proportions), <span class="ui">Shirt size ▾</span> (fit the selection to a shirt size; see <a href="#shirt-sizes">Shirt sizes</a>), align and distribute, <span class="ui">Selection / Media</span> (align to each other or to the media), bring forward / send backward, and rotate and flip. In a window narrower than about 1240 points the six align buttons, distribute and Selection / Media fold into one <span class="ui">Align ▾</span> menu, and below about 900 points the fields get narrower, so rotate and flip always stay in view.</p>
@@ -303,7 +303,7 @@
   <li><b>Align and distribute</b> to each other (<span class="ui">Selection</span>) or to the media (<span class="ui">Media</span>).</li>
   <li><b>Copies</b> adds more of the selected item. <b>Step and repeat</b> fills rows and columns.</li>
   <li><b>Auto-nest</b> packs everything onto the least film, by bounding box or by the artwork's real shape, with rotation.</li>
-  <li><b>Media:</b> a roll (13 in / 330 mm, 30 cm, 24 in / 610 mm, 60 cm, or custom) or a cut sheet (A4, A3, A3+, Letter, Tabloid, 13 × 19 in or custom). The <b>gap</b> between items is in Settings → Media &amp; layout; the start margin (<span class="ui">Print start from home</span>) is in Settings → Printers → Calibration.</li>
+  <li><b>Media:</b> a roll (13 in / 330 mm, 300 mm, 24 in / 610 mm, 600 mm, or custom) or a cut sheet (A4, A3, A3+, Letter, Tabloid, 13 × 19 in or custom). The <b>gap</b> between items is in Settings → Media &amp; layout; the start margin (<span class="ui">Print start from home</span>) is in Settings → Printers → Calibration.</li>
   <li><b>Long prints:</b> on a roll, a print can be as long as the film. OpenDTF streams it to the printer instead of building one huge job file. The sheet itself still has to fit in memory: OpenDTF uses at most a quarter of the computer's RAM for it (on an 8 GB computer, a 13-inch sheet about 3 m long). A longer sheet gets a message; print it as shorter sheets.</li>
 </ul>
 <figure><img src="../screenshots/gang-sheet.png" alt="Shape-aware auto-nest"><figcaption>Shape-aware auto-nest with rotation.</figcaption></figure>
@@ -487,8 +487,8 @@
 <h2>Color profiles</h2>
 <p>OpenDTF converts your artwork's colors to the printer's inks through a color profile:</p>
 <ul>
-  <li><b>The built-in M1630 profile,</b> the default. It's fitted to the printer's own profile package, about 1 ΔE2000 from it on average.</li>
-  <li><b>The printer's profile package</b> (<code>.pmm</code>), if you have it. OpenDTF finds and loads it on its own, or choose it with <span class="ui">Color → Load…</span>. Packages built for the "ISO Coated v2 (ECI)" reference also use that ICC profile. OpenDTF finds it in your system's color folders; it's a free download from eci.org.</li>
+  <li><b>The built-in profile,</b> the default, chosen by your printer model. The M1630 Pro's (<span class="ui">Built-in M1630 Pro profile</span>) is fitted to the Pro's own profile package, about 1 ΔE2000 from it on average. The original M1630's (<span class="ui">Built-in M1630 profile</span>) is fitted to the M1630's Colorbox profile, about 0.9 ΔE2000 from it on average; it has no curves or density settings yet. Change the model under <span class="ui">Printer</span> and the preview follows.</li>
+  <li><b>The printer's profile package</b> (<code>.pmm</code>) or another printer profile (<code>.icc</code>), optional: load it with <span class="ui">Color → Printer → Load…</span>. <span class="ui">Use built-in profile</span> goes back to the built-in one. Packages built for the "ISO Coated v2 (ECI)" reference also use that ICC profile. OpenDTF finds it in your system's color folders; it's a free download from eci.org.</li>
 </ul>
 
 <h2>Ink volume</h2>
@@ -532,7 +532,7 @@
 </ol>
 <p>With a system printer chosen, the dialog shows <span class="ui">Paper</span> (the printer's paper unless you pick another), small previews of each page as it will print, and <span class="ui">1 page · 100%</span> (with <span class="ui">· mirrored</span> when Mirror is on). If the sheet has white set to print, it adds <span class="ui">No white ink on this printer</span>. A sheet bigger than the paper shows one red line with both sizes; choose a bigger paper, or turn on Split pages. <span class="ui">Print</span> sends it to the printer and the status bar shows the job number.</p>
 <figure><img src="img/print-system.jpg" alt="The Print dialog with a printer on this computer chosen"><figcaption>The Print dialog with the Epson chosen: paper, the page preview, and the summary.</figcaption></figure>
-<p><b>Edit…</b> on a printer's row in Settings → Printers sets:</p>
+<p><b>Details…</b> on a printer's row in Settings → Printers sets:</p>
 <table class="wrap">
   <tr><th>Setting</th><th>What it does</th></tr>
   <tr><td>Paper</td><td>Letter, Legal, Tabloid, 13 × 19 in, A4, A3 or A3+.</td></tr>
@@ -544,7 +544,7 @@
 </table>
 <p><span class="ui">Print a size test</span> prints the 100 mm square described below. <span class="ui">Remove printer</span> takes it off the list (sheets set to it go back to the M1630). Each printer's row shows its paper and resolution, and its state from the computer: Ready, Printing, No paper, Off, Needs attention or Unknown.</p>
 <figure><img src="img/prefs-printers.jpg" alt="Settings, Printer, Printers"><figcaption>Settings → Printers: each printer, its settings in one line, and its state.</figcaption></figure>
-<p><b>Check the size once.</b> In the printer's <span class="ui">Edit…</span>, press <span class="ui">Print a size test</span>: it prints a 100 mm square with 1 cm marks, on that printer's paper with its margins and mirror. Measure it: it should be 100 mm both ways. If it comes out smaller, look for "fit to page" or a borderless enlargement in the printer's settings. From the command line, <code>opendtf print-system --ruler 100 --send</code> does the same (leave out <code>--send</code> to only see what it would do).</p>
+<p><b>Check the size once.</b> In the printer's <span class="ui">Details…</span>, press <span class="ui">Print a size test</span>: it prints a 100 mm square with 10 mm marks, on that printer's paper with its margins and mirror. Measure it: it should be 100 mm both ways. If it comes out smaller, look for "fit to page" or a borderless enlargement in the printer's settings. From the command line, <code>opendtf print-system --ruler 100 --send</code> does the same (leave out <code>--send</code> to only see what it would do).</p>
 <p><b>What's been tried:</b> Tried with an Epson ET-2803 on a Mac and a Windows PC; on both, the size test measured 100 mm both ways.</p>
 
 <h2 id="during">During a print</h2>
@@ -618,7 +618,7 @@
 <figure><img src="img/prefs-maintenance.jpg" alt="Settings, Maintenance"><figcaption>Settings → Printers → Maintenance: automatic head cleaning, then scheduled maintenance, white ink and the waste bottle.</figcaption></figure>
 <table class="wrap">
   <tr><th>Step</th><th>Time</th><th>What it does</th></tr>
-  <tr><td>Full maintenance</td><td>≈ 2 min</td><td>Two head cleanings, a nozzle check, then the film 5 cm forward. It ends capped.</td></tr>
+  <tr><td>Full maintenance</td><td>≈ 2 min</td><td>Two head cleanings, a nozzle check, then the film 50 mm forward. It ends capped.</td></tr>
   <tr><td>Nozzle check</td><td>≈ 20 s</td><td>Prints a test pattern to spot missing nozzles.</td></tr>
   <tr><td>Head cleaning</td><td>≈ 40 s</td><td>Suction, wipe and head flush. It ends capped.</td></tr>
   <tr><td>Power flush</td><td>≈ 50 s</td><td>A 5-second purge before a head cleaning, for clogged nozzles.</td></tr>
@@ -630,7 +630,7 @@
 <div class="callout tip"><b>Tip: fading colors</b>If a color starts to fade or band, run a nozzle check. If nozzles are missing, run a head cleaning and check again.</div>
 
 <h2 id="full-maintenance">Full maintenance</h2>
-<p><b>Printer menu → Full maintenance</b> runs a whole care routine in one go, in about 2 minutes: <b>two head cleanings</b>, a <b>nozzle check</b>, then the film <b>5 cm forward</b> so the check is easy to see, and <b>Home &amp; cap</b>. A confirmation lists the steps first. While it runs, the status bar shows the step (for example <span class="ui">Maintenance · step 2 of 5: Head cleaning</span>) with <span class="ui">Stop</span>, which finishes the step that's running and caps the head. If the printer is busy for a moment between steps, the run waits, up to 30 seconds. It's listed in the maintenance history, and a step that fails ends the run there, with the banner saying what to check. Use it at the start of the day, or after the printer has stood for a while.</p>
+<p><b>Printer menu → Full maintenance</b> runs a whole care routine in one go, in about 2 minutes: <b>two head cleanings</b>, a <b>nozzle check</b>, then the film <b>50 mm forward</b> so the check is easy to see, and <b>Home &amp; cap</b>. A confirmation lists the steps first. While it runs, the status bar shows the step (for example <span class="ui">Maintenance · step 2 of 5: Head cleaning</span>) with <span class="ui">Stop</span>, which finishes the step that's running and caps the head. If the printer is busy for a moment between steps, the run waits, up to 30 seconds. It's listed in the maintenance history, and a step that fails ends the run there, with the banner saying what to check. Use it at the start of the day, or after the printer has stood for a while.</p>
 
 <h2 id="moving">Moving the film and carriage</h2>
 <p>In the printer menu, <b>Film</b> and <b>Carriage</b> each have arrows and step sizes in millimeters; the same moves sit on the toolbar, beside the printer button. <b>Click</b> an arrow for one step. <b>Hold</b> it, and the film or carriage moves smoothly until you let go; pressing Esc or clicking outside the window stops it too. The carriage stops at the end of its travel, and one hold moves the film at most 100 mm (hold again to keep going). In the printer menu, the film moves forward only. Before moving, the cap tray goes down.</p>
@@ -658,13 +658,13 @@
 <p>Like Colorbox, OpenDTF cleans the head every <b>800 printed passes</b>, counted across jobs. You can choose Off, 400, 800 or 1600 in Settings → Printers → Maintenance. It waits for a safe point: after a pass that ends at the home side, and between items on a gang sheet when one is close. Then it parks, caps, cleans (≈ 45 s) and continues. <b>The film doesn't move, so the print stays in register.</b> The page also shows <span class="ui">Passes since last clean</span> (with <span class="ui">Reset</span>). Any head cleaning or power flush resets the count.</p>
 
 <h2 id="scheduled">Scheduled maintenance</h2>
-<p>An idle head dries out. <b>Scheduled maintenance</b> runs a head clean, a nozzle check and a film feed on its own, at set times, even overnight, so the head stays healthy on days you don't print. Turn on <span class="ui">Run maintenance on a schedule</span> in <b>Settings → Printers → Maintenance</b>. A schedule is ready to go: <b>every day at 1:00 AM and 1:00 PM</b>, a head clean, then a nozzle check, then 10 cm of film. Thanks to Ben for the idea.</p>
+<p>An idle head dries out. <b>Scheduled maintenance</b> runs a head clean, a nozzle check and a film feed on its own, at set times, even overnight, so the head stays healthy on days you don't print. Turn on <span class="ui">Run maintenance on a schedule</span> in <b>Settings → Printers → Maintenance</b>. A schedule is ready to go: <b>every day at 1:00 AM and 1:00 PM</b>, a head clean, then a nozzle check, then 100 mm of film. Thanks to Ben for the idea.</p>
 <figure><img src="img/prefs-maint-schedule.jpg" alt="Scheduled maintenance and its editor"><figcaption>Settings → Printers → Maintenance: a schedule and its editor: when it runs, its steps, and what happens if the printer is busy.</figcaption></figure>
 <p>Each schedule shows when it runs, its steps, and when it runs next. <span class="ui">Edit…</span> opens its editor; <span class="ui">Run now</span> runs it at once; its switch turns just that schedule off. Add up to four with <span class="ui">+ Add schedule</span>.</p>
 <table class="wrap">
   <tr><th>In the editor</th><th>Choices</th></tr>
   <tr><td>When</td><td><b>At set times</b> (up to six a day, in 30-minute steps), <b>Every few hours</b> (4, 6, 8, 12 or 24 h since the last run) or <b>After idle</b> (2 to 24 h with no print or maintenance), and the days it runs.</td></tr>
-  <tr><td>Steps, in order</td><td><b>Head clean</b> (Normal, or Strong: a power flush, then a head cleaning), <b>Nozzle check</b> and <b>Feed film</b> (5 to 20 cm), up to six. Move them with ↑ ↓. Every run ends with <b>Home &amp; cap</b>.</td></tr>
+  <tr><td>Steps, in order</td><td><b>Head clean</b> (Normal, or Strong: a power flush, then a head cleaning), <b>Nozzle check</b> and <b>Feed film</b> (50 to 200 mm), up to six. Move them with ↑ ↓. Every run ends with <b>Home &amp; cap</b>.</td></tr>
   <tr><td>If the printer is busy</td><td>How long to wait for a busy or switched-off printer before skipping the run (30 min to 4 h); whether to skip right after a print (the head was just used); and a 60-second heads-up first.</td></tr>
 </table>
 <p><b>When it runs.</b> Only when the printer is on, started and idle: never during a print, a cleaning or a move, and not while the queue has jobs. It waits for them, then runs. OpenDTF must be running, and the film loaded for the nozzle check and the feed. If the computer slept through a run, it runs when OpenDTF next opens, if that's within 6 hours; otherwise it's skipped. Turning a schedule on or changing it never runs a time that has already passed.</p>

@@ -82,6 +82,7 @@ impl State {
             black_knockout: 0.0,
             color: None,
             white_screen: None,
+            builtin_color: self.builtin_color(),
         };
         if self.lpi.test.ink == Ink::CmykGray {
             // No white: as the sheet's White off does it.

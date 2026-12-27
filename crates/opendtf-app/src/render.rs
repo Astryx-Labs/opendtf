@@ -4,7 +4,7 @@
 use image::{RgbaImage, imageops};
 use opendtf_protocol::job::{Job, pixel};
 use opendtf_rip::color::ColorOptions;
-use opendtf_rip::job::{CmykDrops, JobOptions, build_job};
+use opendtf_rip::job::{BuiltinColor, CmykDrops, JobOptions, build_job};
 use opendtf_rip::underbase::{SpotPlane, WhiteMode};
 
 /// Preview width in output pixels across the print.
@@ -42,6 +42,17 @@ pub struct Settings {
     pub color: Option<ColorOptions>,
     /// Halftoned white underbase (`None` = solid white).
     pub white_screen: Option<opendtf_rip::underbase::WhiteScreen>,
+    /// The built-in color model used without a printer profile: the
+    /// printer model's own.
+    pub builtin_color: BuiltinColor,
+}
+
+/// The built-in color model for a printer profile's `[color] builtin`.
+pub fn builtin_color_for(c: opendtf_protocol::printers::ColorBuiltin) -> BuiltinColor {
+    match c {
+        opendtf_protocol::printers::ColorBuiltin::M1630Pro => BuiltinColor::M1630,
+        opendtf_protocol::printers::ColorBuiltin::M1630Original => BuiltinColor::M1630Original,
+    }
 }
 
 impl Default for Settings {
@@ -60,6 +71,7 @@ impl Default for Settings {
             black_knockout: 0.1,
             color: None,
             white_screen: None,
+            builtin_color: BuiltinColor::M1630,
         }
     }
 }
@@ -219,8 +231,8 @@ pub fn job_options(s: &Settings, dpi_x: u32, dpi_y: u32) -> JobOptions {
     opt.underbase.dark_reduce = s.dark_reduce;
     opt.underbase.black_knockout = (s.black_knockout.clamp(0.0, 1.0) * 255.0).round() as u8;
     opt.color = s.color.clone();
-    // Without a printer profile: OpenDTF's built-in M1630 profile.
-    opt.builtin_color = opendtf_rip::job::BuiltinColor::M1630;
+    // Without a printer profile: OpenDTF's built-in profile for this model.
+    opt.builtin_color = s.builtin_color;
     opt.white_screen = s.white_screen;
     opt
 }

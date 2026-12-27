@@ -903,18 +903,36 @@ pub fn white_ink() -> opendtf_usb::maint::WhiteTiming {
 
 /// The printer model from the preferences, for every printer the app opens
 /// (`None`: not chosen yet; the app refuses printing and maintenance then).
+#[cfg(not(test))]
 static MODEL: Mutex<Option<opendtf_protocol::model::PrinterModel>> = Mutex::new(None);
 
+// Tests run in parallel and each sets its own model: one per test thread,
+// so a test choosing the original M1630 can't change another's print.
+#[cfg(test)]
+thread_local! {
+    static MODEL: Mutex<Option<opendtf_protocol::model::PrinterModel>> =
+        const { Mutex::new(None) };
+}
+
+fn with_model<T>(f: impl FnOnce(&Mutex<Option<opendtf_protocol::model::PrinterModel>>) -> T) -> T {
+    #[cfg(not(test))]
+    return f(&MODEL);
+    #[cfg(test)]
+    return MODEL.with(f);
+}
+
 pub fn set_model(m: Option<opendtf_protocol::model::PrinterModel>) {
-    if let Ok(mut w) = MODEL.lock() {
-        *w = m;
-    }
+    with_model(|w| {
+        if let Ok(mut w) = w.lock() {
+            *w = m;
+        }
+    })
 }
 
 /// The model in use; the Pro if none is set (the app never drives an
 /// unset printer: [`crate::State::refuse_no_model`]).
 pub fn model() -> opendtf_protocol::model::PrinterModel {
-    MODEL.lock().ok().and_then(|w| *w).unwrap_or_default()
+    with_model(|w| w.lock().ok().and_then(|w| *w).unwrap_or_default())
 }
 
 /// "pass k/N: …" → k.

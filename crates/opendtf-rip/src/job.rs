@@ -69,6 +69,10 @@ pub enum BuiltinColor {
     /// the printer's own profile package, limits included. Use with a 100 %
     /// `dot_max`.
     M1630,
+    /// OpenDTF's fitted original M1630 model
+    /// ([`crate::builtin_m1630_original`]): close to its Colorbox equipment
+    /// profile, limits included. Use with a 100 % `dot_max`.
+    M1630Original,
 }
 
 impl Default for JobOptions {
@@ -254,6 +258,9 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
         (Some(f), _) => f(src, kcmy),
         (None, BuiltinColor::Naive) => separation::naive_rows(src, opt.gcr, opt.ink_limit, kcmy),
         (None, BuiltinColor::M1630) => crate::builtin_m1630::separate_rows(src, kcmy),
+        (None, BuiltinColor::M1630Original) => {
+            crate::builtin_m1630_original::separate_rows(src, kcmy)
+        }
     };
 
     // The ink cap and volume scale each CMYK tone before halftoning
@@ -357,7 +364,7 @@ mod tests {
 
     #[test]
     fn builds_a_parseable_job_with_vendor_geometry() {
-        // 1 cm × 1 cm opaque black on a transparent 2 cm canvas.
+        // 10 × 10 mm opaque black on a transparent 20 mm canvas.
         let img = RgbaImage::from_fn(236, 236, |x, y| {
             let inside = (59..177).contains(&x) && (59..177).contains(&y);
             Rgba([0, 0, 0, if inside { 255 } else { 0 }])

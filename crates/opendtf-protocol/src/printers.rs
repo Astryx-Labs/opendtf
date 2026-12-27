@@ -70,7 +70,53 @@ pub struct ProfileFile {
     #[serde(default)]
     pub cutter: CutterSection,
     #[serde(default)]
+    pub color: ColorSection,
+    #[serde(default)]
     pub text: TextSection,
+}
+
+/// `[color]`: the built-in color model used when no printer profile
+/// package is loaded.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ColorSection {
+    /// `"m1630-pro"` (the default) or `"m1630-original"`.
+    pub builtin: Option<String>,
+}
+
+/// Which of OpenDTF's fitted built-in color models a printer uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColorBuiltin {
+    /// Fitted to the M1630 Pro's profile package.
+    #[default]
+    M1630Pro,
+    /// Fitted to the original M1630's Colorbox equipment profile.
+    M1630Original,
+}
+
+impl ColorBuiltin {
+    pub fn key(self) -> &'static str {
+        match self {
+            ColorBuiltin::M1630Pro => "m1630-pro",
+            ColorBuiltin::M1630Original => "m1630-original",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "m1630-pro" => Some(ColorBuiltin::M1630Pro),
+            "m1630-original" => Some(ColorBuiltin::M1630Original),
+            _ => None,
+        }
+    }
+
+    /// How the Color section names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            ColorBuiltin::M1630Pro => "Built-in M1630 Pro profile",
+            ColorBuiltin::M1630Original => "Built-in M1630 profile",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -183,6 +229,8 @@ pub struct CutterSection {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TextSection {
+    /// One line on where the profile stands (shown with its status).
+    pub status: Option<String>,
     pub motion: Option<String>,
     pub pump: Option<String>,
     pub cutter: Option<String>,
@@ -279,6 +327,10 @@ pub struct Printer {
     /// Added to every print origin (both directions), encoder counts.
     pub origin_offset_counts: i32,
     pub cutter: bool,
+    /// The built-in color model without a profile package.
+    pub color_builtin: ColorBuiltin,
+    /// `[text] status`: where the profile stands, in one line.
+    pub status_text: Option<String>,
     pub motion_text: String,
     pub pump_text: String,
     pub cutter_text: String,
@@ -666,6 +718,21 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
         }
     };
 
+    // Built-in color.
+    let color_builtin = match file.color.builtin.as_deref() {
+        None => ColorBuiltin::default(),
+        Some(k) => match ColorBuiltin::parse(k) {
+            Some(c) => c,
+            None => {
+                err(
+                    &mut notes,
+                    format!("color.builtin {k:?}: use \"m1630-pro\" or \"m1630-original\""),
+                );
+                ColorBuiltin::default()
+            }
+        },
+    };
+
     // Cutter.
     let cutter = file.cutter.present && be.has_cutter;
     if !file.cutter.present {
@@ -701,6 +768,7 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
         source: source.map(str::to_string),
         head_model: file.head.model.clone(),
         head_layout: file.head.layout.clone(),
+        status_text: file.text.status.clone(),
         motion_text: file.text.motion.clone().unwrap_or_else(|| {
             if speeds {
                 "High / Medium / Low".into()
@@ -730,6 +798,7 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
         print_start_mm: start,
         origin_offset_counts: origin_offset,
         cutter,
+        color_builtin,
         warnings,
     };
     Ok((printer, notes))
@@ -1345,6 +1414,33 @@ mod tests {
             n += 1;
         }
         assert!(n >= 4, "{n} profiles");
+    }
+
+    #[test]
+    fn each_m1630_names_its_built_in_color() {
+        assert_eq!(
+            check(ORIG, None).unwrap().0.color_builtin,
+            ColorBuiltin::M1630Original
+        );
+        assert_eq!(
+            check(PRO, None).unwrap().0.color_builtin,
+            ColorBuiltin::M1630Pro
+        );
+        assert_eq!(
+            check(ORIG, None).unwrap().0.status_text.as_deref(),
+            Some(
+                "It has printed on a real M1630, but print position, Measure… and color still \
+                 need work."
+            )
+        );
+        // Absent: the Pro's. Unknown: refused.
+        let t = PRO.replace("[color]\nbuiltin = \"m1630-pro\"\n", "");
+        assert_eq!(
+            check(&t, None).unwrap().0.color_builtin,
+            ColorBuiltin::M1630Pro
+        );
+        let e = errors(&with(PRO, "builtin = \"m1630-pro\"", "builtin = \"epson\""));
+        assert!(e.iter().any(|m| m.contains("color.builtin")), "{e:?}");
     }
 
     /// The origin offset: 720 for the original M1630, 0 for the Pro,

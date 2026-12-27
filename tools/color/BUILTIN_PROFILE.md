@@ -1,4 +1,8 @@
-# The built-in M1630 Pro color profile
+# The built-in M1630 color profiles
+
+Two models, one per printer, chosen by the printer profile's `[color] builtin`: the M1630 Pro's
+(sections 1–5) and the original M1630's (section 6). Both run the same code
+(`builtin_m1630::Model`).
 
 Question: can OpenDTF print accurate color with no printer profile package (`.pmm`) and no ISO Coated
 v2 file, so color works out of the box?
@@ -7,8 +11,9 @@ Answer: **yes, closely.** `opendtf_rip::builtin_m1630` is a compact model fitted
 owner confirmed matches the artwork on the printer (2026-12-19): sRGB → ISO Coated v2 (ECI),
 Perceptual → the package's device link → its calibration curves → its 180 % total ink limit, at a
 100 % ink cap. Against that route, measured through the printer's own profile, it is on average about
-**1 ΔE2000** away (table below). The app uses it whenever no package is loaded; a loaded package is
-still used exactly as before.
+**1 ΔE2000** away (table below). The app uses it whenever no package is loaded. OpenDTF never looks for
+or loads a package on its own (since 1.11.0); one the user loads under Color → Printer → Load… is
+used exactly as before.
 
 ## 1. Model (OpenDTF's own form)
 
@@ -63,7 +68,7 @@ the same design with the built-in profile and with the package loaded; the built
    level (5 169 colors) for fitting, a 13-level grid for checking, and Lab through the printer profile
    (`color::ink_to_lab`).
 2. `tools/color/builtin_fit/fit.py` (numpy) fits the lattice and prints the constants; it reproduces
-   `LATTICE` exactly.
+   `LATTICE` exactly. The example's `fit` mode is the same fit in Rust (no numpy).
 
 ## 4. Clean room
 
@@ -83,3 +88,98 @@ sampled data is shipped or committed. The owner decided on this approach for out
   own package.
 * The CLI keeps the old naive conversion by default (`JobOptions::builtin_color = Naive`), so its
   jobs stay byte-identical; the app uses the built-in M1630 profile.
+
+## 6. The original M1630
+
+`opendtf_rip::builtin_m1630_original`, used when the printer model is the original M1630
+(`profiles/lancelot-m1630.toml`: `[color] builtin = "m1630-original"`). The Pro keeps its own model,
+byte for byte (test `the_pro_separates_exactly_as_before`).
+
+### The route it copies
+
+A working original M1630 prints from Colorbox with: RGB profile sRGB IEC61966-2.1, CMYK profile
+Coated FOGRA39, equipment profile **v720x1080-DTF-4C**, Perceptual, maximum ink 100 % on every
+channel. RGB art goes straight from sRGB to the equipment profile (the CMYK profile only matters for
+CMYK art), so the route is: **sRGB → equipment profile (Perceptual, no black point compensation) →
+raw K C M Y at a 100 % cap.**
+
+The equipment profile, inspected (a user's own file; never committed):
+
+* ICC v4.3 output profile (`prtr`), CMYK data, Lab connection space, made by MainTop (creator and
+  CMM `MTCM`), 2025-05-13. Media white L\* ≈ 92, black point Y ≈ 2.8 %.
+* A2B0/1/2: `mAB` with a 17 × 17 × 17 × 17 table, identity curves.
+* B2A0 (Perceptual): `mBA` with a 25³ table and 4 096-entry input curves; B2A1/B2A2 have identity
+  curves. No matrix stage, no separate output curves, so no per-ink curves or density table.
+* A private `MTEC` tag (MainTop's editor): three CMYK replacement points with a blend percent
+  (CMY 100 → 53/60/65/69, K 100 → K 100, C 100 → 83/1/7/0). Their effect is already in the tables
+  the route samples; OpenDTF reads nothing from the tag.
+* **Limits implied by B2A0:** over 5 169 + 2 453 samples the largest total ink is **250 %** and the
+  largest K **0.90**. The model clips to exactly those (`TOTAL_LIMIT` 2.5, K 0.9). Colorbox's own
+  "Maximum ink" was 100 % per channel, so no other limit applies.
+
+Colorbox's density sliders (K 0.30, C 0.10, M 0.40, Y 0.10 on that printer) aren't in the profile and
+their meaning isn't known, so the model leaves them out.
+
+### Model
+
+The Pro's shape (5³ lattice, inks to the power 0.8, power 1.25 back, white pinned) with different
+knots, chosen by the check grid:
+
+| Knots | Mean | p95 | Max | Dark warm tones (mean / max) |
+|---|---|---|---|---|
+| 0/.2/.4/.65/1 (the Pro's) | 1.01 | 2.51 | 4.87 | 1.72 / 3.49 |
+| 0/.25/.5/.75/1 | 0.89 | 2.04 | 4.93 | – |
+| 0/.2/.45/.7/1 | 0.86 | 2.11 | 4.46 | 3.19 / 4.48 |
+| **0/.3/.55/.8/1** | **0.85** | **2.02** | **4.31** | **1.88 / 3.31** |
+
+This profile bends most in the mid tones and highlights, so the knots sit higher than the Pro's.
+
+### Accuracy (live test `builtin_m1630_original::close_to_the_equipment_route`)
+
+Lab of both separations through the equipment profile (relative colorimetric), ΔE2000:
+
+| Set | n | Mean | p95 | Max |
+|---|---|---|---|---|
+| Check grid (13 levels per axis, not fitted on) | 2 197 | 0.87 | 2.09 | 4.31 |
+| Grays (every 5 levels) | 52 | 0.71 | 1.50 | 1.64 |
+| Skin tones | 6 | 1.05 | 1.74 | 1.74 |
+| Primaries and secondaries | 6 | 0.36 | 0.62 | 0.62 |
+| Saturated mixes | 6 | 0.38 | 0.94 | 0.94 |
+| Dark warm tones | 6 | 1.88 | 3.31 | 3.31 |
+
+The test asserts mean < 1.2 and p95 < 2.5 on the check grid and mean < 1.2 on grays. As for the Pro,
+these are model differences, not printed measurements.
+
+### Inks against the Pro
+
+| Color | Equipment route (K C M Y) | Original model | Pro model |
+|---|---|---|---|
+| Cyan | 0 / 0.42 / 0.01 / 0.15 | 0 / 0.42 / 0.01 / 0.15 | 0 / 0.12 / 0 / 0.07 |
+| Magenta | 0 / 0.11 / 0.75 / 0.02 | 0 / 0.10 / 0.76 / 0.02 | 0 / 0.07 / 0.31 / 0 |
+| Yellow | 0 / 0.01 / 0 / 0.94 | 0 / 0.01 / 0 / 0.93 | 0 / 0.01 / 0.01 / 0.43 |
+| Black | 0.90 / 0.28 / 0.50 / 0.57 | 0.90 / 0.40 / 0.38 / 0.51 | 0.23 / 0.25 / 0.15 / 0.21 |
+| Red | 0 / 0 / 0.95 / 0.88 | 0 / 0 / 0.98 / 0.94 | 0 / 0.01 / 0.65 / 0.26 |
+| Blue | 0 / 0.92 / 0.46 / 0 | 0 / 0.94 / 0.46 / 0 | 0 / 0.29 / 0.21 / 0.02 |
+| Mid gray (128) | 0.10 / 0.43 / 0.35 / 0.35 | 0.10 / 0.43 / 0.35 / 0.36 | 0.05 / 0.08 / 0.07 / 0.08 |
+
+The original's profile lays down two to four times the Pro package's ink: its secondaries run near
+full strength and its grays are mostly C, M and Y. That is the equipment profile's own behavior,
+which the model reproduces. A Wellprint print on that printer measured about 0.25 C in mixed areas,
+between the two; a test print is the real check.
+
+### Limits
+
+* No per-ink curves and no density settings: the profile has none, and Colorbox's density sliders
+  aren't understood yet.
+* Fitted to one printer's profile (v720x1080-DTF-4C, 720 × 1080 dpi DTF film, 4 colors). Other inks
+  or films may differ; load their own profile.
+* The other limits of section 5 apply (sources treated as sRGB, no soft proof without a profile).
+
+### Reproduce
+
+```
+OPENDTF_EQUIPMENT=…/v720x1080-DTF-4C_mt.icm cargo run --release -p opendtf-rip --example builtin_color_sample -- sample train.csv 17
+… -- sample check.csv 13
+OPENDTF_FIT_KNOTS=0,0.3,0.55,0.8,1 OPENDTF_FIT_LIMIT=2.5 OPENDTF_FIT_KMAX=0.9 … -- fit train.csv check.csv > lattice.txt
+… -- report
+```

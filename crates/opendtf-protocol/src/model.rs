@@ -94,6 +94,11 @@ impl PrinterModel {
         self.printer().print_start_mm
     }
 
+    /// The built-in color model used without a profile package.
+    pub fn color_builtin(self) -> crate::printers::ColorBuiltin {
+        self.printer().color_builtin
+    }
+
     /// Encoder counts added to every print origin (see
     /// [`crate::printers::CarriageSection::origin_offset_counts`]).
     pub fn origin_offset(self) -> i32 {

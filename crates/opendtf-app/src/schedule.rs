@@ -87,11 +87,7 @@ impl Step {
 }
 
 fn fmt_mm(mm: u32) -> String {
-    if mm.is_multiple_of(10) {
-        format!("{} cm", mm / 10)
-    } else {
-        format!("{mm} mm")
-    }
+    format!("{mm} mm")
 }
 
 /// One schedule.
@@ -117,7 +113,7 @@ pub struct Schedule {
 
 impl Default for Schedule {
     /// The idea it came from: twice a day, a clean, a nozzle check and
-    /// 10 cm of film.
+    /// 100 mm of film.
     fn default() -> Self {
         Self {
             on: true,
@@ -295,7 +291,7 @@ impl Schedule {
         }
     }
 
-    /// "Head clean → Nozzle check → Feed 10 cm".
+    /// "Head clean → Nozzle check → Feed 100 mm".
     pub fn steps_line(&self) -> String {
         self.steps
             .iter()
@@ -434,6 +430,27 @@ impl Outcome {
     }
 }
 
+/// A history line as shown: entries saved before 1.11.0 said "Feed 10 cm";
+/// OpenDTF shows millimeters ("Feed 100 mm"). The saved text is unchanged.
+pub fn history_text(what: &str) -> String {
+    let mut out = String::new();
+    let mut rest = what;
+    while let Some(i) = rest.find("Feed ") {
+        out.push_str(&rest[..i + 5]);
+        rest = &rest[i + 5..];
+        let n = rest.bytes().take_while(u8::is_ascii_digit).count();
+        match (rest[..n].parse::<u32>(), rest[n..].strip_prefix(" cm")) {
+            (Ok(cm), Some(after)) if n > 0 => {
+                out.push_str(&format!("{} mm", cm * 10));
+                rest = after;
+            }
+            _ => {}
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryEntry {
     /// Seconds since 1970.
@@ -497,7 +514,7 @@ pub const STEP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 pub const FULL_MAINTENANCE: usize = usize::MAX;
 
 /// Full maintenance: two head cleanings, a nozzle check, then the film
-/// 5 cm forward (and Home & cap, as every run).
+/// 50 mm forward (and Home & cap, as every run).
 pub const FULL_STEPS: [Step; 4] = [
     Step::Clean,
     Step::Clean,
@@ -1064,7 +1081,7 @@ impl State {
         self.full_maint_confirm = true;
     }
 
-    /// Full maintenance confirmed: two cleanings, a nozzle check, 5 cm of
+    /// Full maintenance confirmed: two cleanings, a nozzle check, 50 mm of
     /// film, then Home & cap, with the scheduled runs' Stop and history.
     pub fn confirm_full_maint(&mut self) {
         self.full_maint_confirm = false;
@@ -1238,7 +1255,14 @@ mod tests {
     fn the_default_is_bens_twice_a_day_clean_check_and_feed() {
         let s = Schedule::default();
         assert_eq!(s.summary(), "Every day at 1:00 AM and 1:00 PM");
-        assert_eq!(s.steps_line(), "Head clean → Nozzle check → Feed 10 cm");
+        assert_eq!(s.steps_line(), "Head clean → Nozzle check → Feed 100 mm");
+        // History saved before 1.11.0 shows in millimeters too.
+        assert_eq!(
+            history_text("Scheduled: Head clean → Feed 10 cm → Feed 5 cm"),
+            "Scheduled: Head clean → Feed 100 mm → Feed 50 mm"
+        );
+        assert_eq!(history_text("Feed 70 mm"), "Feed 70 mm");
+        assert_eq!(history_text("Feed film"), "Feed film");
     }
 
     #[test]

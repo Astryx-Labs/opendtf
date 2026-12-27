@@ -1639,13 +1639,13 @@ mod tests {
     }
 
     /// The CAPTURE009 job: 2559 × 855 px, 5 channels, inked rows 144..=710
-    /// (1 cm patches from Y0 = 144).
+    /// (10 mm patches from Y0 = 144).
     fn capture_009_job() -> Vec<u8> {
         make_job(2559, 855, |c, x, y| {
             if !(144..=710).contains(&y) || x >= 2400 {
                 return 0;
             }
-            // 1 cm (283 px) patches per channel, all channels across.
+            // 10 mm (283 px) patches per channel, all channels across.
             if (x / 283 + c) % 2 == 0 || c == 4 {
                 3
             } else {

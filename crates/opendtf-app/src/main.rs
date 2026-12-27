@@ -1611,8 +1611,6 @@ pub struct State {
     /// Shirt size ▾, One copy per size… and Settings › Media & layout › Shirt sizes.
     pub shirt: shirt::ShirtUi,
     prepare_job: Latest<Result<print::Prepared, String>>,
-    /// Start-up's search for printer profile packages.
-    printer_scan: Latest<Vec<PathBuf>>,
     /// Artwork and projects loading on workers.
     imports: importer::Imports,
     /// The running job's progress, written by the print worker.
@@ -1854,7 +1852,6 @@ impl Default for State {
             pricing_fields: pricing::Fields::default(),
             shirt: shirt::ShirtUi::default(),
             prepare_job: Latest::default(),
-            printer_scan: Latest::default(),
             imports: Default::default(),
             print_progress: None,
             device: device::Handle::default(),
@@ -1911,11 +1908,6 @@ impl State {
         // Tests never read or write the real settings folder.
         if !headless() && !cfg!(test) {
             s.color.load_saved();
-            if s.color.wants_auto_printer() {
-                // Looking through Downloads, Desktop, Documents (and the
-                // vendor's folders on Windows) can take seconds: on a worker.
-                s.printer_scan.request((), |()| color::printer_candidates());
-            }
             s.printer_profile_defaults();
             if let Some(dir) = project::settings_dir() {
                 s.project.open_store(&dir);
@@ -1964,34 +1956,6 @@ impl State {
                 }
             }
         }
-    }
-
-    /// The start-up search for a printer profile finished: load the best
-    /// package found (unless one was chosen meanwhile).
-    fn poll_printer_scan(&mut self) -> bool {
-        let Some(found) = self.printer_scan.take() else {
-            return false;
-        };
-        let clean = !self.is_dirty();
-        let Some(p) = self.color.auto_printer_from(found) else {
-            return false;
-        };
-        self.message = Some(format!(
-            "Loaded your printer profile {} (Color → Printer to change it).",
-            p.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        ));
-        self.color.save();
-        self.printer_profile_defaults();
-        for i in 0..self.items.len() {
-            self.enqueue(i);
-        }
-        // Part of starting up, not an edit.
-        if clean {
-            self.project.mark_saved(self.fingerprint());
-        }
-        true
     }
 
     pub fn scan_usb(&mut self) {
@@ -5750,7 +5714,19 @@ impl State {
             black_knockout: self.print.black_knockout,
             color: self.color.options_for(&it.source),
             white_screen: self.print.white_screen,
+            builtin_color: self.builtin_color(),
         }
+    }
+
+    /// The built-in color model of the printer in use (the Pro's until a
+    /// model is chosen).
+    pub fn builtin_color(&self) -> opendtf_rip::job::BuiltinColor {
+        render::builtin_color_for(self.color_builtin())
+    }
+
+    /// [`Self::builtin_color`] as the printer profile names it.
+    pub fn color_builtin(&self) -> opendtf_protocol::printers::ColorBuiltin {
+        self.active_model().unwrap_or_default().color_builtin()
     }
 
     /// Change color management: save the choice and re-render every item.
@@ -6552,7 +6528,6 @@ fn main() {
             update::set_waker(waker.clone());
             s.settle.set_waker(waker.clone());
             s.prepare_job.set_waker(waker.clone());
-            s.printer_scan.set_waker(waker.clone());
             s.queue_prep.set_waker(waker.clone());
             s.gang.job.set_waker(waker.clone());
             s.export.set_waker(waker.clone());
@@ -6595,7 +6570,6 @@ fn main() {
             changed |= s.tick_message(tx);
             changed |= s.poll_update();
             changed |= s.poll_updater();
-            changed |= s.poll_printer_scan();
             changed |= s.poll_imports();
             changed |= project::tick(s, tx);
             changed |= s.poll_hot_folder();

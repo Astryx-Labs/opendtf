@@ -1,6 +1,6 @@
 # The original (non-Pro) Lancelot M1630. Values from a USB capture of the
-# vendor's Wellprint software on a user's printer (2026-12-26). Not yet tried
-# with OpenDTF on a real M1630: watch the first head clean and the first print.
+# vendor's Wellprint software on a user's printer (2026-12-26). It has printed
+# on a real M1630, but print position, Measure… and color still need work.
 
 [printer]
 id = "m1630"
@@ -44,7 +44,13 @@ origin_offset_counts = 720
 [cutter]
 present = false
 
+[color]
+# Fitted to an original M1630's Colorbox equipment profile
+# (v720x1080-DTF-4C); see tools/color/BUILTIN_PROFILE.md.
+builtin = "m1630-original"
+
 [text]
+status = "It has printed on a real M1630, but print position, Measure… and color still need work."
 motion = "Wellprint's speed (one speed for now)"
 pump = "The pump signal this printer expects, with Wellprint's timings"
 cutter = "Off until tested (cut by hand)"

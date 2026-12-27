@@ -2459,7 +2459,7 @@ struct PrintSystemArgs {
     to_file: Option<PathBuf>,
 }
 
-/// A length like `4in`, `100mm` or `10cm`, in inches.
+/// A length like `4in` or `100mm` (`10cm` is accepted too), in inches.
 fn parse_length_in(s: &str) -> Option<f32> {
     let t = s.trim().to_ascii_lowercase();
     let (v, k) = if let Some(v) = t.strip_suffix("mm") {

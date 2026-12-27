@@ -14,9 +14,9 @@ pub enum MediaKind {
 /// Roll width presets (mm); the last entry is "Custom".
 pub const ROLL_WIDTHS: [(&str, f32); 5] = [
     ("13 in · 330 mm", 330.2),
-    ("30 cm", 300.0),
+    ("300 mm", 300.0),
     ("24 in · 610 mm", 609.6),
-    ("60 cm", 600.0),
+    ("600 mm", 600.0),
     ("Custom", 0.0),
 ];
 

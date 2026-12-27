@@ -520,7 +520,7 @@ mod tests {
         let exact = Estimate::from_plan(&prep.plan, s.roll_mm);
         assert!(exact.ink_ml[2] > 0.0 && exact.ink_ml[4] > 0.0, "{exact:?}");
         assert_eq!(exact.passes, prep.plan.passes);
-        // White can't exceed full large drops on both white rows over 4 cm².
+        // White can't exceed full large drops on both white rows over 400 mm².
         let full = 20.0 / 25.4 * 720.0 * (20.0 / 25.4 * 1440.0) * LARGE_PL * 1e-9 * 2.0;
         assert!(
             exact.ink_ml[4] <= full * 1.01,

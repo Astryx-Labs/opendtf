@@ -912,10 +912,12 @@ fn status_line(m: opendtf_protocol::model::PrinterModel) -> String {
              tested by the team."
                 .into()
         }
-        (_, Status::Alpha) => format!(
-            "Not yet tried on a real {}: watch the first head clean and the first print.",
-            p.short_name
-        ),
+        (_, Status::Alpha) => p.status_text.clone().unwrap_or_else(|| {
+            format!(
+                "Not yet tried on a real {}: watch the first head clean and the first print.",
+                p.short_name
+            )
+        }),
     }
 }
 
@@ -1717,7 +1719,7 @@ fn sys_edit_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(
             text(
                 "In the printer's own settings, turn color adjustment off and choose high \
-                 quality once. Print a size test prints a 100 mm square with 1 cm marks: \
+                 quality once. Print a size test prints a 100 mm square with 10 mm marks: \
                  measure it, it should be 100 mm both ways.",
             )
             .font(CAPTION)

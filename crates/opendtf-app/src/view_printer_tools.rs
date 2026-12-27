@@ -63,8 +63,8 @@ impl WelcomeCard {
                 "Lancelot M1630 Pro. Printing, maintenance, white ink and start-up."
             }
             WelcomeCard::Printer(opendtf_protocol::model::PrinterModel::Original) => {
-                "The original (non-Pro) M1630. Not yet tried on a real M1630: watch the first head \
-                 clean and the first print."
+                "The original (non-Pro) M1630. It has printed on a real M1630, but print \
+                 position, Measure… and color still need work."
             }
             WelcomeCard::Printer(m) => m.printer().name.as_str(),
             WelcomeCard::NoPrinter => {

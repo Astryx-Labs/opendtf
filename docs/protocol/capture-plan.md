@@ -45,12 +45,12 @@ Use a large snap length and kernel buffer, or the 2 MiB raster URBs get cut to 6
 | 004 | Head clean: normal | Maintenance command |
 | 005 | Head clean: strong (if offered) | Command parameter diff vs 004 |
 | 006 | Carriage / feed moves from the UI (each direction, separately) | Motion commands |
-| 007 | Print a **1×1 cm solid K square**, lowest quality / fastest mode | Smallest real raster job |
+| 007 | Print a **10 × 10 mm solid K square**, lowest quality / fastest mode | Smallest real raster job |
 | 008 | Same as 007, but **C** | Channel ordering |
 | 009 | Same, **M**, **Y**, **W** (one capture each) | Channel ordering |
 | 010 | 007 at each resolution / pass setting the UI offers | Mode selection fields |
 | 011 | A single **1-pixel vertical line**, then a **1-pixel horizontal line** | Nozzle/weave mapping |
-| 012 | 007 shifted 1 cm right on the page | X-offset encoding |
+| 012 | 007 shifted 10 mm right on the page | X-offset encoding |
 | 013 | Every settings dialog: open, change nothing, close | Read-out of on-board parameters |
 | 014 | Cancel a job mid-print | Abort sequence |
 | 015 | Error states: lid open, out of film (if safe) | Status bits |

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-dot pass assignment, vendor vs OpenDTF, for the capture-009 job (KCMYRGW 1 cm patches).
+"""Per-dot pass assignment, vendor vs OpenDTF, for the capture-009 job (KCMYRGW 10 mm patches).
 
 Both sides are decoded from **pass buffers** with the same raster layout (tools/raster_model.py, double_white/decode.py):
 
