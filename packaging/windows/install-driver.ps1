@@ -6,7 +6,7 @@
 # If the printer is plugged in, it is switched to WinUSB now, also from the
 # Lancelot driver (Cypress CyUSB3): the vendor's software (Colorbox) then can't
 # reach it until you switch back with restore-vendor-driver.ps1 (or OpenDTF
-# Preferences > Printer > Connection). If it isn't plugged in, the driver is
+# Settings > Printer > Connection). If it isn't plugged in, the driver is
 # added to Windows' driver store for when it is; on a PC that also has the
 # Lancelot driver, Windows may still pick that one, so plug the printer in and
 # run this again.
@@ -318,12 +318,12 @@ do {
 } while ((Get-Date) -lt $deadline)
 
 if ($service -eq 'winusb') {
-    Show-Message "The printer now uses OpenDTF's driver. Open OpenDTF to print. To print from Colorbox again, switch back in OpenDTF Preferences > Printer > Connection." 'Information'
+    Show-Message "The printer now uses OpenDTF's driver. Open OpenDTF to print. To print from Colorbox again, switch back in OpenDTF Settings > Printer > Connection." 'Information'
     exit 0
 }
 if (-not $printer) {
     Show-Message "OpenDTF's driver is installed; it will be used when you plug in the printer. If Colorbox's driver is also installed, run this again with the printer connected." 'Information'
     exit 4
 }
-Show-Message "OpenDTF's driver is installed, but the printer didn't switch yet. Close Colorbox, then in OpenDTF use Preferences > Printer > Connection > Use with OpenDTF (or run this again)." 'Warning'
+Show-Message "OpenDTF's driver is installed, but the printer didn't switch yet. Close Colorbox, then in OpenDTF use Settings > Printer > Connection > Use with OpenDTF (or run this again)." 'Warning'
 exit 2

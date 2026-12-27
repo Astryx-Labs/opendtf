@@ -250,7 +250,7 @@ pub const SERIES_NAME: &str = "M1630-series printer";
 /// Why the printer can't be opened although it is on USB. On Windows that is
 /// usually the driver: OpenDTF needs WinUSB, which the installer sets up.
 pub const NO_ACCESS: &str = if cfg!(windows) {
-    "OpenDTF can't open the printer: it probably uses the Lancelot driver (for Colorbox) or none. Switch it in Preferences → Printer → Connection → Use with OpenDTF; or another program is using it."
+    "OpenDTF can't open the printer: it probably uses the Lancelot driver (for Colorbox) or none. Switch it in Settings › Printer › Connection › Use with OpenDTF; or another program is using it."
 } else {
     "The printer is in use by another program (the opendtf CLI?)."
 };

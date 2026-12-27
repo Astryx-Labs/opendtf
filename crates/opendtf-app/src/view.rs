@@ -562,7 +562,7 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
             "Switch to OpenDTF driver…",
             "",
             "Switch the printer's USB driver from the Lancelot driver to OpenDTF's (Windows asks \
-             for permission). Colorbox can't print until you switch back in Preferences → Printer → Connection.",
+             for permission). Colorbox can't print until you switch back in Settings › Printer › Connection.",
             crate::driver::can_switch(),
             |s| s.switch_driver(crate::driver::Target::OpenDtf),
         ));

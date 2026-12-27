@@ -2183,10 +2183,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.9.0");
+    s.scene_version = Some("1.9.1");
     let r = crate::update::Release {
-        tag: "v1.9.1".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.9.1".into(),
+        tag: "v1.9.2".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.9.2".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2207,13 +2207,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.9.1 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.9.2 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.9.1 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.9.2 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2360,25 +2360,27 @@ fn scene_whats_new_ahead(s: &mut State) {
     }
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.9.1".
+/// The first launch after an update: "What's new in OpenDTF 1.9.2".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.9.1".into(),
-        from: "1.9.0".into(),
+        version: "1.9.2".into(),
+        from: "1.9.1".into(),
         notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.9.0...v1.9.1"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.9.1...v1.9.2"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.9.1".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.9.2".into(),
         ahead: false,
     });
 }
 
-/// Preferences → Printer → Connection with the Windows driver switch (shown on any OS here).
+/// Settings → Printer → Connection with the Windows driver switch (shown on any OS here),
+/// without the printer profile card so the switch fits in the picture.
 fn scene_prefs_driver(s: &mut State) {
     scene_prefs_printer(s);
+    s.prefs.scene_no_profile_card = true;
     crate::driver::demo();
 }
 

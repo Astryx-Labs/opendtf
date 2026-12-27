@@ -903,6 +903,9 @@ pub struct PrefsUi {
     /// Screenshot scenes only: the Connection page shows just its USB
     /// cards (a scene can't scroll the page).
     pub scene_usb_only: bool,
+    /// Screenshots only: Connection without the printer profile card, so the
+    /// Windows driver switch fits in the picture.
+    pub scene_no_profile_card: bool,
     /// White ink: run and interval fields (see the `W_*` indices).
     pub white_fields: [NumberFieldState; 4],
     /// White ink: an out-of-range value typed into a field (shown with an
@@ -936,6 +939,7 @@ impl Default for PrefsUi {
             fields: std::array::from_fn(|_| NumberFieldState::new(None)),
             select: None,
             scene_usb_only: false,
+            scene_no_profile_card: false,
             white_fields: std::array::from_fn(|_| NumberFieldState::new(None)),
             white_bad: [None; 4],
             profile_details: false,

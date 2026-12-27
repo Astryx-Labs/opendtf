@@ -70,7 +70,7 @@ Name: "{autodesktop}\OpenDTF"; Filename: "{app}\OpenDTF.exe"; WorkingDir: "{%USE
 [Run]
 ; The printer's USB driver: switches a plugged-in printer to WinUSB, also from
 ; the Lancelot driver (Colorbox then can't print until you switch back:
-; OpenDTF Preferences > Printer, or the Start menu entry), or pre-installs it
+; OpenDTF Settings > Printer, or the Start menu entry), or pre-installs it
 ; for when the printer is connected.
 #ifexist Stage + "\driver\wdi-simple.exe"
 ; Run through install-driver.ps1 (setup is already elevated): it offers to close
@@ -176,7 +176,7 @@ begin
     begin
       DriverKept := True;
       DriverNote := 'The printer still uses OpenDTF''s driver, so Colorbox can''t print. To give it ' +
-        'back to the Lancelot driver, reinstall OpenDTF and use Preferences > Printer > Connection > ' +
+        'back to the Lancelot driver, reinstall OpenDTF and use Settings > Printer > Connection > ' +
         'Switch back to Lancelot, or run driver\restore-vendor-driver.ps1 from the OpenDTF Windows zip.';
     end;
   end;

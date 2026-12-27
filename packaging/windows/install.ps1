@@ -194,7 +194,7 @@ if (Test-Path $restore) {
                 $driverNote = "The printer couldn't be switched back to the Lancelot driver (code $code). $said".Trim()
             }
         } else {
-            $driverNote = "The printer still uses OpenDTF's driver, so Colorbox can't print. To give it back to the Lancelot driver, reinstall OpenDTF and use Preferences > Printer > Connection > Switch back to Lancelot, or run driver\restore-vendor-driver.ps1 from the OpenDTF Windows zip."
+            $driverNote = "The printer still uses OpenDTF's driver, so Colorbox can't print. To give it back to the Lancelot driver, reinstall OpenDTF and use Settings > Printer > Connection > Switch back to Lancelot, or run driver\restore-vendor-driver.ps1 from the OpenDTF Windows zip."
         }
     }
 }
@@ -301,13 +301,13 @@ if ($prints) {
         Say 'The printer now uses OpenDTF''s driver.'
     } elseif ($drv -eq 2) {
         Say 'OpenDTF''s driver is installed, but the printer didn''t switch yet. Close Colorbox,'
-        Say 'then in OpenDTF use Preferences > Printer > Connection > Use with OpenDTF.'
+        Say 'then in OpenDTF use Settings > Printer > Connection > Use with OpenDTF.'
     } elseif ($drv -eq 3) {
         Say 'The printer driver wasn''t changed: Colorbox is still running. Close it, then in'
-        Say 'OpenDTF use Preferences > Printer > Connection > Use with OpenDTF.'
+        Say 'OpenDTF use Settings > Printer > Connection > Use with OpenDTF.'
     } elseif ($drv -eq 4) {
         Say 'OpenDTF''s driver is installed; it will be used when you plug in the printer. If'
-        Say 'OpenDTF can''t reach the printer, use Preferences > Printer > Connection > Use with OpenDTF.'
+        Say 'OpenDTF can''t reach the printer, use Settings > Printer > Connection > Use with OpenDTF.'
     } elseif ($drv -eq 1223) {
         Say 'Windows didn''t get permission, so the printer driver wasn''t changed. Install it'
         Say 'later with Start menu > Install OpenDTF printer driver.'

@@ -128,24 +128,17 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .build(k)
                 .key("prefs-done"),
         );
-    Dialog::new(
-        "prefs",
-        if cfg!(target_os = "macos") {
-            "Settings"
-        } else {
-            "Preferences"
-        },
-    )
-    .width(WIN_W)
-    .height(WIN_H)
-    .header(false)
-    .body_padded(false)
-    .body_scrollable(false)
-    .open(true)
-    .on_close(|s: &mut State| s.close_prefs())
-    .child(body)
-    .footer(footer)
-    .build(k, layer);
+    Dialog::new("prefs", "Settings")
+        .width(WIN_W)
+        .height(WIN_H)
+        .header(false)
+        .body_padded(false)
+        .body_scrollable(false)
+        .open(true)
+        .on_close(|s: &mut State| s.close_prefs())
+        .child(body)
+        .footer(footer)
+        .build(k, layer);
 }
 
 // ── sidebar ───────────────────────────────────────────────────────────
@@ -186,17 +179,10 @@ fn sidebar(s: &State, k: &Kit, pages: &[Page], page: Page) -> El {
         .py(18.0)
         .gap(16.0)
         .child(
-            text(
-                if cfg!(target_os = "macos") {
-                    "Settings"
-                } else {
-                    "Preferences"
-                }
-                .to_string(),
-            )
-            .font(type_::TITLE)
-            .color(txt())
-            .px(8.0),
+            text("Settings".to_string())
+                .font(type_::TITLE)
+                .color(txt())
+                .px(8.0),
         )
         .child(search);
     for group in Page::GROUPS {
@@ -1172,53 +1158,53 @@ fn connection(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
                     .wrap(),
                 ),
         );
-    let mut out = vec![
-        status_card,
-        model_card(s, k, layer),
-        card(
-            Some(card_title("Start-up")),
-            vec![
-                setting(
-                    "Start-up script",
-                    "OpenDTF starts the printer with its own generated start-up. A \
+    let mut out = vec![status_card];
+    if !s.prefs.scene_no_profile_card {
+        out.push(model_card(s, k, layer));
+    }
+    out.extend([card(
+        Some(card_title("Start-up")),
+        vec![
+            setting(
+                "Start-up script",
+                "OpenDTF starts the printer with its own generated start-up. A \
                      startup-script.bin in the settings folder overrides it; delete the file to \
                      go back to the built-in one.",
-                    value_text(if script { "Recorded" } else { "Built in" }),
-                ),
-                setting(
-                    "Fast head start-up",
-                    "Sends each head waveform byte's write and read-back in one transfer instead \
+                value_text(if script { "Recorded" } else { "Built in" }),
+            ),
+            setting(
+                "Fast head start-up",
+                "Sends each head waveform byte's write and read-back in one transfer instead \
                      of three, for a quicker start-up. Every byte is still read back and checked; \
                      if anything differs, the start-up stops, the head is capped and OpenDTF \
                      turns this off and uses the standard start-up next time. Built-in start-up \
                      only.",
-                    switch(
-                        k,
-                        "prefs-fast-startup",
-                        "Fast head start-up",
-                        p.fast_startup,
-                        |s: &mut State| s.set_prefs(|p| p.fast_startup = !p.fast_startup),
-                    ),
+                switch(
+                    k,
+                    "prefs-fast-startup",
+                    "Fast head start-up",
+                    p.fast_startup,
+                    |s: &mut State| s.set_prefs(|p| p.fast_startup = !p.fast_startup),
                 ),
-                setting(
-                    "Settings folder",
-                    "",
-                    value_text(
-                        opendtf_protocol::startup::default_script_path()
-                            .and_then(|p| p.parent().map(short_home))
-                            .unwrap_or_else(|| "—".into()),
-                    ),
+            ),
+            setting(
+                "Settings folder",
+                "",
+                value_text(
+                    opendtf_protocol::startup::default_script_path()
+                        .and_then(|p| p.parent().map(short_home))
+                        .unwrap_or_else(|| "—".into()),
                 ),
-            ]
-            .into_iter()
-            .chain(last.map(|l| {
-                card_note(format!(
-                    "Last start-up: {l} (also in startup.log in the settings folder)"
-                ))
-            }))
-            .collect(),
-        ),
-    ];
+            ),
+        ]
+        .into_iter()
+        .chain(last.map(|l| {
+            card_note(format!(
+                "Last start-up: {l} (also in startup.log in the settings folder)"
+            ))
+        }))
+        .collect(),
+    )]);
     if crate::driver::shown() {
         out.push(driver_card(s, k));
         out.push(crate::view_usb_ports::card_el(s, k));
