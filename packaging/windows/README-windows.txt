@@ -1,8 +1,8 @@
 OpenDTF for Windows
 ===================
 
-EXPERIMENTAL SOFTWARE, USE AT YOUR OWN RISK. OpenDTF moves real printer
-hardware through a reverse-engineered protocol. It can damage your printer,
+INDEPENDENT, COMMUNITY SOFTWARE: USE IT AT YOUR OWN RISK. OpenDTF drives real
+printer hardware through a protocol reverse-engineered for interoperability. It can damage your printer,
 print head, ink system or cutter, void its warranty, and waste ink and media.
 It is provided "AS IS", without warranty of any kind; the authors and
 contributors accept no liability for any damage or loss (see LICENSE and
@@ -20,7 +20,7 @@ USB driver (required to print)
 OpenDTF talks to the printer (USB 04B4:00F1) through WinUSB, Windows' own
 generic USB driver. The installer sets it up ("I print on a Lancelot M1630 or
 M1630 Pro from this PC: install its USB driver", on by default, then M1630 Pro
-or M1630 (beta)), whether or not the
+or M1630 (alpha)), whether or not the
 printer is plugged in. Untick it if you only design and export files: OpenDTF
 then starts with its printer tools off (Settings > Printer tools turns them on).
 
@@ -65,4 +65,6 @@ Safety: OpenDTF moves real hardware. Stay at the printer the first time you
 use it, with the cover closed and a hand near the power switch.
 
 License: GNU Affero General Public License v3 or later (see LICENSE and NOTICE).
-https://github.com/Astryx-Labs/opendtf
+Documentation: https://opendtf.dev
+Report a problem: https://opendtf.dev/support (then GitHub issues)
+Source code: https://github.com/Astryx-Labs/opendtf

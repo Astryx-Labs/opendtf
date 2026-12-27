@@ -259,7 +259,7 @@ impl Pass {
     }
 
     /// The print move's profile at this pass's speed.
-    pub const fn print_profile(&self) -> Profile {
+    pub fn print_profile(&self) -> Profile {
         self.model.print_profile(self.speed)
     }
 

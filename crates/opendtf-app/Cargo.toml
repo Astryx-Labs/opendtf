@@ -18,6 +18,7 @@ rune.workspace = true
 rune-kit = { workspace = true, features = ["menu"] }
 rune-font.workspace = true
 opendtf-usb.workspace = true
+opendtf-win.workspace = true
 opendtf-capture.workspace = true
 opendtf-rip = { workspace = true, features = ["serde"] }
 opendtf-protocol.workspace = true

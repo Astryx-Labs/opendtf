@@ -1579,7 +1579,7 @@ fn about_body(s: &State) -> El {
         )))
         .child(crate::view_update::about_line(s))
         .child(
-            label("DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro (and the original M1630, in beta).")
+            label("DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro (and the original M1630, in alpha).")
                 .w_full()
                 .wrap(),
         )
@@ -1594,8 +1594,8 @@ fn about_body(s: &State) -> El {
         )
         .child(
             label(
-                "Free software under the GNU AGPL v3 or later. Source: github.com/Astryx-Labs/opendtf. \
-                 UI built with Rune.",
+                "Free software under the GNU AGPL v3 or later. opendtf.dev · source on \
+                 github.com/Astryx-Labs/opendtf. UI built with Rune.",
             )
             .w_full()
             .wrap(),

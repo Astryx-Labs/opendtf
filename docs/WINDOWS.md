@@ -4,7 +4,7 @@ For everything else in OpenDTF (layout, editing, white, printing, maintenance), 
 
 Everything Windows users need: installing, the download warnings, the printer driver, switching between OpenDTF and Colorbox, updating and uninstalling.
 
-> **Experimental software, use at your own risk.** OpenDTF moves real printer hardware through a reverse-engineered protocol. It can damage your printer, void its warranty or waste ink and media. It comes with no warranty, and the authors accept no liability for any damage or loss. Read [Safety](#safety) and the [Disclaimer](#disclaimer) before your first print.
+> **Independent, community software: use it at your own risk.** OpenDTF drives real printer hardware through a protocol reverse-engineered for interoperability. It can damage your printer, void its warranty or waste ink and media. It comes with no warranty, and the authors accept no liability for any damage or loss (GNU AGPL v3, sections 15 and 16). Read [Safety](#safety) and the [Disclaimer](#disclaimer) before your first print.
 
 OpenDTF runs on 64-bit **Windows 10 and 11**. You can keep Colorbox installed next to it: OpenDTF needs about 70 MB.
 
@@ -224,7 +224,7 @@ OpenDTF moves real hardware: the carriage, the capping station, the ink pump, th
 
 ## Disclaimer
 
-OpenDTF is an experimental, community project. By downloading, building, installing or using it, you accept the following:
+OpenDTF is an independent, community project. By downloading, building, installing or using it, you accept the following:
 
 - **No warranty.** OpenDTF is provided "AS IS", without warranties or conditions of any kind, express or implied, including fitness for a particular purpose, merchantability and non-infringement (GNU AGPL v3, section 15). Version numbers, including 1.0 and later, are not a promise of stability, completeness or safety.
 - **No liability.** To the maximum extent permitted by law, the authors, contributors and maintainers are not liable for any direct, indirect, incidental, special, consequential or other damages arising from the use of, or inability to use, OpenDTF (GNU AGPL v3, section 16). That includes, without limitation:

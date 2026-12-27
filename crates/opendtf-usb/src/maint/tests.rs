@@ -1026,11 +1026,7 @@ fn the_original_cleans_with_its_own_pump_bit_and_wellprints_timings() {
     }
     let runs: Vec<u64> = sim.pump_runs.clone();
     assert_eq!(runs.len(), 3, "{runs:?}");
-    for (got, want) in runs.iter().zip([
-        ORIGINAL_CLEAN_PULSE_MS,
-        ORIGINAL_CLEAN_DRAIN_MS,
-        ORIGINAL_CLEAN_MIC_MS,
-    ]) {
+    for (got, want) in runs.iter().zip([300, 4_100, 8_000]) {
         assert!(*got >= want && *got <= want + PUMP_OVERRUN_MS, "{runs:?}");
     }
     assert!(sim.capped_now(), "ends capped");
@@ -1047,7 +1043,7 @@ fn the_original_flushes_with_one_capped_run_and_no_clean() {
     assert_safe(&sim);
     assert_eq!(sim.pump_runs.len(), 1, "{:?}", sim.pump_runs);
     let ran = sim.pump_runs[0];
-    assert!((ORIGINAL_FLUSH_MS..=ORIGINAL_FLUSH_MS + PUMP_OVERRUN_MS).contains(&ran));
+    assert!((7_600..=7_600 + PUMP_OVERRUN_MS).contains(&ran));
     assert!(
         sim.writes
             .iter()
@@ -1063,4 +1059,35 @@ fn a_pro_pump_write_on_an_original_is_a_violation() {
     sim.model = opendtf_protocol::model::PrinterModel::Original;
     let _ = sim.wr(&[(0x401E, 0x02)]);
     assert!(!sim.violations.is_empty());
+}
+
+/// The original M1630's clean, flush and ink load, and the Pro's ink load,
+/// send exactly what 1.8.5 sent (main cb80d4d): the values moved into
+/// profiles, the writes didn't change.
+#[test]
+fn maintenance_sends_exactly_what_1_8_5_sent() {
+    use opendtf_protocol::model::PrinterModel;
+    let digest_of = |model: PrinterModel, op: &dyn Fn(&mut Sim) -> bool| {
+        let mut sim = Sim::capped();
+        sim.model = model;
+        assert!(op(&mut sim));
+        writes_digest(&sim.writes)
+    };
+    let clean = |s: &mut Sim| run_clean(s).0.is_ok();
+    let flush = |s: &mut Sim| power_flush(s, &mut |_| {}).is_ok();
+    let load = |s: &mut Sim| load_ink(s, &mut |_| {}).is_ok();
+    assert_eq!(
+        (
+            digest_of(PrinterModel::Original, &clean),
+            digest_of(PrinterModel::Original, &flush),
+            digest_of(PrinterModel::Original, &load),
+            digest_of(PrinterModel::Pro, &load),
+        ),
+        (
+            0x0ea3_432f_ac52_2752,
+            0x961b_2f7c_296c_d568,
+            0x961b_2f7c_296c_d568,
+            0x56fb_3611_98f0_64be,
+        )
+    );
 }

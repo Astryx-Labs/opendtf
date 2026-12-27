@@ -1418,7 +1418,7 @@ impl Printer {
                 let ret = uni && k > 0 && pass.pre_roll() < cmd_counts(cmd);
                 // The original M1630's fast return isn't decoded: it returns
                 // with the slow profile (the Pro's is unchanged).
-                let profile = if ret && self.model().has_speeds() {
+                let profile = if ret && self.model().fast_return() {
                     PROFILE_RETURN
                 } else {
                     PROFILE_SLOW

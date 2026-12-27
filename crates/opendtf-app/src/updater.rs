@@ -772,8 +772,9 @@ impl State {
         self.update_open = false;
         self.notices_open = false;
         if r.notes.trim().is_empty() {
-            if tx.open_url(&r.html_url).is_err() {
-                self.message = Some(format!("Couldn't open {}", r.html_url));
+            let url = crate::support::release_notes_url(&r.tag);
+            if tx.open_url(&url).is_err() {
+                self.message = Some(format!("Couldn't open {url}"));
             }
             return;
         }
@@ -1797,7 +1798,7 @@ mod flow_tests {
         assert!(shows(&rt, "Install updates automatically"));
         assert!(shows(&rt, "OpenDTF 1.4.1 is downloaded and ready"));
         assert!(shows(&rt, "built and signed by the OpenDTF project"));
-        assert!(shows(&rt, "All releases on GitHub"));
+        assert!(shows(&rt, "All release notes"));
     }
 
     #[test]
@@ -1836,7 +1837,7 @@ mod flow_tests {
         let mut rt = app(s);
         assert!(shows(&rt, "What's new in OpenDTF 1.7.3"));
         assert!(shows(&rt, "Available · you have 1.7.2"));
-        assert!(shows(&rt, "Release page on GitHub"));
+        assert!(shows(&rt, "Release notes on opendtf.dev"));
         assert!(!shows(&rt, "Updated from 1.7.2"));
         assert!(shows(&rt, "The queue keeps its order"));
         click(&mut rt, "whats-new-ok");

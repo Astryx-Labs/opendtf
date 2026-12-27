@@ -38,8 +38,17 @@ impl State {
     /// Printing, maintenance and moves wait until the user has said which
     /// printer this is: refuse with a message and ask again.
     pub fn refuse_no_model(&mut self) -> bool {
-        if self.prefs.prefs.printer_model.is_some() {
-            return false;
+        if let Some(m) = self.prefs.prefs.printer_model {
+            if !self.needs_confirm(m) {
+                return false;
+            }
+            // A loaded profile, not yet confirmed: ask first.
+            self.profile_confirm_open = true;
+            self.message = Some(format!(
+                "{} is an Alpha profile from a file: confirm before it moves the printer.",
+                m.label()
+            ));
+            return true;
         }
         self.message =
             Some("Choose which printer this is first (Settings › Printer › Connection).".into());
@@ -912,7 +921,7 @@ mod tests {
         let w = words(&rt);
         assert!(w.iter().any(|w| w == "Welcome to OpenDTF"));
         assert!(w.iter().any(|w| w == "Which printer do you use?"), "{w:?}");
-        for tag in ["FULL SUPPORT", "BETA", "DESIGN AND EXPORT"] {
+        for tag in ["STABLE", "ALPHA", "DESIGN AND EXPORT"] {
             assert!(w.iter().any(|x| x == tag), "{tag}");
         }
         click(&mut rt, "welcome-no");

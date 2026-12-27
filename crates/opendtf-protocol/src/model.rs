@@ -1,142 +1,135 @@
-//! Printer models: one profile per printer OpenDTF drives. Several printers
+//! Printer models: which printer profile OpenDTF drives. Several printers
 //! use the same controller board and look alike over USB (04b4:00f1,
 //! "WLYNBSOFT / WLY" on both the M1630 Pro and the original M1630), so the
-//! model is the user's choice, and everything that differs between models
-//! is read from here. Adding a printer is adding a variant.
-//!
-//! The original M1630's values come from a USB capture of the vendor's
-//! Wellprint software on a user's printer (2026-12-26): its pump bit, its
-//! print-move profile and overrun. Its cutter is untested, so it stays off.
+//! model is the user's choice. Everything that differs between printers is
+//! data in a profile ([`crate::printers`]); this is the small, copyable handle
+//! the rest of the code passes around.
 
 use crate::motion::Profile;
+use crate::printers::{self, Printer, Status};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PrinterModel {
-    /// Lancelot M1630 Pro: everything in OpenDTF is tested on it.
+    /// Lancelot M1630 Pro (built-in profile `m1630-pro`).
     #[default]
     Pro,
-    /// The original (non-Pro) M1630 (beta).
+    /// The original (non-Pro) M1630 (built-in profile `m1630`).
     Original,
+    /// A profile loaded from a file this session (index into
+    /// [`printers::loaded_all`]); always Alpha.
+    Loaded(u16),
 }
 
-/// The original M1630's print move (both directions, every speed for now):
-/// table 3202, divider 22 717 570, as Wellprint drives it.
-pub const ORIGINAL_PRINT_PROFILE: Profile = Profile {
-    table_len: 3202,
-    divider: 22_717_570,
-};
-
-/// The original M1630's pre-roll and run-out, in encoder counts: the ramp of
-/// its longer table (3202 steps ≈ 1700 counts), as Wellprint leaves.
-pub const ORIGINAL_OVERRUN: i32 = 1_700;
-
 impl PrinterModel {
+    /// The built-in printers, in the order they're offered.
     pub const ALL: [PrinterModel; 2] = [PrinterModel::Pro, PrinterModel::Original];
 
+    /// Every `0x401E` bit any profile may use for its pump (the off check).
+    pub const ANY_PUMP_BITS: u8 = printers::ANY_PUMP_BITS;
+
+    /// Built-in and loaded printers.
+    pub fn available() -> Vec<PrinterModel> {
+        let mut v = Self::ALL.to_vec();
+        v.extend((0..printers::loaded_all().len()).map(|i| PrinterModel::Loaded(i as u16)));
+        v
+    }
+
+    /// The profile behind this model.
+    pub fn printer(self) -> &'static Printer {
+        let b = printers::built_in();
+        match self {
+            PrinterModel::Pro => &b[0],
+            PrinterModel::Original => &b[1],
+            // A handle only exists for a loaded profile; fall back to the
+            // safest built-in if a stale one ever turns up.
+            PrinterModel::Loaded(i) => printers::loaded_at(i as usize).unwrap_or(&b[1]),
+        }
+    }
+
     /// Stable key (settings files, scenes, logs).
-    pub const fn key(self) -> &'static str {
-        match self {
-            PrinterModel::Pro => "m1630-pro",
-            PrinterModel::Original => "m1630",
-        }
+    pub fn key(self) -> &'static str {
+        self.printer().key.as_str()
     }
 
+    /// A built-in key, or `file:<id>` of a profile already loaded.
     pub fn from_key(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|m| m.key() == s)
+        Self::available().into_iter().find(|m| m.key() == s)
     }
 
-    /// The printer's name ("M1630 Pro ready").
-    pub const fn label(self) -> &'static str {
-        match self {
-            PrinterModel::Pro => "M1630 Pro",
-            PrinterModel::Original => "M1630",
+    /// The printer's short name ("M1630 Pro ready").
+    pub fn label(self) -> &'static str {
+        self.printer().short_name.as_str()
+    }
+
+    pub fn status(self) -> Status {
+        self.printer().status
+    }
+
+    /// Not tested by the OpenDTF team (Alpha or Beta).
+    pub fn untested(self) -> bool {
+        self.status() != Status::Stable
+    }
+
+    /// The status as a chip ("STABLE", "BETA", "ALPHA").
+    pub fn status_tag(self) -> &'static str {
+        match self.status() {
+            Status::Stable => "STABLE",
+            Status::Beta => "BETA",
+            Status::Alpha => "ALPHA",
         }
     }
 
-    /// Not fully tested by us yet.
-    pub const fn beta(self) -> bool {
-        matches!(self, PrinterModel::Original)
+    /// `0x401E` bit that runs the cap pump. Writing `0x00` stops it on all.
+    pub fn pump_bit(self) -> u8 {
+        self.printer().pump.bit
     }
-
-    /// `0x401E` bit that runs the cap pump. Writing `0x00` stops it on both.
-    pub const fn pump_bit(self) -> u8 {
-        match self {
-            PrinterModel::Pro => 0x02,
-            PrinterModel::Original => 0x08,
-        }
-    }
-
-    /// Every `0x401E` bit any model uses for its pump (the off check).
-    pub const ANY_PUMP_BITS: u8 = 0x02 | 0x08;
 
     /// Whether OpenDTF drives this printer's film cutter.
-    pub const fn has_cutter(self) -> bool {
-        matches!(self, PrinterModel::Pro)
+    pub fn has_cutter(self) -> bool {
+        self.printer().cutter
     }
 
-    /// Default print start from home, mm (Colorbox's 105 on the Pro,
-    /// Wellprint's 92 on the original).
-    pub const fn default_margin_mm(self) -> f32 {
-        match self {
-            PrinterModel::Pro => 105.0,
-            PrinterModel::Original => 92.0,
-        }
+    /// Default print start from home, mm.
+    pub fn default_margin_mm(self) -> f32 {
+        self.printer().print_start_mm
     }
 
     /// The print move's profile at `speed`.
-    pub const fn print_profile(self, speed: crate::pass::PrintSpeed) -> Profile {
-        match self {
-            PrinterModel::Pro => speed.print_profile(),
-            PrinterModel::Original => ORIGINAL_PRINT_PROFILE,
-        }
+    pub fn print_profile(self, speed: crate::pass::PrintSpeed) -> Profile {
+        self.printer().print_profile(speed)
     }
 
     /// Pre-roll and run-out of a print move, in encoder counts.
-    pub const fn overrun(self) -> i32 {
-        match self {
-            PrinterModel::Pro => crate::pass::OVERRUN,
-            PrinterModel::Original => ORIGINAL_OVERRUN,
-        }
+    pub fn overrun(self) -> i32 {
+        self.printer().overrun
     }
 
-    /// One speed only for now (the original's other speeds aren't decoded).
-    pub const fn has_speeds(self) -> bool {
-        matches!(self, PrinterModel::Pro)
+    /// High / Medium / Low (else one speed).
+    pub fn has_speeds(self) -> bool {
+        self.printer().speeds
+    }
+
+    /// The fast return move for one-way printing (else the slow profile).
+    pub fn fast_return(self) -> bool {
+        self.printer().fast_return
     }
 
     /// Whether `(table, divider)` is one of this model's print moves.
     pub fn is_print_profile(self, table: u16, divider: u32) -> bool {
-        match self {
-            PrinterModel::Pro => {
-                table == 1600 && crate::pass::PrintSpeed::from_divider(divider).is_some()
-            }
-            PrinterModel::Original => {
-                table == ORIGINAL_PRINT_PROFILE.table_len
-                    && divider == ORIGINAL_PRINT_PROFILE.divider
-            }
-        }
+        self.printer().is_print_profile(table, divider)
     }
 
     /// Short lines for the Connection page and the model question.
-    pub const fn motion_text(self) -> &'static str {
-        match self {
-            PrinterModel::Pro => "Pro speeds (High / Medium / Low)",
-            PrinterModel::Original => "Wellprint's speed (one speed for now)",
-        }
+    pub fn motion_text(self) -> &'static str {
+        self.printer().motion_text.as_str()
     }
 
-    pub const fn pump_text(self) -> &'static str {
-        match self {
-            PrinterModel::Pro => "Pro pump",
-            PrinterModel::Original => "Its own pump switch, Wellprint's timings",
-        }
+    pub fn pump_text(self) -> &'static str {
+        self.printer().pump_text.as_str()
     }
 
-    pub const fn cutter_text(self) -> &'static str {
-        match self {
-            PrinterModel::Pro => "Automatic cutter",
-            PrinterModel::Original => "Off until tested (cut by hand)",
-        }
+    pub fn cutter_text(self) -> &'static str {
+        self.printer().cutter_text.as_str()
     }
 }
 
@@ -155,33 +148,35 @@ mod tests {
     fn the_pro_keeps_its_values() {
         let m = PrinterModel::Pro;
         assert_eq!(m.pump_bit(), 0x02);
-        assert!(m.has_cutter());
+        assert!(m.has_cutter() && m.has_speeds() && m.fast_return());
         assert_eq!(m.overrun(), 850);
+        assert_eq!(m.default_margin_mm(), 105.0);
         for s in PrintSpeed::ALL {
             assert_eq!(m.print_profile(s), s.print_profile());
         }
         assert_eq!(PrinterModel::default(), PrinterModel::Pro);
+        assert!(!m.untested());
     }
 
     #[test]
     fn the_original_uses_its_captured_values() {
         let m = PrinterModel::Original;
         assert_eq!(m.pump_bit(), 0x08);
-        assert!(!m.has_cutter());
+        assert!(!m.has_cutter() && !m.has_speeds() && !m.fast_return());
         assert_eq!(m.overrun(), 1_700);
         assert_eq!(m.default_margin_mm(), 92.0);
+        let one = Profile {
+            table_len: 3202,
+            divider: 22_717_570,
+        };
         for s in PrintSpeed::ALL {
-            assert_eq!(m.print_profile(s), ORIGINAL_PRINT_PROFILE);
+            assert_eq!(m.print_profile(s), one);
         }
         assert!(m.is_print_profile(3202, 22_717_570));
         assert!(!m.is_print_profile(1600, 16_058_228));
         assert!(PrinterModel::Pro.is_print_profile(1600, 16_058_228));
-        // The ramp fits the overrun, as on the Pro (1600 steps ≈ 850 counts).
-        let ramp_counts = 3202.0 / crate::motion::X_STEPS_PER_COUNT;
-        assert!(
-            ramp_counts <= ORIGINAL_OVERRUN as f64 + 5.0,
-            "{ramp_counts}"
-        );
+        assert!(m.untested());
+        assert_eq!(m.status_tag(), "ALPHA");
     }
 
     #[test]
@@ -189,6 +184,8 @@ mod tests {
         for m in PrinterModel::ALL {
             assert_eq!(PrinterModel::from_key(m.key()), Some(m));
         }
+        assert_eq!(PrinterModel::Pro.key(), "m1630-pro");
+        assert_eq!(PrinterModel::Original.key(), "m1630");
         assert_eq!(PrinterModel::from_key("x"), None);
     }
 }

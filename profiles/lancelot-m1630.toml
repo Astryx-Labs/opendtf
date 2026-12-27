@@ -1,0 +1,47 @@
+# The original (non-Pro) Lancelot M1630. Values from a USB capture of the
+# vendor's Wellprint software on a user's printer (2026-12-26). Not yet tried
+# with OpenDTF on a real M1630: watch the first head clean and the first print.
+
+[printer]
+id = "m1630"
+name = "Lancelot M1630"
+short_name = "M1630"
+status = "alpha"
+backend = "wly-fx3"
+usb = "04b4:00f1"
+version = "1.0"
+tested_by = "Settings from Benjamin Freedman's Wellprint capture"
+
+[head]
+model = "XP600"
+layout = ["K", "C", "M", "Y", "W", "W"]
+
+[pump]
+bit = 0x08
+clean_pulse_ms = 300
+clean_drain_ms = 4100
+clean_mic_ms = 8000
+clean_final_drain_ms = 0
+flush = "capped-run"
+flush_pump_ms = 7600
+load_ink_ms = 5000
+
+[motion]
+speeds = ["one"]
+print_table = 3202
+print_divider = 22717570
+overrun = 1700
+fast_return = false
+settle_max_ms = 2000
+
+[carriage]
+travel_default = 13600
+print_start_mm = 92
+
+[cutter]
+present = false
+
+[text]
+motion = "Wellprint's speed (one speed for now)"
+pump = "The pump signal this printer expects, with Wellprint's timings"
+cutter = "Off until tested (cut by hand)"

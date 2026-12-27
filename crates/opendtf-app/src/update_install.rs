@@ -581,6 +581,7 @@ pub mod tests {
             .output()
             .unwrap();
         let _ = holder.kill();
+        let _ = holder.wait();
         assert_eq!(
             String::from_utf8_lossy(&out.stdout).trim(),
             "emptied",

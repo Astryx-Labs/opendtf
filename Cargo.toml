@@ -12,7 +12,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "1.8.5"
+version = "1.9.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/Astryx-Labs/opendtf"
@@ -26,6 +26,7 @@ opendtf-capture = { path = "crates/opendtf-capture" }
 opendtf-protocol = { path = "crates/opendtf-protocol" }
 opendtf-head = { path = "crates/opendtf-head" }
 opendtf-rip = { path = "crates/opendtf-rip" }
+opendtf-win = { path = "crates/opendtf-win" }
 anyhow = "1"
 thiserror = "2"
 clap = { version = "4", features = ["derive"] }

@@ -1,6 +1,7 @@
 OpenDTF: DISCLAIMER. PLEASE READ BEFORE INSTALLING OR USING.
 
-OpenDTF is EXPERIMENTAL software. You use it entirely at your own risk.
+OpenDTF is independent, community software. You use it entirely at your own
+risk.
 
 1. Real hardware. OpenDTF controls printer hardware (carriage, print head,
    capping station, ink pump, film feed and cutter) through a

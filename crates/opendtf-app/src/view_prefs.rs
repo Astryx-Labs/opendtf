@@ -868,47 +868,105 @@ fn link_status(s: &State) -> String {
     }
 }
 
-/// A model as the Printer model menu lists it ("M1630 (beta)").
-fn model_choice_name(m: opendtf_protocol::model::PrinterModel) -> String {
-    if m.beta() {
-        format!("{} (beta)", m.label())
-    } else {
-        m.label().to_string()
+/// A profile's status chip: STABLE green, BETA blue, ALPHA amber.
+fn status_chip(st: opendtf_protocol::printers::Status) -> El {
+    use opendtf_protocol::printers::Status;
+    let (t, col_) = match st {
+        Status::Stable => ("STABLE", c(0x5fd08a)),
+        Status::Beta => ("BETA", c(0x7fb2ff)),
+        Status::Alpha => ("ALPHA", amber()),
+    };
+    badge(t, col_)
+}
+
+/// One line under a profile's name: what its status means.
+fn status_line(m: opendtf_protocol::model::PrinterModel) -> String {
+    use opendtf_protocol::model::PrinterModel;
+    use opendtf_protocol::printers::Status;
+    let p = m.printer();
+    match (m, p.status) {
+        (PrinterModel::Loaded(_), _) => format!(
+            "Loaded from {}. OpenDTF asks before its first move.",
+            p.source.clone().unwrap_or_default()
+        ),
+        (_, Status::Stable) => "Tested by the OpenDTF team on the real printer.".into(),
+        (_, Status::Beta) => {
+            "Tried by the printer's owner, with support bundles reviewed by the OpenDTF team; not \
+             tested by the team."
+                .into()
+        }
+        (_, Status::Alpha) => format!(
+            "Not yet tried on a real {}: watch the first head clean and the first print.",
+            p.short_name
+        ),
     }
 }
 
-/// Settings › Connection: which printer this is, and what that sets.
-fn model_card(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+/// Settings › Connection: the printer profile, its status and what it sets.
+fn model_card(s: &State, k: &Kit, _layer: &mut Vec<El>) -> El {
     use opendtf_protocol::model::PrinterModel;
-    let names: Vec<String> = PrinterModel::ALL
-        .into_iter()
-        .map(model_choice_name)
-        .collect();
-    let refs: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
-    let cur = s
-        .prefs
-        .prefs
-        .printer_model
-        .and_then(|m| PrinterModel::ALL.iter().position(|x| *x == m))
-        .map(|i| refs[i]);
-    let choose = Select::new("prefs-model", &refs)
-        .label("Printer model")
-        .appearance(SelectAppearance::Field)
-        .width(SELECT_W)
-        .current(cur.or(Some("Choose…")))
-        .open(s.prefs.select == Some("prefs-model"))
-        .on_toggle(|s: &mut State| toggle_select(s, "prefs-model"))
-        .on_close(|s: &mut State| s.prefs.select = None)
-        .on_choose(|s: &mut State, v: &str, _| {
-            s.prefs.select = None;
-            if let Some(m) = PrinterModel::ALL
-                .into_iter()
-                .find(|m| model_choice_name(*m) == v)
-            {
-                s.set_printer_model(m);
-            }
-        })
-        .build(k, layer);
+    let chosen = s.prefs.prefs.printer_model;
+    let mut rows = vec![setting(
+        "Printer profile",
+        "Printers with the same board look alike over USB, so OpenDTF asks. The profile sets the \
+         carriage speed and travel, the ink pump and the cutter.",
+        el(),
+    )];
+    for m in PrinterModel::available() {
+        let p = m.printer();
+        let on = chosen == Some(m);
+        let source = match p.source {
+            None => format!("built in · {}", p.version),
+            Some(_) => format!("file · {}", p.version),
+        };
+        let mark = el().size(16.0, 16.0).radius(8.0).border(
+            if on { 5.0 } else { 1.5 },
+            if on { c(0x4c8dff) } else { c(0x4a505c) },
+        );
+        rows.push(
+            row()
+                .key(format!("prefs-profile-{}", m.key()))
+                .role("radio")
+                .label(p.name.clone())
+                .focusable(true)
+                .w_full()
+                .px(18.0)
+                .py(10.0)
+                .gap(12.0)
+                .center_y()
+                .fill(if on {
+                    c(0x23304a)
+                } else {
+                    c(0x23304a).alpha(0.0)
+                })
+                .hover(c(0x23272f))
+                .cursor(Cursor::Pointer)
+                .child(mark)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .gap(3.0)
+                        .child(
+                            row()
+                                .gap(8.0)
+                                .center_y()
+                                .child(text(p.name.clone()).font(BODY).color(txt()))
+                                .child(status_chip(p.status)),
+                        )
+                        .child(
+                            text(status_line(m))
+                                .font(CAPTION)
+                                .color(muted())
+                                .w_full()
+                                .wrap(),
+                        ),
+                )
+                .child(text(source).font(CAPTION).color(muted()))
+                .on_press(move |s: &mut State| s.set_printer_model(m)),
+        );
+    }
     let m = s.printer_model();
     let (profile, _) = opendtf_protocol::profile::PrinterProfile::load();
     let travel = format!(
@@ -929,36 +987,147 @@ fn model_card(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(text(k_.to_string()).font(CAPTION).color(muted()))
             .child(text(v).font(BODY).color(txt()).w_full().wrap())
     };
-    let facts = row()
-        .w_full()
-        .px(18.0)
-        .py(12.0)
-        .gap(16.0)
-        .child(fact("Carriage travel", travel))
-        .child(fact("Motion", m.motion_text().to_string()))
-        .child(fact("Ink pump", m.pump_text().to_string()))
-        .child(fact("Cutter", m.cutter_text().to_string()));
-    let mut rows = vec![setting(
-        "Printer model",
-        "Printers with the same board look alike over USB, so OpenDTF asks. The model sets the \
-         carriage speed and travel, the ink pump and the cutter.",
-        choose,
-    )];
-    if s.prefs.prefs.printer_model.is_some() {
-        rows.push(facts);
+    if chosen.is_some() {
+        rows.push(
+            row()
+                .w_full()
+                .px(18.0)
+                .py(12.0)
+                .gap(16.0)
+                .child(fact("Carriage travel", travel))
+                .child(fact("Motion", m.motion_text().to_string()))
+                .child(fact("Ink pump", m.pump_text().to_string()))
+                .child(fact("Cutter", m.cutter_text().to_string())),
+        );
     } else {
         rows.push(card_note(
             "Not chosen yet: printing and maintenance wait until you choose.",
         ));
     }
-    if m.beta() && s.prefs.prefs.printer_model.is_some() {
-        rows.push(card_note(
-            "M1630 support is in beta: its settings haven't been tried on a real M1630 yet. \
-             Watch the first head clean and the first print, and measure the carriage travel \
-             before printing wide.",
-        ));
+    if s.prefs.profile_details && chosen.is_some() {
+        rows.push(card_note(profile_details(m)));
     }
+    if m.status() == opendtf_protocol::printers::Status::Alpha
+        && chosen.is_some()
+        && !matches!(m, PrinterModel::Loaded(_))
+    {
+        rows.push(card_note(format!(
+            "Alpha profile. Not yet tried on a real {}: watch the first head clean and the first \
+             print, and measure the carriage travel before printing wide.",
+            m.label()
+        )));
+    }
+    let details = if s.prefs.profile_details {
+        "Hide details"
+    } else {
+        "Details…"
+    };
+    rows.push(
+        row()
+            .w_full()
+            .px(18.0)
+            .py(10.0)
+            .gap(8.0)
+            .center_y()
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(2.0)
+                    .child(
+                        text(
+                            "OpenDTF comes with no warranty (AGPL v3). Alpha and beta profiles \
+                             haven't been tested by the OpenDTF team.",
+                        )
+                        .font(CAPTION)
+                        .color(muted())
+                        .w_full()
+                        .wrap(),
+                    )
+                    .child(
+                        LinkButton::new("Disclaimer")
+                            .on_press(|s: &mut State, tx: &mut Tx| {
+                                if tx.open_url(crate::support::DISCLAIMER_URL).is_err() {
+                                    s.message = Some(format!(
+                                        "Couldn't open the browser: {}",
+                                        crate::support::DISCLAIMER_URL
+                                    ));
+                                }
+                            })
+                            .build(k)
+                            .key("prefs-profile-disclaimer"),
+                    ),
+            )
+            .child(
+                Button::new(details)
+                    .variant(ButtonVariant::Neutral)
+                    .on_press(|s: &mut State| s.prefs.profile_details = !s.prefs.profile_details)
+                    .build(k)
+                    .key("prefs-profile-details"),
+            )
+            .child(
+                Button::new("Load a profile file…")
+                    .variant(ButtonVariant::Neutral)
+                    .on_press(|s: &mut State, tx: &mut Tx| s.choose_profile_file(tx))
+                    .build(k)
+                    .key("prefs-profile-load"),
+            ),
+    );
     card(None, rows).key("prefs-model-card")
+}
+
+/// "Details…": the profile's values, read-only.
+fn profile_details(m: opendtf_protocol::model::PrinterModel) -> String {
+    use opendtf_protocol::printers::Flush;
+    let p = m.printer();
+    let pump = &p.pump;
+    let flush = match pump.flush {
+        Flush::SoakThenClean => format!(
+            "{} ms, soak {} ms, then a head clean",
+            pump.flush_pump_ms, pump.flush_soak_ms
+        ),
+        Flush::CappedRun => format!("one capped run, {} ms", pump.flush_pump_ms),
+    };
+    let motion = match p.print_move {
+        Some(mv) => format!("one speed, table {} / divider {}", mv.table_len, mv.divider),
+        None => "High / Medium / Low (the board's print moves)".into(),
+    };
+    let mut out = format!(
+        "{} {} · {} · USB {:04x}:{:04x} · backend {}\nHead {} ({})\nPump bit {:#04x}: clean {} + {} + {}{} ms; \
+         flush {flush}; load ink {} ms\nMotion: {motion}; overrun {} counts; settle up to {} ms\n\
+         Travel until measured {} counts; print start {} mm; cutter {}",
+        p.name,
+        p.version,
+        p.status.label(),
+        p.usb.0,
+        p.usb.1,
+        p.backend.id,
+        p.head_model,
+        p.head_layout.join(" "),
+        pump.bit,
+        pump.clean_pulse_ms,
+        pump.clean_drain_ms,
+        pump.clean_mic_ms,
+        if pump.clean_final_drain_ms > 0 {
+            format!(" + {}", pump.clean_final_drain_ms)
+        } else {
+            String::new()
+        },
+        pump.load_ink_ms,
+        p.overrun,
+        p.settle_max_ms,
+        fmt_thousands(p.travel_default),
+        p.print_start_mm,
+        if p.cutter { "on" } else { "off" },
+    );
+    if !p.tested_by.is_empty() {
+        out.push_str(&format!("\n{}", p.tested_by));
+    }
+    for w in &p.warnings {
+        out.push_str(&format!("\nNote: {w}"));
+    }
+    out
 }
 
 fn connection(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {

@@ -51,7 +51,7 @@ Reads of the 32-bit counters 0x417C (carriage position) and 0x4A04 carry 3 in th
 * `opendtf init [--i-am-at-the-printer]` runs the built-in start-up; `--capture FILE` runs a
   recorded one instead.
 
-## 5. Where the time goes, and the fast start-up (experimental)
+## 5. Where the time goes, and the fast start-up
 
 Every start-up logs one line (app: `startup.log` in the settings folder and Settings › Printer ›
 Connection › "Last start-up"; CLI: after `start-up complete`): opening the printer, the runner's

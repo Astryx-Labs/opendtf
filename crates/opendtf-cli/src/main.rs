@@ -104,7 +104,7 @@ enum Cmd {
         /// (~/Library/Application Support/OpenDTF/startup-script.bin on macOS).
         #[arg(long, num_args = 0..=1, default_missing_value = "")]
         save_script: Option<PathBuf>,
-        /// Experimental fast built-in start-up: pack each head waveform byte's
+        /// Fast built-in start-up: pack each head waveform byte's
         /// write, address and read-back into one transfer, K bytes per
         /// transfer (default 1). Every byte is still read back and compared.
         #[arg(long, value_name = "K", num_args = 0..=1, default_missing_value = "1")]
@@ -352,6 +352,11 @@ enum Cmd {
         #[arg(value_parser = parse_hex16)]
         addrs: Vec<u16>,
     },
+    /// Printer profiles: check a profile file, or list the built-in ones. Read-only.
+    Profile {
+        #[command(subcommand)]
+        cmd: ProfileCmd,
+    },
     /// Read board registers directly over USB (read-only; nothing moves).
     RegRead {
         /// Register addresses in hex, e.g. 4008 400f 400d
@@ -402,6 +407,14 @@ enum Cmd {
         #[arg(long, default_value = "perceptual")]
         variant: String,
     },
+}
+
+#[derive(Subcommand)]
+enum ProfileCmd {
+    /// Check a printer profile (TOML) against its backend's limits.
+    Check { file: PathBuf },
+    /// List the built-in printer profiles.
+    List,
 }
 
 #[derive(Subcommand)]
@@ -480,6 +493,7 @@ fn main() -> Result<()> {
             hlines,
             vlines,
         } => test_job(&out, width, rows, &dots, &hlines, &vlines),
+        Cmd::Profile { cmd } => profile_cmd(cmd),
         Cmd::RegRead { addrs } => reg_read(&addrs),
         Cmd::Position => {
             let mut p = opendtf_usb::printer::Printer::open()?;
@@ -1366,7 +1380,7 @@ fn init(
         (None, Some(k)) => {
             let k = k.clamp(1, opendtf_protocol::startup_m1630::FAST_MAX_BYTES);
             println!(
-                "built-in start-up, FAST (experimental): {k} waveform byte{} per transfer",
+                "built-in start-up, FAST: {k} waveform byte{} per transfer",
                 if k == 1 { "" } else { "s" }
             );
             opendtf_usb::startup::builtin_fast(k)
@@ -2324,4 +2338,79 @@ fn hex_bytes(b: &[u8]) -> String {
         .map(|x| format!("{x:02x}"))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// `opendtf profile check` / `list`.
+fn profile_cmd(cmd: ProfileCmd) -> Result<()> {
+    use opendtf_protocol::printers;
+    match cmd {
+        ProfileCmd::Check { file } => {
+            let text = std::fs::read_to_string(&file)
+                .with_context(|| format!("reading {}", file.display()))?;
+            let (out, ok) = profile_check_text(&text);
+            print!("{out}");
+            if !ok {
+                bail!("{}: not usable", file.display());
+            }
+            Ok(())
+        }
+        ProfileCmd::List => {
+            for p in printers::built_in() {
+                println!(
+                    "{:<12} {:<22} {:<13} {} {}",
+                    p.key,
+                    p.name,
+                    p.status.label(),
+                    p.backend.id,
+                    p.version
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
+/// The check's report and whether the profile is usable (as a loaded file
+/// it would always be Alpha).
+fn profile_check_text(text: &str) -> (String, bool) {
+    use opendtf_protocol::printers::{self, Status};
+    match printers::check(text, Some("file")) {
+        Ok((p, notes)) => {
+            let mut out = printers::report(&notes);
+            let as_status = match p.status {
+                Status::Alpha => "ALPHA".to_string(),
+                s => format!(
+                    "{} once shipped built in; as a loaded file, ALPHA",
+                    s.label().to_uppercase()
+                ),
+            };
+            out.push_str(&format!("OK: usable as {as_status}\n"));
+            (out, true)
+        }
+        Err(notes) => {
+            let mut out = printers::report(&notes);
+            out.push_str("NOT USABLE: fix the ✕ lines\n");
+            (out, false)
+        }
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn the_check_prints_marks_and_a_verdict() {
+        let ok = include_str!("../../../profiles/lancelot-m1630.toml");
+        let (out, usable) = profile_check_text(ok);
+        assert!(usable, "{out}");
+        assert!(out.contains("✓ backend wly-fx3 found"), "{out}");
+        assert!(out.contains("! cutter not present"), "{out}");
+        assert!(out.ends_with("OK: usable as ALPHA\n"), "{out}");
+        let bad = ok.replacen("bit = 0x08", "bit = 0x10", 1);
+        let (out, usable) = profile_check_text(&bad);
+        assert!(!usable);
+        assert!(out.contains("✕ pump.bit 0x10"), "{out}");
+        assert!(out.ends_with("NOT USABLE: fix the ✕ lines\n"), "{out}");
+    }
 }

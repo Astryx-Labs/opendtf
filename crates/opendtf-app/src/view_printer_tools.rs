@@ -38,6 +38,7 @@ impl WelcomeCard {
             WelcomeCard::Printer(opendtf_protocol::model::PrinterModel::Original) => {
                 "welcome-m1630"
             }
+            WelcomeCard::Printer(_) => "welcome-file",
             WelcomeCard::NoPrinter => "welcome-no",
         }
     }
@@ -51,8 +52,7 @@ impl WelcomeCard {
 
     fn tag(self) -> &'static str {
         match self {
-            WelcomeCard::Printer(m) if m.beta() => "BETA",
-            WelcomeCard::Printer(_) => "FULL SUPPORT",
+            WelcomeCard::Printer(m) => m.status_tag(),
             WelcomeCard::NoPrinter => "DESIGN AND EXPORT",
         }
     }
@@ -63,8 +63,10 @@ impl WelcomeCard {
                 "Lancelot M1630 Pro. Printing, maintenance, white ink and start-up."
             }
             WelcomeCard::Printer(opendtf_protocol::model::PrinterModel::Original) => {
-                "The original (non-Pro) M1630. Its own pump and slower motion; cutter off for now."
+                "The original (non-Pro) M1630. Not yet tried on a real M1630: watch the first head \
+                 clean and the first print."
             }
+            WelcomeCard::Printer(m) => m.printer().name.as_str(),
             WelcomeCard::NoPrinter => {
                 "Knockouts, halftones, nesting, export, proofs and pricing. No printer menus or \
                  driver."
@@ -114,7 +116,7 @@ fn choice(card: WelcomeCard, on: bool) -> El {
         if on { accent() } else { c(0x4a505c) },
     );
     let tag_color = match card {
-        WelcomeCard::Printer(m) if m.beta() => amber(),
+        WelcomeCard::Printer(m) if m.untested() => amber(),
         WelcomeCard::Printer(_) => c(0x5fd08a),
         WelcomeCard::NoPrinter => muted(),
     };

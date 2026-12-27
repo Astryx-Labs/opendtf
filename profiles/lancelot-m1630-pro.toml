@@ -1,0 +1,45 @@
+# Lancelot M1630 Pro: the printer OpenDTF was built on. Every value here is
+# what OpenDTF has driven it with since 1.0 (captures in docs/protocol).
+
+[printer]
+id = "m1630-pro"
+name = "Lancelot M1630 Pro"
+short_name = "M1630 Pro"
+status = "stable"
+backend = "wly-fx3"
+usb = "04b4:00f1"
+version = "1.0"
+tested_by = "The OpenDTF team, on its own M1630 Pro"
+
+[head]
+model = "XP600"
+layout = ["K", "C", "M", "Y", "W", "W"]
+
+[pump]
+bit = 0x02
+clean_pulse_ms = 300
+clean_drain_ms = 4000
+clean_mic_ms = 8000
+clean_final_drain_ms = 6000
+flush = "soak-then-clean"
+flush_pump_ms = 5000
+flush_soak_ms = 8300
+load_ink_ms = 5000
+
+[motion]
+speeds = ["high", "medium", "low"]
+overrun = 850
+fast_return = true
+settle_max_ms = 2000
+
+[carriage]
+travel_default = 13600
+print_start_mm = 105
+
+[cutter]
+present = true
+
+[text]
+motion = "Pro speeds (High / Medium / Low)"
+pump = "Pro pump"
+cutter = "Automatic cutter"

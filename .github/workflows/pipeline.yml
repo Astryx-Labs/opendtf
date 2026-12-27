@@ -455,7 +455,7 @@ jobs:
 
             `SHA256SUMS.txt` lists the checksum of every file; `SHA256SUMS.txt.sig` is its minisign signature (the key OpenDTF's automatic updates check, `crates/opendtf-app/update-key.pub`).
 
-            > **Experimental software, use at your own risk.** OpenDTF moves real hardware through a reverse-engineered protocol and can damage your printer, void its warranty or waste ink and media. It comes with no warranty, and the authors accept no liability for any damage or loss. Features and the UI may change at any time. Read the README's Disclaimer and Safety sections before you print.
+            > **Independent, community software: use it at your own risk.** OpenDTF drives real printer hardware through a protocol reverse-engineered for interoperability, and can damage your printer, void its warranty or waste ink and media. It comes with no warranty, and the authors accept no liability for any damage or loss. Features and the UI may change at any time. Read the [Disclaimer](https://opendtf.dev/docs/disclaimer) and [Safety](https://opendtf.dev/docs/safety) before you print.
       # GitHub's "latest" release skips pre-releases, so until a stable
       # release exists, the newest release candidate becomes latest: the
       # README's releases/latest download links (install.ps1) need one.

@@ -27,8 +27,30 @@ pub const LOG_FILE: &str = "opendtf.log";
 pub const MAX_BYTES: u64 = 512 * 1024;
 /// Log files kept: the current one and `KEEP - 1` older ones.
 pub const KEEP: usize = 4;
-/// Where problems are reported.
-pub const ISSUES_URL: &str = "https://github.com/Astryx-Labs/opendtf/issues/new";
+/// Documentation, release notes and support live on the website
+/// (opendtf.dev); GitHub is for downloads and contributing.
+///
+/// How to report a problem, for shop owners: what to attach and what to
+/// check, then on to GitHub issues (the project's tracker).
+pub const SUPPORT_URL: &str = "https://opendtf.dev/support";
+/// No warranty, no liability (AGPL v3 sections 15 and 16).
+pub const DISCLAIMER_URL: &str = "https://opendtf.dev/docs/disclaimer";
+/// All release notes.
+pub const RELEASES_URL: &str = "https://opendtf.dev/releases";
+
+/// One release's notes on the website (`tag` like "v1.9.0").
+pub fn release_notes_url(tag: &str) -> String {
+    format!("{RELEASES_URL}/{tag}")
+}
+
+/// The tag in a GitHub release page link (".../releases/tag/v1.9.0"), or
+/// "v" + `version` when the link isn't one.
+pub fn release_tag(html_url: &str, version: &str) -> String {
+    match html_url.rsplit_once("/releases/tag/") {
+        Some((_, t)) if !t.is_empty() && !t.contains('/') => t.to_string(),
+        _ => format!("v{}", version.trim_start_matches('v')),
+    }
+}
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -469,40 +491,15 @@ pub fn os_version() -> String {
 
 // ── Report a problem ───────────────────────────────────────────────────
 
-/// Percent-encode for a URL query value.
-pub fn url_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() * 3);
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
-/// The GitHub new-issue page with the version and OS filled in. Nothing
-/// else (no logs, no settings) goes into the link.
-pub fn issue_url(version: &str, os: &str, arch: &str) -> String {
-    let body = format!(
-        "**What happened?**\n\n\n**What did you expect?**\n\n\n**Steps to reproduce**\n\n1. \n\n\
-         ---\nOpenDTF {version} · {os} ({arch})\n\n\
-         If you can, attach the support bundle (Help › Export support bundle…). \
-         It holds the app's log and settings without personal details."
-    );
-    format!("{ISSUES_URL}?body={}", url_encode(&body))
-}
-
 impl State {
-    /// Help → Report a problem…: open the issue page in the browser.
+    /// Help → Report a problem…: the website's support page, which explains
+    /// the support bundle and leads on to GitHub issues (the tracker).
+    /// Nothing about this computer goes into the link: the bundle carries it.
     pub fn report_problem(&mut self, tx: &mut rune::Tx) {
-        let url = issue_url(VERSION, &os_version(), std::env::consts::ARCH);
         info("help: report a problem opened");
-        if tx.open_url(&url).is_err() {
+        if tx.open_url(SUPPORT_URL).is_err() {
             self.message = Some(format!(
-                "Couldn't open the browser. Report problems at {ISSUES_URL}"
+                "Couldn't open the browser. Report problems at {SUPPORT_URL}"
             ));
         }
     }
@@ -617,10 +614,28 @@ impl State {
             },
         );
         line(
-            "Printer model",
+            "Printer profile",
             match p.printer_model {
-                Some(m) if m.beta() => format!("{} (beta)", m.label()),
-                Some(m) => m.label().to_string(),
+                Some(m) => {
+                    let pr = m.printer();
+                    format!(
+                        "{} ({}, {} {}, {}{})",
+                        pr.name,
+                        pr.status.label(),
+                        m.key(),
+                        pr.version,
+                        if pr.source.is_some() {
+                            "from a file"
+                        } else {
+                            "built in"
+                        },
+                        if self.needs_confirm(m) {
+                            ", not confirmed yet"
+                        } else {
+                            ""
+                        }
+                    )
+                }
                 None => "not chosen".into(),
             },
         );
@@ -682,6 +697,9 @@ impl State {
 
 /// Every string in the settings JSON goes through the redactor; the hot
 /// folder and recent paths are left out entirely.
+/// Settings that are a shop's business, left out of support bundles whole.
+const BUSINESS_KEYS: [&str; 2] = ["pricing", "proof"];
+
 fn redact_json(v: serde_json::Value, r: &Redactor) -> serde_json::Value {
     use serde_json::Value;
     match v {
@@ -693,6 +711,14 @@ fn redact_json(v: serde_json::Value, r: &Redactor) -> serde_json::Value {
                     let v = if k == "folder" || k.contains("path") || k.contains("recent_projects")
                     {
                         Value::String("<path>".into())
+                    } else if BUSINESS_KEYS.contains(&k.as_str()) {
+                        // Prices, the shop's name and proof notes are the
+                        // shop's business, and a bundle may go into a
+                        // public issue: they never leave this computer.
+                        Value::String("<removed>".into())
+                    } else if k == "name" {
+                        // Names people typed (a maintenance schedule's).
+                        Value::String("<name>".into())
                     } else {
                         redact_json(v, r)
                     };
@@ -934,11 +960,25 @@ mod tests {
     }
 
     #[test]
-    fn the_issue_link_carries_only_the_version_and_os() {
-        let u = issue_url("1.0.0", "macOS 15.2", "aarch64");
-        assert!(u.starts_with("https://github.com/Astryx-Labs/opendtf/issues/new?body="));
-        assert!(u.contains("OpenDTF%201.0.0%20%C2%B7%20macOS%2015.2%20%28aarch64%29"));
-        assert!(!u.contains(' ') && !u.contains('\n'));
+    fn documentation_links_go_to_the_website() {
+        for u in [SUPPORT_URL, DISCLAIMER_URL, RELEASES_URL] {
+            assert!(
+                u.starts_with("https://opendtf.dev/") && !u.ends_with('/'),
+                "{u}"
+            );
+        }
+        assert_eq!(
+            release_notes_url("v1.9.0"),
+            "https://opendtf.dev/releases/v1.9.0"
+        );
+        assert_eq!(
+            release_tag(
+                "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.6",
+                "1.8.6"
+            ),
+            "v1.8.6"
+        );
+        assert_eq!(release_tag("", "1.9.0"), "v1.9.0");
     }
 
     #[test]
@@ -968,5 +1008,26 @@ mod tests {
         let out = redact_json(v, &r()).to_string();
         assert!(!out.contains("dana"), "{out}");
         assert!(out.contains("\"theme\":\"light\""));
+    }
+
+    #[test]
+    fn prices_shop_details_and_typed_names_never_leave_in_a_bundle() {
+        let v = serde_json::json!({
+            "pricing": {"per_sq_in": 0.06, "minimum": 3.0, "tiers": [[12, 0.1]]},
+            "proof": {"shop": "Dana's Tees", "note": "Thanks, Sam!", "price": true},
+            "maint_schedules": [{"name": "Night clean", "on": true}],
+            "shirt_sizes": {"groups": [{"sizes": [{"name": "Adult L"}]}]},
+            "print_speed": "high",
+        });
+        let out = redact_json(v, &r()).to_string();
+        for private in ["0.06", "Dana", "Sam", "Night clean", "tiers"] {
+            assert!(!out.contains(private), "{private} left in: {out}");
+        }
+        assert!(out.contains("\"pricing\":\"<removed>\""), "{out}");
+        assert!(out.contains("\"proof\":\"<removed>\""), "{out}");
+        assert!(
+            out.contains("\"print_speed\":\"high\""),
+            "the rest stays: {out}"
+        );
     }
 }

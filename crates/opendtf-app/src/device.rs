@@ -14,7 +14,7 @@
 //!   which refuses print data and windows past 12.5 s). Never while a print
 //!   job runs, and print jobs wait while it runs ([`starting`]). Each one
 //!   logs where its time went (`startup.log`, Settings › Connection). The
-//!   experimental fast start-up (a setting, off by default) replaces the
+//!   fast start-up (a setting, on by default since 1.0) replaces the
 //!   built-in one and is turned off again if it fails.
 //! * **Keep-alive and panel keys**: while ready and idle (and the panel
 //!   keep-alive preference is on), the service **holds the device open**
@@ -136,7 +136,7 @@ pub struct Shared {
     pub panel_note: Option<String>,
     /// Let go of the printer and leave it alone (a driver switch runs).
     pub hands_off: bool,
-    /// Settings → "Fast head start-up (experimental)" (off by default).
+    /// Settings → "Fast head start-up" (on by default since 1.0).
     pub fast_startup: bool,
     /// Settings › Ink & waste › "Stir and circulate after start-up": the
     /// start-up writes both white-ink timers with a 1-minute interval, so
@@ -963,7 +963,7 @@ impl Service {
                 .is_none_or(|t| t.elapsed() >= WHITE_KICK_AGAIN);
         let user_white = white;
         let white = if kick { kick_timing(white) } else { white };
-        // The experimental fast start-up replaces only the built-in one.
+        // The fast start-up replaces only the built-in one.
         let fast = builtin && self.shared.lock().is_ok_and(|s| s.fast_startup);
         let k = fast_bytes();
         if fast {

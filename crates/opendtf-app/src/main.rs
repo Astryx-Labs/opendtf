@@ -1558,6 +1558,9 @@ pub struct State {
     pub choke_pick: Option<choke::ChokePick>,
     /// "Which printer is this?" put off this session ("Not now").
     pub model_ask_dismissed: bool,
+    /// "Try this profile on the printer?" before a loaded profile's first
+    /// move.
+    pub profile_confirm_open: bool,
     /// The model question's current choice.
     pub model_pick: Option<printer_model::Pick>,
     /// A run's next step has waited for a busy printer since then.
@@ -1821,6 +1824,7 @@ impl Default for State {
             align_pick: None,
             choke_pick: None,
             model_ask_dismissed: false,
+            profile_confirm_open: false,
             model_pick: None,
             sched_wait: None,
             port_prompt: None,
@@ -2010,6 +2014,7 @@ impl State {
             || self.align_pick.is_some()
             || self.choke_pick.is_some()
             || self.model_ask_open()
+            || self.profile_confirm_open
             || self.cancel_confirm
             || self.driver_close_confirm
             || self.jog_open

@@ -94,7 +94,7 @@ pub struct RunOptions {
     /// are the head waveform read-backs ([`builtin`]).
     pub strict_replies: bool,
     /// When the replay stops with an error, cap the head after the pump-off
-    /// (the experimental fast start-up, [`builtin_fast`]).
+    /// (the fast start-up, [`builtin_fast`]).
     pub cap_after_failure: bool,
 }
 
@@ -111,7 +111,7 @@ pub fn builtin_with(white: crate::maint::WhiteTiming) -> Script {
     opendtf_protocol::startup_m1630::script_with(white)
 }
 
-/// The experimental fast built-in start-up: the waveform bytes packed
+/// The fast built-in start-up: the waveform bytes packed
 /// `bytes_per_transfer` to a transfer (write, address and read-back of each
 /// byte together), everything else as [`builtin`]. Run it with
 /// [`RunOptions::fast`].

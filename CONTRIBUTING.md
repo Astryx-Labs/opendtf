@@ -25,7 +25,13 @@ OpenDTF drives real motors and an ink pump. Code that talks to the printer must:
 
 If you test on a real printer, say so in the PR, with the model, what you ran and what happened.
 
-## 3. Building and testing
+## 3. Adding a printer
+
+Most printers need only a **printer profile**: a TOML file of values (pump signal and timings, print motion, carriage travel, print start, cutter) for a controller board OpenDTF already has a backend for. Start from [`profiles/TEMPLATE.toml`](profiles/TEMPLATE.toml), check it with `opendtf profile check`, test it on your printer (a loaded profile is always alpha), and open a pull request with your test notes and print photos. Never attach USB captures publicly; share them privately. The full guide, including how to capture a printer and the "New printer" issue for non-developers, is [docs/PRINTER-PROFILES.md](docs/PRINTER-PROFILES.md).
+
+A printer on a board OpenDTF doesn't know needs a new **backend** (code), with simulator tests and the hardware safety rules above. Open an issue first so we can plan it together.
+
+## 4. Building and testing
 
 ```sh
 cargo +1.99.1 test --workspace
@@ -41,12 +47,12 @@ cargo +1.99.1 fmt --all
 - `OPENDTF_PMM`: path to your printer's profile package, for the color tests and scenes.
 - `OPENDTF_CAPTURES`: the folder holding your USB captures, for the scripts in `tools/`.
 
-## 4. Style
+## 5. Style
 
 - Use American English in code, UI text and docs.
 - Keep the UI text short and plain.
 - Keep commits focused, with messages that explain *why*.
 
-## 5. License
+## 6. License
 
 By contributing, you agree that your contributions are licensed under the [GNU Affero General Public License v3 or later](LICENSE), the license of the project.

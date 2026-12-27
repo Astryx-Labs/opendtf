@@ -84,7 +84,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             s,
             Pick::Model(PrinterModel::Pro),
             "M1630 Pro",
-            "FULL SUPPORT",
+            "STABLE",
             0x5fd08a,
             "Lancelot M1630 Pro. Everything in OpenDTF is tested on it.",
         ))
@@ -92,10 +92,10 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             s,
             Pick::Model(PrinterModel::Original),
             "M1630",
-            "BETA",
+            "ALPHA",
             0xe7b04b,
-            "The original (non-Pro) M1630. Its settings haven't been tried on a real M1630 \
-             yet: watch the first head clean and the first print. Its cutter isn't driven.",
+            "The original (non-Pro) M1630. Not yet tried on a real M1630: watch the first head \
+             clean and the first print. Its cutter isn't driven.",
         ))
         .child(choice(
             s,
@@ -141,6 +141,77 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .body_padded(true)
         .open(true)
         .on_close(|s: &mut State| s.model_not_now())
+        .child(body)
+        .footer(actions)
+        .build(k, layer);
+}
+
+/// "Try this profile on the printer?": a loaded (Alpha) profile's
+/// first move waits for this.
+pub fn confirm_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    if !s.profile_confirm_open {
+        return;
+    }
+    let Some(m) = s.prefs.prefs.printer_model else {
+        return;
+    };
+    let p = m.printer();
+    let from = p.source.clone().unwrap_or_default();
+    let body = col()
+        .w_full()
+        .gap(10.0)
+        .child(
+            text(format!(
+                "{} is an Alpha printer profile, loaded from a file ({from}). Its values passed \
+                 OpenDTF's safety check, but nobody has tried them on this printer yet.",
+                p.name
+            ))
+            .font(type_::BODY)
+            .color(txt())
+            .w_full()
+            .wrap(),
+        )
+        .child(
+            text(
+                "Stay at the printer with a hand near the power switch for the first moves, the \
+                 first head clean (ink should reach the waste bottle) and the first print.",
+            )
+            .font(type_::BODY)
+            .color(txt())
+            .w_full()
+            .wrap(),
+        )
+        .child(
+            text("Asked once per profile. Settings › Printer › Connection changes the profile.")
+                .font(crate::view_kit::CAPTION)
+                .color(muted()),
+        );
+    let actions = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(el().grow(1.0))
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.profile_confirm_cancel())
+                .build(k)
+                .key("profile-confirm-cancel"),
+        )
+        .child(
+            Button::new("I'm at the printer: use it")
+                .variant(ButtonVariant::Contrast)
+                .on_press(|s: &mut State| s.confirm_profile())
+                .build(k)
+                .key("profile-confirm-ok"),
+        );
+    Dialog::new("profile-confirm", "Try this profile on the printer?")
+        .width(520.0)
+        .fit()
+        .body_padded(true)
+        .open(true)
+        .click_outside(false)
+        .on_close(|s: &mut State| s.profile_confirm_cancel())
         .child(body)
         .footer(actions)
         .build(k, layer);

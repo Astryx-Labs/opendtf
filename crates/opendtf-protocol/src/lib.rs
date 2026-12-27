@@ -10,6 +10,7 @@ pub mod job;
 pub mod model;
 pub mod motion;
 pub mod pass;
+pub mod printers;
 pub mod profile;
 pub mod regs;
 pub mod startup;

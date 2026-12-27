@@ -1,0 +1,89 @@
+# OpenDTF printer profile template.
+#
+# Copy this file, fill it in from your printer's capture, then check it:
+#
+#     opendtf profile check my-printer.toml
+#
+# A profile only sets values. OpenDTF's backend (the code for your printer's
+# controller board) does all the driving, and every value below is checked
+# against that backend's hard limits. A profile can't hold code or raw USB
+# commands, and a profile loaded from a file is always Alpha.
+# See docs/PRINTER-PROFILES.md for how to capture a printer and submit one.
+
+[printer]
+# Stable id: lowercase letters, digits and "-". Never change it once shared.
+id = "my-printer"
+# Full name, as the printer's maker sells it.
+name = "Example DTF printer"
+# Short name for the printer button ("Example DTF ready"). Optional.
+short_name = "Example DTF"
+# alpha | beta | stable. New profiles start alpha (from a capture or a
+# draft, not yet tried). Beta: the printer's owner tried start-up, Measure…,
+# a clean and prints, with support bundles reviewed by the team. Stable:
+# tested by the OpenDTF team on the real printer (set by the team).
+status = "alpha"
+# The board family's code in OpenDTF. Today: "wly-fx3" (the WLY / Cypress FX3
+# board in both Lancelot M1630 models). A new board needs a new backend.
+backend = "wly-fx3"
+# USB vendor:product in hex, as `opendtf probe` shows it.
+usb = "04b4:00f1"
+# This profile's own version: bump it whenever a value changes.
+version = "0.1"
+# Who tested it, and how (support bundles, date).
+tested_by = "Your name, support bundle 2027-01"
+
+[head]
+model = "XP600"
+# Ink order across the head's rows.
+layout = ["K", "C", "M", "Y", "W", "W"]
+
+[pump]
+# The 0x401E bit that runs the cap pump (wly-fx3 allows 0x02 or 0x08).
+# 0x00 always stops it. Find it in a capture of the vendor app's head clean.
+bit = 0x02
+# The head clean's pump runs, ms: the capped pulse, the drain after the
+# wipe, the run with the head block, and a final drain (0 = none).
+# Each run ≤ 8100 ms; a whole clean ≤ 20000 ms.
+clean_pulse_ms = 300
+clean_drain_ms = 4000
+clean_mic_ms = 8000
+clean_final_drain_ms = 6000
+# The power flush: "soak-then-clean" (a capped run, a soak, then a head
+# clean) or "capped-run" (one capped run). A whole flush ≤ 24000 ms.
+flush = "soak-then-clean"
+flush_pump_ms = 5000
+flush_soak_ms = 8300
+# The ink load's one capped run, ms.
+load_ink_ms = 5000
+
+[motion]
+# ["high", "medium", "low"] uses the backend's decoded print moves.
+# ["one"] uses this printer's own print move: give print_table and
+# print_divider from the capture (table 800–4000, divider 8–40 million).
+speeds = ["high", "medium", "low"]
+# print_table = 3202
+# print_divider = 22717570
+# Run-up and run-out of a print move, encoder counts (500–2500). It must be
+# at least the print move's ramp (table ÷ 1.8829).
+overrun = 850
+# The fast return move for one-way printing (false = the slow profile).
+fast_return = false
+# How long to wait for the carriage to settle after a move, ms (≤ 5000).
+settle_max_ms = 2000
+
+[carriage]
+# Carriage travel until it's measured (Settings › Calibration › Measure…),
+# encoder counts: 10000 up to the 13900 ceiling. Leave it low if unsure.
+travel_default = 12000
+# Default print start from home, mm (50–150), as the vendor app sets it.
+print_start_mm = 105
+
+[cutter]
+# Whether OpenDTF drives the film cutter. Leave false until it's tested.
+present = false
+
+[text]
+# Short lines for Settings › Printer › Connection. Optional.
+motion = "High / Medium / Low"
+pump = "Pump bit 0x02"
+cutter = "Off (cut by hand)"

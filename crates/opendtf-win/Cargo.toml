@@ -1,0 +1,14 @@
+[package]
+name = "opendtf-win"
+description = "The few Windows system calls OpenDTF needs, behind a safe API (no-ops elsewhere)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Already in every Windows build through other dependencies.
+windows-sys = { version = "0.61", features = ["Win32_System_Power"] }

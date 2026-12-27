@@ -6,7 +6,7 @@
 # installs OpenDTF for the current user (no administrator rights) in
 # %LOCALAPPDATA%\Programs\OpenDTF, adds Start menu entries and an entry in
 # Settings > Apps (with an uninstaller), and asks which printer you use from
-# this PC: 1) M1630 Pro (the default), 2) M1630 (beta) or 3) none. Either
+# this PC: 1) M1630 Pro (the default), 2) M1630 (alpha) or 3) none. Either
 # printer installs its USB driver (WinUSB, the same for both; that step asks
 # for administrator rights once); none sets OpenDTF up for design and export
 # only. On a new install the answer goes to %APPDATA%\OpenDTF\first-run.json
@@ -54,7 +54,7 @@ function Say($m) { Write-Host $m }
 function AskPrinter {
     Say 'Which printer do you use from this PC?'
     Say ' 1) M1630 Pro'
-    Say ' 2) M1630 (beta)'
+    Say ' 2) M1630 (alpha)'
     Say ' 3) None, I only design'
     while ($true) {
         try { $a = Read-Host 'Choice [1]' } catch { return 'm1630-pro' }
@@ -82,13 +82,14 @@ Say ''
 Say "OpenDTF $Shown for Windows"
 Say '============================'
 Say ''
-Say 'EXPERIMENTAL SOFTWARE, USE AT YOUR OWN RISK. OpenDTF moves real printer'
-Say 'hardware through a reverse-engineered protocol. It can damage your printer,'
+Say 'INDEPENDENT, COMMUNITY SOFTWARE: USE IT AT YOUR OWN RISK. OpenDTF drives'
+Say 'real printer hardware through a protocol reverse-engineered for'
+Say 'interoperability. It can damage your printer,'
 Say 'print head, ink system or cutter, void its warranty, and waste ink and media.'
 Say 'It is provided "AS IS", without warranty of any kind; the authors and'
 Say 'contributors accept no liability for any damage or loss. Features and the'
 Say 'user interface may change at any time. Full text: DISCLAIMER.txt in the'
-Say "install folder, and https://github.com/$Repo#disclaimer"
+Say "install folder, and https://opendtf.dev/docs/disclaimer"
 Say ''
 if (-not $AcceptDisclaimer -and -not (Ask 'Do you accept these terms?' $false)) {
     Say 'Not installed.'
@@ -271,7 +272,7 @@ if ($DesignOnly) {
     Write-FirstRun $false $null
 } elseif (-not $NoDriver -and (Test-Path $drvScript)) {
     Say ''
-    Say 'OpenDTF can drive the Lancelot M1630 Pro and the original M1630 (beta) directly.'
+    Say 'OpenDTF can drive the Lancelot M1630 Pro and the original M1630 (alpha) directly.'
     Say 'If you only design and export files for another printer or a transfer vendor,'
     Say 'choose 3: no printer driver is installed and OpenDTF hides its printer tools'
     Say '(turn them on later in Settings > Printer tools).'
@@ -281,8 +282,9 @@ if ($DesignOnly) {
     if (-not $prints) {
         Say 'OpenDTF is set up for design and export only.'
     } elseif ($model -eq 'm1630') {
-        Say 'OpenDTF is set up for the original M1630 (beta). Measure its carriage travel'
-        Say 'first: Settings > Printer > Calibration > Measure...'
+        Say 'OpenDTF is set up for the original M1630 (alpha). Not yet tried on a real'
+        Say 'M1630: watch the first head clean and the first print. Measure its carriage'
+        Say 'travel first: Settings > Printer > Calibration > Measure...'
     }
 }
 if ($prints) {

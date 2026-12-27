@@ -3368,7 +3368,7 @@ fn output(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .help(2, "Slower speeds print sharper fine detail and take longer: ≈ 2× per pass"),
             )
         } else {
-            view_kit::info_row("Speed", "One speed on the M1630 (beta)").key("speed-one")
+            view_kit::info_row("Speed", "One speed on the M1630 (alpha)").key("speed-one")
         })
         // ── Finishing
         .child(view_kit::group_label("Finishing"))
@@ -4064,6 +4064,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     crate::view_align::dialog(s, &k, &mut layer);
     crate::view_choke::dialog(s, &k, &mut layer);
     crate::view_model::dialog(s, &k, &mut layer);
+    crate::view_model::confirm_dialog(s, &k, &mut layer);
     // Key releases reach the root wherever focus is (Space ends the hand).
     rune_kit::root(body, layer)
         .on_key_up(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| crate::keys::on_key_up(s, ev))

@@ -18,7 +18,7 @@ use crate::view_kit::{BODY, CAPTION};
 use crate::view_prefs::{card, setting, switch};
 
 /// The repository's releases.
-pub const RELEASES_PAGE: &str = "https://github.com/Astryx-Labs/opendtf/releases";
+pub const RELEASES_PAGE: &str = crate::support::RELEASES_URL;
 
 fn accent() -> rune::Color {
     c(0x4c8dff)
@@ -604,7 +604,7 @@ fn status_card(s: &State, k: &Kit) -> El {
         .child(el().grow(1.0))
         .child(small_link(
             k,
-            "All releases on GitHub",
+            "All release notes",
             "prefs-update-releases",
             RELEASES_PAGE.into(),
         ));
@@ -715,7 +715,9 @@ fn notes_view(notes: &str) -> El {
 /// "What's new in OpenDTF X", once after an update.
 pub fn whats_new(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(w) = &s.whats_new else { return };
-    let url = w.html_url.clone();
+    // The release notes on the website (the GitHub page is for downloads).
+    let url =
+        crate::support::release_notes_url(&crate::support::release_tag(&w.html_url, &w.version));
     let body = col()
         .key("whats-new-scroll")
         .w_full()
@@ -726,58 +728,67 @@ pub fn whats_new(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(notes_view(&w.notes).key("whats-new-notes"));
     let ahead = w.ahead;
     let ready = ahead && s.update_ready().is_some();
-    let footer =
-        if ahead {
-            // Before installing: the notes the update brought, then install.
-            row()
-                .w_full()
-                .gap(6.0)
-                .center_y()
-                .children((!url.is_empty()).then(|| {
-                    small_link(k, "Release page on GitHub", "whats-new-github", url.clone())
-                }))
-                .child(el().grow(1.0))
-                .child(
-                    Button::new(if ready { "Later" } else { "Close" })
-                        .variant(if ready {
-                            ButtonVariant::Ghost
-                        } else {
-                            ButtonVariant::Contrast
-                        })
-                        .on_press(|s: &mut State| s.whats_new = None)
-                        .build(k)
-                        .key("whats-new-ok"),
+    let footer = if ahead {
+        // Before installing: the notes the update brought, then install.
+        row()
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .children((!url.is_empty()).then(|| {
+                small_link(
+                    k,
+                    "Release notes on opendtf.dev",
+                    "whats-new-github",
+                    url.clone(),
                 )
-                .children(ready.then(|| restart_button(k, s.update_waits())))
-        } else {
-            row()
-                .w_full()
-                .gap(6.0)
-                .center_y()
-                .children((!url.is_empty()).then(|| {
-                    small_link(k, "Full release notes on GitHub", "whats-new-github", url)
-                }))
-                .child(
-                    Button::new("Settings › Updates")
-                        .variant(ButtonVariant::Ghost)
-                        .control_size(ControlSize::Small)
-                        .on_press(|s: &mut State| {
-                            s.whats_new = None;
-                            s.open_prefs();
-                            s.prefs_open_page(crate::prefs::Page::Updates);
-                        })
-                        .build(k)
-                        .key("whats-new-settings"),
+            }))
+            .child(el().grow(1.0))
+            .child(
+                Button::new(if ready { "Later" } else { "Close" })
+                    .variant(if ready {
+                        ButtonVariant::Ghost
+                    } else {
+                        ButtonVariant::Contrast
+                    })
+                    .on_press(|s: &mut State| s.whats_new = None)
+                    .build(k)
+                    .key("whats-new-ok"),
+            )
+            .children(ready.then(|| restart_button(k, s.update_waits())))
+    } else {
+        row()
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .children((!url.is_empty()).then(|| {
+                small_link(
+                    k,
+                    "Full release notes on opendtf.dev",
+                    "whats-new-github",
+                    url,
                 )
-                .child(el().grow(1.0))
-                .child(
-                    Button::new("Got it")
-                        .variant(ButtonVariant::Contrast)
-                        .on_press(|s: &mut State| s.whats_new = None)
-                        .build(k)
-                        .key("whats-new-ok"),
-                )
-        };
+            }))
+            .child(
+                Button::new("Settings › Updates")
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut State| {
+                        s.whats_new = None;
+                        s.open_prefs();
+                        s.prefs_open_page(crate::prefs::Page::Updates);
+                    })
+                    .build(k)
+                    .key("whats-new-settings"),
+            )
+            .child(el().grow(1.0))
+            .child(
+                Button::new("Got it")
+                    .variant(ButtonVariant::Contrast)
+                    .on_press(|s: &mut State| s.whats_new = None)
+                    .build(k)
+                    .key("whats-new-ok"),
+            )
+    };
     let about = if !ahead {
         format!("Updated from {}", w.from)
     } else if ready {

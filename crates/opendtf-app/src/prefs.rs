@@ -124,7 +124,7 @@ impl Page {
             }
             Page::PrintDefaults => "How new sheets print, until you change them in Output.",
             Page::HotFolder => "Artwork saved into a folder joins the queue as a new sheet.",
-            Page::Connection => "The printer, which model it is, and how OpenDTF starts it.",
+            Page::Connection => "The printer, its profile, and how OpenDTF starts it.",
             Page::Calibration => {
                 "Match OpenDTF to this printer and your film. Each test prints one strip; pick \
                  the best block."
@@ -220,16 +220,20 @@ impl Page {
             Page::Connection => &[
                 "printer",
                 "printer model",
+                "printer profile",
+                "profile",
+                "toml",
+                "alpha",
+                "beta",
+                "stable",
                 "model",
                 "m1630",
                 "original",
                 "pro",
-                "beta",
                 "status",
                 "start-up",
                 "startup script",
                 "fast head start-up",
-                "experimental",
                 "start-up log",
                 "usb",
                 "driver",
@@ -456,6 +460,9 @@ pub struct Prefs {
         with = "crate::project::printer_model"
     )]
     pub printer_model: Option<opendtf_protocol::model::PrinterModel>,
+    /// The loaded printer profile (`file:<id>`) the user confirmed trying on
+    /// the printer; until then nothing moves with it.
+    pub profile_confirmed: Option<String>,
     /// White inflation of a new sheet, 720 dpi px (negative: choke). Set
     /// by the white choke test or Settings › Calibration › White edges.
     pub inflate_px: i32,
@@ -708,6 +715,7 @@ impl Default for Prefs {
             margin_mm: crate::Print::default().margin_mm,
             print_speed: opendtf_protocol::pass::PrintSpeed::High,
             printer_model: Some(opendtf_protocol::model::PrinterModel::Pro),
+            profile_confirmed: None,
             inflate_px: 0,
             inch: true,
             gap_mm: 5.0,
@@ -777,6 +785,7 @@ impl Prefs {
 
     /// [`Prefs::load`] and its warning.
     pub fn load_checked(dir: &Path) -> crate::store::Loaded<Self> {
+        crate::printer_model::load_saved_profiles(dir);
         let mut l: crate::store::Loaded<Self> =
             crate::store::load_json(&Self::path(dir), VERSION, "Preferences");
         l.value.apply_one_time_defaults();
@@ -815,6 +824,7 @@ impl Prefs {
     /// saved); a new one takes the installer's answer if it left one, else
     /// asks. The installer's file is removed either way.
     pub fn launch(dir: &Path) -> (Self, FirstLaunch) {
+        crate::printer_model::load_saved_profiles(dir);
         let existing = existing_install(dir);
         let installer = take_first_run(dir);
         if existing {
@@ -898,6 +908,8 @@ pub struct PrefsUi {
     /// White ink: an out-of-range value typed into a field (shown with an
     /// error; the saved setting keeps its value).
     pub white_bad: [Option<f64>; 4],
+    /// Settings › Connection: the profile's values shown ("Details…").
+    pub profile_details: bool,
 }
 
 /// Headless review only: `OPENDTF_THEME=light … --snap … --scene NAME`
@@ -926,6 +938,7 @@ impl Default for PrefsUi {
             scene_usb_only: false,
             white_fields: std::array::from_fn(|_| NumberFieldState::new(None)),
             white_bad: [None; 4],
+            profile_details: false,
         }
     }
 }
@@ -1064,12 +1077,13 @@ impl State {
     /// the Film Cutting Switch may cut; and the print worker and the service
     /// the white-ink timing (the service sends a new one to a started, idle
     /// printer, [`crate::device`]).
-    fn push_keep_alive(&mut self) {
+    pub(crate) fn push_keep_alive(&mut self) {
         let white = self.prefs.prefs.white_ink.timing();
         crate::print::set_white_ink(white);
-        crate::print::set_model(self.prefs.prefs.printer_model);
+        let model = self.active_model();
+        crate::print::set_model(model);
         if let Ok(mut d) = self.device.lock() {
-            d.model = self.prefs.prefs.printer_model;
+            d.model = model;
             d.keep_alive = self.prefs.prefs.keep_alive;
             d.manual_cutter = self.prefs.prefs.manual_cutter;
             d.fast_startup = self.prefs.prefs.fast_startup;
@@ -1329,6 +1343,7 @@ mod tests {
             margin_mm: 80.0,
             print_speed: opendtf_protocol::pass::PrintSpeed::Medium,
             printer_model: Some(opendtf_protocol::model::PrinterModel::Original),
+            profile_confirmed: None,
             inflate_px: -3,
             inch: false,
             gap_mm: 3.0,

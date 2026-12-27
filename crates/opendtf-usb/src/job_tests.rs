@@ -1467,7 +1467,15 @@ fn a_pro_job_sends_exactly_what_1_8_3_sent() {
 
 #[test]
 fn an_original_job_uses_its_own_print_move_overrun_and_pump_bit() {
-    use opendtf_protocol::model::{ORIGINAL_OVERRUN, ORIGINAL_PRINT_PROFILE, PrinterModel};
+    use opendtf_protocol::model::PrinterModel;
+    // The original M1630's print move and overrun, as its profile has them
+    // (Wellprint's capture).
+    const ORIGINAL_PRINT_PROFILE: opendtf_protocol::motion::Profile =
+        opendtf_protocol::motion::Profile {
+            table_len: 3202,
+            divider: 22_717_570,
+        };
+    const ORIGINAL_OVERRUN: i32 = 1_700;
     let (mut p, sim) = sim_printer(13_600);
     p.set_model(PrinterModel::Original);
     sim.lock().unwrap().model = PrinterModel::Original;
@@ -1542,4 +1550,22 @@ fn the_original_refuses_to_cut_before_anything_moves() {
         "no cutter write"
     );
     assert!(s.violations.is_empty(), "{:#?}", s.violations);
+}
+
+/// An original M1630 job sends exactly what 1.8.5 sent (main cb80d4d).
+#[test]
+fn an_original_job_sends_exactly_what_1_8_5_sent() {
+    use opendtf_protocol::model::PrinterModel;
+    let (mut p, sim) = sim_printer(13_600);
+    p.set_model(PrinterModel::Original);
+    sim.lock().unwrap().model = PrinterModel::Original;
+    let passes = job(4);
+    let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
+    let mut it = passes.clone().into_iter();
+    let mut next = || it.next();
+    let ctl = JobControl::new();
+    let r = p.print_stream_ctl(&geometry, &[202; 4], &mut next, &mut |_| {}, &ctl);
+    drop(p);
+    assert!(r.is_ok());
+    assert_eq!(digest(&sim.lock().unwrap()), 0x4479_113a_2678_4e5d);
 }

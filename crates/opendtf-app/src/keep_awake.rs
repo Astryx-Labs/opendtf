@@ -3,9 +3,10 @@
 //! go to sleep (the screen still can). On battery power, a notice warns that
 //! a run may not happen.
 //!
-//! macOS: `caffeinate -i -w <pid>`; Windows: a hidden PowerShell that holds
-//! `SetThreadExecutionState` until OpenDTF ends (OpenDTF itself has no unsafe
-//! code); Linux: `systemd-inhibit --what=sleep` around a sleeping child.
+//! macOS: `caffeinate -i -w <pid>`; Windows: `SetThreadExecutionState` held
+//! by a thread in [`opendtf_win`] (the crate that holds OpenDTF's few Windows
+//! calls, so the app itself has no unsafe code); Linux: `systemd-inhibit
+//! --what=sleep` around a sleeping child.
 
 use std::time::{Duration, Instant};
 
@@ -18,27 +19,11 @@ pub const BATTERY_AHEAD_SECS: i64 = 12 * 3600;
 /// How often the window and the power source are checked.
 pub const CHECK_EVERY: Duration = Duration::from_secs(30);
 
-/// Windows: keeps the system awake while it runs and ends with OpenDTF
-/// (`{pid}`). ES_CONTINUOUS | ES_SYSTEM_REQUIRED = 2147483649.
-pub const AWAKE_PS: &str = "$ErrorActionPreference='Stop'; \
-Add-Type -Namespace OpenDtf -Name Power -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint flags);'; \
-[void][OpenDtf.Power]::SetThreadExecutionState([uint32]2147483649); \
-while (Get-Process -Id {pid} -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 20 }";
-
-/// Windows: the first battery's status, or `none`.
-pub const BATTERY_PS: &str = "$ErrorActionPreference='SilentlyContinue'; \
-$b = Get-CimInstance Win32_Battery | Select-Object -First 1; \
-if ($b) { $b.BatteryStatus } else { 'none' }";
-
-/// `Win32_Battery.BatteryStatus`: 1 discharging, 4 low and 5 critical are
-/// on battery power; 2 (AC) and the charging states are not.
-pub fn parse_battery_status(out: &str) -> bool {
-    matches!(out.trim(), "1" | "4" | "5")
-}
-
-/// The sleep block while it is held: a helper process, ended on drop.
+/// The sleep block while it is held: a helper process (macOS, Linux), ended
+/// on drop, or the Windows request, cleared on drop.
 pub struct Awake {
     child: Option<std::process::Child>,
+    _win: Option<opendtf_win::StayAwake>,
 }
 
 fn quiet(mut c: std::process::Command) -> Option<std::process::Child> {
@@ -51,17 +36,16 @@ fn quiet(mut c: std::process::Command) -> Option<std::process::Child> {
 
 impl Awake {
     fn hold() -> Option<Awake> {
+        if cfg!(windows) {
+            return opendtf_win::StayAwake::hold().map(|w| Awake {
+                child: None,
+                _win: Some(w),
+            });
+        }
         let pid = std::process::id().to_string();
         let child = if cfg!(target_os = "macos") {
             let mut c = std::process::Command::new("/usr/bin/caffeinate");
             c.args(["-i", "-w", &pid]);
-            quiet(c)
-        } else if cfg!(windows) {
-            let mut c = crate::driver::powershell();
-            c.args([
-                "-EncodedCommand",
-                &crate::usb_ports::encoded(&AWAKE_PS.replace("{pid}", &pid)),
-            ]);
             quiet(c)
         } else {
             let mut c = std::process::Command::new("systemd-inhibit");
@@ -75,7 +59,10 @@ impl Awake {
             ]);
             quiet(c)
         }?;
-        Some(Awake { child: Some(child) })
+        Some(Awake {
+            child: Some(child),
+            _win: None,
+        })
     }
 }
 
@@ -101,7 +88,7 @@ pub fn on_battery() -> bool {
     }
     #[cfg(windows)]
     {
-        windows_on_battery()
+        opendtf_win::on_battery().unwrap_or(false)
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -109,28 +96,8 @@ pub fn on_battery() -> bool {
     }
 }
 
-/// Windows (compiled everywhere, so every build type-checks it): the
-/// battery's status by PowerShell, at most every 5 minutes.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn windows_on_battery() -> bool {
-    use std::sync::Mutex;
-    static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, v)) = *last
-        && at.elapsed() < Duration::from_secs(300)
-    {
-        return v;
-    }
-    let v = crate::driver::powershell()
-        .args(["-EncodedCommand", &crate::usb_ports::encoded(BATTERY_PS)])
-        .output()
-        .ok()
-        .is_some_and(|o| parse_battery_status(&String::from_utf8_lossy(&o.stdout)));
-    *last = Some((Instant::now(), v));
-    v
-}
-
 /// `pmset -g batt`: "Now drawing from 'Battery Power'".
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn parse_pmset(out: &str) -> bool {
     out.lines()
         .next()
@@ -240,41 +207,13 @@ impl State {
 mod tests {
     use super::*;
 
-    #[test]
-    fn windows_battery_status_reads_discharging_only() {
-        assert!(parse_battery_status("1\r\n"));
-        assert!(parse_battery_status("4"));
-        assert!(!parse_battery_status("2"));
-        assert!(!parse_battery_status("6"), "charging");
-        assert!(!parse_battery_status("none"), "a desktop");
-    }
-
-    /// The Windows helpers parse, start and stop.
+    /// Windows: holding and releasing the request never hangs.
     #[cfg(windows)]
     #[test]
-    fn the_windows_keep_awake_scripts_parse_and_run() {
-        let scripts = [
-            ("awake", AWAKE_PS.replace("{pid}", "1")),
-            ("battery", BATTERY_PS.to_string()),
-        ];
-        for (name, script) in scripts {
-            let check = format!(
-                "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{}')), [ref]$null, [ref]$e); $e.Count",
-                crate::usb_ports::encoded(&script)
-            );
-            let out = crate::driver::powershell()
-                .args(["-Command", &check])
-                .output()
-                .unwrap();
-            assert_eq!(
-                String::from_utf8_lossy(&out.stdout).trim(),
-                "0",
-                "{name} has parse errors"
-            );
-        }
+    fn the_windows_keep_awake_holds_and_releases() {
         let _ = on_battery();
-        let a = Awake::hold().expect("the keep-awake helper starts");
-        std::thread::sleep(Duration::from_secs(3));
+        let a = Awake::hold().expect("Windows accepted the request");
+        std::thread::sleep(Duration::from_millis(200));
         drop(a);
     }
 

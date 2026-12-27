@@ -36,13 +36,9 @@ use opendtf_protocol::pass::HEAD_CONSTANTS;
 use crate::keys::{DRAIN_WAIT_MS, HOST_CTRL, KEY_ACK, KEY_IDLE, KEY_REG, is_key_code};
 use crate::printer::{Printer, PrinterError};
 
-/// The original M1630's pump runs, from Wellprint on a user's printer
-/// (2026-12-26 capture): the clean's capped pulse, drain and head-block run
-/// (no final drain), and its power flush (one capped run, no clean after).
-pub const ORIGINAL_CLEAN_PULSE_MS: u64 = 300;
-pub const ORIGINAL_CLEAN_DRAIN_MS: u64 = 4_100;
-pub const ORIGINAL_CLEAN_MIC_MS: u64 = 8_000;
-pub const ORIGINAL_FLUSH_MS: u64 = 7_600;
+// The pump runs of the clean, the power flush and the ink load come from
+// the printer's profile (`profiles/*.toml`, checked against the limits
+// below by `opendtf_protocol::printers`).
 
 /// Longest single pump run (vendor max 8.079 s, CAPTURE006 §4).
 pub const PUMP_MAX_RUN_MS: u64 = 8_100;
@@ -50,10 +46,6 @@ pub const PUMP_MAX_RUN_MS: u64 = 8_100;
 pub const PUMP_MAX_TOTAL_MS: u64 = 20_000;
 /// Most pump time for the power flush only (vendor 23.69 s, CAPTURE013).
 pub const POWER_FLUSH_PUMP_MAX_MS: u64 = 24_000;
-/// The power flush's first, capped pump run (vendor 5.033 s, CAPTURE013).
-pub const POWER_FLUSH_PUMP_MS: u64 = 5_000;
-/// Capped soak after it (vendor 8.33 s).
-pub const POWER_FLUSH_SOAK_MS: u64 = 8_300;
 /// A run that overshoots its planned time by more than this fails the
 /// operation (after the pump is off). Vendor overshoot: 30–120 ms.
 pub const PUMP_OVERRUN_MS: u64 = 300;
@@ -84,10 +76,6 @@ pub const CORRECT_AT: i32 = 10;
 pub const X_RANGE: (i32, i32) = (-40, 3_450);
 /// Tray test hold time.
 pub const TRAY_TEST_HOLD_MS: u64 = 5_000;
-/// Load ink pump time (CAPTURE006 §5.3: 5000 nominal, vendor measured
-/// 5.206 s write-to-write including latency; never more than 5300).
-pub const LOAD_INK_MS: u64 = 5_000;
-
 /// Slow seek profile: every tray move and every maintenance X move.
 pub const PROFILE_SEEK: Profile = Profile {
     table_len: 400,
@@ -837,16 +825,15 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
     /// The head clean from the capped suction pulse on (idle motor already
     /// stopped): pulse, soak, wipe, drains, head block, idle motor back, cap.
     fn clean_after_idle_stop(&mut self, capped: bool) -> R<()> {
-        let original = self.io.model() == opendtf_protocol::model::PrinterModel::Original;
+        let pump = &self.io.model().printer().pump;
+        let (pulse, drain, mic, final_drain) = (
+            pump.clean_pulse_ms,
+            pump.clean_drain_ms,
+            pump.clean_mic_ms,
+            pump.clean_final_drain_ms,
+        );
         if capped {
-            self.pump(
-                if original {
-                    ORIGINAL_CLEAN_PULSE_MS
-                } else {
-                    300
-                },
-                "capped pulse",
-            )?;
+            self.pump(pulse, "capped pulse")?;
         } else {
             self.say("not capped: no capped pulse");
         }
@@ -882,31 +869,20 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
 
         self.step(50.0, "drain");
         self.step(62.5, "drain 4 s, cap open");
-        self.pump(
-            if original {
-                ORIGINAL_CLEAN_DRAIN_MS
-            } else {
-                4_000
-            },
-            "drain, tray at the sensor",
-        )?;
+        self.pump(drain, "drain, tray at the sensor")?;
 
         self.step(75.0, "tray to 2000, pump 8 s with the head block");
         self.tray_up(TRAY_CLEAN)?;
-        self.pump_mic(if original {
-            ORIGINAL_CLEAN_MIC_MS
-        } else {
-            8_000
-        })?;
+        self.pump_mic(mic)?;
 
-        if original {
-            // Wellprint's clean on the original ends here (no final drain).
+        if final_drain == 0 {
+            // No final drain (e.g. the original M1630, as Wellprint cleans).
             self.step(87.5, "tray down");
             self.tray_down()?;
         } else {
             self.step(87.5, "tray down, drain 6 s");
             self.tray_down()?;
-            self.pump(6_000, "drain, tray at the sensor")?;
+            self.pump(final_drain, "drain, tray at the sensor")?;
         }
 
         self.step(100.0, "idle motor restore, cap");
@@ -936,11 +912,12 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
         self.h = Some(TRAY_CAP);
         self.pump_limit_ms = POWER_FLUSH_PUMP_MAX_MS;
 
-        if self.io.model() == opendtf_protocol::model::PrinterModel::Original {
-            // The original M1630, as Wellprint flushes it: one capped run.
-            self.step(10.0, "idle motor stop, pump 7.6 s through the cap");
+        let pump = self.io.model().printer().pump.clone();
+        if pump.flush == opendtf_protocol::printers::Flush::CappedRun {
+            // One capped run (e.g. the original M1630, as Wellprint flushes).
+            self.step(10.0, "idle motor stop, pump through the cap");
             self.idle_motor_stop()?;
-            self.pump(ORIGINAL_FLUSH_MS, "power flush, capped (original M1630)")?;
+            self.pump(pump.flush_pump_ms, "power flush, capped (one run)")?;
             self.io.hold(125)?;
             pump_off_io(self.io)?;
             self.step(100.0, "idle motor restore");
@@ -953,9 +930,9 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
         }
         self.step(5.0, "idle motor stop, pump 5 s through the cap");
         self.idle_motor_stop()?;
-        self.pump(POWER_FLUSH_PUMP_MS, "power flush, capped")?;
+        self.pump(pump.flush_pump_ms, "power flush, capped")?;
         self.step(10.0, "soak 8.3 s, capped");
-        self.io.hold(POWER_FLUSH_SOAK_MS)?;
+        self.io.hold(pump.flush_soak_ms)?;
         self.step(15.0, "head clean");
         self.clean_after_idle_stop(true)?;
         self.say(&format!(
@@ -979,7 +956,8 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
         }
         self.step(10.0, "idle motor stop, pump 5 s through the cap");
         self.idle_motor_stop()?;
-        self.pump(LOAD_INK_MS, "load ink, capped")?;
+        let load = self.io.model().printer().pump.load_ink_ms;
+        self.pump(load, "load ink, capped")?;
         // The vendor writes the off a second time, 125 ms later.
         self.io.hold(125)?;
         pump_off_io(self.io)?;

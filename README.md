@@ -195,9 +195,11 @@ How OpenDTF's artwork tools compare with popular halftone and knockout software.
 
 ## Printers
 
-- **Lancelot M1630 Pro** (13" roll, single Epson XP600 head): fully supported and tested.
-- **Lancelot M1630 (original)**: beta. Choose **M1630** when OpenDTF asks which printer it is (or in Settings › Printer › Connection): it then sends the pump signal the original expects, with its own cleaning times and carriage motion (one speed), and leaves the cutter off. Its settings come from a USB capture of the vendor's Wellprint software and haven't been tried on a real M1630 yet; measure its carriage travel first (Settings › Printer › Calibration › Measure…). Thanks to Benjamin Freedman for the captures.
-- **Sister models:** printers sold under other brands, such as B Transfer's, appear to be the same machine with the same control board, and are likely to work. They haven't been tested yet. If you have one, please [tell us how it goes](https://github.com/Astryx-Labs/opendtf/issues).
+OpenDTF drives each printer through a **printer profile**: a short file of values (pump signal and timings, print motion, carriage travel, print start, cutter) checked against safety limits, with a status of Stable, Beta or Alpha. See [docs/PRINTER-PROFILES.md](docs/PRINTER-PROFILES.md) to try one or add your printer.
+
+- **Lancelot M1630 Pro** (13" roll, single Epson XP600 head): Stable, fully supported.
+- **Lancelot M1630 (original)**: Alpha. Not yet tried on a real M1630: watch the first head clean and the first print. Choose **M1630** when OpenDTF asks which printer it is (or in Settings › Printer › Connection): it then sends the pump signal the original expects, with its own cleaning times and carriage motion (one speed), and leaves the cutter off. Its settings come from a USB capture of the vendor's Wellprint software; measure its carriage travel first (Settings › Printer › Calibration › Measure…). Thanks to Benjamin Freedman for the captures.
+- **Sister models:** printers sold under other brands, such as B Transfer's, appear to be the same machine with the same control board, and are likely to work. They haven't been tested yet. If you have one, please [tell us how it goes](https://github.com/Astryx-Labs/opendtf/issues); a printer profile is how it would be added.
 
 ## Install
 
@@ -212,9 +214,9 @@ irm https://github.com/Astryx-Labs/opendtf/releases/latest/download/install.ps1 
 ```
 
 - It downloads OpenDTF, checks it and installs it for you, with no administrator rights needed, a Start menu entry, and an uninstaller in **Settings → Apps**. There's no "Windows protected your PC" warning.
-- It asks which printer you use from this PC: **1) M1630 Pro** (the default), **2) M1630** (beta) or **3) None, I only design**. Either printer installs its USB driver (the same one; Windows asks for permission once) and starts OpenDTF set to that printer. **3** installs OpenDTF for design and export only.
-- Prefer a regular installer? Download `OpenDTF-…-windows-x86_64-setup.exe` from the release. Its checkbox "I print on a Lancelot M1630 or M1630 Pro from this PC: install its USB driver" is on by default, with **M1630 Pro** or **M1630 (beta)** under it. It isn't code-signed, so your browser and Windows warn before it runs: see [Windows warnings](docs/WINDOWS.md#download-warnings-edge-and-smartscreen). A portable `.zip` is there too.
-- The full Windows guide: **[OpenDTF on Windows](docs/WINDOWS.md)**. On the small laptops that often come with DTF printers (Intel N95, N100), see [tips for small laptops](docs/WINDOWS.md#small-laptops-intel-n95-n100-and-similar).
+- It asks which printer you use from this PC: **1) M1630 Pro** (the default), **2) M1630** (alpha) or **3) None, I only design**. Either printer installs its USB driver (the same one; Windows asks for permission once) and starts OpenDTF set to that printer. **3** installs OpenDTF for design and export only.
+- Prefer a regular installer? Download `OpenDTF-…-windows-x86_64-setup.exe` from the release. Its checkbox "I print on a Lancelot M1630 or M1630 Pro from this PC: install its USB driver" is on by default, with **M1630 Pro** or **M1630 (alpha)** under it. It isn't code-signed, so your browser and Windows warn before it runs: see [Windows warnings](docs/WINDOWS.md#download-warnings-edge-and-smartscreen). A portable `.zip` is there too.
+- The full Windows guide: **[OpenDTF on Windows](https://opendtf.dev/docs/windows)**. On the small laptops that often come with DTF printers (Intel N95, N100), see [tips for small laptops](https://opendtf.dev/docs/windows#small-laptops-intel-n95-n100-and-similar).
 
 **macOS.** Open the `.dmg` and drag OpenDTF to Applications. It's signed and notarized by Apple, and works on Apple silicon and Intel Macs.
 
@@ -227,7 +229,7 @@ The first time you open OpenDTF, it asks one question:
 ![Welcome to OpenDTF, with the choices numbered](docs/guide/img/annotated-welcome.jpg)
 
 1. **M1630 Pro:** printing, maintenance, white ink and start-up, plus everything for design and export.
-2. **M1630 (beta):** the original M1630, with its own pump and slower motion; the cutter stays off for now.
+2. **M1630 (alpha):** the original M1630. Not yet tried on a real M1630: watch the first head clean and the first print. The cutter stays off for now.
 3. **No printer:** knockouts, halftones, nesting, export, proofs and pricing, with no printer menus or driver.
 4. **Keep OpenDTF up to date automatically:** on by default (see [Updates](#updates) below).
 5. **Continue.** Choosing a printer also sets the printer model, so OpenDTF doesn't ask again. You can change all of it later in Settings. The Windows installer answers the first question for you.
@@ -249,7 +251,7 @@ OpenDTF is tested on our own M1630 Pro, but it drives real hardware, so read [Sa
 
 Only needed on a Windows PC that also runs Colorbox, usually the Lancelot laptop that ships with the printer. A printer has one USB driver at a time: OpenDTF's or Colorbox's. Keep Colorbox installed and switch either way any time in **Settings → Printer → Connection** ([screenshot](docs/screenshots/windows-driver.png)). Close Colorbox before you switch, or Windows asks for a restart.
 
-Switching often? Turn on **USB ports** (advanced, from 1.7) and give one USB port to OpenDTF and another to Colorbox: then you just move the cable. More in [OpenDTF on Windows](docs/WINDOWS.md#switching-between-opendtf-and-colorbox).
+Switching often? Turn on **USB ports** (advanced, from 1.7) and give one USB port to OpenDTF and another to Colorbox: then you just move the cable. More in [OpenDTF on Windows](https://opendtf.dev/docs/windows#switching-between-opendtf-and-colorbox).
 
 ### Updates
 
@@ -271,7 +273,7 @@ OpenDTF moves real hardware: the carriage, the capping station, the ink pump, th
 
 ## Disclaimer
 
-OpenDTF is an experimental, community project. By downloading, building, installing or using it, you accept the following:
+OpenDTF is an independent, community project. By downloading, building, installing or using it, you accept the following:
 
 - **No warranty.** OpenDTF is provided "AS IS", without warranties or conditions of any kind, express or implied, including fitness for a particular purpose, merchantability and non-infringement (GNU AGPL v3, section 15). Version numbers, including 1.0 and later, are not a promise of stability, completeness or safety.
 - **No liability.** To the maximum extent permitted by law, the authors, contributors and maintainers are not liable for any direct, indirect, incidental, special, consequential or other damages arising from the use of, or inability to use, OpenDTF (GNU AGPL v3, section 16). That includes, without limitation:

@@ -553,7 +553,7 @@ pub fn script_with(white: WhiteTiming) -> Script {
 /// (under one 512-byte packet).
 pub const FAST_MAX_BYTES: usize = 16;
 
-/// The experimental fast start-up: the same board set-up, pauses and waits as
+/// The fast start-up: the same board set-up, pauses and waits as
 /// [`script`], but each waveform byte's three transfers (write; address;
 /// read back) packed into one, and `bytes_per_transfer` bytes (clamped to
 /// 1..=[`FAST_MAX_BYTES`]) per transfer. Flattened to register ops it is

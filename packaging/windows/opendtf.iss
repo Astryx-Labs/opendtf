@@ -18,9 +18,9 @@ AppName=OpenDTF
 AppVersion={#ShownVersion}
 AppVerName=OpenDTF {#ShownVersion}
 AppPublisher=The OpenDTF contributors
-AppPublisherURL=https://github.com/Astryx-Labs/opendtf
-AppSupportURL=https://github.com/Astryx-Labs/opendtf/issues
-AppUpdatesURL=https://github.com/Astryx-Labs/opendtf/releases
+AppPublisherURL=https://opendtf.dev
+AppSupportURL=https://opendtf.dev/support
+AppUpdatesURL=https://opendtf.dev/releases
 DefaultDirName={autopf}\OpenDTF
 DefaultGroupName=OpenDTF
 DisableProgramGroupPage=yes
@@ -51,7 +51,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 ; driver; the app starts with that printer model.
 Name: "usbdriver"; Description: "I print on a Lancelot M1630 or M1630 Pro from this PC: install its USB driver (WinUSB; Colorbox can't print until you switch back in OpenDTF Settings)"; GroupDescription: "Printer (leave this off if you only design and export files):"
 Name: "usbdriver\pro"; Description: "M1630 Pro"; Flags: exclusive
-Name: "usbdriver\m1630"; Description: "M1630 (beta)"; Flags: exclusive unchecked
+Name: "usbdriver\m1630"; Description: "M1630 (alpha)"; Flags: exclusive unchecked
 #endif
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 

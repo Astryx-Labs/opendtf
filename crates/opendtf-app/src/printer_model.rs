@@ -1,12 +1,45 @@
-//! Which printer this is: the M1630 Pro or the original M1630 (beta). Both
+//! Which printer this is: the M1630 Pro or the original M1630 (alpha). Both
 //! look the same over USB, so the user says ("Which printer is this?" when
 //! one first connects, or Settings › Printer › Connection). The model sets
 //! the pump, the cutter and the print motion
 //! ([`opendtf_protocol::model::PrinterModel`]).
 
+use std::path::Path;
+
 use opendtf_protocol::model::PrinterModel;
+use opendtf_protocol::printers;
 
 use crate::State;
+
+/// Where loaded profile files are kept, inside the settings folder.
+pub const PROFILE_DIR: &str = "profiles";
+
+/// Load the profile files saved in the settings folder (before the
+/// preferences, so a saved `file:<id>` model finds its profile). A file that
+/// no longer passes its check is skipped, so its model asks again.
+pub fn load_saved_profiles(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir.join(PROFILE_DIR)) else {
+        return;
+    };
+    let mut files: Vec<_> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+        .collect();
+    files.sort();
+    for f in files {
+        let Ok(text) = std::fs::read_to_string(&f) else {
+            continue;
+        };
+        if let Err(notes) = printers::load(&text, &f.display().to_string()) {
+            crate::support::info(format!(
+                "printer profile {} skipped: {}",
+                f.display(),
+                printers::report(&notes).trim().replace('\n', "; ")
+            ));
+        }
+    }
+}
 
 /// What the model question offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +50,99 @@ pub enum Pick {
 }
 
 impl State {
+    /// A loaded profile not yet confirmed for the printer.
+    pub fn needs_confirm(&self, m: PrinterModel) -> bool {
+        matches!(m, PrinterModel::Loaded(_))
+            && self.prefs.prefs.profile_confirmed.as_deref() != Some(m.key())
+    }
+
+    /// The model the printer service and print worker drive: none until one
+    /// is chosen, and none for a loaded profile until it's confirmed.
+    pub fn active_model(&self) -> Option<PrinterModel> {
+        self.prefs
+            .prefs
+            .printer_model
+            .filter(|m| !self.needs_confirm(*m))
+    }
+
+    /// "I'm at the printer: use it" for a loaded profile.
+    pub fn confirm_profile(&mut self) {
+        self.profile_confirm_open = false;
+        let Some(m) = self.prefs.prefs.printer_model else {
+            return;
+        };
+        let key = m.key().to_string();
+        crate::support::info(format!("printer profile confirmed: {key}"));
+        self.set_prefs(|p| p.profile_confirmed = Some(key));
+        self.message = Some(format!(
+            "{} confirmed. Watch the first moves, the first head clean and the first print.",
+            m.label()
+        ));
+    }
+
+    pub fn profile_confirm_cancel(&mut self) {
+        self.profile_confirm_open = false;
+    }
+
+    /// Settings › Connection › Load a profile file…
+    pub fn choose_profile_file(&mut self, tx: &mut rune::Tx) {
+        let options = rune::FileDialogOptions {
+            title: "Load a printer profile".into(),
+            filters: vec![("Printer profile".into(), vec!["toml".into()])],
+            ..Default::default()
+        };
+        tx.open_file(options, |s: &mut State, result, _| match result {
+            Ok(Some(path)) => s.load_profile_file(&path),
+            Ok(None) => {}
+            Err(e) => s.message = Some(format!("File dialog failed: {e}")),
+        });
+    }
+
+    /// Check a profile file, keep a copy in the settings folder and choose
+    /// it. It is always Alpha and asks before its first move.
+    pub fn load_profile_file(&mut self, path: &Path) {
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) => {
+                self.message = Some(format!("Couldn't read {}: {e}", path.display()));
+                return;
+            }
+        };
+        let (i, _) = match printers::load(&text, &path.display().to_string()) {
+            Ok(v) => v,
+            Err(notes) => {
+                let first = notes
+                    .iter()
+                    .find_map(|n| match n {
+                        printers::Note::Error(m) => Some(m.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                self.message = Some(format!(
+                    "That profile can't be used: {first}. Check it with opendtf profile check."
+                ));
+                return;
+            }
+        };
+        let m = PrinterModel::Loaded(i as u16);
+        // A copy in the settings folder, so it loads again next time.
+        // (Never from tests or headless renders: they don't touch the real
+        // settings folder.)
+        if let Some(dir) = crate::project::settings_dir()
+            && !cfg!(test)
+            && !crate::headless()
+        {
+            let d = dir.join(PROFILE_DIR);
+            let dest = d.join(format!("{}.toml", m.printer().id));
+            let saved = std::fs::create_dir_all(&d).and_then(|_| std::fs::write(&dest, &text));
+            if let Err(e) = saved {
+                crate::support::info(format!("printer profile copy failed: {e}"));
+            }
+        }
+        crate::support::info(format!("printer profile loaded: {}", m.key()));
+        self.set_printer_model(m);
+    }
+
     /// Show "Which printer is this?": a printer is on USB, no model is set,
     /// and the user hasn't put it off ("Not now") this session.
     pub fn model_ask_open(&self) -> bool {
@@ -93,10 +219,23 @@ impl State {
             self.set_print(|pr| pr.auto_cut = false);
         }
         crate::support::info(format!("printer model: {}", m.key()));
-        self.message = Some(if m.beta() {
+        self.message = Some(if matches!(m, PrinterModel::Loaded(_)) {
             format!(
-                "Printer model: {}. Support for it is in beta: measure the carriage travel \
-                 (Settings › Calibration › Measure…) before printing wide.",
+                "Printer profile: {} (Alpha, from a file). OpenDTF asks before its first move.",
+                m.label()
+            )
+        } else if m.status() == printers::Status::Beta {
+            format!(
+                "Printer profile: {} (beta): tried by its owner, not yet tested by the OpenDTF \
+                 team.",
+                m.label()
+            )
+        } else if m.untested() {
+            format!(
+                "Printer profile: {} (alpha). Not yet tried on a real {}: watch the first head \
+                 clean and the first print, and measure the carriage travel (Settings › \
+                 Calibration › Measure…) before printing wide.",
+                m.label(),
                 m.label()
             )
         } else {
@@ -108,6 +247,76 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shop_profile(dir: &std::path::Path, id: &str) -> std::path::PathBuf {
+        let text = include_str!("../../../profiles/lancelot-m1630-pro.toml")
+            .replacen("id = \"m1630-pro\"", &format!("id = \"{id}\""), 1)
+            .replacen("status = \"stable\"", "status = \"beta\"", 1);
+        let f = dir.join(format!("{id}.toml"));
+        std::fs::write(&f, text).unwrap();
+        f
+    }
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("opendtf-prof-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_loaded_profile_is_alpha_and_waits_for_confirmation() {
+        let d = temp("load");
+        let f = shop_profile(&d, "shop-a");
+        let mut s = State::new();
+        s.load_profile_file(&f);
+        let m = s.prefs.prefs.printer_model.expect("chosen");
+        assert!(matches!(m, PrinterModel::Loaded(_)));
+        assert_eq!(m.key(), "file:shop-a");
+        assert_eq!(
+            m.status(),
+            printers::Status::Alpha,
+            "whatever the file says"
+        );
+        // Nothing drives it until confirmed.
+        assert_eq!(s.active_model(), None);
+        assert!(s.refuse_no_model());
+        assert!(s.profile_confirm_open);
+        s.confirm_profile();
+        assert!(!s.profile_confirm_open);
+        assert_eq!(s.active_model(), Some(m));
+        assert!(!s.refuse_no_model());
+        // A broken file is refused and changes nothing.
+        let bad = d.join("bad.toml");
+        std::fs::write(&bad, "[printer]\nid = \"x\"").unwrap();
+        s.load_profile_file(&bad);
+        assert_eq!(s.prefs.prefs.printer_model, Some(m));
+        assert!(s.message.as_deref().unwrap_or("").contains("can't be used"));
+    }
+
+    #[test]
+    fn saved_profile_files_load_before_the_preferences() {
+        let d = temp("saved");
+        std::fs::create_dir_all(d.join(PROFILE_DIR)).unwrap();
+        shop_profile(&d.join(PROFILE_DIR), "shop-b");
+        load_saved_profiles(&d);
+        let p: crate::prefs::Prefs =
+            serde_json::from_str(r#"{"printer_model": "file:shop-b"}"#).unwrap();
+        let m = p.printer_model.expect("found its profile");
+        assert_eq!(m.label(), "M1630 Pro");
+        assert_eq!(m.status(), printers::Status::Alpha);
+        // A file that's gone: ask again.
+        let gone: crate::prefs::Prefs =
+            serde_json::from_str(r#"{"printer_model": "file:never-loaded"}"#).unwrap();
+        assert_eq!(gone.printer_model, None);
+        // The built-in keys still mean the built-in profiles.
+        let pro: crate::prefs::Prefs =
+            serde_json::from_str(r#"{"printer_model": "m1630-pro"}"#).unwrap();
+        assert_eq!(pro.printer_model, Some(PrinterModel::Pro));
+        let orig: crate::prefs::Prefs =
+            serde_json::from_str(r#"{"printer_model": "m1630"}"#).unwrap();
+        assert_eq!(orig.printer_model, Some(PrinterModel::Original));
+    }
 
     #[test]
     fn existing_preferences_load_as_the_pro_and_new_installs_ask() {
