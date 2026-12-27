@@ -1,5 +1,5 @@
 //! Shirt sizes on screen: the options bar's Shirt size ▾ menu, its preview
-//! on the canvas, the One copy per size dialog and Settings › Shirt sizes.
+//! on the canvas, the One copy per size dialog and Settings › Media & layout › Shirt sizes.
 //! The model and the edits are in `shirt.rs`.
 
 use rune::{Cursor, El, FocusGroupAxis, TextStyle, Tx, col, el, icon, row, text};
@@ -485,7 +485,7 @@ pub fn order_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-// ── Settings › Shirt sizes ────────────────────────────────────────────
+// ── Settings › Media & layout › Shirt sizes ────────────────────────────────────────────
 
 fn value_field(s: &State, k: &Kit, g: usize, si: usize, j: usize, changed: bool) -> El {
     let fs = s.shirt.fields.get(g).and_then(|r| r.get(si));
@@ -638,7 +638,7 @@ fn group_card(s: &State, k: &Kit, g: usize) -> El {
                 .w_full()
                 .gap(6.0)
                 .center_y()
-                .child(col().grow(1.0).shrink().min_w(0.0).child(name))
+                .child(col().grow(1.0).shrink().min_w(NAME_MIN_W).child(name))
                 .child(value_field(s, k, g, si, 0, changed[0]))
                 .child(value_field(s, k, g, si, 1, changed[1]))
                 .child(
@@ -676,15 +676,20 @@ fn group_card(s: &State, k: &Kit, g: usize) -> El {
 }
 
 /// The Shirt sizes page.
+/// The size-name column's narrowest width: "Adult 4X", "Youth XS" in full.
+const NAME_MIN_W: f32 = 150.0;
+
 pub fn page(s: &State, k: &Kit) -> Vec<El> {
     let z = s.shirt_sizes();
     let n = z.groups.len();
     let mut out = Vec::new();
-    // Two cards a row.
+    // Two groups a row: the Settings page is wide enough for both with the
+    // size names in full (the name column never shrinks below them).
+    const PER_ROW: usize = 2;
     let mut g = 0;
     while g < n {
         let mut r = row().w_full().gap(14.0);
-        for j in 0..2 {
+        for j in 0..PER_ROW {
             r = r.child(
                 col()
                     .grow(1.0)
@@ -694,7 +699,7 @@ pub fn page(s: &State, k: &Kit) -> Vec<El> {
             );
         }
         out.push(r);
-        g += 2;
+        g += PER_ROW;
     }
     let changed: Vec<String> = z
         .all()
@@ -951,7 +956,22 @@ mod layout_tests {
     }
 
     fn click_n(rt: &mut Runtime<State>, key: &str, times: usize) {
-        let r = rect(rt, key).unwrap_or_else(|| panic!("no {key}"));
+        let mut r = rect(rt, key).unwrap_or_else(|| panic!("no {key}"));
+        // Below the Settings page's visible part (shirt sizes sit under
+        // Media & layout now): scroll it into view first.
+        for _ in 0..40 {
+            if r[1] + r[3] < 780.0 {
+                break;
+            }
+            rt.invalidate();
+            rt.frame(1.0 / 60.0);
+            rt.pointer_move(700.0, 300.0);
+            rt.wheel(700.0, 300.0, -120.0);
+            for _ in 0..10 {
+                rt.frame(1.0 / 60.0);
+            }
+            r = rect(rt, key).unwrap_or_else(|| panic!("no {key}"));
+        }
         let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
         rt.pointer_move(x, y);
         for _ in 0..times {

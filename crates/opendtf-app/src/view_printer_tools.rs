@@ -1,5 +1,5 @@
 //! The first launch's "Welcome to OpenDTF" (which printer do you use?)
-//! and Settings › App › Printer tools. See [`crate::printer_tools`].
+//! and Settings › General › Printer tools. See [`crate::printer_tools`].
 
 use rune::tok::type_;
 use rune::{Cursor, El, Tx, col, el, row, text};
@@ -390,7 +390,7 @@ pub fn close_colorbox_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             "If Colorbox is printing or has unsaved work, finish or save it first. OpenDTF will \
              close Colorbox and its printer driver helper, then install its own driver (Windows \
              asks for permission). You can switch back to Colorbox anytime in Settings › \
-             Connection."
+             M1630."
                 .to_string(),
         )
         .font(BODY)
@@ -466,13 +466,12 @@ fn linux_udev_row(k: &Kit) -> Option<El> {
     )
 }
 
-/// Settings › App › Printer tools.
+/// Settings › General › Printer tools.
 pub fn page(s: &State, k: &Kit) -> Vec<El> {
     let on = s.printer_tools();
     let mut rows = vec![setting(
         "I print on a Lancelot M1630 or M1630 Pro",
-        "Off: OpenDTF is for design and export only. It hides the printer menus and status and \
-         never connects to a printer.",
+        "Off: design and export only.",
         switch(
             k,
             "prefs-printer-tools",
@@ -488,7 +487,7 @@ pub fn page(s: &State, k: &Kit) -> Vec<El> {
         rows.extend(windows_driver_row(k));
         rows.extend(linux_udev_row(k));
     }
-    let mut out = vec![card(None, rows)];
+    let mut out = vec![card(Some(card_title("Printer tools")), rows)];
     out.push(if on {
         card(
             Some(card_title("When you turn it off")),

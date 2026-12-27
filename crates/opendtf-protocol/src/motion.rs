@@ -212,10 +212,54 @@ pub fn x_move_writes(m: &XMove) -> Vec<(u16, u8)> {
     w
 }
 
-/// Is `got` close enough to the planned target? (Counts: the encoder settles a
-/// few counts off; the capture shows ±10.)
+/// How far from its target a carriage move may stop, counts: 15 for short
+/// moves (the encoder settles a few counts off; the capture shows ±10), and
+/// 0.3 % of the distance for long ones, at most 60. The original M1630 stops
+/// 0.12–0.20 % short on long moves, Wellprint's own moves too (Ben's
+/// capture: 9 984 for a move to 10 000).
+pub fn arrive_tolerance(from: i32, to: i32) -> i32 {
+    let d = (to as i64 - from as i64).unsigned_abs() as f64;
+    ((0.003 * d).ceil() as i32).clamp(15, 60)
+}
+
+/// Is `got` close enough to the planned target? See [`arrive_tolerance`].
 pub fn arrived(m: &XMove, got: i32) -> bool {
-    (got - m.to).abs() <= 15
+    (got - m.to).abs() <= arrive_tolerance(m.from, m.to)
+}
+
+#[cfg(test)]
+mod arrive_tests {
+    use super::*;
+
+    fn mv(from: i32, to: i32) -> XMove {
+        XMove {
+            from,
+            to,
+            direction: if to >= from {
+                Direction::Away
+            } else {
+                Direction::Toward
+            },
+            steps: 0,
+            profile: PROFILE_SLOW,
+        }
+    }
+
+    #[test]
+    fn the_tolerance_scales_with_the_distance() {
+        assert_eq!(arrive_tolerance(0, 100), 15, "short moves keep 15");
+        assert_eq!(arrive_tolerance(0, 5_000), 15);
+        assert_eq!(arrive_tolerance(0, 10_000), 30);
+        assert_eq!(arrive_tolerance(10_000, 0), 30, "both directions");
+        assert_eq!(arrive_tolerance(0, 30_000), 60, "at most 60");
+        // Ben's Measure: 9 984 for a move to 10 000 now arrives…
+        assert!(arrived(&mv(4, 10_000), 9_984));
+        // …a real miss still doesn't.
+        assert!(!arrived(&mv(4, 10_000), 9_960));
+        // A short move keeps the old ±15.
+        assert!(arrived(&mv(1_000, 1_100), 1_115));
+        assert!(!arrived(&mv(1_000, 1_100), 1_084));
+    }
 }
 
 // ── Film feed (Y) ─────────────────────────────────────────────────────

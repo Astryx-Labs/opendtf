@@ -695,9 +695,11 @@ pub fn weave_sheet(
     let geometry: Vec<(u32, Pass)> = weave::Weaver::with_volume(&job, weave)
         .geometry()
         .into_iter()
+        // The printer's overrun and origin offset: the plan's carriage
+        // targets and the travel check are per printer.
         .map(|(n, mut p)| {
             p.origin = origin;
-            (n, p)
+            (n, p.with_model(model()))
         })
         .collect();
     let ns: Vec<u32> = geometry.iter().map(|g| g.0).collect();

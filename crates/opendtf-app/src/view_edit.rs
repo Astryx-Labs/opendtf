@@ -1612,7 +1612,7 @@ fn getting_started_body(printer_tools: bool) -> El {
         (
             "1  Design only",
             "The printer tools are off: OpenDTF prepares and exports files for any printer or \
-             transfer vendor. Settings › Printer tools turns them on.",
+             transfer vendor. Settings › General › Printer tools turns them on.",
         )
     };
     let last = if printer_tools {

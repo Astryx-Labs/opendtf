@@ -78,6 +78,12 @@ fn run_at(
     run_feeds(&vec![202; n], speed, ctl, on_line)
 }
 
+thread_local! {
+    /// Run the next jobs as before 1.11: a reposition before every pass
+    /// whose pre-roll differs (to compare with what skipping saves).
+    static ALWAYS_REPOSITION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// [`run_at`] with a feed after each pass (one pass per feed).
 fn run_feeds(
     feeds: &[u32],
@@ -87,6 +93,7 @@ fn run_feeds(
 ) -> (Result<(), PassError>, Vec<String>, SimHandle, Job) {
     let n = feeds.len();
     let (mut p, sim) = sim_printer(13_000);
+    p.always_reposition = ALWAYS_REPOSITION.with(|c| c.get());
     let passes = job_at(n, speed);
     let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
     let mut it = passes.clone().into_iter();
@@ -1447,8 +1454,7 @@ fn digest(s: &Sim) -> u64 {
     crate::maint::tests::writes_digest(&s.writes)
 }
 
-#[test]
-fn a_pro_job_sends_exactly_what_1_8_3_sent() {
+fn pro_digests() -> (u64, u64) {
     let ctl = Arc::new(JobControl::new());
     let (r, _, sim, _) = run(6, &ctl, |_, _, _| {});
     assert!(r.is_ok());
@@ -1456,14 +1462,36 @@ fn a_pro_job_sends_exactly_what_1_8_3_sent() {
     let ctl = Arc::new(JobControl::new());
     let (r, _, sim, _) = run_at(4, PrintSpeed::Medium, &ctl, |_, _, _| {});
     assert!(r.is_ok());
-    let medium = digest(&sim.lock().unwrap());
+    (high, digest(&sim.lock().unwrap()))
+}
+
+/// With every reposition made, a Pro job sends exactly what 1.8.3 sent:
+/// skipping repositions is the only change to the Pro's job writes.
+#[test]
+fn a_pro_job_sends_exactly_what_1_8_3_sent() {
+    ALWAYS_REPOSITION.with(|c| c.set(true));
+    let (high, medium) = pro_digests();
+    ALWAYS_REPOSITION.with(|c| c.set(false));
     // Digests of 1.8.3 (main b2bf3f8), same jobs.
     assert_eq!(
         (high, medium),
         (0xe73b_0056_3ede_65ce, 0x5183_b181_92c9_b5cd),
         "the Pro's job writes changed: {high:#x} {medium:#x}"
     );
+    // And as 1.11 sends it (repositions skipped where the run-up suffices).
+    let (high, medium) = pro_digests();
+    assert_eq!(
+        (high, medium),
+        (PRO_DIGESTS_1_11.0, PRO_DIGESTS_1_11.1),
+        "the Pro's 1.11 job writes changed: {high:#x} {medium:#x}"
+    );
 }
+
+/// The original M1630 job's digest in 1.11.
+const ORIGINAL_DIGEST_1_11: u64 = 0xa88f_c207_7cee_8273;
+
+/// The same jobs' digests with 1.11's skipped repositions.
+const PRO_DIGESTS_1_11: (u64, u64) = (0x9433_31fa_1c64_5edb, 0x190f_e2ad_1c94_0d90);
 
 #[test]
 fn an_original_job_uses_its_own_print_move_overrun_and_pump_bit() {
@@ -1552,7 +1580,10 @@ fn the_original_refuses_to_cut_before_anything_moves() {
     assert!(s.violations.is_empty(), "{:#?}", s.violations);
 }
 
-/// An original M1630 job sends exactly what 1.8.5 sent (main cb80d4d).
+/// An original M1630 job's writes, pinned. 1.8.5 (main cb80d4d) sent
+/// 0x4479_113a_2678_4e5d; 1.11 fires 720 counts further out (the profile's
+/// origin offset: Wellprint's 92 mm) and skips repositions where the run-up
+/// suffices, so the digest is new. The geometry tests check both changes.
 #[test]
 fn an_original_job_sends_exactly_what_1_8_5_sent() {
     use opendtf_protocol::model::PrinterModel;
@@ -1567,5 +1598,93 @@ fn an_original_job_sends_exactly_what_1_8_5_sent() {
     let r = p.print_stream_ctl(&geometry, &[202; 4], &mut next, &mut |_| {}, &ctl);
     drop(p);
     assert!(r.is_ok());
-    assert_eq!(digest(&sim.lock().unwrap()), 0x4479_113a_2678_4e5d);
+    assert_eq!(digest(&sim.lock().unwrap()), ORIGINAL_DIGEST_1_11);
+}
+
+/// A shaped two-way job: each pass's window sized to its own ink (a design
+/// that widens and narrows), as the weave makes them.
+fn shaped_job(model: opendtf_protocol::model::PrinterModel, n: usize) -> Job {
+    (0..n)
+        .map(|k| {
+            let x0 = (k as u32 * 137) % 900;
+            let p = Pass {
+                x0,
+                x1: x0 + 1_500 + (k as u32 * 613) % 3_500,
+                direction: if k % 2 == 0 {
+                    Direction::Away
+                } else {
+                    Direction::Toward
+                },
+                origin: DEFAULT_ORIGIN,
+                speed: PrintSpeed::High,
+                home_adjust: 0,
+                model,
+            };
+            let b = p.empty_buffer();
+            (p, b)
+        })
+        .collect()
+}
+
+/// Run a shaped job; (repositions, simulated job time in ms).
+fn shaped_run(model: opendtf_protocol::model::PrinterModel, always: bool) -> (usize, u64) {
+    let travel = 13_600;
+    let (mut p, sim) = sim_printer(travel);
+    p.set_model(model);
+    sim.lock().unwrap().model = model;
+    p.always_reposition = always;
+    let passes = shaped_job(model, 24);
+    let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
+    let mut it = passes.clone().into_iter();
+    let mut next = || it.next();
+    let mut lines = Vec::new();
+    let ctl = JobControl::new();
+    let t0 = sim.lock().unwrap().t;
+    let r = p.print_stream_ctl(
+        &geometry,
+        &[202; 24],
+        &mut next,
+        &mut |l| lines.push(l.to_string()),
+        &ctl,
+    );
+    drop(p);
+    assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+    let s = sim.lock().unwrap();
+    assert!(s.violations.is_empty(), "{:#?}", s.violations);
+    let pass_lines: Vec<&String> = lines.iter().filter(|l| l.starts_with("pass ")).collect();
+    assert_eq!(pass_lines.len(), 24);
+    let yes = pass_lines
+        .iter()
+        .filter(|l| l.contains("repositioned yes"))
+        .count();
+    assert_eq!(
+        yes + pass_lines
+            .iter()
+            .filter(|l| l.contains("repositioned no"))
+            .count(),
+        24,
+        "every pass line says whether it repositioned"
+    );
+    (yes, s.t - t0)
+}
+
+/// Skipping the reposition when the carriage already has the run-up: fewer
+/// slow moves and a shorter job, on both printers, with every pass still
+/// firing its whole window in place (the simulator checks each one).
+#[test]
+fn passes_skip_the_reposition_when_the_run_up_suffices() {
+    use opendtf_protocol::model::PrinterModel;
+    for model in [PrinterModel::Pro, PrinterModel::Original] {
+        let (before, t_before) = shaped_run(model, true);
+        let (after, t_after) = shaped_run(model, false);
+        eprintln!(
+            "{model:?}: repositions {before} -> {after} of 24 passes; job {:.1} s -> {:.1} s \
+             ({:.0} ms a pass saved)",
+            t_before as f64 / 1e3,
+            t_after as f64 / 1e3,
+            (t_before - t_after) as f64 / 24.0
+        );
+        assert!(after < before, "{model:?}: {before} -> {after}");
+        assert!(t_after < t_before, "{model:?}: {t_before} -> {t_after} ms");
+    }
 }

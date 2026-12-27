@@ -1,5 +1,5 @@
 //! Windows, advanced: USB ports for OpenDTF and for Colorbox (Settings ›
-//! Printer › Connection › USB ports, off by default).
+//! Printers › M1630 › USB driver › Ports…, off by default).
 //!
 //! The M1630 Pro reports no USB serial number, so Windows keeps a separate
 //! device, with its own driver, for every USB port the printer has been
@@ -383,7 +383,7 @@ impl State {
                 if !self.port_drift_told.contains(&here.path) {
                     self.port_drift_told.push(here.path.clone());
                     self.message = Some(format!(
-                        "{} is set for {}, but its driver is {}. Fix it in Settings › Connection › USB ports.",
+                        "{} is set for {}, but its driver is {}. Fix it in Settings › M1630 › USB driver › Ports….",
                         here.label,
                         u.label(),
                         short_kind(&here.kind)

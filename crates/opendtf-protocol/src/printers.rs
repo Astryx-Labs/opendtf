@@ -165,6 +165,12 @@ pub struct CarriageSection {
     pub travel_default: i32,
     /// Default print start from home, mm.
     pub print_start_mm: f32,
+    /// Encoder counts added to the print origin the print start gives, so a
+    /// print start lands where the vendor software's does (the original
+    /// M1630's Wellprint fires column 0 at 3 328 for its 92 mm: 720 counts
+    /// further out than 92 mm alone). 0 if absent.
+    #[serde(default)]
+    pub origin_offset_counts: i32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -203,6 +209,8 @@ pub struct Backend {
     pub overrun_range: (i32, i32),
     pub travel_range: (i32, i32),
     pub print_start_range: (f32, f32),
+    /// [`CarriageSection::origin_offset_counts`].
+    pub origin_offset_range: (i32, i32),
     pub settle_max_ms: u64,
     pub has_cutter: bool,
 }
@@ -220,6 +228,7 @@ pub const WLY_FX3: Backend = Backend {
     overrun_range: (500, 2_500),
     travel_range: (10_000, TRAVEL_CEILING),
     print_start_range: (50.0, 150.0),
+    origin_offset_range: (0, 1_500),
     settle_max_ms: 5_000,
     has_cutter: true,
 };
@@ -267,6 +276,8 @@ pub struct Printer {
     pub settle_max_ms: u64,
     pub travel_default: i32,
     pub print_start_mm: f32,
+    /// Added to every print origin (both directions), encoder counts.
+    pub origin_offset_counts: i32,
     pub cutter: bool,
     pub motion_text: String,
     pub pump_text: String,
@@ -574,7 +585,7 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
     };
 
     // Carriage (missing: a short travel until measured).
-    let (travel, start) = match &file.carriage {
+    let (travel, start, origin_offset) = match &file.carriage {
         Some(c) => {
             let mut ok = true;
             if !(be.travel_range.0..=be.travel_range.1).contains(&c.travel_default) {
@@ -597,6 +608,17 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
                     ),
                 );
             }
+            let (lo, hi) = be.origin_offset_range;
+            if !(lo..=hi).contains(&c.origin_offset_counts) {
+                ok = false;
+                err(
+                    &mut notes,
+                    format!(
+                        "carriage.origin_offset_counts {} is outside {lo}..={hi}",
+                        c.origin_offset_counts
+                    ),
+                );
+            }
             let ramp_room = c.travel_default - overrun;
             if ok && ramp_room < 8_000 {
                 ok = false;
@@ -605,13 +627,34 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
                     format!("the overrun ({overrun}) leaves only {ramp_room} counts of the travel"),
                 );
             }
+            // The widest art at the default print start: the home-ward
+            // pre-roll (origin + offset + the fire bias + overrun past the
+            // art's right edge) must stay within the travel, with room for at
+            // least 4 in of art.
+            let origin =
+                crate::pass::margin_mm_to_origin(c.print_start_mm as f64) + c.origin_offset_counts;
+            let width = c.travel_default
+                - origin
+                - crate::pass::PrintSpeed::High.home_fire_bias()
+                - overrun;
+            if ok && width < 4 * 720 {
+                ok = false;
+                err(
+                    &mut notes,
+                    format!(
+                        "the print start, origin offset and overrun leave only {width} counts \
+                         ({:.1} in) of printable width",
+                        width as f32 / 720.0
+                    ),
+                );
+            }
             if ok {
                 notes.push(Note::Ok(format!(
                     "travel {} within the ceiling {}; the overrun fits",
                     c.travel_default, TRAVEL_CEILING
                 )));
             }
-            (c.travel_default, c.print_start_mm)
+            (c.travel_default, c.print_start_mm, c.origin_offset_counts)
         }
         None => {
             warnings.push(
@@ -619,7 +662,7 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
                  Calibration › Measure…), print start 105 mm"
                     .into(),
             );
-            (12_000, 105.0)
+            (12_000, 105.0, 0)
         }
     };
 
@@ -685,6 +728,7 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
         settle_max_ms: settle,
         travel_default: travel,
         print_start_mm: start,
+        origin_offset_counts: origin_offset,
         cutter,
         warnings,
     };
@@ -798,7 +842,10 @@ pub struct SystemPrinterSection {
     pub id: String,
     pub name: String,
     pub short_name: Option<String>,
-    pub status: Status,
+    /// Read and ignored: printers on the computer's own driver have no
+    /// Alpha / Beta / Stable status (that's for board profiles).
+    #[serde(default)]
+    pub status: Option<Status>,
     /// Always `system`.
     pub backend: String,
     pub version: String,
@@ -869,7 +916,6 @@ pub struct SystemPrinter {
     pub id: String,
     pub name: String,
     pub short_name: String,
-    pub status: Status,
     pub version: String,
     pub tested_by: String,
     pub source: Option<String>,
@@ -1000,7 +1046,6 @@ pub fn check_system(
             id: p.id.clone(),
             name: p.name.clone(),
             short_name: p.short_name.clone().unwrap_or_else(|| p.name.clone()),
-            status: p.status,
             version: p.version.clone(),
             tested_by: p.tested_by.clone(),
             source: source.map(str::to_string),
@@ -1040,10 +1085,12 @@ pub enum AnyPrinter {
 }
 
 impl AnyPrinter {
-    pub fn status(&self) -> Status {
+    /// A board profile's status; printers on the computer's own driver
+    /// have none.
+    pub fn status(&self) -> Option<Status> {
         match self {
-            AnyPrinter::Board(p) => p.status,
-            AnyPrinter::System(p) => p.status,
+            AnyPrinter::Board(p) => Some(p.status),
+            AnyPrinter::System(_) => None,
         }
     }
     pub fn id(&self) -> &str {
@@ -1300,12 +1347,55 @@ mod tests {
         assert!(n >= 4, "{n} profiles");
     }
 
+    /// The origin offset: 720 for the original M1630, 0 for the Pro,
+    /// checked against its limits and the printable width it leaves.
+    #[test]
+    fn the_origin_offset_is_checked() {
+        let (o, _) = check(ORIG, None).unwrap();
+        assert_eq!(o.origin_offset_counts, 720);
+        let (p, _) = check(PRO, None).unwrap();
+        assert_eq!(p.origin_offset_counts, 0, "absent is 0");
+        let e = errors(&with(
+            ORIG,
+            "origin_offset_counts = 720",
+            "origin_offset_counts = 1600",
+        ));
+        assert!(
+            e.iter().any(|m| m.contains("origin_offset_counts 1600")),
+            "{e:?}"
+        );
+        let e = errors(&with(
+            ORIG,
+            "origin_offset_counts = 720",
+            "origin_offset_counts = -5",
+        ));
+        assert!(
+            e.iter().any(|m| m.contains("origin_offset_counts -5")),
+            "{e:?}"
+        );
+        // An offset that, with the print start and overrun, leaves under 4 in.
+        let t = with(ORIG, "print_start_mm = 92", "print_start_mm = 150");
+        let t = with(
+            &t,
+            "origin_offset_counts = 720",
+            "origin_offset_counts = 1500",
+        );
+        let t = with(&t, "travel_default = 13600", "travel_default = 10000");
+        let e = errors(&t);
+        assert!(e.iter().any(|m| m.contains("printable width")), "{e:?}");
+    }
+
     const SUBLI: &str = SYSTEM_BUILT_IN[0];
 
     #[test]
     fn the_system_profile_checks_and_its_limits_refuse() {
         let (p, notes) = check_system(SUBLI, None).expect("built-in passes");
-        assert_eq!(p.status, Status::Alpha);
+        // An old file that still says a status reads (and it's ignored).
+        let old = SUBLI.replace(
+            "backend = \"system\"",
+            "status = \"alpha\"\nbackend = \"system\"",
+        );
+        assert!(check_system(&old, None).is_ok());
         assert_eq!(p.paper, crate::paper::Paper::Letter);
         assert!(!p.mirror && p.dpi == 300 && (p.margin_in - 0.12).abs() < 1e-6);
         assert!(

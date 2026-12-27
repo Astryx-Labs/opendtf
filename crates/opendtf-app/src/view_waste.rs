@@ -1,4 +1,4 @@
-//! Settings › Ink & waste › Waste ink bottle, and "How full was the
+//! Settings › Maintenance › Waste ink bottle, and "How full was the
 //! bottle?" (`waste.rs`).
 
 use rune::tok::type_;
@@ -13,12 +13,6 @@ use crate::waste::ANSWERS;
 pub fn card_el(s: &State, k: &Kit) -> El {
     let w = &s.prefs.prefs.waste;
     let learned = w.fraction().is_some();
-    let emptied = Button::new("I emptied it…")
-        .variant(ButtonVariant::Contrast)
-        .control_size(ControlSize::Small)
-        .on_press(|s: &mut State| s.waste_ask())
-        .build(k)
-        .key("waste-emptied");
     let status = if learned {
         format!(
             "Learned from {} {}",
@@ -78,14 +72,13 @@ pub fn card_el(s: &State, k: &Kit) -> El {
                             .wrap(),
                     ),
             )
-            .child(emptied)
             .key("waste-estimate")
     } else {
         setting(
             &since,
-            "Empty the bottle when it's getting full and press I emptied it. OpenDTF learns how \
-             fast your printer fills it, then shows how full it is.",
-            emptied,
+            "Empty the bottle when it's getting full, then choose Printer › I emptied the waste \
+             bottle…. OpenDTF learns how fast your printer fills it, then shows how full it is.",
+            el(),
         )
         .key("waste-learning")
     };

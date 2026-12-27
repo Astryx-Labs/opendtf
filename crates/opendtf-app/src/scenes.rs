@@ -772,7 +772,7 @@ fn scene_prefs_system_printer(s: &mut State) {
     s.prefs.page = crate::prefs::Page::Printers;
 }
 
-/// Headless: Settings › Connection with Change… open: both profiles, the
+/// Headless: Settings › M1630 with Change… open: both profiles, the
 /// M1630 Pro chosen.
 fn scene_prefs_profile_change(s: &mut State) {
     scene_prefs(s);
@@ -1695,6 +1695,8 @@ pub const SCENES: &[Scene] = &[
     ("color", scene_color),
     ("color-builtin", scene_color_builtin),
     ("color-reference", scene_color_reference),
+    #[cfg(feature = "demo-color")]
+    ("color-made-up", scene_color_made_up),
     ("photo-profile", scene_photo_profile),
     ("sheet", scene_sheet),
     ("halftone", scene_halftone),
@@ -2294,10 +2296,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.10.0");
+    s.scene_version = Some("1.11.0");
     let r = crate::update::Release {
-        tag: "v1.10.1".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.10.1".into(),
+        tag: "v1.11.1".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.11.1".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2318,13 +2320,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.10.1 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.11.1 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.10.1 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.11.1 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2362,7 +2364,7 @@ fn scene_daily_offer(s: &mut State) {
     s.daily_open = true;
 }
 
-/// Settings › Ink & waste with a learned waste bottle at 84 %.
+/// Settings › Maintenance with a learned waste bottle at 84 %.
 fn scene_waste_learned(s: &mut State) {
     prefs_page(s, crate::prefs::Page::InkWaste);
     let now = crate::queue::now_ms() / 1000;
@@ -2471,23 +2473,23 @@ fn scene_whats_new_ahead(s: &mut State) {
     }
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.10.1".
+/// The first launch after an update: "What's new in OpenDTF 1.11.1".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.10.1".into(),
-        from: "1.10.0".into(),
+        version: "1.11.1".into(),
+        from: "1.11.0".into(),
         notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.10.0...v1.10.1"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.11.0...v1.11.1"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.10.1".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.11.1".into(),
         ahead: false,
     });
 }
 
-/// Settings → Printer → Connection with the Windows driver switch (shown on any OS here),
+/// Settings → Printers → M1630 with the Windows driver switch (shown on any OS here),
 /// without the printer profile card so the switch fits in the picture.
 fn scene_prefs_driver(s: &mut State) {
     scene_prefs_printer(s);
@@ -2507,7 +2509,7 @@ fn prefs_page(s: &mut State, page: crate::prefs::Page) {
 
 // ── USB ports (Windows) ───────────────────────────────────────────────
 
-/// Settings › Connection's USB cards: 0 the setting off, 1 on with port 7
+/// Settings › M1630's USB cards: 0 the setting off, 1 on with port 7
 /// for OpenDTF and port 3 for Colorbox, 2 port 7's driver changed.
 fn scene_usb_ports(s: &mut State, which: u8) {
     use crate::driver::DriverKind;
@@ -2701,7 +2703,7 @@ fn scene_shirt_size_order(s: &mut State) {
     }
 }
 
-/// Settings › Shirt sizes, edited: Youth XL widened to 11.5 in and a
+/// Settings › Media & layout › Shirt sizes, edited: Youth XL widened to 11.5 in and a
 /// Toddler group added.
 fn scene_prefs_shirt_sizes_edited(s: &mut State) {
     prefs_page(s, crate::prefs::Page::ShirtSizes);
@@ -2726,7 +2728,7 @@ fn scene_prefs_shirt_sizes_edited(s: &mut State) {
     s.sync_shirt_fields(true);
 }
 
-/// Settings › Ink & waste on a started, idle printer: the Lancelot defaults,
+/// Settings › Maintenance on a started, idle printer: the Lancelot defaults,
 /// sent at 6:52 PM today.
 fn scene_prefs_white_ink(s: &mut State) {
     prefs_page(s, crate::prefs::Page::InkWaste);
@@ -2743,7 +2745,7 @@ fn scene_prefs_white_ink(s: &mut State) {
     }
 }
 
-/// Settings › Ink & waste with the printer off: the stirring changed (every
+/// Settings › Maintenance with the printer off: the stirring changed (every
 /// 20 min, "Changed" and "Reset"), 200 s typed for the circulation run
 /// (refused, red), saved for the next start-up.
 fn scene_prefs_white_ink_offline(s: &mut State) {
@@ -2773,7 +2775,7 @@ fn scene_welcome_m1630(s: &mut State) {
     ));
 }
 
-/// Design only (Settings › Printer tools off): no printer menu, status or
+/// Design only (Settings › General › Printer tools off): no printer menu, status or
 /// queue; Export… in place of Print sheet.
 fn design_only(s: &mut State) {
     s.prefs.prefs.printer_tools = false;
@@ -2792,18 +2794,18 @@ fn scene_design_only_view_menu(s: &mut State) {
     s.menubar.set_open_menu(Some("menubar-menu-View"));
 }
 
-/// Settings › Printer tools, on (the M1630 Pro's tools shown).
+/// Settings › General › Printer tools, on (the M1630 Pro's tools shown).
 fn scene_prefs_printer_tools(s: &mut State) {
     prefs_page(s, crate::prefs::Page::PrinterTools);
 }
 
-/// Settings › Printer tools, off: the Printer section hidden, with a note.
+/// Settings › General › Printer tools, off: the Printer section hidden, with a note.
 fn scene_prefs_printer_tools_off(s: &mut State) {
     scene_prefs_printer_tools(s);
     design_only(s);
 }
 
-/// Settings › Printer tools on Windows (shown on any OS here) with the
+/// Settings › General › Printer tools on Windows (shown on any OS here) with the
 /// printer still on the Lancelot driver: "Install driver…".
 fn scene_prefs_printer_tools_driver(s: &mut State) {
     scene_prefs_printer_tools(s);
@@ -2824,7 +2826,7 @@ fn demo_colorbox() {
     });
 }
 
-/// "Close Colorbox?" over Settings › Printer tools.
+/// "Close Colorbox?" over Settings › General › Printer tools.
 fn scene_prefs_printer_tools_colorbox_confirm(s: &mut State) {
     scene_prefs_printer_tools_colorbox(s);
     s.driver_close_confirm = true;
@@ -2839,7 +2841,7 @@ fn scene_prefs_printer_tools_staged(s: &mut State) {
     });
 }
 
-/// Settings › Connection with Colorbox holding the printer.
+/// Settings › M1630 with Colorbox holding the printer.
 fn scene_prefs_driver_colorbox(s: &mut State) {
     scene_prefs_printer(s);
     demo_colorbox();
@@ -2847,7 +2849,7 @@ fn scene_prefs_driver_colorbox(s: &mut State) {
 
 fn scene_prefs_costs(s: &mut State) {
     scene_prefs(s);
-    s.prefs.page = crate::prefs::Page::Costs;
+    s.prefs_open_page(crate::prefs::Page::Costs);
 }
 
 fn scene_project_unsaved(s: &mut State) {
@@ -3179,6 +3181,34 @@ fn scene_color_reference(s: &mut State) {
     s.color.load_printer(&scene_pmm());
     if let Some(r) = std::env::var_os("OPENDTF_REF_ICC") {
         s.color.load_reference(std::path::Path::new(&r));
+    }
+    s.color.use_reference = true;
+    scene_sheet(s);
+    s.set_preview(1);
+    s.preview_folded = true;
+    s.collapsed = [true, true, true, false, true, true];
+}
+
+/// Headless: the Color section with a made-up printer profile and CMYK
+/// reference loaded (synthetic profiles made in code, no vendor file; the
+/// names and paths are invented), so Conversion, Reference and Variant show.
+/// Only with the `demo-color` feature (screenshots).
+#[cfg(feature = "demo-color")]
+fn scene_color_made_up(s: &mut State) {
+    use opendtf_rip::color::{IccProfile, PrinterProfile, ReferenceProfile, synthetic};
+    let mut icc = IccProfile::from_bytes(synthetic::generic_cmyk_icc(), "My printer profile")
+        .expect("synthetic profile");
+    icc.name = "My printer profile".into();
+    let mut p = PrinterProfile::from_parts(icc, None).expect("CMYK output");
+    p.name = "My printer profile".into();
+    p.path = "/Users/me/Profiles/My printer profile.pmm".into();
+    s.color.printer = Some(std::sync::Arc::new(p));
+    let mut r = IccProfile::from_bytes(synthetic::reference_cmyk_icc(), "Shop CMYK reference")
+        .expect("synthetic reference");
+    r.name = "Shop CMYK reference".into();
+    if let Ok(mut r) = ReferenceProfile::from_icc(r) {
+        r.path = "/Users/me/Profiles/Shop CMYK reference.icc".into();
+        s.color.reference = Some(r);
     }
     s.color.use_reference = true;
     scene_sheet(s);

@@ -30,8 +30,12 @@ pub const TRAVEL_TEST_MAX: i32 = TRAVEL_CEILING + TRAVEL_MARGIN;
 pub const STEP_RANGE: (i32, i32) = (10, 500);
 /// Default step.
 pub const DEFAULT_STEP: i32 = 100;
-/// Position tolerance after a step (counts).
+/// Position tolerance after a short step (counts); longer moves get more
+/// ([`opendtf_protocol::motion::arrive_tolerance`]).
 pub const ARRIVE_TOL: i32 = 15;
+/// The longest hop of the initial approach: each hop is planned from the
+/// carriage's live position, so a move that stops short is caught early.
+pub const APPROACH_HOP: i32 = 2_000;
 
 /// Moves the test may make: outward steps up to [`TRAVEL_TEST_MAX`], an
 /// initial approach no further than the proven-safe 13 000.
@@ -126,6 +130,12 @@ pub fn travel_targets(
                 TRAVEL_LIMITS.min_target
             ));
         }
+        // The approach in hops of at most APPROACH_HOP (each move is
+        // planned from the live position when it runs).
+        while f - at > APPROACH_HOP {
+            at += APPROACH_HOP;
+            out.push(at);
+        }
         if f > at {
             out.push(f);
             at = f;
@@ -179,7 +189,7 @@ pub fn run_travel_test(
         "carriage at {current}; {} moves to {to} in {step}-count steps",
         targets.len()
     ));
-    Ok(walk(io, &targets, log))
+    Ok(walk(io, current, from.unwrap_or(i32::MIN), &targets, log))
 }
 
 /// The in-app walk: one move to `from`, `coarse` steps up to `fine_from`,
@@ -213,12 +223,23 @@ pub fn run_travel_walk(
     log(&format!(
         "carriage at {current}; to {from}, {coarse}-count steps to {fine_from}, then {fine}-count steps to {to}"
     ));
-    Ok(walk(io, &targets, log))
+    Ok(walk(io, current, from, &targets, log))
 }
 
-fn walk(io: &mut dyn TravelIo, targets: &[i32], log: &mut dyn FnMut(&str)) -> TravelOutcome {
+/// `clear_from`: positions before it are the approach's hops, not the
+/// measurement (a stop there saves nothing, as before the hops).
+fn walk(
+    io: &mut dyn TravelIo,
+    start: i32,
+    clear_from: i32,
+    targets: &[i32],
+    log: &mut dyn FnMut(&str),
+) -> TravelOutcome {
     let mut last_clear = None;
     let mut stopped = None;
+    // Where the carriage stood before each move (the tolerance scales with
+    // the distance).
+    let mut prev = start;
     for &t in targets {
         let got = match io.move_to(t) {
             Ok(p) => p,
@@ -244,12 +265,18 @@ fn walk(io: &mut dyn TravelIo, targets: &[i32], log: &mut dyn FnMut(&str)) -> Tr
             stopped = Some(format!("end sensor: 400f={st:#04x} at {got} (target {t})"));
             break;
         }
-        if (got - t).abs() > ARRIVE_TOL {
-            stopped = Some(format!("carriage stopped at {got}, target {t}"));
+        let tol = opendtf_protocol::motion::arrive_tolerance(prev, t);
+        if (got - t).abs() > tol {
+            stopped = Some(format!(
+                "carriage stopped at {got}, target {t} (more than {tol} counts off)"
+            ));
             break;
         }
         log(&format!("clear at {got} (400f={st:#04x})"));
-        last_clear = Some(got.min(t));
+        if t >= clear_from {
+            last_clear = Some(got.min(t));
+        }
+        prev = got;
     }
     if let Some(s) = &stopped {
         log(&format!("stopped: {s}"));
@@ -381,6 +408,7 @@ pub fn run_end_probe_to(
     ));
     let mut last_clear = None;
     let mut tripped = None;
+    let mut prev = current;
     for &t in &targets {
         let got = match io.probe_move_to(t) {
             Ok(p) => p,
@@ -403,12 +431,14 @@ pub fn run_end_probe_to(
             ));
             break;
         }
-        if (got - t).abs() > ARRIVE_TOL {
+        let tol = opendtf_protocol::motion::arrive_tolerance(prev, t);
+        if (got - t).abs() > tol {
             tripped = Some((got, format!("carriage stopped at {got}, target {t}")));
             break;
         }
         log(&format!("clear at {got} (400f={st:#04x})"));
         last_clear = Some(got.min(t));
+        prev = got;
     }
     let status_after = io.status().ok();
     match &tripped {
@@ -449,6 +479,9 @@ pub mod sim {
         /// original M1630 does.
         pub settle_reads: u32,
         settling_left: u32,
+        /// How far short a move stops, in millionths of its distance (the
+        /// original M1630 stops 0.12–0.20 % short on long moves).
+        pub short_ppm: i64,
     }
 
     impl SimCarriage {
@@ -461,6 +494,7 @@ pub mod sim {
                 homed: false,
                 settle_reads: 0,
                 settling_left: 0,
+                short_ppm: 0,
             }
         }
     }
@@ -497,7 +531,10 @@ pub mod sim {
                     self.pos = s;
                     self.latched = true;
                 }
-                _ => self.pos = to + 3,
+                _ => {
+                    let short = ((to - self.pos).abs() as i64 * self.short_ppm / 1_000_000) as i32;
+                    self.pos = to + 3 - short * (to - self.pos).signum();
+                }
             }
             Ok(self.pos)
         }
@@ -538,11 +575,12 @@ mod tests {
 
     #[test]
     fn targets_step_out_and_land_on_to() {
+        // The approach to 12 900 in hops of at most 2 000, then the steps.
         assert_eq!(
             travel_targets(5, Some(12_900), 13_816, 100).unwrap(),
             vec![
-                12_900, 13_000, 13_100, 13_200, 13_300, 13_400, 13_500, 13_600, 13_700, 13_800,
-                13_816
+                2_005, 4_005, 6_005, 8_005, 10_005, 12_005, 12_900, 13_000, 13_100, 13_200, 13_300,
+                13_400, 13_500, 13_600, 13_700, 13_800, 13_816
             ]
         );
         assert_eq!(
@@ -574,6 +612,39 @@ mod tests {
             travel_targets(20_000, None, 13_100, 100).is_err(),
             "implausible start"
         );
+    }
+
+    /// Ben's original M1630 stops ~0.16 % short on long moves: the hopped
+    /// approach and the scaled tolerance measure it; a real stop (the end)
+    /// still ends the walk.
+    #[test]
+    fn a_printer_that_stops_slightly_short_still_measures() {
+        let mut sim = SimCarriage::at_home(None);
+        sim.short_ppm = 1_600;
+        let mut log = Vec::new();
+        let out = run_travel_walk(&mut sim, 10_000, 13_000, 500, 100, 13_600, &mut |l| {
+            log.push(l.to_string())
+        })
+        .unwrap();
+        assert!(
+            out.stopped.is_none(),
+            "{:?}\n{}",
+            out.stopped,
+            log.join("\n")
+        );
+        assert!(out.last_clear.unwrap() >= 13_590);
+        // No hop of the approach is longer than 2 000 counts.
+        let mut at = 4;
+        for &m in sim.moves.iter().take_while(|m| **m <= 10_000) {
+            assert!(m - at <= APPROACH_HOP, "{at} -> {m}");
+            at = m;
+        }
+        // A carriage stuck halfway is still a stop.
+        let mut stuck = SimCarriage::at_home(Some(11_000));
+        let out =
+            run_travel_walk(&mut stuck, 10_000, 13_000, 500, 100, 13_600, &mut |_| {}).unwrap();
+        assert!(out.stopped.is_some());
+        assert!(out.last_clear.unwrap() < 11_000);
     }
 
     #[test]

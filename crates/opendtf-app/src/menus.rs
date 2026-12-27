@@ -406,6 +406,14 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
         .id("printer-load-ink")
         .menu("Printer")
         .enabled(native || idle),
+        // Moved here from Settings: the waste bottle was emptied (OpenDTF
+        // asks how full it was and learns from it).
+        MenuItem::new(
+            "I emptied the waste bottle…",
+            |s: &mut State, _: &mut Tx| s.waste_ask(),
+        )
+        .id("printer-waste-emptied")
+        .menu("Printer"),
         MenuItem::new("Print LPI test sheet…", |s: &mut State, _: &mut Tx| {
             s.open_lpi_test()
         })
@@ -484,7 +492,7 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
         .id("help-about")
         .menu("Help"),
     ]);
-    // View › Show printer tools (Settings › Printer tools), after the units.
+    // View › Show printer tools (Settings › General › Printer tools), after the units.
     let at = v
         .iter()
         .position(|i| i.item_id() == "view-mm")
@@ -502,7 +510,7 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
         .checked(s.printer_tools()),
     );
     v.insert(at, MenuItem::separator().menu("View"));
-    // Design only (Settings › Printer tools off): no printing, queue,
+    // Design only (Settings › General › Printer tools off): no printing, queue,
     // history or Printer menu.
     if !s.printer_tools() {
         v = design_only(v, s.desktop_print_only());

@@ -21,7 +21,7 @@ Today OpenDTF has one backend, **`wly-fx3`**: the WLY / Cypress FX3 board (USB `
 | **Beta** | Tried by the printer's owner (start-up, Measure…, a head clean and prints), with support bundles reviewed by the OpenDTF team; not tested by the team. |
 | **Alpha** | Values from a capture or a draft, not yet tried on the real printer. Watch the first moves, the first head clean and the first print. |
 
-Settings › Printer › Connection shows the status beside each profile, with this line under the list: "OpenDTF comes with no warranty (AGPL v3). Alpha and beta profiles haven't been tested by the OpenDTF team." A profile **loaded from a file is always Alpha**, whatever the file says, and OpenDTF asks you to confirm before its first move.
+Settings › Printers › M1630 shows the status beside each profile, with this line under the list: "OpenDTF comes with no warranty (AGPL v3). Alpha and beta profiles haven't been tested by the OpenDTF team." A profile **loaded from a file is always Alpha**, whatever the file says, and OpenDTF asks you to confirm before its first move.
 
 The built-in profiles:
 
@@ -46,7 +46,7 @@ A profile drops back a step if a release changes how it drives the printer in a 
 - **`[head]`**: `model` and the ink `layout` across the head's rows.
 - **`[pump]`**: the `0x401E` pump `bit`; the head clean's runs (`clean_pulse_ms`, `clean_drain_ms`, `clean_mic_ms`, `clean_final_drain_ms`, 0 = none); the power `flush` (`soak-then-clean` or `capped-run`) with `flush_pump_ms` and `flush_soak_ms`; `load_ink_ms`.
 - **`[motion]`**: `speeds` (`["high", "medium", "low"]` for the backend's decoded print moves, or `["one"]` with this printer's own `print_table` and `print_divider`), `overrun` (run-up and run-out, encoder counts), `fast_return`, `settle_max_ms`.
-- **`[carriage]`**: `travel_default` (until measured) and `print_start_mm`.
+- **`[carriage]`**: `travel_default` (until measured), `print_start_mm`, and `origin_offset_counts` (0 if absent): counts added to the print origin so a print start lands where the vendor app's does (the original M1630: 720, from Wellprint's 3 328 for 92 mm).
 - **`[cutter]`**: `present`.
 - **`[text]`**: optional short lines for Settings.
 
@@ -67,12 +67,13 @@ Unknown fields are refused, so a typo can't silently do nothing.
 | Settle wait | ≤ 5,000 ms |
 | Carriage travel | 10,000 up to the 13,900-count ceiling, leaving room for the overrun |
 | Print start | 50–150 mm |
+| Origin offset | 0–1,500 counts, leaving at least 4 in of printable width with the print start and overrun |
 
 Things no profile can do, whatever it says: write the board's flash, replay captured motion, or skip pump-off on every exit, the arrival check after every move, or Preflight's travel and width checks.
 
 ## Printers on this computer (`system`)
 
-Printers on the computer's own driver use backend `system` and a `[page]` section instead of the board sections: `paper`, `margin_in`, `dpi` (300, 600 or 720), `mirror`, `white = "none"` and an optional `icc` file name. The built-in one is `profiles/system-printer.toml` (Alpha). How to use these printers is in the user guide, under Printers on this computer.
+Printers on the computer's own driver use backend `system` and a `[page]` section instead of the board sections: `paper`, `margin_in`, `dpi` (300, 600 or 720), `mirror`, `white = "none"` and an optional `icc` file name. These printers have no Alpha / Beta / Stable status (a `status` line is ignored). The built-in one is `profiles/system-printer.toml`. How to use these printers is in the user guide, under Printers on this computer.
 
 ## Checking a profile
 
@@ -85,11 +86,11 @@ Each line is marked ✓ (passed), ! (a note, for example "cutter not present: au
 ## Trying a profile on your printer
 
 1. Run `opendtf profile check` until there are no ✕ lines.
-2. In OpenDTF, open **Settings › Printer › Connection** and choose **Load a profile file…**. OpenDTF checks it again, keeps a copy in its settings folder, and selects it as Alpha.
+2. In OpenDTF, open **Settings › Printers › M1630** and choose **Load a profile file…**. OpenDTF checks it again, keeps a copy in its settings folder, and selects it as Alpha.
 3. The first time it would move the printer, OpenDTF asks **Try this profile on the printer?** Stay at the printer with a hand near the power switch.
 4. Test in this order, and stop at the first surprise:
    - start-up;
-   - **Settings › Printer › Calibration › Measure…**, and save the result;
+   - **Settings › Printers › Calibration › Measure…**, and save the result;
    - a nozzle check;
    - a head clean: ink should reach the waste bottle;
    - a small two-way print, then a one-way print;

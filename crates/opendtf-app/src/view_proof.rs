@@ -42,7 +42,7 @@ fn settings(s: &State, k: &Kit, layer: &mut Vec<El>, p: &ProofPrefs) -> El {
     let price_name = if priced {
         "Price (from your pricing)"
     } else {
-        "Price (set up Settings › Pricing)"
+        "Price (set up Settings › Costs & pricing)"
     };
     let mut body = col()
         .w(LEFT_W)

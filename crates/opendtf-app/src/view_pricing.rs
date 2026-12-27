@@ -1,4 +1,4 @@
-//! Settings › Pricing and the cost chip's pricing popover. Model and money
+//! Settings › Costs & pricing and the cost chip's pricing popover. Model and money
 //! math: `pricing.rs`.
 
 use rune::tok::type_;
@@ -88,7 +88,7 @@ pub fn page(s: &State, k: &Kit) -> Vec<El> {
         ),
         Mode::Markup => setting(
             "Markup",
-            "On the ink and film cost from Settings › Costs (300 % sells at 4 × cost).",
+            "On the ink and film cost from Settings › Costs & pricing (300 % sells at 4 × cost).",
             field(s, k, 1, "Markup on cost"),
         ),
         Mode::PerFilmInch => setting(
@@ -346,11 +346,14 @@ pub fn popover_body(s: &State, k: &Kit) -> El {
             ),
     )
     .child(
-        text("Ink and film from the previews (≈); prices from Settings › Pricing.".to_string())
-            .font(CAPTION)
-            .color(muted())
-            .w_full()
-            .wrap(),
+        text(
+            "Ink and film from the previews (≈); prices from Settings › Costs & pricing."
+                .to_string(),
+        )
+        .font(CAPTION)
+        .color(muted())
+        .w_full()
+        .wrap(),
     )
 }
 

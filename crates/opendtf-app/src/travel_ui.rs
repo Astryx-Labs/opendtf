@@ -212,8 +212,20 @@ mod tests {
         };
         crate::print::measure_travel(&mut c, &mut |_| {}).unwrap();
         let out = crate::print::take_travel_result().expect("an outcome");
-        // The first move is the approach to 10 000, never the Pro's 13 000.
-        assert_eq!(c.moves[0], crate::print::TRAVEL_MEASURE_FROM);
+        // The approach to 10 000 comes in hops of at most 2 000 counts, each
+        // planned from where the carriage is; never the Pro's 13 000.
+        let approach: Vec<i32> = c
+            .moves
+            .iter()
+            .copied()
+            .take_while(|m| *m <= crate::print::TRAVEL_MEASURE_FROM)
+            .collect();
+        assert_eq!(approach.last(), Some(&crate::print::TRAVEL_MEASURE_FROM));
+        let mut at = 4;
+        for m in &approach {
+            assert!(m - at <= opendtf_usb::travel::APPROACH_HOP, "{at} -> {m}");
+            at = *m;
+        }
         assert!(
             c.moves.iter().all(|m| *m <= 12_070),
             "stops at the first missed step"

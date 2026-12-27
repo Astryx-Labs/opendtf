@@ -18,7 +18,7 @@ const GROUPS: &[(&str, Change)] = &[
     ("White mode", |s| s.set_print(|p| p.white_mode = 3)),
     ("White underbase", |s| s.set_print(|p| p.white_off = true)),
     ("White inflation", |s| s.set_print(|p| p.inflate_px = 12)),
-    ("White under darks", |s| {
+    ("Less white under darks", |s| {
         s.set_print(|p| p.dark_reduce = 0.4)
     }),
     ("White volume", |s| {
@@ -197,7 +197,7 @@ fn settings_and_item_steps_interleave() {
     s.undo();
     assert_eq!(s.items[0].x_mm, 0.0);
     assert_eq!(s.print.dark_reduce, 0.5);
-    assert_eq!(s.undo_title(), "Undo White under darks");
+    assert_eq!(s.undo_title(), "Undo Less white under darks");
     s.undo();
     assert_eq!(s.print.dark_reduce, 0.0);
     assert_eq!(s.print.white_mode, 1);

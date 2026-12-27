@@ -1,6 +1,6 @@
 //! Printers on this computer, through its own driver (system printers: for
 //! proofs, color prints, sublimation or other transfer paper): the ones
-//! added in Settings › Printer › Printers,
+//! added in Settings › Printers,
 //! the Printer row of the print dialog, and printing a sheet on one.
 //!
 //! The pages come from the RIP's engine ([`opendtf_rip::sysprint`]): the
@@ -100,14 +100,6 @@ impl SysPrinter {
         Paper::parse(&self.paper).unwrap_or(Paper::Letter)
     }
 
-    /// Its status from the profile.
-    pub fn status(&self) -> printers::Status {
-        printers::system_built_in()
-            .iter()
-            .find(|p| p.id == self.profile)
-            .map_or(printers::Status::Alpha, |p| p.status)
-    }
-
     /// The engine's page setup on `paper`, with the output profile loaded.
     pub fn setup(&self, paper: Paper) -> Result<PageSetup, String> {
         let output = match &self.icc {
@@ -195,7 +187,7 @@ pub const STATUS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// What the status thread is told.
 enum Cmd {
-    /// Printers are on screen (the print dialog, Settings › Connection):
+    /// Printers are on screen (the print dialog, Settings › M1630):
     /// read their states every [`STATUS_EVERY`], or stop.
     Want(bool),
     /// Read the states again when this CUPS job leaves its queue.
@@ -314,7 +306,7 @@ pub fn too_big_text(
     if tile {
         t.push('.');
     } else {
-        t.push_str(", or turn on Split pages for this printer in Settings › Printer › Printers.");
+        t.push_str(", or turn on Split pages for this printer in Settings › Printers.");
     }
     t
 }
@@ -953,7 +945,7 @@ mod tests {
             "{e}"
         );
         assert!(
-            e.contains("turn on Split pages for this printer in Settings › Printer › Printers"),
+            e.contains("turn on Split pages for this printer in Settings › Printers"),
             "{e}"
         );
         // A bigger paper fits it, one page, not mirrored by default.
@@ -1174,7 +1166,6 @@ mod tests {
         assert_eq!(s.sys_printers().len(), 1);
         let p = &s.sys_printers()[0];
         assert!(!p.mirror && p.dpi == 300 && p.paper() == Paper::Letter);
-        assert_eq!(p.status(), printers::Status::Alpha);
         s.sheet_printer = Some("EPSON_ET_2800_Series".into());
         s.remove_sys_printer(0);
         assert!(s.sys_printers().is_empty());

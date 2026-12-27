@@ -1,4 +1,4 @@
-//! Scheduled maintenance (Settings › Printer › Schedule): a head clean,
+//! Scheduled maintenance (Settings › Printers › Maintenance): a head clean,
 //! a nozzle check and a film feed at set times, every few hours, or after
 //! the printer has sat idle, so the head stays healthy on days nobody
 //! prints. Thanks to Ben for the idea.
@@ -1117,7 +1117,7 @@ impl State {
         }
     }
 
-    /// Settings › Scheduled maintenance on/off. Turning it on never runs a
+    /// Settings › Maintenanced maintenance on/off. Turning it on never runs a
     /// slot that passed before (it counts from now).
     pub fn set_schedule_on(&mut self, on: bool) {
         let now = now_s();

@@ -47,7 +47,7 @@ Because PowerShell downloads the files itself, **none of the warnings below appe
 
 Download `OpenDTF-…-windows-x86_64-setup.exe` from the [latest release](https://github.com/Astryx-Labs/opendtf/releases/latest) and open it.
 - It installs for all users in `Program Files`, so it asks for administrator rights.
-- It includes the printer driver as a checkbox, on by default: **I print on a Lancelot M1630 or M1630 Pro from this PC: install its USB driver**, with **M1630 Pro** (the default) or **M1630 (alpha)** under it, so OpenDTF starts set to that printer. If you only design and export files for another printer or a transfer vendor, untick it: no driver is installed, and OpenDTF starts with its printer tools off (no printer menus, and it never connects to a printer) without asking. You can turn them on later in **Settings → Printer tools**. Updating over an installed OpenDTF never changes that setting.
+- It includes the printer driver as a checkbox, on by default: **I print on a Lancelot M1630 or M1630 Pro from this PC: install its USB driver**, with **M1630 Pro** (the default) or **M1630 (alpha)** under it, so OpenDTF starts set to that printer. If you only design and export files for another printer or a transfer vendor, untick it: no driver is installed, and OpenDTF starts with its printer tools off (no printer menus, and it never connects to a printer) without asking. You can turn them on later in **Settings → General → Printer tools**. Updating over an installed OpenDTF never changes that setting.
 - It isn't code-signed, so Edge and Windows warn first: see [Download warnings](#download-warnings-edge-and-smartscreen).
 
 ### Portable (.zip)
@@ -99,9 +99,9 @@ The OpenDTF installer switches the printer to WinUSB. It uses [libwdi](https://g
 - With the printer plugged in, the switch happens right away.
 - Without it, Windows uses the driver when you plug the printer in.
 
-To see which driver the printer uses now, open **OpenDTF → Settings → Printer → Connection**:
+To see which driver the printer uses now, open **OpenDTF → Settings → Printers → M1630**:
 
-![Settings → Printer → Connection](screenshots/windows-driver.png)
+![Settings → Printers → M1630](screenshots/windows-driver.png)
 
 ## Switching between OpenDTF and Colorbox
 
@@ -111,25 +111,25 @@ You can switch either way at any time, and nothing is uninstalled.
 
 **Close Colorbox before you switch.** While Colorbox holds the printer, Windows can't change the driver right away and asks you to restart the PC to finish. OpenDTF lets go of the printer itself when you switch, and checks for Colorbox (and its `C_M1630 Pro_Driver` helper) before Windows asks for permission. If Colorbox is open, OpenDTF says **Colorbox is open and holding the printer** and offers **Close Colorbox and install driver…**: it asks you to confirm, closes Colorbox the way clicking X does, stops its driver helper, and only then switches the driver. Save your work in Colorbox first. If Colorbox doesn't close, nothing is changed: close it yourself (and `C_M1630 Pro_Driver` in Task Manager › Details) and try again.
 
-**With the printer unplugged,** **Settings › Printer tools › Install driver…** installs OpenDTF's driver for later. The page then reads **the printer driver is installed. It's used when you plug in and switch on the printer.** If the printer shows up on the Lancelot driver after all, the page offers the switch again.
+**With the printer unplugged,** **Settings › General › Printer tools › Install driver…** installs OpenDTF's driver for later. The page then reads **the printer driver is installed. It's used when you plug in and switch on the printer.** If the printer shows up on the Lancelot driver after all, the page offers the switch again.
 
 **To print from Colorbox:**
-1. In OpenDTF, open **Settings → Printer → Connection** and click **Switch back to Lancelot**, then approve the Windows prompt.
+1. In OpenDTF, open **Settings → Printers → M1630** and click **Switch back to Lancelot**, then approve the Windows prompt.
 2. **Printer driver** now reads **Lancelot (CyUSB3)**.
 3. Close OpenDTF and open Colorbox.
 
 **To print from OpenDTF again:**
 1. Close Colorbox.
-2. Open OpenDTF, then **Settings → Printer → Connection → Use with OpenDTF**, and approve.
+2. Open OpenDTF, then **Settings → Printers → M1630 → Use with OpenDTF**, and approve.
 3. **Printer driver** reads **OpenDTF (WinUSB)**.
 
 ## One USB port for OpenDTF, another for Colorbox (advanced)
 
 The M1630 Pro has no USB serial number, so Windows keeps a **separate driver for each USB port** the printer has been plugged into. You can use that: give one port OpenDTF's driver and another Lancelot's, and then choose the software by moving the cable, with no switching. It survives unplugging and restarting the PC.
 
-Turn it on in **Settings › Printer › Connection › USB ports** (from 1.7, off by default):
+Turn it on in **Settings › Printers › M1630 › USB driver › Ports…** (from 1.7, off by default):
 
-![Settings › Connection › USB ports](screenshots/usb-ports.png)
+![Settings › M1630 › USB driver › Ports…](screenshots/usb-ports.png)
 
 - **Every port the printer has used is listed**, with its driver now, whether the printer is there now, and a status: **Ready for OpenDTF / Colorbox**, **Driver doesn't match** (with **Fix…**), or **Set when plugged in here**.
 - **Use for: OpenDTF or Colorbox.** With the printer in that port, OpenDTF switches **that port only** (Windows asks for permission); the printer's other ports keep their drivers. For a port the printer isn't in, the choice is saved and applied the next time it's plugged in there.
@@ -171,7 +171,7 @@ Go to **Settings → Apps → Installed apps → OpenDTF → Uninstall**, or use
 - Your settings (`%APPDATA%\OpenDTF`) stay.
 - **If OpenDTF's printer driver is installed, the uninstaller asks: Switch the printer back to the Lancelot driver so Colorbox can use it?** Yes is the default (and what a silent uninstall does). Yes removes OpenDTF's driver and Windows gives the printer back to the Lancelot driver, so Colorbox can print again. It asks for administrator rights once if you installed with PowerShell; the setup `.exe` already has them. Colorbox can stay open.
   - **Printer unplugged:** OpenDTF's driver is removed, and the next time you plug in the printer, Windows sets it up on the Lancelot driver, if that driver is installed. If it isn't, reinstall it from Colorbox's `USB_Driver` folder.
-  - **No:** the printer keeps OpenDTF's driver, and Colorbox can't print until you switch back. Reinstall OpenDTF and use **Settings → Printer → Connection → Switch back to Lancelot**, or run `driver\restore-vendor-driver.ps1` from the OpenDTF Windows zip.
+  - **No:** the printer keeps OpenDTF's driver, and Colorbox can't print until you switch back. Reinstall OpenDTF and use **Settings → Printers → M1630 → Switch back to Lancelot**, or run `driver\restore-vendor-driver.ps1` from the OpenDTF Windows zip.
   - Only OpenDTF's own driver is ever removed, never the Lancelot driver. Each switch back is logged in `%ProgramData%\OpenDTF\restore-vendor-driver.log`.
 - Updating never asks this and never changes the printer's driver: an update installs over OpenDTF instead of uninstalling it.
 - The portable zip has no uninstaller: run `driver\restore-vendor-driver.ps1` first if you want the printer back on the Lancelot driver, then delete the folder.
@@ -204,8 +204,8 @@ OpenDTF ships Microsoft's modern DirectX shader compiler, so its window draws as
 
 | What you see | What to do |
 |---|---|
-| **"uses another driver?"**, or the printer isn't found | The printer is on the Lancelot driver. Close Colorbox, then **Settings → Printer → Connection → Use with OpenDTF**. |
-| **The installer says the printer didn't switch** | OpenDTF's driver is installed, but Colorbox (or its background driver) still had the printer. Close Colorbox, then **Settings → Printer → Connection → Use with OpenDTF**. The installer now offers to close Colorbox for you first. |
+| **"uses another driver?"**, or the printer isn't found | The printer is on the Lancelot driver. Close Colorbox, then **Settings → Printers → M1630 → Use with OpenDTF**. |
+| **The installer says the printer didn't switch** | OpenDTF's driver is installed, but Colorbox (or its background driver) still had the printer. Close Colorbox, then **Settings → Printers → M1630 → Use with OpenDTF**. The installer now offers to close Colorbox for you first. |
 | **"Windows didn't get permission; nothing changed"** | The Windows (UAC) prompt was declined. Click the button again and choose **Yes**. |
 | **"Couldn't switch the printer driver (code N)"** | **Help › Export support bundle…** and send it to us: the log has the driver step's exit code and its last messages. |
 | **Windows asks to restart after a switch** | Colorbox (or another program) still had the printer open. Restart to finish, and close Colorbox before switching next time. |

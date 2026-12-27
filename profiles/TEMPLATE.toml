@@ -77,6 +77,10 @@ settle_max_ms = 2000
 travel_default = 12000
 # Default print start from home, mm (50–150), as the vendor app sets it.
 print_start_mm = 105
+# Counts (0–1500) added to the print origin so a print start lands where the
+# vendor app's does: compare where its first column fires in a capture with
+# print_start_mm / 25.4 × 720. Leave 0 if unsure.
+origin_offset_counts = 0
 
 [cutter]
 # Whether OpenDTF drives the film cutter. Leave false until it's tested.

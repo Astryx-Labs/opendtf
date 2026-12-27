@@ -37,6 +37,9 @@ settle_max_ms = 2000
 [carriage]
 travel_default = 13600
 print_start_mm = 92
+# Wellprint fires image column 0 at encoder 3328 for its 92 mm (Ben's
+# capture, ben-r2); 92 mm alone is 2608. This puts OpenDTF's 92 mm there too.
+origin_offset_counts = 720
 
 [cutter]
 present = false

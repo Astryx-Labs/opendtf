@@ -1309,7 +1309,7 @@ impl SheetSettings {
         add(p.white_mode != q.white_mode, "White mode");
         add(p.spot_invert != q.spot_invert, "Invert spot channel");
         add(p.inflate_px != q.inflate_px, "White inflation");
-        add(p.dark_reduce != q.dark_reduce, "White under darks");
+        add(p.dark_reduce != q.dark_reduce, "Less white under darks");
         add(p.black_knockout != q.black_knockout, "Black knockout");
         add(p.white_volume != q.white_volume, "White volume");
         add(p.white_screen != q.white_screen, "Halftone white");
@@ -1535,7 +1535,7 @@ pub struct State {
     pub sched: schedule::Phase,
     /// The print worker's result for the scheduled step that ran.
     pub sched_result: Option<Result<(), String>>,
-    /// Settings › Schedule: the schedule whose editor is open.
+    /// Settings › Maintenance: the schedule whose editor is open.
     pub sched_edit: Option<usize>,
     /// Printer menu › Full maintenance…: its confirmation is open.
     pub full_maint_confirm: bool,
@@ -1566,7 +1566,7 @@ pub struct State {
     pub model_pick: Option<printer_model::Pick>,
     /// A run's next step has waited for a busy printer since then.
     pub sched_wait: Option<std::time::Instant>,
-    /// Settings › Connection › USB ports: the new port to ask about.
+    /// Settings › M1630 › USB driver › Ports…: the new port to ask about.
     pub port_prompt: Option<String>,
     /// Ports answered "Decide later" this session.
     pub port_prompt_later: Vec<String>,
@@ -1606,9 +1606,9 @@ pub struct State {
     pub sheet_printer: Option<String>,
     /// File › Customer proof… (`proof.rs`).
     pub proof: proof::ProofUi,
-    /// Settings › Pricing's fields (`pricing.rs`).
+    /// Settings › Costs & pricing's fields (`pricing.rs`).
     pub pricing_fields: pricing::Fields,
-    /// Shirt size ▾, One copy per size… and Settings › Shirt sizes.
+    /// Shirt size ▾, One copy per size… and Settings › Media & layout › Shirt sizes.
     pub shirt: shirt::ShirtUi,
     prepare_job: Latest<Result<print::Prepared, String>>,
     /// Start-up's search for printer profile packages.
@@ -1939,7 +1939,7 @@ impl State {
             }
         }
         // Headless renders never touch USB (not even listing devices), and
-        // neither does design-only mode (Settings › Printer tools off) or a
+        // neither does design-only mode (Settings › General › Printer tools off) or a
         // first launch that hasn't been answered yet.
         if !headless() && s.printer_tools() && s.welcome.is_none() {
             s.scan_usb();
@@ -2052,8 +2052,8 @@ impl State {
         self.message = Some("Starting the printer…".into());
     }
 
-    /// Windows: switch the printer's USB driver (Settings › Connection, Settings ›
-    /// Printer tools). The printer service lets go of the printer while the
+    /// Windows: switch the printer's USB driver (Settings › M1630, Settings ›
+    /// General › Printer tools). The printer service lets go of the printer while the
     /// switch runs, then looks at it again. Refused while a job prints. To
     /// OpenDTF's driver, it first checks that Colorbox isn't running (it
     /// holds the printer) and then doesn't ask Windows for permission.
@@ -4747,6 +4747,7 @@ impl State {
             opendtf_protocol::profile::PrinterProfile::load()
                 .0
                 .max_travel,
+            self.printer_model(),
         )
     }
 
@@ -8847,9 +8848,9 @@ mod garment_tests {
     }
 }
 
-/// The Windows driver switch through the app (Settings › Printer tools'
+/// The Windows driver switch through the app (Settings › General › Printer tools'
 /// "Install driver…" and "Close Colorbox and install driver…", Settings ›
-/// Connection's "Use with OpenDTF" and its Colorbox button all land here),
+/// M1630's "Use with OpenDTF" and its Colorbox button all land here),
 /// with a fake switch: never PowerShell, UAC or a printer.
 #[cfg(test)]
 mod driver_switch_tests {

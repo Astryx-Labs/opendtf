@@ -1,4 +1,4 @@
-//! Settings › Pricing: what the shop charges for its transfers (and for a
+//! Settings › Costs & pricing: what the shop charges for its transfers (and for a
 //! finished shirt on a customer proof), and the sheet's price in the cost
 //! estimate.
 //!
@@ -325,7 +325,7 @@ pub fn money_decimals(i: usize) -> Option<u8> {
     }
 }
 
-/// Settings › Pricing's number fields: 0 per sq in, 1 markup %, 2 per inch
+/// Settings › Costs & pricing's number fields: 0 per sq in, 1 markup %, 2 per inch
 /// of film, 3 minimum, 4 blank, 5 pressing, 6 and 7 where tiers 2 and 3
 /// start, 8–10 the tiers' discounts.
 #[derive(Default)]
@@ -405,7 +405,7 @@ impl State {
         self.sync_pricing_fields();
     }
 
-    /// Settings › Pricing opened: the first visit turns the status bar's
+    /// Settings › Costs & pricing opened: the first visit turns the status bar's
     /// price on (the switch on the page turns it off again).
     pub fn pricing_seen(&mut self) {
         if !self.pricing().seen {
@@ -620,7 +620,7 @@ fn scene_order(s: &mut State) {
     s.message = None;
 }
 
-/// Settings › Pricing with the tiger selected (the worked example).
+/// Settings › Costs & pricing with the tiger selected (the worked example).
 pub fn scene_settings(s: &mut State) {
     scene_order(s);
     s.open_prefs();

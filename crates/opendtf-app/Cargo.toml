@@ -42,6 +42,11 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 [features]
 # Live hot-patching of src/view.rs under `rune dev`.
 hot = ["rune/hot"]
+# Screenshots only: the `color-made-up` scene, which loads synthetic CMYK
+# profiles (made in code, no vendor data) under invented names. Off in
+# normal builds, so they never carry the test profiles:
+# `cargo build -p opendtf-app --features demo-color`.
+demo-color = ["opendtf-rip/test-support"]
 
 # `cargo deb -p opendtf-app` (Linux). Build the CLI first:
 # `cargo build --release -p opendtf-cli`. See packaging/README.md.

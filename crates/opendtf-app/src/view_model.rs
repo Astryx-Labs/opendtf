@@ -107,7 +107,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
              send so it can be added.",
         ))
         .child(
-            text("You can change it any time in Settings › Printer › Connection.")
+            text("You can change it any time in Settings › Printers › M1630.")
                 .font(crate::view_kit::CAPTION)
                 .color(muted()),
         );
@@ -182,7 +182,7 @@ pub fn confirm_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .wrap(),
         )
         .child(
-            text("Asked once per profile. Settings › Printer › Connection changes the profile.")
+            text("Asked once per profile. Settings › Printers › M1630 changes the profile.")
                 .font(crate::view_kit::CAPTION)
                 .color(muted()),
         );

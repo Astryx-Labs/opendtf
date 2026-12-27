@@ -1,4 +1,4 @@
-//! Settings › Printer tools ("I print on a Lancelot M1630 or M1630 Pro"), View ›
+//! Settings › General › Printer tools ("I print on a Lancelot M1630 or M1630 Pro"), View ›
 //! Show printer tools and the first launch's "Welcome to OpenDTF".
 //!
 //! Off is design and export only: the printer menus, status, Print sheet,
@@ -16,10 +16,10 @@ use crate::{PrintFlow, State, device, print};
 
 /// What a printer command says while the printer tools are off.
 pub const OFF: &str =
-    "The printer tools are off. Turn them on in Settings › Printer tools to print.";
+    "The printer tools are off. Turn them on in Settings › General › Printer tools to print.";
 
 impl State {
-    /// Settings › Printer tools is on (the printer menus, status and
+    /// Settings › General › Printer tools is on (the printer menus, status and
     /// service).
     pub fn printer_tools(&self) -> bool {
         self.prefs.prefs.printer_tools
@@ -51,7 +51,7 @@ impl State {
             return true;
         }
         self.message =
-            Some("Choose which printer this is first (Settings › Printer › Connection).".into());
+            Some("Choose which printer this is first (Settings › Printers › M1630).".into());
         self.model_ask_dismissed = false;
         true
     }
@@ -138,7 +138,7 @@ impl State {
         None
     }
 
-    /// Settings › Printer tools, View › Show printer tools: on starts the
+    /// Settings › General › Printer tools, View › Show printer tools: on starts the
     /// printer service; off is refused (with a message) while the printer
     /// is busy, else the service stops cleanly. True if it changed.
     pub fn set_printer_tools(&mut self, on: bool) -> bool {
@@ -884,7 +884,7 @@ mod tests {
 
     #[test]
     fn the_settings_switch_and_the_welcome_dialog() {
-        // Settings › Printer tools: the switch turns them off and on.
+        // Settings › General › Printer tools: the switch turns them off and on.
         let mut s = sheet(true);
         s.open_prefs();
         s.prefs_open_page(Page::PrinterTools);

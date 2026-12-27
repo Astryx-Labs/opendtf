@@ -181,7 +181,11 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                         ))
                         .child(kv(
                             &format!("Printable width at {margin:.0} mm"),
-                            s.fmt_len(crate::media::printable_width_mm(margin, m)),
+                            s.fmt_len(crate::media::printable_width_mm(
+                                margin,
+                                m,
+                                s.printer_model(),
+                            )),
                         ));
                 }
                 _ => {

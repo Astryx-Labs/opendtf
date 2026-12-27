@@ -65,6 +65,9 @@ pub struct Printer {
     /// Which printer this is (pump bit, cutter, print motion). The M1630
     /// Pro until [`Printer::set_model`].
     model: opendtf_protocol::model::PrinterModel,
+    /// Tests only: reposition before every pass whose pre-roll differs, as
+    /// before 1.11 (to measure what skipping saves).
+    pub(crate) always_reposition: bool,
 }
 
 fn hexs(b: &[u8]) -> String {
@@ -125,6 +128,7 @@ impl Printer {
             cancel_prompt_shown: false,
             white_ink: crate::maint::WhiteTiming::default(),
             model: opendtf_protocol::model::PrinterModel::Pro,
+            always_reposition: false,
         };
         p.drain();
         Ok(p)
@@ -143,6 +147,7 @@ impl Printer {
             cancel_prompt_shown: false,
             white_ink: crate::maint::WhiteTiming::default(),
             model: opendtf_protocol::model::PrinterModel::Pro,
+            always_reposition: false,
         };
         p.drain();
         p

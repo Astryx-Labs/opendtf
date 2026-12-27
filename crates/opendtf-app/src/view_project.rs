@@ -287,7 +287,7 @@ pub fn cost_chip(s: &State, k: &Kit, layer: &mut Vec<El>, compact: bool) -> El {
             cost::fmt_secs(e.secs),
             s.prices.money(cost.total)
         );
-        // Your price, once pricing is set up (Settings › Pricing).
+        // Your price, once pricing is set up (Settings › Costs & pricing).
         if s.shows_prices() {
             t += &format!(" · {}", s.money(s.sheet_quote().total()));
         }

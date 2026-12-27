@@ -611,7 +611,7 @@ fn status_card(s: &State, k: &Kit) -> El {
     card(None, vec![main, links])
 }
 
-/// Settings › App › Updates.
+/// Settings › Updates.
 pub fn page(s: &State, k: &Kit) -> Vec<El> {
     let p = &s.prefs.prefs;
     let intro = row().w_full().px(4.0).child(
@@ -630,9 +630,7 @@ pub fn page(s: &State, k: &Kit) -> Vec<El> {
         vec![
             setting(
                 "Install updates automatically",
-                "Downloads new stable releases in the background and installs them when you \
-                 restart or quit OpenDTF. Never while the printer is printing, cleaning or \
-                 moving, or while the queue has jobs.",
+                "Installs new stable releases when you restart or quit; never during a job.",
                 switch(
                     k,
                     "prefs-auto-install",
@@ -646,7 +644,7 @@ pub fn page(s: &State, k: &Kit) -> Vec<El> {
             ),
             setting(
                 "Check for updates",
-                "Off: OpenDTF never contacts GitHub. You can still check by hand below.",
+                "Off: OpenDTF never contacts GitHub; Check now still works.",
                 switch(
                     k,
                     "prefs-check-updates",

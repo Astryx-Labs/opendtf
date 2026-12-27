@@ -1,6 +1,6 @@
 //! File › Customer proof…: a one-page proof to send a customer for approval
 //! before printing: the design on a shirt in the chosen color at its real
-//! size for the placement, its print size, the price (Settings › Pricing),
+//! size for the placement, its print size, the price (Settings › Costs & pricing),
 //! a note and an approval line. Saved as PDF (vector text, the mockup as an
 //! embedded image), JPG or PNG. Nothing here needs a printer.
 //!

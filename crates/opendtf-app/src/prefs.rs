@@ -52,8 +52,23 @@ pub enum Page {
 }
 
 impl Page {
-    /// Sidebar order.
-    pub const ALL: [Page; 17] = [
+    /// Sidebar order: the ten pages. The other variants are the pages that
+    /// were merged into these (see [`Page::canonical`]); links to them still
+    /// work and land on the page that holds them now.
+    pub const ALL: [Page; 10] = [
+        Page::General,
+        Page::Updates,
+        Page::Media,
+        Page::PrintDefaults,
+        Page::HotFolder,
+        Page::Printers,
+        Page::Connection,
+        Page::Calibration,
+        Page::Maintenance,
+        Page::Costs,
+    ];
+    /// Every page that ever had its own sidebar entry (the merged ones too).
+    pub const EVERY: [Page; 17] = [
         Page::General,
         Page::Appearance,
         Page::PrinterTools,
@@ -73,22 +88,38 @@ impl Page {
         Page::Pricing,
     ];
     /// Sidebar groups, in order.
-    pub const GROUPS: [&'static str; 4] = ["App", "Sheets & jobs", "Printer", "Business"];
+    pub const GROUPS: [&'static str; 4] = ["App", "Sheets & jobs", "Printers", "Business"];
+
+    /// The page that holds this one now (itself for the ten).
+    pub fn canonical(self) -> Page {
+        match self {
+            Page::Appearance | Page::PrinterTools => Page::General,
+            Page::ShirtSizes => Page::Media,
+            Page::Schedule | Page::InkWaste => Page::Maintenance,
+            Page::Panel => Page::Connection,
+            Page::Pricing => Page::Costs,
+            p => p,
+        }
+    }
+
+    /// The old pages merged into this one, in the order they follow it.
+    pub fn merged(self) -> &'static [Page] {
+        match self {
+            Page::General => &[Page::Appearance, Page::PrinterTools],
+            Page::Media => &[Page::ShirtSizes],
+            Page::Maintenance => &[Page::Schedule, Page::InkWaste],
+            Page::Connection => &[Page::Panel],
+            Page::Costs => &[Page::Pricing],
+            _ => &[],
+        }
+    }
 
     pub fn group(self) -> &'static str {
-        match self {
-            Page::General | Page::Appearance | Page::PrinterTools | Page::Updates => "App",
-            Page::Media | Page::ShirtSizes | Page::PrintDefaults | Page::HotFolder => {
-                "Sheets & jobs"
-            }
-            Page::Connection
-            | Page::Printers
-            | Page::Calibration
-            | Page::Maintenance
-            | Page::Schedule
-            | Page::InkWaste
-            | Page::Panel => "Printer",
-            Page::Costs | Page::Pricing => "Business",
+        match self.canonical() {
+            Page::General | Page::Updates => "App",
+            Page::Media | Page::PrintDefaults | Page::HotFolder => "Sheets & jobs",
+            Page::Costs => "Business",
+            _ => "Printers",
         }
     }
 
@@ -102,14 +133,14 @@ impl Page {
             Page::ShirtSizes => "Shirt sizes",
             Page::PrintDefaults => "Print defaults",
             Page::HotFolder => "Hot folder",
-            Page::Connection => "Connection",
+            Page::Connection => "M1630",
             Page::Printers => "Printers",
             Page::Calibration => "Calibration",
             Page::Maintenance => "Maintenance",
             Page::Schedule => "Schedule",
             Page::InkWaste => "Ink & waste",
             Page::Panel => "Panel & cutter",
-            Page::Costs => "Costs",
+            Page::Costs => "Costs & pricing",
             Page::Pricing => "Pricing",
         }
     }
@@ -117,32 +148,32 @@ impl Page {
     /// The line under the page title.
     pub fn description(self) -> &'static str {
         match self {
-            Page::General => "How OpenDTF opens and saves your work.",
+            Page::General => "How OpenDTF looks and works.",
             Page::Appearance => "Light or dark, or follow the system.",
             Page::PrinterTools => "Show the tools for printing on a Lancelot M1630 or M1630 Pro.",
             Page::Updates => "Keep OpenDTF up to date.",
-            Page::Media => "The film and spacing new sheets start with.",
+            Page::Media => "The film and spacing new sheets start with, and shirt sizes.",
             Page::ShirtSizes => {
                 "The largest print area for each shirt size, used by Shirt size in the control \
                  bar. Common sizes are built in; change them to match your blanks."
             }
             Page::PrintDefaults => "How new sheets print, until you change them in Output.",
             Page::HotFolder => "Artwork saved into a folder joins the queue as a new sheet.",
-            Page::Connection => "Your M1630: how it's connected and started.",
-            Page::Printers => "Printers on this computer. Pick one in the Print dialog.",
+            Page::Connection => "Connection, profile, start-up and front panel.",
+            Page::Printers => "Every printer you can pick in the Print dialog.",
             Page::Calibration => {
                 "Match OpenDTF to this printer and your film. Each test prints one strip; pick \
                  the best block."
             }
             Page::Maintenance => {
-                "Run the printer's maintenance steps, and clean the head during long prints."
+                "Keeping the head and white ink healthy: cleaning, schedules, the waste bottle."
             }
             Page::Schedule => "Care that runs on its own, and what keeps it running.",
             Page::InkWaste => {
                 "Keep white ink moving, and know when the waste bottle needs emptying."
             }
             Page::Panel => "The printer's front panel and its Film Cutting Switch.",
-            Page::Costs => "Prices for the ink, film and cost estimates.",
+            Page::Costs => "What a print costs you, and what you charge.",
             Page::Pricing => "Your prices: what you charge for transfers and finished shirts.",
         }
     }
@@ -352,12 +383,28 @@ impl Page {
     }
 
     /// The page matches a search (case-insensitive; an empty query matches).
+    /// A search hit: the page's title, group or keywords, or those of a
+    /// page merged into it (its old name too: "Connection", "Schedule").
     pub fn matches(self, query: &str) -> bool {
         let q = query.trim().to_lowercase();
+        let own = |p: Page| {
+            p.title().to_lowercase().contains(&q)
+                || p.old_title().to_lowercase().contains(&q)
+                || p.keywords().iter().any(|k| k.contains(&q))
+        };
         q.is_empty()
-            || self.title().to_lowercase().contains(&q)
             || self.group().to_lowercase().contains(&q)
-            || self.keywords().iter().any(|k| k.contains(&q))
+            || own(self)
+            || self.merged().iter().any(|p| own(*p))
+    }
+
+    /// The name the page had in the sidebar before 1.11 (the same for most).
+    pub fn old_title(self) -> &'static str {
+        match self {
+            Page::Connection => "Connection",
+            Page::Costs => "Costs",
+            p => p.title(),
+        }
     }
 
     /// The page an old tab index (Defaults, Appearance, Behavior, Printer,
@@ -389,7 +436,7 @@ impl Page {
     /// Printers stays: a design-only shop may still print on a printer on
     /// this computer.
     pub fn is_printer(self) -> bool {
-        (self.group() == "Printer" && self != Page::Printers)
+        (self.group() == "Printers" && self != Page::Printers)
             || matches!(self, Page::PrintDefaults | Page::HotFolder)
     }
 }
@@ -480,7 +527,7 @@ pub struct Prefs {
     /// Print speed of a new sheet.
     #[serde(with = "crate::project::print_speed")]
     pub print_speed: opendtf_protocol::pass::PrintSpeed,
-    /// Which printer this is (Settings › Connection, or the question when a
+    /// Which printer this is (Settings › M1630, or the question when a
     /// printer first connects). `None` on a new install until chosen;
     /// preferences from before 1.8.4 load as the M1630 Pro.
     #[serde(
@@ -565,11 +612,11 @@ pub struct Prefs {
     pub white_ink: WhiteInk,
     /// File › Export…: the last-used settings.
     pub export: crate::export::ExportPrefs,
-    /// Settings › Pricing: the shop's selling prices.
+    /// Settings › Costs & pricing: the shop's selling prices.
     pub pricing: crate::pricing::Pricing,
     /// File › Customer proof…: the last-used settings.
     pub proof: crate::proof::ProofPrefs,
-    /// Settings › Printer tools ("I print on a Lancelot M1630 or M1630 Pro"). Off =
+    /// Settings › General › Printer tools ("I print on a Lancelot M1630 or M1630 Pro"). Off =
     /// design and export only: no printer menus or status, and the printer
     /// service (USB) never runs. On for everyone from before 1.3.
     pub printer_tools: bool,
@@ -587,12 +634,12 @@ pub struct Prefs {
     /// preferences, so a later "off" sticks.
     #[serde(default)]
     pub grid_default_applied: bool,
-    /// Settings › Shirt sizes: each size's largest print area (Shirt size
+    /// Settings › Media & layout › Shirt sizes: each size's largest print area (Shirt size
     /// in the options bar). Older preferences get the built-in sizes.
     pub shirt_sizes: crate::shirt::ShirtSizes,
     /// One copy per size…: auto-nest the sheet after adding (on by default).
     pub size_order_nest: bool,
-    /// Settings › Schedule › Scheduled maintenance (off by default).
+    /// Settings › Maintenance › Scheduled maintenance (off by default).
     pub maint_schedule_on: bool,
     /// The schedules (a twice-a-day one is ready to switch on).
     pub maint_schedules: Vec<crate::schedule::Schedule>,
@@ -605,22 +652,22 @@ pub struct Prefs {
     /// When the printer last printed or ran maintenance, seconds since 1970
     /// (for "after N hours idle").
     pub last_printer_activity: i64,
-    /// Settings › Ink & waste: stir and circulate about a minute after every
+    /// Settings › Maintenance: stir and circulate about a minute after every
     /// start-up (on by default).
     pub white_kick: bool,
-    /// Windows, advanced: Settings › Connection › USB ports (off by default).
+    /// Windows, advanced: Settings › M1630 › USB driver › Ports… (off by default).
     pub usb_ports: crate::usb_ports::UsbPorts,
-    /// Settings › Schedule: offer Full maintenance on the day's first
+    /// Settings › Maintenance: offer Full maintenance on the day's first
     /// connect (on by default; `daily.rs`).
     pub daily_offer: bool,
     /// When it was last offered, seconds since 1970 (once a day).
     pub daily_offered: i64,
-    /// Settings › Schedule: keep the computer awake from 30 minutes
+    /// Settings › Maintenance: keep the computer awake from 30 minutes
     /// before a scheduled run until it's done (on by default).
     pub keep_awake: bool,
-    /// Settings › Ink & waste › Waste ink bottle (`waste.rs`).
+    /// Settings › Maintenance › Waste ink bottle (`waste.rs`).
     pub waste: crate::waste::Waste,
-    /// Settings › Connection: printers on the computer's own driver, added
+    /// Settings › M1630: printers on the computer's own driver, added
     /// to print sheets on (`sysprint.rs`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sys_printers: Vec<crate::sysprint::SysPrinter>,
@@ -935,16 +982,16 @@ pub struct PrefsUi {
     pub select: Option<&'static str>,
     /// Settings › Printers: the printer whose Edit… dialog is open.
     pub sys_edit: Option<usize>,
-    /// Settings › Connection: the USB ports dialog (Windows).
+    /// Settings › M1630: the USB ports dialog (Windows).
     pub ports_open: bool,
-    /// Settings › Connection: the printer profile's Change… dialog.
+    /// Settings › M1630: the printer profile's Change… dialog.
     pub profile_change_open: bool,
     /// White ink: run and interval fields (see the `W_*` indices).
     pub white_fields: [NumberFieldState; 4],
     /// White ink: an out-of-range value typed into a field (shown with an
     /// error; the saved setting keeps its value).
     pub white_bad: [Option<f64>; 4],
-    /// Settings › Connection: the profile's values shown ("Details…").
+    /// Settings › M1630: the profile's values shown ("Details…").
     pub profile_details: bool,
 }
 
@@ -1053,10 +1100,10 @@ impl State {
         };
         self.prefs.page = page;
         self.prefs.select = None;
-        if page == Page::Pricing {
+        if page.canonical() == Page::Costs {
             self.pricing_seen();
         }
-        if page == Page::ShirtSizes {
+        if page.canonical() == Page::Media {
             self.shirt.error = None;
             self.sync_shirt_fields(true);
         }
@@ -1068,7 +1115,7 @@ impl State {
         if pages.is_empty() {
             return;
         }
-        let next = self.prefs.page.step(&pages, d);
+        let next = self.prefs.page.canonical().step(&pages, d);
         self.prefs_open_page(next);
     }
 
@@ -1077,7 +1124,7 @@ impl State {
     pub fn prefs_query_changed(&mut self) {
         let pages = pages_for(&self.prefs.query.text, self.printer_tools());
         if let Some(first) = pages.first()
-            && !pages.contains(&self.prefs.page)
+            && !pages.contains(&self.prefs.page.canonical())
         {
             self.prefs_open_page(*first);
         }
@@ -1302,13 +1349,16 @@ mod tests {
         s.prefs_step(1);
         assert_eq!(
             s.prefs.page,
-            Page::Schedule,
-            "between Maintenance and Ink & waste"
+            Page::Costs,
+            "after Maintenance (which holds Schedule and Ink & waste now)"
         );
-        s.prefs_step(1);
-        assert_eq!(s.prefs.page, Page::InkWaste);
-        s.prefs_step(1);
-        assert_eq!(s.prefs.page, Page::Panel);
+        s.prefs_step(-1);
+        assert_eq!(s.prefs.page, Page::Maintenance);
+        s.prefs_step(-1);
+        assert_eq!(s.prefs.page, Page::Calibration);
+        // A link to a merged page lands on the page that holds it.
+        s.prefs_open_page(Page::Schedule);
+        assert_eq!(s.prefs.page.canonical(), Page::Maintenance);
         s.prefs.select = Some("prefs-autosave");
         s.prefs_open_page(Page::General);
         assert_eq!(s.prefs.select, None);
@@ -1359,10 +1409,13 @@ mod tests {
             ("keep_awake", Page::Schedule, "awake"),
             ("waste", Page::InkWaste, "waste ink bottle"),
         ];
+        // Each old page lives on a page of its own or inside the page that
+        // holds it now (Appearance in General, Schedule in Maintenance…).
         for (field, page, word) in place {
             assert!(
-                pages_for(word, true).contains(page),
-                "{field}: searching {word:?} should find {page:?}"
+                pages_for(word, true).contains(&page.canonical()),
+                "{field}: searching {word:?} should find {page:?} (on {:?})",
+                page.canonical()
             );
         }
     }

@@ -597,7 +597,7 @@ impl State {
         self.set_prefs(|p| p.size_order_nest = !p.size_order_nest);
     }
 
-    // ── Settings › Shirt sizes ────────────────────────────────────────
+    // ── Settings › Media & layout › Shirt sizes ────────────────────────────────────────
 
     /// Refresh the page's fields from the preferences; `rebuild` also
     /// replaces the name fields (after a size or group was added, removed

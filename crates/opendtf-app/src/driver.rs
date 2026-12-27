@@ -185,7 +185,7 @@ static WAKER: std::sync::OnceLock<rune::Waker> = std::sync::OnceLock::new();
 /// Screenshot scenes: show the Windows section on any OS, with an example
 /// state and no queries or switches.
 static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Settings › Connection › USB ports is on: a switch changes only the USB
+/// Settings › M1630 › USB driver › Ports… is on: a switch changes only the USB
 /// port the printer is in now (the scripts' `-ThisPortOnly`).
 static PORT_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -578,7 +578,7 @@ pub fn outcome(to: Target, ended: &Ended, now: Option<&DriverKind>) -> String {
     match (to, now) {
         // A bind that landed wins over the code.
         (Target::OpenDtf, Some(DriverKind::OpenDtf)) => {
-            "Done: the printer uses OpenDTF's driver. Colorbox can't print until you switch back in Settings › Connection."
+            "Done: the printer uses OpenDTF's driver. Colorbox can't print until you switch back in Settings › M1630."
                 .into()
         }
         (Target::Lancelot, Some(DriverKind::Lancelot)) => {
@@ -629,7 +629,7 @@ pub enum RowAction {
     CloseColorbox,
 }
 
-/// Settings › Printer tools' Windows driver row.
+/// Settings › General › Printer tools' Windows driver row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     pub title: String,
@@ -708,7 +708,7 @@ pub fn tools_row(d: &DriverState) -> Option<Row> {
         _ => row(
             "Windows: the printer driver isn't installed.",
             "OpenDTF prints through its own USB driver (WinUSB). Colorbox can't print until you \
-             switch back in Settings › Connection.",
+             switch back in Settings › M1630.",
             RowAction::Install,
             false,
         ),

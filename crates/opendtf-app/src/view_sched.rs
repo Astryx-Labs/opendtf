@@ -1,4 +1,4 @@
-//! Settings › Printer › Schedule: the Scheduled maintenance card (its
+//! Settings › Printers › Maintenance: the Scheduled maintenance card (its
 //! schedules and their editor) and the Maintenance history card. The
 //! scheduler itself is [`crate::schedule`].
 
@@ -60,13 +60,13 @@ fn group(t: &str) -> El {
 }
 
 /// The Scheduled maintenance card.
-pub fn cards(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
+/// `extra`: more rows for the group (keep awake, the first-connect offer).
+pub fn cards(s: &State, k: &Kit, layer: &mut Vec<El>, extra: Vec<El>) -> Vec<El> {
     let p = &s.prefs.prefs;
     let on = p.maint_schedule_on;
     let mut rows = vec![setting(
         "Run maintenance on a schedule",
-        "Keeps the head healthy on days you don't print: a head clean, a nozzle check \
-         and a film feed at set times, even overnight.",
+        "A head clean, a nozzle check and a film feed at set times, even overnight.",
         switch(
             k,
             "sched-on",
@@ -92,13 +92,12 @@ pub fn cards(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
                 |s: &mut State| s.add_schedule(),
             )));
         }
+    }
+    rows.extend(extra);
+    if on {
         rows.push(card_note(
-            "Runs only when the printer is on, started and idle: never during a print, a \
-             cleaning or a move, and not while the queue has jobs (it waits for them, then \
-             runs). OpenDTF must be running, and the film loaded for a nozzle check or a \
-             feed. A run missed while the computer slept runs when OpenDTF next opens, if \
-             within 6 hours; otherwise it's skipped. Every run ends with Home & cap, and \
-             each step uses the same safe moves as the Printer menu.",
+            "Runs only when the printer is on and idle, and OpenDTF is running; a run missed \
+             while the computer slept runs within 6 hours. Every run ends with Home & cap.",
         ));
     }
     vec![card(Some(card_title("Scheduled maintenance")), rows)]

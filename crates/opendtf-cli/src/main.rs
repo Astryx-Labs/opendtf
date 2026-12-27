@@ -2664,7 +2664,7 @@ fn profile_cmd(cmd: ProfileCmd) -> Result<()> {
                     "{:<12} {:<22} {:<13} {} {}",
                     p.key,
                     p.name,
-                    p.status.label(),
+                    "-",
                     printers::SYSTEM_BACKEND,
                     p.version
                 );
@@ -2681,14 +2681,20 @@ fn profile_check_text(text: &str) -> (String, bool) {
     match printers::check_any(text, Some("file")) {
         Ok((p, notes)) => {
             let mut out = printers::report(&notes);
-            let as_status = match p.status() {
-                Status::Alpha => "ALPHA".to_string(),
-                s => format!(
-                    "{} once shipped built in; as a loaded file, ALPHA",
-                    s.label().to_uppercase()
-                ),
-            };
-            out.push_str(&format!("OK: usable as {as_status}\n"));
+            match p.status() {
+                // A printer on the computer's own driver: no status.
+                None => out.push_str("OK: usable\n"),
+                Some(st) => {
+                    let as_status = match st {
+                        Status::Alpha => "ALPHA".to_string(),
+                        s => format!(
+                            "{} once shipped built in; as a loaded file, ALPHA",
+                            s.label().to_uppercase()
+                        ),
+                    };
+                    out.push_str(&format!("OK: usable as {as_status}\n"));
+                }
+            }
             (out, true)
         }
         Err(notes) => {
@@ -2725,6 +2731,7 @@ mod profile_tests {
         assert!(usable, "{out}");
         assert!(out.contains("✓ backend system"), "{out}");
         assert!(out.contains("! no output ICC profile"), "{out}");
+        assert!(out.ends_with("OK: usable\n"), "no status: {out}");
         let bad = ok.replacen("dpi = 300", "dpi = 1440", 1);
         let (out, usable) = profile_check_text(&bad);
         assert!(!usable);

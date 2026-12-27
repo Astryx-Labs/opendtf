@@ -163,7 +163,8 @@ pub struct Pass {
     /// Right edge (exclusive-ish, as the vendor's X1) of the image columns.
     pub x1: u32,
     pub direction: Direction,
-    /// Print start margin in encoder counts ([`DEFAULT_ORIGIN`] = 105 mm).
+    /// Print start margin in encoder counts ([`DEFAULT_ORIGIN`] = 105 mm),
+    /// before the printer's origin offset ([`Pass::print_origin`]).
     pub origin: i32,
     /// Print speed: the print move's divider, the row offsets and the
     /// home-ward fire start.
@@ -198,16 +199,24 @@ impl Pass {
         self.x1 - self.x0 + SPAN + 1
     }
 
+    /// The print origin in encoder counts: the print start ([`Pass::origin`])
+    /// plus the printer's origin offset, so a print start lands where the
+    /// vendor software's does. Both directions, and so the pre-roll and
+    /// run-out every bound check uses, start from it.
+    pub fn print_origin(&self) -> i32 {
+        self.origin + self.model.origin_offset()
+    }
+
     /// Encoder count where firing starts (`0x4130`).
     pub fn fire_start(&self) -> i32 {
         match self.direction {
-            Direction::Away => self.x0 as i32 + self.origin,
+            Direction::Away => self.x0 as i32 + self.print_origin(),
             // High: 574 = SPAN + 1 + the 11-count bidirectional offset
             // (99/99 passes); Medium 572 (live-tested; the vendor's 563 printed
             // doubled), Low 570 (CAPTURE012 §1.1).
             Direction::Toward => {
                 self.x1 as i32
-                    + self.origin
+                    + self.print_origin()
                     + self.speed.home_fire_bias()
                     + clamp_home_adjust(self.home_adjust)
             }
@@ -567,6 +576,36 @@ pub fn limit_writes() -> Vec<(u16, u8)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The original M1630's origin offset (720 counts) moves both directions'
+    /// fire start, and so the pre-roll and run-out every bound check uses;
+    /// its 92 mm fires column 0 at 3 328, where Wellprint's does.
+    #[test]
+    fn the_origin_offset_moves_both_directions() {
+        use crate::model::PrinterModel::{Original, Pro};
+        let at = |model, direction| Pass {
+            x0: 100,
+            x1: 2_000,
+            direction,
+            origin: margin_mm_to_origin(92.0),
+            speed: PrintSpeed::High,
+            home_adjust: 0,
+            model,
+        };
+        assert_eq!(margin_mm_to_origin(92.0), 2_608);
+        let (pa, oa) = (at(Pro, Direction::Away), at(Original, Direction::Away));
+        assert_eq!(pa.fire_start(), 100 + 2_608, "the Pro is unchanged");
+        assert_eq!(oa.fire_start(), 100 + 3_328, "Wellprint's 92 mm");
+        assert_eq!(oa.print_origin() - pa.print_origin(), 720);
+        let (pt, ot) = (at(Pro, Direction::Toward), at(Original, Direction::Toward));
+        assert_eq!(ot.fire_start() - pt.fire_start(), 720, "home-ward too");
+        assert_eq!(ot.fire_start(), 2_000 + 3_328 + 574);
+        // Pre-roll and run-out follow, with each printer's overrun.
+        assert_eq!(oa.pre_roll(), oa.fire_start() - 1_700);
+        assert_eq!(ot.pre_roll(), ot.fire_start() + 1_700);
+        assert_eq!(oa.run_out(), oa.fire_end() + 1_700);
+        assert_eq!(ot.run_out(), ot.fire_end() - 1_700);
+    }
 
     #[test]
     fn spec_example_single_dot_homeward() {

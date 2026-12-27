@@ -8,7 +8,6 @@
 id = "system-printer"
 name = "System printer"
 short_name = "System printer"
-status = "alpha"
 backend = "system"
 version = "1.0"
 tested_by = ""

@@ -94,6 +94,12 @@ impl PrinterModel {
         self.printer().print_start_mm
     }
 
+    /// Encoder counts added to every print origin (see
+    /// [`crate::printers::CarriageSection::origin_offset_counts`]).
+    pub fn origin_offset(self) -> i32 {
+        self.printer().origin_offset_counts
+    }
+
     /// The print move's profile at `speed`.
     pub fn print_profile(self, speed: crate::pass::PrintSpeed) -> Profile {
         self.printer().print_profile(speed)

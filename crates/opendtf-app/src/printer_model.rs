@@ -1,6 +1,6 @@
 //! Which printer this is: the M1630 Pro or the original M1630 (alpha). Both
 //! look the same over USB, so the user says ("Which printer is this?" when
-//! one first connects, or Settings › Printer › Connection). The model sets
+//! one first connects, or Settings › Printers › M1630). The model sets
 //! the pump, the cutter and the print motion
 //! ([`opendtf_protocol::model::PrinterModel`]).
 
@@ -84,7 +84,7 @@ impl State {
         self.profile_confirm_open = false;
     }
 
-    /// Settings › Connection › Load a profile file…
+    /// Settings › M1630 › Load a profile file…
     pub fn choose_profile_file(&mut self, tx: &mut rune::Tx) {
         let options = rune::FileDialogOptions {
             title: "Load a printer profile".into(),
@@ -182,12 +182,12 @@ impl State {
         self.model_pick = None;
         self.message = Some(
             "Printing and maintenance wait until you choose the printer model (Settings › \
-             Printer › Connection)."
+             Printers › M1630)."
                 .into(),
         );
     }
 
-    /// Change the printer model (Settings › Connection, or the question).
+    /// Change the printer model (Settings › M1630, or the question).
     /// Refused while the printer works. Switching also moves the print
     /// start to the new model's default if it was at the old one's, and
     /// turns the cutter off on a model without one.

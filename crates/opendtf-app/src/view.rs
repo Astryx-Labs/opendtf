@@ -562,7 +562,7 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
             "Switch to OpenDTF driver…",
             "",
             "Switch the printer's USB driver from the Lancelot driver to OpenDTF's (Windows asks \
-             for permission). Colorbox can't print until you switch back in Settings › Printer › Connection.",
+             for permission). Colorbox can't print until you switch back in Settings › Printers › M1630.",
             crate::driver::can_switch(),
             |s| s.switch_driver(crate::driver::Target::OpenDtf),
         ));
@@ -3022,7 +3022,7 @@ fn white(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         body = body.child(
             SliderRow::new(
                 "dark-white",
-                "Under darks",
+                "Less white under darks",
                 s.print.dark_reduce * 100.0,
                 0.0..=100.0,
                 |s: &mut State, v, done| {
@@ -3041,7 +3041,7 @@ fn white(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 "Off".into()
             })
             .default(0.0)
-            .help("Reduce white under darks")
+            .help("Off prints full white. Higher takes white away under dark colors, so a dark shirt shows through.")
             .build(s, k),
         );
         if s.print.dark_reduce > 0.0 {
@@ -4077,7 +4077,7 @@ fn waste_words(s: &State) -> String {
     format!("Waste bottle ≈ {:.0} % full", f * 100.0)
 }
 
-/// The waste bottle notice as a chip: opens Settings › Ink & waste.
+/// The waste bottle notice as a chip: opens Settings › Maintenance.
 fn waste_chip(s: &State) -> El {
     let t = waste_words(s);
     row()
@@ -4094,7 +4094,7 @@ fn waste_chip(s: &State) -> El {
         .hover(c(0x463c26))
         .cursor(Cursor::Pointer)
         .help(
-            "Empty the waste ink bottle, then Settings › Ink & waste › I emptied it. Scheduled \
+            "Empty the waste ink bottle, then Settings › Maintenance › I emptied it. Scheduled \
              maintenance waits until then."
                 .to_string(),
         )
@@ -4114,7 +4114,7 @@ fn battery_words(s: &State) -> String {
     }
 }
 
-/// The battery notice as a chip: opens Settings › Schedule.
+/// The battery notice as a chip: opens Settings › Maintenance.
 fn battery_chip(s: &State) -> El {
     let t = battery_words(s);
     row()

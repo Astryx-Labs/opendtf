@@ -1,4 +1,4 @@
-//! Settings › Printer › Connection › USB ports (Windows, advanced) and the
+//! Settings › Printers › M1630 › USB driver › Ports… (Windows, advanced) and the
 //! "new USB port" dialog. The logic is [`crate::usb_ports`].
 
 use rune::tok::type_;
@@ -282,7 +282,7 @@ pub fn new_port_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(
             text(
                 "Windows asks for administrator approval before a driver changes. Your other \
-                 ports stay as they are. Change it later in Settings › Printer › Connection › \
+                 ports stay as they are. Change it later in Settings › Printers › M1630 › \
                  USB ports."
                     .to_string(),
             )

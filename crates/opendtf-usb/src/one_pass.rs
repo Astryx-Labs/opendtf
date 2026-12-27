@@ -329,6 +329,18 @@ pub enum CapEnd {
     Waited,
 }
 
+/// Whether a carriage standing at `at` can start `pass`'s print move
+/// without first moving to its pre-roll: at least `overrun` counts of run-up
+/// before the fire window, in the pass's direction, and the run-out inside
+/// `limits` (the start, where the carriage is, already is).
+pub fn runup_ok(at: i32, pass: &Pass, overrun: i32, limits: &Limits) -> bool {
+    let runup = match pass.direction {
+        opendtf_protocol::motion::Direction::Away => pass.fire_start() - at,
+        opendtf_protocol::motion::Direction::Toward => at - pass.fire_start(),
+    };
+    runup >= overrun && (limits.min_target..=limits.max_target).contains(&pass.run_out())
+}
+
 impl Printer {
     /// Job reset pulse: `0x4008` = 0x51 then back to 0x11, then `0x4108` = 0x88.
     /// The vendor always returns 0x4008 to 0x11 straight away; leaving it at
@@ -1412,7 +1424,18 @@ impl Printer {
         let gap_after = item_gaps(feed_plans);
         for (k, pass) in passes.iter().enumerate() {
             let w = pass.columns();
-            if (cmd_counts(cmd) - pass.pre_roll()).abs() > TOLERANCE {
+            let t_pass = self.now();
+            // Each pass's window is sized to its own ink, so its pre-roll
+            // moves pass to pass. When the carriage already has at least the
+            // overrun of run-up before this pass's window (firing is
+            // encoder-locked, so more run-up is harmless) and the run-out is
+            // inside the limits, the print move starts from where it is
+            // instead of a separate slow move to the pre-roll.
+            let at = cmd_counts(cmd);
+            let reposition = (at - pass.pre_roll()).abs() > TOLERANCE
+                && (self.always_reposition
+                    || !runup_ok(at, pass, self.model().overrun(), &self.limits));
+            if reposition {
                 // Unidirectional: after an away pass the carriage returns
                 // home-ward to this pass's pre-roll, nothing armed.
                 let ret = uni && k > 0 && pass.pre_roll() < cmd_counts(cmd);
@@ -1538,12 +1561,15 @@ impl Printer {
             }
             ctl.count_pass();
             log(&format!(
-                "pass {}/{}: {} {w} cols, first fire at {first_fire:?} (window {}..{}), {:.1} s",
+                "pass {}/{}: {} {w} cols, first fire at {first_fire:?} (window {}..{}), {:.2} s, \
+                 repositioned {}, {:.1} s total",
                 k + 1,
                 passes.len(),
                 if dir == 0 { "<-" } else { "->" },
                 pass.fire_start(),
                 pass.fire_end(),
+                (self.now() - t_pass).as_secs_f64(),
+                if reposition { "yes" } else { "no" },
                 (self.now() - t_job).as_secs_f64()
             ));
             // Pass boundary: the only place a running job stops on request.
@@ -1697,6 +1723,44 @@ mod tests {
             }
         });
         assert!(made.load(Ordering::SeqCst) <= 6 + PREFETCH_DEPTH + 1);
+    }
+
+    #[test]
+    fn the_run_up_decides_whether_a_pass_repositions() {
+        use opendtf_protocol::motion::{Direction, print_limits};
+        use opendtf_protocol::pass::{DEFAULT_ORIGIN, PrintSpeed};
+        let lim = print_limits(13_000);
+        let pass = |direction, x0, x1| Pass {
+            x0,
+            x1,
+            direction,
+            origin: DEFAULT_ORIGIN,
+            speed: PrintSpeed::High,
+            home_adjust: 0,
+            model: opendtf_protocol::model::PrinterModel::Pro,
+        };
+        // Away: fire start 2 976 + 500; the pre-roll is 850 before it.
+        let away = pass(Direction::Away, 500, 2_000);
+        assert!(
+            runup_ok(away.pre_roll(), &away, 850, &lim),
+            "exactly the overrun"
+        );
+        assert!(
+            runup_ok(away.pre_roll() - 400, &away, 850, &lim),
+            "more run-up"
+        );
+        assert!(
+            !runup_ok(away.pre_roll() + 1, &away, 850, &lim),
+            "too little"
+        );
+        // Toward: the run-up is from further out.
+        let toward = pass(Direction::Toward, 0, 3_000);
+        assert!(runup_ok(toward.pre_roll() + 600, &toward, 850, &lim));
+        assert!(!runup_ok(toward.pre_roll() - 10, &toward, 850, &lim));
+        // A run-out past the limit always repositions (refused later too).
+        let wide = pass(Direction::Away, 0, 9_400);
+        assert!(wide.run_out() > lim.max_target);
+        assert!(!runup_ok(wide.pre_roll() - 100, &wide, 850, &lim));
     }
 
     #[test]

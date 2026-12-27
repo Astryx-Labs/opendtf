@@ -25,9 +25,15 @@ use crate::view_kit::{BODY, CAPTION, GROUP};
 /// The window (clamped to the app window by the dialog).
 const WIN_W: f32 = 1100.0;
 const WIN_H: f32 = 780.0;
-const SIDEBAR_W: f32 = 240.0;
+const SIDEBAR_W: f32 = 220.0;
+/// The page content's widest: left-aligned, never centered.
+const CONTENT_MAX_W: f32 = 1100.0;
+/// The footer's height (Changes save automatically · Done).
+const FOOTER_H: f32 = 58.0;
+/// Every dropdown, field and segmented control: one width, one edge.
+pub(crate) const CONTROL_W: f32 = 216.0;
 /// A select's popup width inside a card row.
-const SELECT_W: f32 = 260.0;
+const SELECT_W: f32 = CONTROL_W;
 
 // Palette tokens (dark values; `c` maps them for the light theme).
 fn panel() -> rune::Color {
@@ -61,42 +67,50 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     }
     let pages = prefs::pages_for(&s.prefs.query.text, s.printer_tools());
     // A search that hides the open page shows its first match instead.
-    let page = if pages.contains(&s.prefs.page) || pages.is_empty() {
-        s.prefs.page
+    // A merged page (Schedule, Pricing…) shows the page that holds it.
+    let open = s.prefs.page.canonical();
+    let page = if pages.contains(&open) || pages.is_empty() {
+        open
     } else {
         pages[0]
     };
     let body = row()
         .w_full()
-        .h(WIN_H - 56.0)
+        .h(WIN_H - FOOTER_H)
         .child(sidebar(s, k, &pages, page))
         .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .h_full()
-                .child(page_header(page))
-                .child(
-                    col()
-                        .w_full()
-                        .grow(1.0)
-                        .min_h(0.0)
-                        .scroll(rune::ScrollSpec {
-                            stick_bottom: false,
-                        })
-                        .child(col().w_full().px(32.0).py(20.0).gap(18.0).children(
-                            if pages.is_empty() {
-                                vec![
-                                    text("No settings match your search.".to_string())
-                                        .font(BODY)
-                                        .color(muted()),
-                                ]
-                            } else {
-                                page_body(s, k, layer, page)
-                            },
-                        )),
-                ),
+            col().grow(1.0).shrink().min_w(0.0).h_full().child(
+                col()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(
+                        // Left-aligned after the sidebar, filling the width
+                        // (up to CONTENT_MAX_W).
+                        row().w_full().px(32.0).child(
+                            col()
+                                .key("prefs-body")
+                                .w_full()
+                                .max_w(CONTENT_MAX_W)
+                                .pt(18.0)
+                                .pb(28.0)
+                                .gap(16.0)
+                                .children((!pages.is_empty()).then(|| page_header(page)))
+                                .children(if pages.is_empty() {
+                                    vec![
+                                        text("No settings match your search.".to_string())
+                                            .font(BODY)
+                                            .color(muted()),
+                                    ]
+                                } else {
+                                    page_body(s, k, layer, page)
+                                }),
+                        ),
+                    ),
+            ),
         );
     let (dot, status) = crate::view::link_chip(s);
     let printer_status = s.printer_tools().then(|| {
@@ -113,7 +127,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .gap(16.0)
         .center_y()
         .child(
-            text("Changes apply and save at once.".to_string())
+            text("Changes save automatically.".to_string())
                 .font(CAPTION)
                 .color(muted())
                 .grow(1.0)
@@ -170,9 +184,15 @@ fn sidebar(s: &State, k: &Kit, pages: &[Page], page: Page) -> El {
         .build(k)
         .w_full()
         .key("prefs-search");
+    // The sidebar scrolls on its own and stays above the footer.
     let mut list = col()
+        .key("prefs-sidebar")
         .w(SIDEBAR_W)
         .h_full()
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
         .fill(panel())
         .border_sides([0.0, 1.0, 0.0, 0.0], line())
         .px(12.0)
@@ -295,12 +315,8 @@ pub(crate) fn page_key(p: Page) -> &'static str {
 fn page_header(p: Page) -> El {
     col()
         .w_full()
-        .px(32.0)
-        .pt(24.0)
-        .pb(16.0)
-        .gap(4.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], line())
-        .child(text(p.group().to_string()).font(CAPTION).color(muted()))
+        .gap(3.0)
+        .pb(4.0)
         .child(
             text(p.title().to_string())
                 .font(type_::TITLE)
@@ -309,7 +325,7 @@ fn page_header(p: Page) -> El {
         )
         .child(
             text(p.description().to_string())
-                .font(BODY)
+                .font(CAPTION)
                 .color(muted())
                 .w_full()
                 .wrap(),
@@ -317,13 +333,30 @@ fn page_header(p: Page) -> El {
 }
 
 fn page_body(s: &State, k: &Kit, layer: &mut Vec<El>, p: Page) -> Vec<El> {
+    // A page shows its own groups, then those of the pages merged into it
+    // (General: Appearance, Printer tools; Maintenance: Schedule, Ink &
+    // waste; …), so every setting they had is still here.
+    let mut out = section_body(s, k, layer, p);
+    for m in p.merged() {
+        out.extend(section_body(s, k, layer, *m));
+    }
+    out
+}
+
+/// One old page's groups.
+fn section_body(s: &State, k: &Kit, layer: &mut Vec<El>, p: Page) -> Vec<El> {
     match p {
         Page::General => general(s, k, layer),
         Page::Appearance => appearance(s, k),
         Page::PrinterTools => crate::view_printer_tools::page(s, k),
         Page::Updates => crate::view_update::page(s, k),
         Page::Media => media_page(s, k, layer),
-        Page::ShirtSizes => crate::view_shirt::page(s, k),
+        Page::ShirtSizes => {
+            // The shirt sizes keep their own two-column cards, under a label.
+            let mut v = vec![row().w_full().px(2.0).child(card_title("Shirt sizes"))];
+            v.extend(crate::view_shirt::page(s, k));
+            v
+        }
         Page::PrintDefaults => print_defaults(s, k),
         Page::HotFolder => hot_folder(s, k),
         Page::Connection => connection(s, k, layer),
@@ -341,31 +374,36 @@ fn page_body(s: &State, k: &Kit, layer: &mut Vec<El>, p: Page) -> Vec<El> {
 // ── building blocks ───────────────────────────────────────────────────
 
 /// A card: an optional title bar, then rows split by hairlines.
+/// A group: its label above (small, uppercase, with a "?" on the right
+/// where the guide has a section), then its rows in one box split by
+/// hairlines.
 pub(crate) fn card(title: Option<El>, rows: Vec<El>) -> El {
-    let mut c_ = col()
+    let mut box_ = col()
         .w_full()
         .fill(card_fill())
         .border(1.0, line())
         .radius(10.0)
         .clip_rounded(10.0);
-    let titled = title.is_some();
-    if let Some(t) = title {
-        c_ = c_.child(row().w_full().px(18.0).py(12.0).center_y().child(t));
-    }
+    let empty = rows.is_empty();
     for (i, r) in rows.into_iter().enumerate() {
-        if i > 0 || titled {
-            c_ = c_.child(el().w_full().h(1.0).fill(line()));
+        if i > 0 {
+            box_ = box_.child(el().w_full().h(1.0).fill(line()));
         }
-        c_ = c_.child(r);
+        box_ = box_.child(r);
     }
-    c_
+    match title {
+        Some(t) => col()
+            .w_full()
+            .gap(6.0)
+            .child(row().w_full().px(2.0).center_y().child(t))
+            .children((!empty).then_some(box_)),
+        None => box_,
+    }
 }
 
+/// A group's label: small, uppercase, muted.
 pub(crate) fn card_title(t: &str) -> El {
-    text(t.to_string())
-        .font(type_::LABEL)
-        .color(txt())
-        .grow(1.0)
+    text(t.to_uppercase()).font(GROUP).color(muted()).grow(1.0)
 }
 
 /// A setting row: the name and a short help line on the left, the control
@@ -373,9 +411,10 @@ pub(crate) fn card_title(t: &str) -> El {
 pub(crate) fn setting(name: &str, help: &str, control: El) -> El {
     row()
         .w_full()
-        .px(18.0)
-        .py(12.0)
-        .gap(20.0)
+        .px(14.0)
+        .py(9.0)
+        .min_h(44.0)
+        .gap(16.0)
         .center_y()
         .child(
             col()
@@ -399,8 +438,8 @@ pub(crate) fn setting(name: &str, help: &str, control: El) -> El {
 pub(crate) fn card_note(t: impl Into<String>) -> El {
     row()
         .w_full()
-        .px(18.0)
-        .py(12.0)
+        .px(14.0)
+        .py(10.0)
         .child(text(t.into()).font(CAPTION).color(muted()).w_full().wrap())
 }
 
@@ -453,7 +492,7 @@ fn field(s: &State, k: &Kit, i: usize, name: &'static str, suffix: &str, mm: boo
         .on_commit(move |s: &mut State, v| s.commit_prefs_field(i, v))
         .build(k)
         .key(format!("prefs-field-{i}"))
-        .w(140.0)
+        .w(CONTROL_W)
 }
 
 pub(crate) fn toggle_select(s: &mut State, key: &'static str) {
@@ -493,7 +532,7 @@ fn general(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
             s.set_inch(i == 0);
             s.sync_prefs_fields();
         })
-        .fit()
+        .width(Some(CONTROL_W))
         .build(k);
     let autosave = Select::new("prefs-autosave", &names)
         .label("Autosave")
@@ -548,8 +587,7 @@ fn general(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
             vec![
                 setting(
                     "Grid spacing",
-                    "A grid line every this far (View › Show grid, ⌘'). Items snap to it \
-                     with View › Snap to › Grid.",
+                    "A grid line every this far; snap with View › Snap to › Grid.",
                     field(s, k, F_GRID, "Grid spacing", s.unit(), true),
                 ),
                 setting(
@@ -563,8 +601,7 @@ fn general(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
             Some(card_title("Saving")),
             vec![setting(
                 "Autosave for crash recovery",
-                "Keeps a recovery copy of unsaved work and offers it after a crash. It never \
-                 overwrites your project.",
+                "Keeps a recovery copy; never overwrites your project.",
                 autosave,
             )],
         ),
@@ -581,10 +618,10 @@ fn appearance(s: &State, k: &Kit) -> Vec<El> {
             // Native chrome (title bar, menus, file dialogs) follows.
             tx.set_color_scheme(t.scheme());
         })
-        .fit()
+        .width(Some(CONTROL_W))
         .build(k);
     vec![card(
-        None,
+        Some(card_title("Appearance")),
         vec![
             setting(
                 "Theme",
@@ -618,7 +655,7 @@ fn media_page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
             }
         })
     })
-    .fit()
+    .width(Some(CONTROL_W))
     .build(k);
     let mut media_rows = vec![setting("Media", "Roll film or cut sheets.", kind)];
     match m.kind {
@@ -703,9 +740,9 @@ fn apply_card(k: &Kit) -> El {
     card(
         None,
         vec![setting(
-            "Apply to this sheet",
-            "New sheets start with these; File → New applies them too.",
-            ghost(k, "Apply to this sheet", "prefs-apply", |s: &mut State| {
+            "Use these for the open sheet",
+            "New sheets and File › New use them automatically.",
+            ghost(k, "Apply", "prefs-apply", |s: &mut State| {
                 s.apply_prefs_defaults();
                 s.message = Some("Defaults applied to this sheet.".into());
             }),
@@ -728,8 +765,7 @@ fn print_defaults(s: &State, k: &Kit) -> Vec<El> {
             None,
             vec![setting(
                 "Print speed",
-                "Slower speeds print sharper fine detail and take longer. Change it per sheet \
-                 in Output.",
+                "Slower is sharper and takes longer; per sheet in Output.",
                 speed,
             )],
         ),
@@ -778,8 +814,7 @@ fn hot_folder(s: &State, k: &Kit) -> Vec<El> {
             vec![
                 setting(
                     "Watch a hot folder",
-                    "PNG, JPEG, TIFF, PDF, SVG and ZIP files, and OpenDTF projects, saved into the \
-                     folder become new sheets in the queue.",
+                    "Images, PDFs, ZIPs and projects saved there become sheets in the queue.",
                     switch(
                         k,
                         "prefs-hot-on",
@@ -801,17 +836,12 @@ fn hot_folder(s: &State, k: &Kit) -> Vec<El> {
             vec![
                 setting(
                     "Layout",
-                    "Files saved together are auto-nested with your Auto-nest settings, or each \
-                     gets its own sheet. Projects keep their own layout.",
+                    "Nest files saved together, or one sheet each.",
                     layout,
                 ),
                 setting(
                     "Move processed files",
-                    &format!(
-                        "Into “{DONE}” when queued; files that can't be read go to “{FAILED}” \
-                         with a note saying why. Off: files stay, and files already in the \
-                         folder are left alone."
-                    ),
+                    &format!("Into “{DONE}” when queued, or “{FAILED}” with a note if unreadable."),
                     switch(
                         k,
                         "prefs-hot-move",
@@ -893,6 +923,8 @@ fn status_line(m: opendtf_protocol::model::PrinterModel) -> String {
 pub const GUIDE_PROFILE: &str = "https://opendtf.dev/docs/guide/getting-started#printer-model";
 pub const GUIDE_STARTUP: &str = "https://opendtf.dev/docs/guide/getting-started#first";
 pub const GUIDE_DRIVER: &str = "https://opendtf.dev/docs/windows#the-printer-driver";
+pub const GUIDE_WHITE_INK: &str = "https://opendtf.dev/docs/guide/maintenance#white-ink-timing";
+pub const GUIDE_PANEL: &str = "https://opendtf.dev/docs/guide/settings#front-panel";
 pub const GUIDE_PRINTERS: &str = "https://opendtf.dev/docs/guide/printing#system-printing";
 
 /// A card title with a small "?" that opens its guide section.
@@ -945,7 +977,7 @@ fn profile_summary(m: opendtf_protocol::model::PrinterModel) -> String {
     format!("{travel} · {pump} · {from}")
 }
 
-/// Settings › Connection: the chosen printer profile, its status, Details…
+/// Settings › M1630: the chosen printer profile, its status, Details…
 /// and Change….
 fn model_card(s: &State, k: &Kit) -> El {
     use opendtf_protocol::model::PrinterModel;
@@ -1229,7 +1261,7 @@ fn open_folder(dir: &std::path::Path) {
     }
 }
 
-/// Settings › Printer › Connection: the M1630 only. Status, printer
+/// Settings › Printers › M1630: the M1630 only. Status, printer
 /// profile, start-up, and on Windows the USB driver.
 fn connection(s: &State, k: &Kit, _layer: &mut Vec<El>) -> Vec<El> {
     let p = &s.prefs.prefs;
@@ -1386,7 +1418,7 @@ fn sys_summary(p: &crate::sysprint::SysPrinter) -> String {
     )
 }
 
-/// Settings › Printer › Printers: printers on this computer, one row
+/// Settings › Printers: printers on this computer, one row
 /// each, Add a printer… and Edit….
 fn printers_page(s: &State, k: &Kit) -> Vec<El> {
     use crate::sysprint::MAX_PRINTERS;
@@ -1465,6 +1497,42 @@ fn printers_page(s: &State, k: &Kit) -> Vec<El> {
         }
         out.push(card(Some(card_title("Printers on this computer")), rows).key("prefs-sys-list"));
     }
+    // DTF: the M1630 (with the printer tools on); Details… opens its page.
+    if s.printer_tools() {
+        let (dot, state) = crate::view::link_chip(s);
+        out.push(
+            card(
+                Some(card_title("DTF")),
+                vec![
+                    row()
+                        .key("prefs-dtf-row")
+                        .w_full()
+                        .px(14.0)
+                        .py(10.0)
+                        .gap(12.0)
+                        .center_y()
+                        .child(el().size(10.0, 10.0).radius(5.0).fill(c(dot)))
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .shrink()
+                                .min_w(0.0)
+                                .gap(3.0)
+                                .child(text(s.printer_name()).font(BODY).color(txt()))
+                                .child(text(format!("USB · {state}")).font(CAPTION).color(muted())),
+                        )
+                        .child(
+                            Button::new("Details…")
+                                .variant(ButtonVariant::Neutral)
+                                .on_press(|s: &mut State| s.prefs_open_page(Page::Connection))
+                                .build(k)
+                                .key("prefs-dtf-details"),
+                        ),
+                ],
+            )
+            .key("prefs-dtf-card"),
+        );
+    }
     if !added.is_empty() {
         let rows = added
             .iter()
@@ -1474,8 +1542,8 @@ fn printers_page(s: &State, k: &Kit) -> Vec<El> {
                 row()
                     .key(format!("prefs-sys-row-{i}"))
                     .w_full()
-                    .px(18.0)
-                    .py(12.0)
+                    .px(14.0)
+                    .py(10.0)
                     .gap(12.0)
                     .center_y()
                     .child(el().size(10.0, 10.0).radius(5.0).fill(col_))
@@ -1485,18 +1553,12 @@ fn printers_page(s: &State, k: &Kit) -> Vec<El> {
                             .shrink()
                             .min_w(0.0)
                             .gap(3.0)
-                            .child(
-                                row()
-                                    .gap(8.0)
-                                    .center_y()
-                                    .child(text(p.display_name()).font(BODY).color(txt()))
-                                    .child(status_chip(p.status())),
-                            )
+                            .child(text(p.display_name()).font(BODY).color(txt()))
                             .child(text(sys_summary(p)).font(CAPTION).color(muted())),
                     )
                     .child(text(word).font(CAPTION).color(col_))
                     .child(
-                        Button::new("Edit…")
+                        Button::new("Details…")
                             .variant(ButtonVariant::Neutral)
                             .on_press(move |s: &mut State| {
                                 s.sys.select = None;
@@ -1507,7 +1569,7 @@ fn printers_page(s: &State, k: &Kit) -> Vec<El> {
                     )
             })
             .collect();
-        out.push(card(None, rows).key("prefs-sys-card"));
+        out.push(card(Some(card_title("On this computer")), rows).key("prefs-sys-card"));
     }
     out
 }
@@ -1613,113 +1675,55 @@ fn sys_edit_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .build(k)
         }));
     let (word, col_) = sys_state_look(s.sys_state(&p.name));
-    let line_row = |name: &str, control: El| {
-        row()
-            .w_full()
-            .py(6.0)
-            .gap(16.0)
-            .center_y()
-            .child(text(name.to_string()).font(BODY).color(txt()).grow(1.0))
-            .child(control)
-    };
+    // A sheet in the Settings style: PAGE and OUTPUT groups, then Remove,
+    // Print a size test and Done.
+    let mirror = switch(
+        k,
+        "sys-edit-mirror",
+        "Mirror",
+        p.mirror,
+        move |s: &mut State| s.edit_sys_printer(i, |q| q.mirror = !q.mirror),
+    );
+    let split = switch(
+        k,
+        "sys-edit-tile",
+        "Split pages",
+        p.tile,
+        move |s: &mut State| s.edit_sys_printer(i, |q| q.tile = !q.tile),
+    );
     let body = col()
         .w_full()
-        .gap(4.0)
-        .child(line_row("Paper", paper))
-        .child(line_row("Margins", margin))
-        .child(line_row("Resolution", dpi))
-        .child(line_row("Color profile", icc))
-        .child(
-            row()
-                .w_full()
-                .py(6.0)
-                .gap(16.0)
-                .center_y()
-                .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(text("Mirror").font(BODY).color(txt()))
-                        .child(
-                            text("On for sublimation and other transfer paper.")
-                                .font(CAPTION)
-                                .color(muted()),
-                        ),
-                )
-                .child(switch(
-                    k,
-                    "sys-edit-mirror",
+        .gap(14.0)
+        .child(card(
+            Some(card_title("Page")),
+            vec![
+                setting("Paper", "", paper),
+                setting("Margins", "The edge the printer can't print.", margin),
+                setting("Resolution", "300 dpi suits most prints.", dpi),
+            ],
+        ))
+        .child(card(
+            Some(card_title("Output")),
+            vec![
+                setting(
                     "Mirror",
-                    p.mirror,
-                    move |s: &mut State| s.edit_sys_printer(i, |q| q.mirror = !q.mirror),
-                )),
-        )
-        .child(
-            row()
-                .w_full()
-                .py(6.0)
-                .gap(16.0)
-                .center_y()
-                .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(text("Split pages").font(BODY).color(txt()))
-                        .child(
-                            text("For sheets bigger than the paper.")
-                                .font(CAPTION)
-                                .color(muted()),
-                        ),
-                )
-                .child(switch(
-                    k,
-                    "sys-edit-tile",
-                    "Split pages",
-                    p.tile,
-                    move |s: &mut State| s.edit_sys_printer(i, |q| q.tile = !q.tile),
-                )),
-        )
-        .child(
-            row()
-                .w_full()
-                .pt(6.0)
-                .gap(16.0)
-                .center_y()
-                .child(
-                    text(
-                        "Prints a 100 mm square with 1 cm marks. Measure it: it should be 100 mm \
-                         both ways.",
-                    )
-                    .font(CAPTION)
-                    .color(muted())
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0)
-                    .wrap(),
-                )
-                .child(
-                    Button::new("Print a size test")
-                        .variant(ButtonVariant::Neutral)
-                        .disabled(s.sys.sending)
-                        .on_press(move |s: &mut State| s.sys_size_test(i))
-                        .build(k)
-                        .key("sys-edit-size-test"),
+                    "On for sublimation and other transfer paper.",
+                    mirror,
                 ),
-        )
+                setting("Split pages", "For sheets bigger than the paper.", split),
+                setting("Color profile", "", icc),
+            ],
+        ))
         .child(
             text(
                 "In the printer's own settings, turn color adjustment off and choose high \
-                 quality once.",
+                 quality once. Print a size test prints a 100 mm square with 1 cm marks: \
+                 measure it, it should be 100 mm both ways.",
             )
             .font(CAPTION)
             .color(muted())
             .w_full()
-            .wrap()
-            .pt(8.0),
+            .wrap(),
         );
     let footer = row()
         .w_full()
@@ -1738,6 +1742,14 @@ fn sys_edit_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .key("sys-edit-remove"),
         )
         .child(el().grow(1.0))
+        .child(
+            Button::new("Print a size test")
+                .variant(ButtonVariant::Neutral)
+                .disabled(s.sys.sending)
+                .on_press(move |s: &mut State| s.sys_size_test(i))
+                .build(k)
+                .key("sys-edit-size-test"),
+        )
         .child(
             Button::new("Done")
                 .variant(ButtonVariant::Contrast)
@@ -1760,7 +1772,6 @@ fn sys_edit_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .shrink()
                 .min_w(0.0),
         )
-        .child(status_chip(p.status()))
         .child(text(word).font(CAPTION).color(col_));
     Dialog::new("sys-edit", p.display_name().to_string())
         .header(false)
@@ -1809,7 +1820,7 @@ fn driver_card(s: &State, k: &Kit) -> El {
     };
     let mut rows = vec![setting(
         &current,
-        "One at a time: OpenDTF (WinUSB) or Colorbox (Lancelot). Close Colorbox first.",
+        "One at a time: OpenDTF (WinUSB) or Colorbox (Lancelot).",
         row()
             .gap(12.0)
             .center_y()
@@ -1940,8 +1951,7 @@ fn calibration(s: &State, k: &Kit) -> Vec<El> {
     ));
     let travel_row = setting(
         "Carriage travel",
-        "How far the carriage can go from home on this printer. Prints that would go further \
-         are stopped in Preflight, before anything moves.",
+        "How far the carriage can go; Preflight stops prints that go further.",
         row()
             .gap(10.0)
             .center_y()
@@ -1964,11 +1974,11 @@ fn calibration(s: &State, k: &Kit) -> Vec<El> {
     let start_row = setting(
         "Print start from home",
         &format!(
-            "Where printing begins (the X margin; Colorbox: 105 mm). Printable width at this \
-             start: {}.",
+            "Where printing begins (Colorbox: 105 mm); printable width {}.",
             s.fmt_len(media::printable_width_mm(
                 s.print.margin_mm,
-                profile.max_travel
+                profile.max_travel,
+                s.printer_model()
             ))
         ),
         field(s, k, F_MARGIN, "Print start from home", "mm", false),
@@ -2019,8 +2029,7 @@ fn white_edges_card(s: &State, k: &Kit) -> El {
         vec![
             setting(
                 "White inflation for new sheets",
-                "How far the white sits inside the color (choke) or outside it (spread). \
-                 Change it per sheet in White.",
+                "Choke (inside the color) or spread (outside); per sheet in White.",
                 control,
             ),
             card_note(
@@ -2077,7 +2086,7 @@ fn stepper(s: &State, k: &Kit, speed: opendtf_protocol::pass::PrintSpeed) -> El 
 }
 
 fn maintenance(s: &State, k: &Kit) -> Vec<El> {
-    use crate::print::{CLEAN_EVERY_CHOICES, MaintOp};
+    use crate::print::CLEAN_EVERY_CHOICES;
     let every = s.prefs.prefs.clean_every_passes;
     let since = s.passes_since_clean();
     let seg = crate::view_kit::Segmented::new(
@@ -2092,20 +2101,18 @@ fn maintenance(s: &State, k: &Kit) -> Vec<El> {
     )
     .help(2, "Colorbox's setting")
     .build()
-    // Settings rows: the control sizes to its labels; the description keeps the rest.
-    .w(240.0);
+    .w(CONTROL_W);
     let frac = if every == 0 {
         0.0
     } else {
         (since as f32 / every as f32).clamp(0.0, 1.0)
     };
-    let progress = col().w_full().gap(8.0).child(
-        el().w(320.0)
-            .h(6.0)
-            .radius(3.0)
-            .fill(well())
-            .child(el().w(320.0 * frac).h(6.0).radius(3.0).fill(accent())),
-    );
+    let progress = el()
+        .w(60.0)
+        .h(6.0)
+        .radius(3.0)
+        .fill(well())
+        .child(el().w(60.0 * frac).h(6.0).radius(3.0).fill(accent()));
     let count = if every == 0 {
         format!("{since}")
     } else {
@@ -2116,181 +2123,68 @@ fn maintenance(s: &State, k: &Kit) -> Vec<El> {
         vec![
             setting(
                 "Clean during long prints",
-                "Counted in printed passes, across jobs, like Colorbox (800).",
+                "Printed passes, across jobs; Colorbox uses 800.",
                 seg,
             ),
-            row()
-                .w_full()
-                .px(18.0)
-                .py(12.0)
-                .gap(20.0)
-                .center_y()
-                .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .gap(3.0)
-                        .child(
-                            text("Passes since last clean".to_string())
-                                .font(BODY)
-                                .color(txt()),
-                        )
-                        .child(progress),
-                )
-                .child(value_text(count).key("prefs-passes-since"))
-                .child(ghost(k, "Reset", "prefs-clean-reset", |s: &mut State| {
-                    s.set_prefs(|p| p.passes_since_clean = 0)
-                })),
-            card_note(
-                "Cleans only at a safe point: after a pass that ends at the home side, between \
-                 items on a gang sheet when one is close. The film never moves, so the print \
-                 stays in register (≈ 45 s each). Any head cleaning or power flush resets the \
-                 count.",
+            setting(
+                "Passes since last clean",
+                "At a safe point; the film never moves. Any head cleaning resets it.",
+                row()
+                    .gap(10.0)
+                    .center_y()
+                    .child(progress)
+                    .child(value_text(count).key("prefs-passes-since"))
+                    .child(ghost(k, "Reset", "prefs-clean-reset", |s: &mut State| {
+                        s.set_prefs(|p| p.passes_since_clean = 0)
+                    })),
             ),
         ],
     );
-    let ready = s.manual_ready();
-    let why = ready.err().unwrap_or("");
-    let run = |title: &'static str,
-               help: &'static str,
-               time: &'static str,
-               key: &'static str,
-               warn: bool,
-               f: fn(&mut State)| {
-        let mut b = Button::new(if warn { "Run…" } else { "Run" }).variant(if warn {
-            ButtonVariant::Contrast
-        } else {
-            ButtonVariant::Neutral
-        });
-        if ready.is_ok() {
-            b = b.on_press(move |s: &mut State| {
-                s.close_prefs();
-                f(s)
-            });
-        } else {
-            b = b.disabled(true);
-        }
-        let mut btn = b.build(k).key(key);
-        if !why.is_empty() {
-            btn = btn.help(why.to_string());
-        }
-        let mut name = text(title.to_string()).font(BODY).color(txt());
-        if warn {
-            name = name.color(amber());
-        }
-        row()
-            .w_full()
-            .px(18.0)
-            .py(12.0)
-            .gap(20.0)
-            .center_y()
-            .child(
-                col()
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0)
-                    .gap(3.0)
-                    .child(name)
-                    .child(
-                        text(help.to_string())
-                            .font(CAPTION)
-                            .color(muted())
-                            .w_full()
-                            .wrap(),
-                    ),
-            )
-            .child(text(time.to_string()).font(CAPTION).color(muted()))
-            .child(btn)
-    };
-    let now = card(
-        Some(card_title("Run now")),
-        vec![
-            run(
-                "Nozzle check",
-                "Prints a test pattern to spot missing nozzles.",
-                "≈ 20 s",
-                "prefs-run-nozzle",
-                false,
-                |s| s.request_nozzle_check(),
-            ),
-            run(
-                "Head cleaning",
-                MaintOp::Clean.summary(),
-                MaintOp::Clean.duration(),
-                "prefs-run-clean",
-                false,
-                |s| s.request_maint(MaintOp::Clean),
-            ),
-            run(
-                "Power flush",
-                "A 5 s purge before a head cleaning, for clogged nozzles. Uses much more ink: \
-                 check the waste ink bottle has room.",
-                MaintOp::PowerFlush.duration(),
-                "prefs-run-flush",
-                true,
-                |s| s.request_maint(MaintOp::PowerFlush),
-            ),
-            run(
-                "Load ink",
-                MaintOp::LoadInk.summary(),
-                MaintOp::LoadInk.duration(),
-                "prefs-run-load",
-                false,
-                |s| s.request_maint(MaintOp::LoadInk),
-            ),
-        ],
-    );
-    vec![now.key("maint-card-now"), auto.key("maint-card-auto")]
+    // Nozzle check, Head cleaning, Power flush and Load ink are on the
+    // Printer menu (the same confirmations), so Settings holds settings.
+    vec![auto.key("maint-card-auto")]
 }
 
-/// Settings › Schedule: scheduled maintenance, its history, and what keeps
+/// Settings › Maintenance: scheduled maintenance, its history, and what keeps
 /// it running (keep-awake, the day's first-connect offer).
 fn schedule(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     let offer = s.prefs.prefs.daily_offer;
     let awake = s.prefs.prefs.keep_awake;
-    let daily = card(
-        None,
-        vec![
-            setting(
+    // Under SCHEDULED MAINTENANCE, with the schedule list.
+    let daily = vec![
+        setting(
+            "Keep this computer awake for schedules",
+            "From 30 minutes before a run until it's done; plug in on battery power.",
+            switch(
+                k,
+                "prefs-keep-awake",
                 "Keep this computer awake for schedules",
-                "From 30 minutes before a scheduled run until it's done, the computer doesn't \
-                 go to sleep (the screen still can). On battery power, the status bar warns \
-                 you to plug in.",
-                switch(
-                    k,
-                    "prefs-keep-awake",
-                    "Keep this computer awake for schedules",
-                    awake,
-                    move |s: &mut State| s.set_prefs(|p| p.keep_awake = !awake),
-                ),
+                awake,
+                move |s: &mut State| s.set_prefs(|p| p.keep_awake = !awake),
             ),
-            setting(
+        ),
+        setting(
+            "Offer Full maintenance on the day's first connect",
+            "On a day with no print or maintenance yet, OpenDTF asks (about 2 minutes).",
+            switch(
+                k,
+                "prefs-daily-offer",
                 "Offer Full maintenance on the day's first connect",
-                "When OpenDTF first connects to the printer on a day with no print, nozzle check \
-             or maintenance yet, it asks whether to run Full maintenance (about 2 minutes). \
-             Off: it never asks.",
-                switch(
-                    k,
-                    "prefs-daily-offer",
-                    "Offer Full maintenance on the day's first connect",
-                    offer,
-                    move |s: &mut State| s.set_prefs(|p| p.daily_offer = !offer),
-                ),
+                offer,
+                move |s: &mut State| s.set_prefs(|p| p.daily_offer = !offer),
             ),
-        ],
-    );
-    let mut cards: Vec<El> = crate::view_sched::cards(s, k, layer)
+        ),
+    ];
+    let mut cards: Vec<El> = crate::view_sched::cards(s, k, layer, daily)
         .into_iter()
         .enumerate()
         .map(|(i, c)| c.key(format!("maint-card-sched-{i}")))
         .collect();
     cards.push(crate::view_sched::history(s, k).key("maint-card-history"));
-    cards.push(daily.key("maint-card-daily"));
     cards
 }
 
-/// Settings › Ink & waste: white ink stirring and circulation, then the
+/// Settings › Maintenance: white ink stirring and circulation, then the
 /// waste ink bottle.
 fn ink_waste(s: &State, k: &Kit) -> Vec<El> {
     let mut cards = white_ink(s, k);
@@ -2353,7 +2247,7 @@ fn white_card(s: &State, k: &Kit, stir: bool) -> El {
             w.stir_changed(),
             W_STIR_FOR,
             W_STIR_EVERY,
-            "A change takes effect right away.",
+            "Takes effect right away.",
         )
     } else {
         (
@@ -2367,34 +2261,10 @@ fn white_card(s: &State, k: &Kit, stir: bool) -> El {
             w.circulate_changed(),
             W_LOOP_FOR,
             W_LOOP_EVERY,
-            "The next run comes one full interval after you change it.",
+            "Next run one full interval after a change.",
         )
     };
     let key = if stir { "stir" } else { "circulation" };
-    let right = if changed {
-        row()
-            .gap(10.0)
-            .center_y()
-            .child(badge("Changed", txt()).key(format!("prefs-white-{key}-changed")))
-            .child(
-                LinkButton::new("Reset")
-                    .on_press(move |s: &mut State| s.reset_white_card(stir))
-                    .build(k)
-                    .key(format!("prefs-white-{key}-reset")),
-            )
-    } else {
-        row()
-            .center_y()
-            .child(text(sub.to_string()).font(CAPTION).color(muted()))
-    }
-    // The same title bar height with or without the pill.
-    .h(20.0);
-    let head = row()
-        .w_full()
-        .center_y()
-        .gap(12.0)
-        .child(card_title(title))
-        .child(right);
     let mut errors = Vec::new();
     if s.prefs.white_bad[fi].is_some() {
         errors.push(format!(
@@ -2411,25 +2281,42 @@ fn white_card(s: &State, k: &Kit, stir: bool) -> El {
             fmt_minutes(every)
         ));
     }
+    // One help line: what it does and the timing now (the Lancelot default,
+    // or the default it differs from); errors in red in its place.
     let hint = if !errors.is_empty() {
         text(errors.join(" ")).font(CAPTION).color(error_text())
     } else if changed {
         text(format!(
-            "Lancelot default: {d_run} s every {}.",
+            "Lancelot default: {d_run} s every {}",
             fmt_minutes(d_every)
         ))
         .font(CAPTION)
         .color(muted())
     } else {
-        text(format!("Lancelot default. {note}"))
-            .font(CAPTION)
-            .color(muted())
+        // When a change applies is in the guide's White ink section.
+        let _ = note;
+        text(sub.to_string()).font(CAPTION).color(muted())
     };
-    let body = row()
+
+    let changed_el = changed.then(|| {
+        row()
+            .gap(8.0)
+            .center_y()
+            .child(badge("Changed", txt()).key(format!("prefs-white-{key}-changed")))
+            .child(
+                LinkButton::new("Reset")
+                    .on_press(move |s: &mut State| s.reset_white_card(stir))
+                    .build(k)
+                    .key(format!("prefs-white-{key}-reset")),
+            )
+    });
+    row()
+        .key(format!("prefs-white-{key}"))
         .w_full()
-        .px(18.0)
-        .py(14.0)
-        .gap(14.0)
+        .px(14.0)
+        .py(9.0)
+        .min_h(44.0)
+        .gap(12.0)
         .center_y()
         .child(
             col()
@@ -2438,13 +2325,15 @@ fn white_card(s: &State, k: &Kit, stir: bool) -> El {
                 .min_w(0.0)
                 .gap(3.0)
                 .child(
-                    text(format!("{verb} for {run} s, every {}", fmt_minutes(every)))
+                    text(title.to_string())
                         .font(BODY)
                         .color(txt())
-                        .key(format!("prefs-white-{key}-summary")),
+                        .key(format!("prefs-white-{key}-summary"))
+                        .label(format!("{verb} for {run} s, every {}", fmt_minutes(every))),
                 )
                 .child(hint.w_full().wrap().key(format!("prefs-white-{key}-hint"))),
         )
+        .children(changed_el)
         .child(white_field(
             s,
             k,
@@ -2468,8 +2357,7 @@ fn white_card(s: &State, k: &Kit, stir: bool) -> El {
                 "Circulation interval"
             },
             "min",
-        ));
-    card(Some(head), vec![body]).key(format!("prefs-white-{key}"))
+        ))
 }
 
 fn white_ink(s: &State, k: &Kit) -> Vec<El> {
@@ -2525,46 +2413,32 @@ fn white_ink(s: &State, k: &Kit) -> Vec<El> {
         .radius(10.0)
         .fill(panel())
         .child(icon(&crate::icons::INFO, 16.0).color(muted()).mt(1.0))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .gap(6.0)
-                .child(para(
-                    "OpenDTF pauses stirring and circulation while it prints, cleans or moves the \
-                     head or film, and turns them back on afterwards, like Colorbox. The printer \
-                     keeps its schedule when no computer is connected. Run times: 10 to 120 s. \
-                     Intervals: 1 min to 24 h.",
-                ))
-                .child(para(
-                    "Print rarely? Both only run while the printer is on. Leave it on between \
-                     print days, or use the printer's holiday mode for long breaks.",
-                )),
-        );
+        .child(col().grow(1.0).shrink().min_w(0.0).gap(6.0).child(para(
+            "Paused while OpenDTF prints, cleans or moves. Run times 10 to 120 s; \
+                     intervals 1 min to 24 h. Both run only while the printer is on.",
+        )));
     let kick = s.prefs.prefs.white_kick;
-    let kick_card = card(
-        None,
-        vec![setting(
+    let kick_row = setting(
+        "Stir and circulate after start-up",
+        "Once, right after the printer is ready; needs its White Ink switches on.",
+        switch(
+            k,
+            "prefs-white-kick",
             "Stir and circulate after start-up",
-            "Right after the printer is ready (switched on, or already on when OpenDTF \
-             connects), the white ink is stirred and circulated once, for your run times; then \
-             your timing above applies. The printer's White Ink Stirring and Cycle switches \
-             must be on.",
-            switch(
-                k,
-                "prefs-white-kick",
-                "Stir and circulate after start-up",
-                kick,
-                move |s: &mut State| s.set_prefs(|p| p.white_kick = !kick),
-            ),
-        )],
+            kick,
+            move |s: &mut State| s.set_prefs(|p| p.white_kick = !kick),
+        ),
     );
     vec![
-        white_card(s, k, true),
-        white_card(s, k, false),
-        kick_card,
-        status_row,
+        card(
+            Some(help_title(k, "White ink", GUIDE_WHITE_INK)),
+            vec![
+                white_card(s, k, true),
+                white_card(s, k, false),
+                kick_row,
+                status_row.px(14.0).py(9.0),
+            ],
+        ),
         info,
     ]
 }
@@ -2572,15 +2446,11 @@ fn white_ink(s: &State, k: &Kit) -> Vec<El> {
 fn panel_page(s: &State, k: &Kit) -> Vec<El> {
     let p = &s.prefs.prefs;
     vec![card(
-        None,
+        Some(help_title(k, "Front panel", GUIDE_PANEL)),
         vec![
             setting(
                 "Keep the printer's panel on the ready screen",
-                "While idle, OpenDTF refreshes the panel every 1.5 s, as the vendor software \
-                 does, and answers its keys: LEFT / RIGHT move the carriage, DOWN / UP the film, \
-                 RETURN homes and caps, ENTER opens the panel menu. During a print, RETURN then \
-                 ENTER cancels it. Off leaves the panel alone (keys and the cutting switch are \
-                 ignored, and the CLI can use the printer while OpenDTF runs).",
+                "Its keys move the carriage and film; RETURN then ENTER cancels a print.",
                 switch(
                     k,
                     "prefs-keep-alive",
@@ -2592,8 +2462,7 @@ fn panel_page(s: &State, k: &Kit) -> Vec<El> {
             if s.printer_model().has_cutter() {
                 setting(
                     "Manual cutter (Film Cutting Switch)",
-                    "Hold the printer's Film Cutting Switch for a moment to cut the film where it \
-                     is (no feed). Off: the switch is ignored. Needs the panel setting above.",
+                    "Hold it to cut the film where it is; needs the panel setting above.",
                     switch(
                         k,
                         "manual-cutter",
@@ -2617,17 +2486,14 @@ fn panel_page(s: &State, k: &Kit) -> Vec<El> {
 
 fn costs(s: &State, k: &Kit) -> Vec<El> {
     vec![card(
-        None,
+        Some(card_title("Your costs")),
         vec![
             col()
                 .w_full()
-                .px(18.0)
-                .py(14.0)
+                .px(14.0)
+                .py(12.0)
                 .child(crate::view_project::prices_body(s, k)),
-            card_note(
-                "Used for the cost estimates in the status bar and the print dialog. Saved in \
-                 prices.json next to the other settings.",
-            ),
+            card_note("For the cost estimates in the status bar and the print dialog."),
         ],
     )]
 }
@@ -2636,6 +2502,66 @@ fn costs(s: &State, k: &Kit) -> Vec<El> {
 mod tests {
     use super::*;
 
+    /// Writes what every Settings page shows (texts, labels, keys, top to
+    /// bottom) to `$OPENDTF_INVENTORY`: the no-loss inventory.
+    #[test]
+    #[ignore]
+    fn dump_settings_inventory() {
+        let Some(out) = std::env::var_os("OPENDTF_INVENTORY") else {
+            return;
+        };
+        let mut s = State::default();
+        s.sys.fake = Some(crate::sysprint::fake_printers());
+        s.prefs.prefs.sys_printers = vec![crate::sysprint::SysPrinter::new("EPSON_ET_2800_Series")];
+        s.prefs.prefs.maint_schedule_on = true;
+        s.open_prefs();
+        let mut rt = app(s);
+        let mut text = String::new();
+        for p in Page::ALL {
+            rt.state.prefs.query = rune::TextEdit::new("");
+            rt.state.prefs_open_page(p);
+            settle(&mut rt);
+            text.push_str(&format!("\n## {} ({})\n\n", p.title(), p.group()));
+            let mut els: Vec<_> = rt
+                .elements()
+                .into_iter()
+                .filter(|e| !e.exiting && e.path.contains("prefs-body"))
+                .filter(|e| e.text.is_some() || e.key.is_some() || e.label.is_some())
+                .collect();
+            els.sort_by(|a, b| {
+                (a.rect[1], a.rect[0])
+                    .partial_cmp(&(b.rect[1], b.rect[0]))
+                    .unwrap()
+            });
+            let mut last = String::new();
+            for e in els {
+                let line = format!(
+                    "- {}{}{}{}",
+                    e.role,
+                    e.text
+                        .as_ref()
+                        .map(|t| format!(" \"{t}\""))
+                        .unwrap_or_default(),
+                    e.label
+                        .as_ref()
+                        .filter(|l| Some(*l) != e.text.as_ref())
+                        .map(|l| format!(" [{l}]"))
+                        .unwrap_or_default(),
+                    e.key
+                        .as_ref()
+                        .map(|k| format!(" `{k}`"))
+                        .unwrap_or_default(),
+                );
+                if line != last {
+                    text.push_str(&line);
+                    text.push('\n');
+                    last = line;
+                }
+            }
+        }
+        std::fs::write(out, text).unwrap();
+    }
+
     #[test]
     fn search_filters_pages_by_title_and_keywords() {
         assert_eq!(prefs::pages_for("", true).len(), Page::ALL.len());
@@ -2643,27 +2569,349 @@ mod tests {
             prefs::pages_for("power flush", true),
             vec![Page::Maintenance]
         );
-        assert_eq!(prefs::pages_for("waste", true), vec![Page::InkWaste]);
-        assert_eq!(prefs::pages_for("awake", true), vec![Page::Schedule]);
-        assert!(prefs::pages_for("stir", true).contains(&Page::InkWaste));
-        assert!(prefs::pages_for("schedule", true).contains(&Page::Schedule));
-        assert!(!prefs::pages_for("schedule", true).contains(&Page::Maintenance));
+        // Ink & waste and Schedule live on Maintenance now.
+        assert_eq!(prefs::pages_for("waste", true), vec![Page::Maintenance]);
+        assert_eq!(prefs::pages_for("awake", true), vec![Page::Maintenance]);
+        assert!(prefs::pages_for("stir", true).contains(&Page::Maintenance));
+        assert!(prefs::pages_for("schedule", true).contains(&Page::Maintenance));
         assert_eq!(prefs::pages_for("ALIGN", true), vec![Page::Calibration]);
         assert!(prefs::pages_for("driver", true).contains(&Page::Connection));
-        assert!(prefs::pages_for("theme", true).contains(&Page::Appearance));
+        // Appearance lives on General now.
+        assert!(prefs::pages_for("theme", true).contains(&Page::General));
         assert!(prefs::pages_for("printer", true).contains(&Page::Connection));
         assert!(prefs::pages_for("zzzz nothing", true).is_empty());
+    }
+
+    /// No loss: every control the Settings pages had before the revamp
+    /// (keys and accessible labels from settings-inventory-before.md) is on
+    /// one of the ten pages now, or on the Printer menu.
+    #[test]
+    fn every_old_control_is_still_reachable() {
+        const KEYS: &[&str] = &[
+            "bidi-high-minus",
+            "bidi-high-plus",
+            "bidi-low-minus",
+            "bidi-low-plus",
+            "bidi-medium-minus",
+            "bidi-medium-plus",
+            "clean-every",
+            "clean-every-0",
+            "clean-every-1",
+            "clean-every-2",
+            "clean-every-3",
+            "manual-cutter",
+            "prefs-align-test-0",
+            "prefs-align-test-1",
+            "prefs-align-test-2",
+            "prefs-apply",
+            "prefs-auto-install",
+            "prefs-autosave-trigger",
+            "prefs-check-now",
+            "prefs-check-updates",
+            "prefs-choke-test",
+            "prefs-clean-reset",
+            "prefs-daily-offer",
+            "prefs-fast-startup",
+            "prefs-field-3",
+            "prefs-field-4",
+            "prefs-field-5",
+            "prefs-field-6",
+            "prefs-help-printer-profile",
+            "prefs-help-printers",
+            "prefs-help-start-up",
+            "prefs-hot-choose",
+            "prefs-hot-move",
+            "prefs-hot-on",
+            "prefs-keep-alive",
+            "prefs-keep-awake",
+            "prefs-open-last",
+            "prefs-printer-tools",
+            "prefs-profile-change",
+            "prefs-profile-details",
+            "prefs-roll-trigger",
+            "prefs-rulers",
+            "prefs-settings-folder",
+            "prefs-sys-add",
+            "prefs-sys-edit-0",
+            "prefs-travel-measure",
+            "prefs-update-releases",
+            "prefs-white-0",
+            "prefs-white-1",
+            "prefs-white-2",
+            "prefs-white-3",
+            "prefs-white-kick",
+            "prefs-white-reset",
+            "price-0",
+            "price-6",
+            "pricing-field-0",
+            "pricing-field-10",
+            "pricing-field-3",
+            "pricing-field-4",
+            "pricing-field-5",
+            "pricing-field-6",
+            "pricing-field-7",
+            "pricing-field-8",
+            "pricing-field-9",
+            "pricing-mode",
+            "pricing-mode-0",
+            "pricing-mode-1",
+            "pricing-mode-2",
+            "pricing-round",
+            "pricing-round-0",
+            "pricing-round-1",
+            "pricing-round-2",
+            "pricing-status",
+            "sched-add",
+            "sched-edit-0",
+            "sched-on",
+            "sched-on-0",
+            "sched-run-0",
+            "shirt-add-group",
+            "shirt-add-size-0",
+            "shirt-add-size-1",
+            "shirt-group-name-0",
+            "shirt-group-name-1",
+            "shirt-group-remove-0",
+            "shirt-group-remove-1",
+            "shirt-name-0-0",
+            "shirt-name-0-1",
+            "shirt-name-0-2",
+            "shirt-name-0-3",
+            "shirt-name-0-4",
+            "shirt-name-0-5",
+            "shirt-name-0-6",
+            "shirt-name-1-0",
+            "shirt-name-1-1",
+            "shirt-name-1-2",
+            "shirt-name-1-3",
+            "shirt-name-1-4",
+            "shirt-remove-0-0",
+            "shirt-remove-0-1",
+            "shirt-remove-0-2",
+            "shirt-remove-0-3",
+            "shirt-remove-0-4",
+            "shirt-remove-0-5",
+            "shirt-remove-0-6",
+            "shirt-remove-1-0",
+            "shirt-remove-1-1",
+            "shirt-remove-1-2",
+            "shirt-remove-1-3",
+            "shirt-remove-1-4",
+            "shirt-reset",
+        ];
+        // "Edit…" is "Details…" now.
+        const LABELS: &[&str] = &[
+            "−",
+            "+",
+            "+ Add group",
+            "+ Add schedule",
+            "+ Add size",
+            "$0.05",
+            "$0.25",
+            "$1.00",
+            "1600",
+            "400",
+            "800",
+            "Add a printer…",
+            "Adult 2X Max height, inches",
+            "Adult 2X Max width, inches",
+            "Adult 3X Max height, inches",
+            "Adult 3X Max width, inches",
+            "Adult 4X Max height, inches",
+            "Adult 4X Max width, inches",
+            "Adult L Max height, inches",
+            "Adult L Max width, inches",
+            "Adult M Max height, inches",
+            "Adult M Max width, inches",
+            "Adult S Max height, inches",
+            "Adult S Max width, inches",
+            "Adult XL Max height, inches",
+            "Adult XL Max width, inches",
+            "All release notes",
+            "Apply",
+            "Autosave",
+            "Blank shirt price",
+            "Change…",
+            "Check for updates",
+            "Check now",
+            "Choose…",
+            "Circulation interval",
+            "Circulation run time",
+            "Dark",
+            "Details…",
+            "Details…",
+            "Fast head start-up",
+            "Film",
+            "Gap",
+            "Grid spacing",
+            "Help: Printer profile",
+            "Help: Printers",
+            "Help: Start-up",
+            "High",
+            "I print on a Lancelot M1630 or M1630 Pro",
+            "Inches",
+            "Ink",
+            "Install updates automatically",
+            "Keep the printer's panel on the ready screen",
+            "Keep this computer awake for schedules",
+            "Light",
+            "Low",
+            "Manual cutter (Film Cutting Switch)",
+            "Markup on cost",
+            "Measure…",
+            "Medium",
+            "Millimeters",
+            "Minimum price",
+            "Move processed files",
+            "Nest onto one sheet",
+            "Off",
+            "Offer Full maintenance on the day's first connect",
+            "One sheet per file",
+            "Open the last project on launch",
+            "Per inch of film",
+            "Per sq in",
+            "Pressing price",
+            "Price each ink separately",
+            "Price per square inch",
+            "Print start from home",
+            "Print test…",
+            "Remove Adult 2X",
+            "Remove Adult 3X",
+            "Remove Adult 4X",
+            "Remove Adult L",
+            "Remove Adult M",
+            "Remove Adult S",
+            "Remove Adult XL",
+            "Remove the Adult group",
+            "Remove the Youth group",
+            "Remove Youth L",
+            "Remove Youth M",
+            "Remove Youth S",
+            "Remove Youth XL",
+            "Remove Youth XS",
+            "Reset",
+            "Reset to defaults",
+            "Reset to Lancelot defaults",
+            "Roll",
+            "Roll width",
+            "Run now",
+            "Scheduled maintenance",
+            "Sheet",
+            "Show in Finder",
+            "Show prices in the status bar",
+            "Show rulers",
+            "Stir and circulate after start-up",
+            "Stir interval",
+            "Stir run time",
+            "Subdivisions",
+            "System",
+            "This schedule",
+            "Tier 1 discount",
+            "Tier 2 discount",
+            "Tier 2 starts at",
+            "Tier 3 discount",
+            "Tier 3 starts at",
+            "Watch a hot folder",
+            "Youth L Max height, inches",
+            "Youth L Max width, inches",
+            "Youth M Max height, inches",
+            "Youth M Max width, inches",
+            "Youth S Max height, inches",
+            "Youth S Max width, inches",
+            "Youth XL Max height, inches",
+            "Youth XL Max width, inches",
+            "Youth XS Max height, inches",
+            "Youth XS Max width, inches",
+        ];
+        let mut s = State::default();
+        s.sys.fake = Some(crate::sysprint::fake_printers());
+        s.prefs.prefs.sys_printers = vec![crate::sysprint::SysPrinter::new("EPSON_ET_2800_Series")];
+        s.prefs.prefs.maint_schedule_on = true;
+        s.open_prefs();
+        let mut rt = app(s);
+        let mut keys = std::collections::HashSet::new();
+        let mut words = std::collections::HashSet::new();
+        for p in Page::ALL {
+            rt.state.prefs_open_page(p);
+            settle(&mut rt);
+            for e in rt.elements().into_iter().filter(|e| !e.exiting) {
+                if !e.path.contains("prefs-body") {
+                    continue;
+                }
+                keys.extend(e.key);
+                words.extend(e.label);
+                words.extend(e.text);
+                words.extend(e.accessible_name);
+            }
+        }
+        for k in KEYS {
+            assert!(keys.contains(*k), "control `{k}` has no home in Settings");
+        }
+        for l in LABELS {
+            assert!(words.contains(*l), "control {l:?} has no home in Settings");
+        }
+        // The actions that left Settings are on the Printer menu.
+        let ids: Vec<String> = crate::menus::items(&rt.state, false)
+            .iter()
+            .map(|i| i.item_id().to_string())
+            .collect();
+        for id in [
+            "printer-nozzle",
+            "printer-clean",
+            "printer-power-flush",
+            "printer-load-ink",
+            "printer-waste-emptied",
+        ] {
+            assert!(ids.iter().any(|i| i == id), "{id} on the Printer menu");
+        }
+    }
+
+    /// The old page names (and a setting from each) still find their page.
+    #[test]
+    fn search_finds_every_old_page_name() {
+        for p in Page::EVERY {
+            let hits = prefs::pages_for(p.old_title(), true);
+            assert!(
+                hits.contains(&p.canonical()),
+                "{:?} finds {:?}, not {:?}",
+                p.old_title(),
+                hits,
+                p.canonical()
+            );
+        }
+        for (word, on) in [
+            ("Schedule", Page::Maintenance),
+            ("Pricing", Page::Costs),
+            ("Panel & cutter", Page::Connection),
+            ("Appearance", Page::General),
+            ("Shirt sizes", Page::Media),
+            ("Printer tools", Page::General),
+            ("Connection", Page::Connection),
+            ("Ink & waste", Page::Maintenance),
+            ("theme", Page::General),
+            ("film cutting switch", Page::Connection),
+            ("waste ink bottle", Page::Maintenance),
+            ("quantity discounts", Page::Costs),
+            ("stirring", Page::Maintenance),
+        ] {
+            assert!(prefs::pages_for(word, true).contains(&on), "{word}");
+        }
     }
 
     #[test]
     fn printers_is_in_the_sidebar_even_with_printer_tools_off() {
         let on = prefs::pages_for("", true);
-        let i = on.iter().position(|p| *p == Page::Connection).unwrap();
-        assert_eq!(on[i + 1], Page::Printers, "right after Connection");
+        let i = on.iter().position(|p| *p == Page::Printers).unwrap();
+        assert_eq!(
+            on[i + 1],
+            Page::Connection,
+            "first of Printers, then the M1630"
+        );
+        assert_eq!(Page::Connection.title(), "M1630");
         let off = prefs::pages_for("", false);
         assert!(off.contains(&Page::Printers));
         assert!(!off.contains(&Page::Connection));
-        assert_eq!(Page::Printers.group(), "Printer");
+        assert_eq!(Page::Printers.group(), "Printers");
     }
 
     #[test]
@@ -2808,10 +3056,10 @@ mod tests {
     #[test]
     fn stepping_moves_within_the_shown_pages() {
         let all = Page::ALL.to_vec();
-        assert_eq!(Page::General.step(&all, 1), Page::Appearance);
+        assert_eq!(Page::General.step(&all, 1), Page::Updates);
         assert_eq!(Page::General.step(&all, -1), Page::General);
-        assert_eq!(Page::Costs.step(&all, 1), Page::Pricing);
-        assert_eq!(Page::Pricing.step(&all, 1), Page::Pricing);
+        assert_eq!(Page::Maintenance.step(&all, 1), Page::Costs);
+        assert_eq!(Page::Costs.step(&all, 1), Page::Costs);
         let some = vec![Page::Connection, Page::Maintenance];
         assert_eq!(Page::Connection.step(&some, 1), Page::Maintenance);
         assert_eq!(Page::General.step(&some, 1), Page::Connection);
@@ -2870,26 +3118,23 @@ mod tests {
         #[test]
         fn each_card_shows_on_its_new_page() {
             // (page, cards it shows, cards it no longer shows)
+            // Maintenance holds what Schedule and Ink & waste had; the Run
+            // now actions moved to the Printer menu. Links to the old pages
+            // land on Maintenance.
+            let all: &[&str] = &[
+                "maint-card-auto",
+                "maint-card-sched-0",
+                "maint-card-history",
+                "prefs-keep-awake",
+                "prefs-daily-offer",
+                "prefs-white-stir",
+                "prefs-white-kick",
+                "maint-card-waste",
+            ];
             let cases: [(Page, &[&str], &[&str]); 3] = [
-                (
-                    Page::Maintenance,
-                    &["maint-card-now", "maint-card-auto"],
-                    &["maint-card-waste", "maint-card-daily", "maint-card-history"],
-                ),
-                (
-                    Page::Schedule,
-                    &[
-                        "maint-card-sched-0",
-                        "maint-card-history",
-                        "maint-card-daily",
-                    ],
-                    &["maint-card-now", "maint-card-waste"],
-                ),
-                (
-                    Page::InkWaste,
-                    &["prefs-white-stir", "prefs-white-kick", "maint-card-waste"],
-                    &["maint-card-now", "maint-card-daily"],
-                ),
+                (Page::Maintenance, all, &["maint-card-now"]),
+                (Page::Schedule, all, &["maint-card-now"]),
+                (Page::InkWaste, all, &["maint-card-now"]),
             ];
             for (page, shown, gone) in cases {
                 let rt = app(|s| s.prefs_open_page(page));
@@ -2900,11 +3145,21 @@ mod tests {
                     assert!(find(&rt, k).is_none(), "{page:?} should not show {k}");
                 }
             }
-            // Run now comes first on Maintenance.
-            let rt = app(|s| s.prefs_open_page(Page::Maintenance));
-            let now = find(&rt, "maint-card-now").unwrap();
-            let auto = find(&rt, "maint-card-auto").unwrap();
-            assert!(now[1] < auto[1], "Run now above automatic cleaning");
+            // Run now's actions are on the Printer menu, as before.
+            let s = State::default();
+            let ids: Vec<String> = crate::menus::items(&s, false)
+                .iter()
+                .map(|i| i.item_id().to_string())
+                .collect();
+            for id in [
+                "printer-nozzle",
+                "printer-clean",
+                "printer-power-flush",
+                "printer-load-ink",
+                "printer-waste-emptied",
+            ] {
+                assert!(ids.iter().any(|i| i == id), "{id}");
+            }
         }
 
         #[test]

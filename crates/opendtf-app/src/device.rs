@@ -13,7 +13,7 @@
 //! * **Start-up**: replays the user's saved script (`opendtf_usb::startup`,
 //!   which refuses print data and windows past 12.5 s). Never while a print
 //!   job runs, and print jobs wait while it runs ([`starting`]). Each one
-//!   logs where its time went (`startup.log`, Settings › Connection). The
+//!   logs where its time went (`startup.log`, Settings › M1630). The
 //!   fast start-up (a setting, on by default since 1.0) replaces the
 //!   built-in one and is turned off again if it fails.
 //! * **Keep-alive and panel keys**: while ready and idle (and the panel
@@ -138,7 +138,7 @@ pub struct Shared {
     pub hands_off: bool,
     /// Settings → "Fast head start-up" (on by default since 1.0).
     pub fast_startup: bool,
-    /// Settings › Ink & waste › "Stir and circulate after start-up": the
+    /// Settings › Maintenance › "Stir and circulate after start-up": the
     /// start-up writes both white-ink timers with a 1-minute interval, so
     /// each runs about a minute after the printer is ready, then the user's
     /// timing goes back ([`white_kick_hold`]).
@@ -156,7 +156,7 @@ pub struct Shared {
     /// The service thread is running (set by [`start`], cleared by the
     /// thread when it has let go of the printer and ended).
     pub alive: bool,
-    /// Settings › Printer tools turned off: the service lets go of the
+    /// Settings › General › Printer tools turned off: the service lets go of the
     /// printer and ends, between two of its steps (never during a
     /// start-up or a send; the app only asks while the printer is idle).
     pub stop: bool,
@@ -250,7 +250,7 @@ pub const SERIES_NAME: &str = "M1630-series printer";
 /// Why the printer can't be opened although it is on USB. On Windows that is
 /// usually the driver: OpenDTF needs WinUSB, which the installer sets up.
 pub const NO_ACCESS: &str = if cfg!(windows) {
-    "OpenDTF can't open the printer: it probably uses the Lancelot driver (for Colorbox) or none. Switch it in Settings › Printer › Connection › Use with OpenDTF; or another program is using it."
+    "OpenDTF can't open the printer: it probably uses the Lancelot driver (for Colorbox) or none. Switch it in Settings › Printers › M1630 › Use with OpenDTF; or another program is using it."
 } else {
     "The printer is in use by another program (the opendtf CLI?)."
 };
