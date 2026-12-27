@@ -610,7 +610,11 @@ impl State {
         );
         line(
             "Printer",
-            self.usb.clone().unwrap_or_else(|| "none on USB".into()),
+            if self.usb.is_some() {
+                self.printer_name()
+            } else {
+                "none on USB".into()
+            },
         );
         line(
             "Printer model",

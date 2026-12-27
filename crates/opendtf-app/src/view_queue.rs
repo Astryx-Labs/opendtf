@@ -382,7 +382,10 @@ pub fn print_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
             if busy {
                 "Available when the printer is free".to_string()
             } else {
-                "Plan the job, then print it on the M1630 Pro".to_string()
+                format!(
+                    "Plan the job, then print it on the {}",
+                    s.prefs.prefs.printer_model.map_or("printer", |m| m.label())
+                )
             },
             "⌘P",
             can_add && !busy,

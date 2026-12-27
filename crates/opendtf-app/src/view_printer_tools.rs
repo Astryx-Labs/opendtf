@@ -1,5 +1,5 @@
-//! The first launch's "Welcome to OpenDTF" (do you print on the M1630
-//! Pro?) and Settings › App › Printer tools. See [`crate::printer_tools`].
+//! The first launch's "Welcome to OpenDTF" (which printer do you use?)
+//! and Settings › App › Printer tools. See [`crate::printer_tools`].
 
 use rune::tok::type_;
 use rune::{Cursor, El, Tx, col, el, row, text};
@@ -17,21 +17,116 @@ fn amber() -> rune::Color {
     c(0xe5b94e)
 }
 
-/// One of the two big choices: a radio mark, the title and what you get.
-fn choice(key: &'static str, title: &str, body: &str, on: bool, yes: bool) -> El {
+/// What a welcome card picks: a printer model, or no printer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WelcomeCard {
+    Printer(opendtf_protocol::model::PrinterModel),
+    NoPrinter,
+}
+
+impl WelcomeCard {
+    /// The cards, left to right.
+    pub const ALL: [WelcomeCard; 3] = [
+        WelcomeCard::Printer(opendtf_protocol::model::PrinterModel::Pro),
+        WelcomeCard::Printer(opendtf_protocol::model::PrinterModel::Original),
+        WelcomeCard::NoPrinter,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            WelcomeCard::Printer(opendtf_protocol::model::PrinterModel::Pro) => "welcome-pro",
+            WelcomeCard::Printer(opendtf_protocol::model::PrinterModel::Original) => {
+                "welcome-m1630"
+            }
+            WelcomeCard::NoPrinter => "welcome-no",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            WelcomeCard::Printer(m) => m.label(),
+            WelcomeCard::NoPrinter => "No printer",
+        }
+    }
+
+    fn tag(self) -> &'static str {
+        match self {
+            WelcomeCard::Printer(m) if m.beta() => "BETA",
+            WelcomeCard::Printer(_) => "FULL SUPPORT",
+            WelcomeCard::NoPrinter => "DESIGN AND EXPORT",
+        }
+    }
+
+    fn body(self) -> &'static str {
+        match self {
+            WelcomeCard::Printer(opendtf_protocol::model::PrinterModel::Pro) => {
+                "Lancelot M1630 Pro. Printing, maintenance, white ink and start-up."
+            }
+            WelcomeCard::Printer(opendtf_protocol::model::PrinterModel::Original) => {
+                "The original (non-Pro) M1630. Its own pump and slower motion; cutter off for now."
+            }
+            WelcomeCard::NoPrinter => {
+                "Knockouts, halftones, nesting, export, proofs and pricing. No printer menus or \
+                 driver."
+            }
+        }
+    }
+}
+
+impl State {
+    /// The welcome card shown as chosen.
+    pub fn welcome_card(&self) -> Option<WelcomeCard> {
+        self.welcome.map(|yes| {
+            if yes {
+                WelcomeCard::Printer(self.welcome_model)
+            } else {
+                WelcomeCard::NoPrinter
+            }
+        })
+    }
+
+    /// Choose a welcome card (it takes effect on Continue).
+    pub fn welcome_choose(&mut self, c: WelcomeCard) {
+        match c {
+            WelcomeCard::Printer(m) => {
+                self.welcome = Some(true);
+                self.welcome_model = m;
+            }
+            WelcomeCard::NoPrinter => self.welcome = Some(false),
+        }
+    }
+
+    /// Arrow keys between the welcome cards.
+    pub fn welcome_step(&mut self, d: i32) {
+        let Some(cur) = self.welcome_card() else {
+            return;
+        };
+        let i = WelcomeCard::ALL.iter().position(|c| *c == cur).unwrap_or(0) as i32;
+        let n = WelcomeCard::ALL.len() as i32;
+        self.welcome_choose(WelcomeCard::ALL[(i + d).clamp(0, n - 1) as usize]);
+    }
+}
+
+/// One of the big choices: a radio mark, the title, its tag and what you get.
+fn choice(card: WelcomeCard, on: bool) -> El {
     let mark = el().size(18.0, 18.0).radius(9.0).border(
         if on { 5.0 } else { 1.5 },
         if on { accent() } else { c(0x4a505c) },
     );
+    let tag_color = match card {
+        WelcomeCard::Printer(m) if m.beta() => amber(),
+        WelcomeCard::Printer(_) => c(0x5fd08a),
+        WelcomeCard::NoPrinter => muted(),
+    };
     col()
-        .key(key)
+        .key(card.key())
         .role("radio")
-        .label(title.to_string())
+        .label(card.title().to_string())
         .focusable(true)
         .grow(1.0)
         .min_w(0.0)
-        .padding(18.0)
-        .gap(10.0)
+        .padding(16.0)
+        .gap(8.0)
         .radius(12.0)
         .fill(if on { c(0x1c2638) } else { c(0x1d2027) })
         .border(
@@ -42,20 +137,38 @@ fn choice(key: &'static str, title: &str, body: &str, on: bool, yes: bool) -> El
         .cursor(Cursor::Pointer)
         .child(mark)
         .child(
-            text(title.to_string())
+            text(card.title().to_string())
                 .font(type_::TITLE)
                 .color(txt())
                 .w_full()
                 .wrap(),
         )
         .child(
-            text(body.to_string())
+            text(card.tag().to_string())
+                .font(CAPTION)
+                .color(tag_color)
+                .w_full(),
+        )
+        .child(
+            text(card.body().to_string())
                 .font(BODY)
                 .color(muted())
                 .w_full()
                 .wrap(),
         )
-        .on_press(move |s: &mut State| s.welcome = Some(yes))
+        .on_press(move |s: &mut State| s.welcome_choose(card))
+        .on_key_preview(|s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx| {
+            let d = match ev.key {
+                rune::Key::Right | rune::Key::Down => 1,
+                rune::Key::Left | rune::Key::Up => -1,
+                _ => return false,
+            };
+            s.welcome_step(d);
+            if let Some(c) = s.welcome_card() {
+                tx.focus(c.key().to_string(), false);
+            }
+            true
+        })
 }
 
 /// What the welcome dialog's update checkbox does.
@@ -76,19 +189,25 @@ fn updates_help() -> El {
 /// "Welcome to OpenDTF": shown once, on a new install's first launch. The
 /// printer question, then "Keep OpenDTF up to date automatically" (on).
 pub fn welcome(s: &State, k: &Kit, layer: &mut Vec<El>) {
-    let Some(yes) = s.welcome else { return };
+    let Some(chosen) = s.welcome_card() else {
+        return;
+    };
+    let mut cards = row().w_full().gap(12.0);
+    for card in WelcomeCard::ALL {
+        cards = cards.child(choice(card, card == chosen));
+    }
     let body = col()
         .w_full()
         .gap(18.0)
         .child(
-            text("Do you print on a Lancelot M1630 Pro?".to_string())
+            text("Which printer do you use?".to_string())
                 .font(type_::TITLE)
                 .color(txt())
                 .key("welcome-question"),
         )
         .child(
             text(
-                "OpenDTF can drive the M1630 Pro directly. If you only design and export files \
+                "OpenDTF can drive these printers directly. If you only design and export files \
                  for another printer or a transfer vendor, you won't need the printer tools."
                     .to_string(),
             )
@@ -97,27 +216,7 @@ pub fn welcome(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .w_full()
             .wrap(),
         )
-        .child(
-            row()
-                .w_full()
-                .gap(14.0)
-                .child(choice(
-                    "welcome-yes",
-                    "Yes, set up my printer",
-                    "Printing, maintenance, white ink and start-up, plus everything for design \
-                     and export.",
-                    yes,
-                    true,
-                ))
-                .child(choice(
-                    "welcome-no",
-                    "No, I only design and export",
-                    "Knockouts, halftones, nesting, export, proofs and pricing. No printer menus \
-                     or driver.",
-                    !yes,
-                    false,
-                )),
-        )
+        .child(cards)
         .child(el().w_full().h(1.0).fill(c(0x2e333d)))
         .child(
             col()
@@ -153,12 +252,15 @@ pub fn welcome(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .key("welcome-continue"),
         );
     Dialog::new("welcome", "Welcome to OpenDTF")
-        .width(640.0)
+        .width(720.0)
         .fit()
         .body_padded(true)
         .open(true)
-        // Esc is Continue with the choice shown (Yes unless changed).
-        .on_close(|s: &mut State| s.answer_welcome())
+        // A click beside the dialog never answers it; Esc or the close
+        // button closes it without choosing a printer (asked when one
+        // connects).
+        .click_outside(false)
+        .on_close(|s: &mut State| s.close_welcome())
         .child(body)
         .footer(footer)
         .build(k, layer);
@@ -366,13 +468,13 @@ fn linux_udev_row(k: &Kit) -> Option<El> {
 pub fn page(s: &State, k: &Kit) -> Vec<El> {
     let on = s.printer_tools();
     let mut rows = vec![setting(
-        "I print on a Lancelot M1630 Pro",
+        "I print on a Lancelot M1630 or M1630 Pro",
         "Off: OpenDTF is for design and export only. It hides the printer menus and status and \
          never connects to a printer.",
         switch(
             k,
             "prefs-printer-tools",
-            "I print on a Lancelot M1630 Pro",
+            "I print on a Lancelot M1630 or M1630 Pro",
             on,
             |s: &mut State| {
                 let on = !s.printer_tools();

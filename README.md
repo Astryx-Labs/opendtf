@@ -212,8 +212,8 @@ irm https://github.com/Astryx-Labs/opendtf/releases/latest/download/install.ps1 
 ```
 
 - It downloads OpenDTF, checks it and installs it for you, with no administrator rights needed, a Start menu entry, and an uninstaller in **Settings → Apps**. There's no "Windows protected your PC" warning.
-- It asks whether you print on a Lancelot M1630 Pro from this PC. **Yes** (the default) installs the printer's USB driver (Windows asks for permission once). **No** installs OpenDTF for design and export only.
-- Prefer a regular installer? Download `OpenDTF-…-windows-x86_64-setup.exe` from the release. Its checkbox "I print on a Lancelot M1630 Pro from this PC: install its USB driver" is on by default. It isn't code-signed, so your browser and Windows warn before it runs: see [Windows warnings](docs/WINDOWS.md#download-warnings-edge-and-smartscreen). A portable `.zip` is there too.
+- It asks which printer you use from this PC: **1) M1630 Pro** (the default), **2) M1630** (beta) or **3) None, I only design**. Either printer installs its USB driver (the same one; Windows asks for permission once) and starts OpenDTF set to that printer. **3** installs OpenDTF for design and export only.
+- Prefer a regular installer? Download `OpenDTF-…-windows-x86_64-setup.exe` from the release. Its checkbox "I print on a Lancelot M1630 or M1630 Pro from this PC: install its USB driver" is on by default, with **M1630 Pro** or **M1630 (beta)** under it. It isn't code-signed, so your browser and Windows warn before it runs: see [Windows warnings](docs/WINDOWS.md#download-warnings-edge-and-smartscreen). A portable `.zip` is there too.
 - The full Windows guide: **[OpenDTF on Windows](docs/WINDOWS.md)**. On the small laptops that often come with DTF printers (Intel N95, N100), see [tips for small laptops](docs/WINDOWS.md#small-laptops-intel-n95-n100-and-similar).
 
 **macOS.** Open the `.dmg` and drag OpenDTF to Applications. It's signed and notarized by Apple, and works on Apple silicon and Intel Macs.
@@ -226,10 +226,11 @@ The first time you open OpenDTF, it asks one question:
 
 ![Welcome to OpenDTF, with the choices numbered](docs/guide/img/annotated-welcome.jpg)
 
-1. **Yes, set up my printer:** printing, maintenance, white ink and start-up, plus everything for design and export.
-2. **No, I only design and export:** knockouts, halftones, nesting, export, proofs and pricing, with no printer menus or driver.
-3. **Keep OpenDTF up to date automatically:** on by default (see [Updates](#updates) below).
-4. **Continue.** You can change both choices later in Settings. The Windows installer answers the first question for you.
+1. **M1630 Pro:** printing, maintenance, white ink and start-up, plus everything for design and export.
+2. **M1630 (beta):** the original M1630, with its own pump and slower motion; the cutter stays off for now.
+3. **No printer:** knockouts, halftones, nesting, export, proofs and pricing, with no printer menus or driver.
+4. **Keep OpenDTF up to date automatically:** on by default (see [Updates](#updates) below).
+5. **Continue.** Choosing a printer also sets the printer model, so OpenDTF doesn't ask again. You can change all of it later in Settings. The Windows installer answers the first question for you.
 
 ### 3. Connect the printer
 

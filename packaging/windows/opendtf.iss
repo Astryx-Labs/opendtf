@@ -47,7 +47,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 #ifexist Stage + "\driver\wdi-simple.exe"
 ; Checked by default. Unchecked on a new install, OpenDTF starts in design
 ; and export only mode (no printer menus, never opens USB); see [Code].
-Name: "usbdriver"; Description: "I print on a Lancelot M1630 Pro from this PC: install its USB driver (WinUSB; Colorbox can't print until you switch back in OpenDTF Settings)"; GroupDescription: "Printer (leave this off if you only design and export files):"
+; The two subtasks (radio buttons) say which printer: both use the same
+; driver; the app starts with that printer model.
+Name: "usbdriver"; Description: "I print on a Lancelot M1630 or M1630 Pro from this PC: install its USB driver (WinUSB; Colorbox can't print until you switch back in OpenDTF Settings)"; GroupDescription: "Printer (leave this off if you only design and export files):"
+Name: "usbdriver\pro"; Description: "M1630 Pro"; Flags: exclusive
+Name: "usbdriver\m1630"; Description: "M1630 (beta)"; Flags: exclusive unchecked
 #endif
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
@@ -80,14 +84,15 @@ Filename: "{app}\OpenDTF.exe"; Description: "{cm:LaunchProgram,OpenDTF}"; Flags:
 [Code]
 // The printer question for the app's first launch: a new install (no
 // preferences yet) gets {userappdata}\OpenDTF\first-run.json saying
-// whether you print on the M1630 Pro from this PC (the usbdriver task), so
-// the app starts with the printer tools on or off without asking. The app
+// whether you print on an M1630 or M1630 Pro from this PC (the usbdriver
+// task) and which one (its subtasks), so the app starts with the printer
+// tools on or off and the printer model set, without asking. The app
 // reads it once and removes it; it ignores it when OpenDTF was used before,
 // and an upgrade (preferences.json already there) never gets one, so an
 // existing setting never changes. The driver itself is installed by [Run].
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Dir, Answer: String;
+  Dir, Answer, Model: String;
 begin
   if CurStep <> ssPostInstall then
     Exit;
@@ -95,12 +100,19 @@ begin
   Dir := ExpandConstant('{userappdata}\OpenDTF');
   if FileExists(Dir + '\preferences.json') then
     Exit;
+  Model := '';
   if WizardIsTaskSelected('usbdriver') then
-    Answer := 'true'
+  begin
+    Answer := 'true';
+    if WizardIsTaskSelected('usbdriver\m1630') then
+      Model := ', "printer_model": "m1630"'
+    else if WizardIsTaskSelected('usbdriver\pro') then
+      Model := ', "printer_model": "m1630-pro"';
+  end
   else
     Answer := 'false';
   ForceDirectories(Dir);
-  SaveStringToFile(Dir + '\first-run.json', '{"printer_tools": ' + Answer + '}', False);
+  SaveStringToFile(Dir + '\first-run.json', '{"printer_tools": ' + Answer + Model + '}', False);
 #endif
 end;
 

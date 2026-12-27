@@ -1,4 +1,4 @@
-//! Settings › Printer tools ("I print on a Lancelot M1630 Pro"), View ›
+//! Settings › Printer tools ("I print on a Lancelot M1630 or M1630 Pro"), View ›
 //! Show printer tools and the first launch's "Welcome to OpenDTF".
 //!
 //! Off is design and export only: the printer menus, status, Print sheet,
@@ -142,7 +142,8 @@ impl State {
                 self.scan_usb();
             }
             self.start_printer_service();
-            self.message = Some("Printer tools on: OpenDTF is looking for the M1630 Pro.".into());
+            self.message =
+                Some("Printer tools on: OpenDTF is looking for your M1630 or M1630 Pro.".into());
             return true;
         }
         if let Some(why) = self.printer_off_blocker() {
@@ -177,23 +178,51 @@ impl State {
         true
     }
 
-    /// The first launch's Continue: save the choices (printer tools,
-    /// automatic updates) and, with Yes, start the printer service.
+    /// The first launch's Continue: save the choices (printer tools, the
+    /// printer model, automatic updates) and, with a printer, start the
+    /// printer service. A printer picked here is the model, so "Which
+    /// printer is this?" isn't asked again; "No printer" leaves it unset.
     pub fn answer_welcome(&mut self) {
         let Some(yes) = self.welcome.take() else {
             return;
         };
+        crate::support::info(if yes {
+            format!("welcome: {}", self.welcome_model.label())
+        } else {
+            "welcome: no printer".to_string()
+        });
         let updates = self.welcome_updates;
         self.set_prefs(|p| {
             p.printer_tools = yes;
             p.auto_install = updates;
         });
         if yes {
+            self.set_printer_model(self.welcome_model);
             if !crate::headless() {
                 self.scan_usb();
             }
             self.start_printer_service();
         }
+    }
+
+    /// Esc or the close button on the welcome: the printer tools stay on but
+    /// no printer is chosen, so "Which printer is this?" asks when one
+    /// connects. Nothing moves before that.
+    pub fn close_welcome(&mut self) {
+        if self.welcome.take().is_none() {
+            return;
+        }
+        crate::support::info("welcome: closed without choosing");
+        let updates = self.welcome_updates;
+        self.set_prefs(|p| {
+            p.printer_tools = true;
+            p.auto_install = updates;
+            p.printer_model = None;
+        });
+        if !crate::headless() {
+            self.scan_usb();
+        }
+        self.start_printer_service();
     }
 
     /// Linux: the udev rule that lets you open the printer without sudo is
@@ -415,11 +444,143 @@ mod tests {
         s.answer_welcome();
         assert!(!s.printer_tools());
         assert_eq!(s.service_spawns, 0);
-        // "Yes, set up my printer": started once.
+        // A printer: started once.
         let mut s = sheet(true);
         s.welcome = Some(true);
         s.answer_welcome();
         assert_eq!(s.service_spawns, 1);
+    }
+
+    /// What the window shows names the chosen model, never the USB series
+    /// name, and never claims the original M1630 was tested.
+    #[test]
+    fn shown_names_follow_the_model_and_the_original_claims_no_testing() {
+        use opendtf_protocol::model::PrinterModel;
+        for m in PrinterModel::ALL {
+            let mut s = sheet(true);
+            s.usb = Some(crate::device::SERIES_NAME.into());
+            s.link = device::Link::Ready;
+            s.set_printer_model(m);
+            let mut rt = app(s);
+            let check = |rt: &Runtime<State>, what: &str| {
+                for w in words(rt) {
+                    assert!(!w.contains(crate::device::SERIES_NAME), "{what}: {w}");
+                    assert!(
+                        !w.to_lowercase().contains("tested on a user"),
+                        "{what}: {w}"
+                    );
+                }
+            };
+            check(&rt, "main window");
+            assert!(
+                words(&rt)
+                    .iter()
+                    .any(|w| w.contains(&format!("{} · Ready", m.label()))),
+                "status bar names {}",
+                m.label()
+            );
+            rt.state.open_prefs();
+            rt.state.prefs_open_page(Page::Connection);
+            settle(&mut rt);
+            check(&rt, "Connection");
+            rt.state.prefs_open_page(Page::PrinterTools);
+            settle(&mut rt);
+            check(&rt, "Printer tools");
+        }
+        // The "Which printer is this?" cards and the support bundle too.
+        let mut s = sheet(true);
+        s.prefs.prefs.printer_model = None;
+        s.usb = Some(crate::device::SERIES_NAME.into());
+        let rt = app(s);
+        assert!(rt.state.model_ask_open());
+        for w in words(&rt) {
+            assert!(!w.to_lowercase().contains("tested on a user"), "{w}");
+        }
+    }
+
+    /// Esc or the close button on the welcome chooses no printer: the tools
+    /// stay on and "Which printer is this?" asks once one connects.
+    #[test]
+    fn closing_the_welcome_chooses_no_printer() {
+        let mut s = State::new();
+        s.welcome = Some(true);
+        s.close_welcome();
+        assert_eq!(s.welcome, None);
+        assert!(s.printer_tools());
+        assert_eq!(s.prefs.prefs.printer_model, None);
+        s.usb = Some(crate::device::SERIES_NAME.to_string());
+        assert!(s.model_ask_open(), "asked when the printer connects");
+    }
+
+    /// The welcome's three cards: a printer turns the printer tools on and
+    /// sets the model (so "Which printer is this?" never follows); "No
+    /// printer" turns them off and leaves the model unset.
+    #[test]
+    fn the_welcome_sets_the_printer_tools_and_the_model_in_one_step() {
+        use crate::view_printer_tools::WelcomeCard;
+        use opendtf_protocol::model::PrinterModel;
+        let fresh = || {
+            let mut s = State::default();
+            s.prefs.prefs.printer_model = None;
+            s.prefs.prefs.printer_tools = false;
+            s.welcome = Some(true);
+            s
+        };
+        // M1630 Pro, the default card.
+        let mut s = fresh();
+        assert_eq!(
+            s.welcome_card(),
+            Some(WelcomeCard::Printer(PrinterModel::Pro))
+        );
+        s.answer_welcome();
+        assert!(s.printer_tools());
+        assert_eq!(s.prefs.prefs.printer_model, Some(PrinterModel::Pro));
+        s.usb = Some(crate::device::SERIES_NAME.into());
+        assert!(!s.model_ask_open(), "never asked again");
+        assert!((s.prefs.prefs.margin_mm - 105.0).abs() < 0.01);
+        // M1630: its own print start, no cutter.
+        let mut s = fresh();
+        s.welcome_choose(WelcomeCard::Printer(PrinterModel::Original));
+        assert_eq!(s.welcome, Some(true));
+        s.answer_welcome();
+        assert!(s.printer_tools());
+        assert_eq!(s.prefs.prefs.printer_model, Some(PrinterModel::Original));
+        assert!((s.prefs.prefs.margin_mm - 92.0).abs() < 0.01);
+        assert!(!s.prefs.prefs.manual_cutter);
+        s.usb = Some(crate::device::SERIES_NAME.into());
+        assert!(!s.model_ask_open(), "never asked again");
+        // No printer: tools off, no model, nothing asked.
+        let mut s = fresh();
+        s.welcome_choose(WelcomeCard::NoPrinter);
+        assert_eq!(s.welcome, Some(false));
+        s.answer_welcome();
+        assert!(!s.printer_tools());
+        assert_eq!(s.prefs.prefs.printer_model, None);
+        s.usb = Some(crate::device::SERIES_NAME.into());
+        assert!(!s.model_ask_open(), "no printer tools: never asked");
+        // Arrow keys walk the cards and stop at the ends.
+        let mut s = fresh();
+        s.welcome_step(-1);
+        assert_eq!(
+            s.welcome_card(),
+            Some(WelcomeCard::Printer(PrinterModel::Pro))
+        );
+        s.welcome_step(1);
+        assert_eq!(
+            s.welcome_card(),
+            Some(WelcomeCard::Printer(PrinterModel::Original))
+        );
+        s.welcome_step(1);
+        s.welcome_step(1);
+        assert_eq!(s.welcome_card(), Some(WelcomeCard::NoPrinter));
+        // Printer tools turned on later in Settings with no model: asked
+        // when a printer connects.
+        let mut s = fresh();
+        s.welcome_choose(WelcomeCard::NoPrinter);
+        s.answer_welcome();
+        s.set_printer_tools(true);
+        s.usb = Some(crate::device::SERIES_NAME.into());
+        assert!(s.model_ask_open());
     }
 
     #[test]
@@ -734,20 +895,26 @@ mod tests {
         rt.state.set_printer_tools(false);
         assert_eq!(rt.state.prefs.page, Page::PrinterTools);
 
-        // Welcome: Yes preselected; No, Continue.
+        // Welcome: M1630 Pro preselected; No printer, Continue.
         let mut rt = app(State {
             welcome: Some(true),
             ..State::default()
         });
         for k in [
-            "welcome-yes",
+            "welcome-pro",
+            "welcome-m1630",
             "welcome-no",
             "welcome-continue",
             "welcome-question",
         ] {
             assert!(has(&rt, k), "{k}");
         }
-        assert!(words(&rt).iter().any(|w| w == "Welcome to OpenDTF"));
+        let w = words(&rt);
+        assert!(w.iter().any(|w| w == "Welcome to OpenDTF"));
+        assert!(w.iter().any(|w| w == "Which printer do you use?"), "{w:?}");
+        for tag in ["FULL SUPPORT", "BETA", "DESIGN AND EXPORT"] {
+            assert!(w.iter().any(|x| x == tag), "{tag}");
+        }
         click(&mut rt, "welcome-no");
         assert_eq!(rt.state.welcome, Some(false));
         click(&mut rt, "welcome-continue");

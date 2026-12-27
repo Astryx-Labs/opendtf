@@ -18,8 +18,9 @@ dxil.dll          under its license (licenses\dxc): OpenDTF's window compiles it
 USB driver (required to print)
 ------------------------------
 OpenDTF talks to the printer (USB 04B4:00F1) through WinUSB, Windows' own
-generic USB driver. The installer sets it up ("I print on a Lancelot M1630 Pro
-from this PC: install its USB driver", on by default), whether or not the
+generic USB driver. The installer sets it up ("I print on a Lancelot M1630 or
+M1630 Pro from this PC: install its USB driver", on by default, then M1630 Pro
+or M1630 (beta)), whether or not the
 printer is plugged in. Untick it if you only design and export files: OpenDTF
 then starts with its printer tools off (Settings > Printer tools turns them on).
 

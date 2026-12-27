@@ -5,20 +5,20 @@
 # Downloads this release's Windows zip, checks it against SHA256SUMS.txt,
 # installs OpenDTF for the current user (no administrator rights) in
 # %LOCALAPPDATA%\Programs\OpenDTF, adds Start menu entries and an entry in
-# Settings > Apps (with an uninstaller), and asks whether you print on a
-# Lancelot M1630 Pro from this PC (default yes): yes installs the printer's
-# USB driver (WinUSB; that step asks for administrator rights once), no sets
-# OpenDTF up for design and export only. On a new install the answer goes to
-# %APPDATA%\OpenDTF\first-run.json, as the setup .exe does, so OpenDTF
-# starts with its printer tools on or off without asking; an existing
-# install (preferences.json there) keeps its setting.
+# Settings > Apps (with an uninstaller), and asks which printer you use from
+# this PC: 1) M1630 Pro (the default), 2) M1630 (beta) or 3) none. Either
+# printer installs its USB driver (WinUSB, the same for both; that step asks
+# for administrator rights once); none sets OpenDTF up for design and export
+# only. On a new install the answer goes to %APPDATA%\OpenDTF\first-run.json
+# (printer tools on or off, and which printer), so OpenDTF starts without
+# asking; an existing install (preferences.json there) keeps its settings.
 # Files PowerShell downloads aren't marked as coming from the internet, so
 # Windows SmartScreen doesn't stop the install.
 #
 # Options when run as a file (powershell -File install.ps1 ...):
 #   -AcceptDisclaimer  don't ask (you accept DISCLAIMER.txt)
 #   -NoDriver          skip the printer question and driver step (OpenDTF
-#                      asks about the printer itself on its first launch)
+#                      asks which printer on its first launch)
 #   -DesignOnly        don't ask: no printer, no driver (design and export only)
 #   -NoLaunch          don't offer to open OpenDTF at the end
 #   -ZipPath <zip>     install from a local zip instead of downloading
@@ -47,6 +47,27 @@ $Shown = $Tag.TrimStart('v')
 $Base = "https://github.com/$Repo/releases/download/$Tag"
 
 function Say($m) { Write-Host $m }
+# "Which printer do you use from this PC?": 'm1630-pro', 'm1630' or ''
+# (none). Enter is the M1630 Pro; y/yes and n/no (the old yes/no question)
+# still mean the M1630 Pro and none. No console (a non-interactive run): the
+# M1630 Pro, as the old question's default yes.
+function AskPrinter {
+    Say 'Which printer do you use from this PC?'
+    Say ' 1) M1630 Pro'
+    Say ' 2) M1630 (beta)'
+    Say ' 3) None, I only design'
+    while ($true) {
+        try { $a = Read-Host 'Choice [1]' } catch { return 'm1630-pro' }
+        if ($null -eq $a) { return 'm1630-pro' }
+        switch ($a.Trim().ToLower()) {
+            { $_ -in '', '1', 'y', 'yes' } { return 'm1630-pro' }
+            { $_ -in '2' } { return 'm1630' }
+            { $_ -in '3', 'n', 'no' } { return '' }
+            default { Say 'Type 1, 2 or 3 (Enter is 1).' }
+        }
+    }
+}
+
 function Ask($q, $default) {
     $hint = if ($default) { '[Y/n]' } else { '[y/N]' }
     # No console to ask on (a non-interactive run): the default.
@@ -230,29 +251,38 @@ Say ''
 Say "OpenDTF $Shown is installed (Start menu > OpenDTF)."
 
 # The printer question's answer for OpenDTF's first launch (read once, then
-# removed by the app). Only on a new install: never over existing settings.
-function Write-FirstRun($printerTools) {
+# removed by the app): printer tools on or off and, with a printer, which
+# one ('m1630-pro' or 'm1630'). Only on a new install: never over existing
+# settings.
+function Write-FirstRun($printerTools, $model) {
     $settings = Join-Path $env:APPDATA 'OpenDTF'
     if (Test-Path (Join-Path $settings 'preferences.json')) { return }
     New-Item -ItemType Directory -Force -Path $settings | Out-Null
     $v = if ($printerTools) { 'true' } else { 'false' }
+    $json = "{`"printer_tools`": $v"
+    if ($printerTools -and $model) { $json += ", `"printer_model`": `"$model`"" }
+    $json += '}'
     # UTF-8 without a byte order mark.
-    [IO.File]::WriteAllText((Join-Path $settings 'first-run.json'), "{`"printer_tools`": $v}")
+    [IO.File]::WriteAllText((Join-Path $settings 'first-run.json'), $json)
 }
 
 $prints = $false
 if ($DesignOnly) {
-    Write-FirstRun $false
+    Write-FirstRun $false $null
 } elseif (-not $NoDriver -and (Test-Path $drvScript)) {
     Say ''
-    Say 'OpenDTF can drive the Lancelot M1630 Pro directly. If you only design and export'
-    Say 'files for another printer or a transfer vendor, answer n: no printer driver is'
-    Say 'installed and OpenDTF hides its printer tools (turn them on later in Settings >'
-    Say 'Printer tools).'
-    $prints = Ask 'Do you print on a Lancelot M1630 Pro from this PC?' $true
-    Write-FirstRun $prints
+    Say 'OpenDTF can drive the Lancelot M1630 Pro and the original M1630 (beta) directly.'
+    Say 'If you only design and export files for another printer or a transfer vendor,'
+    Say 'choose 3: no printer driver is installed and OpenDTF hides its printer tools'
+    Say '(turn them on later in Settings > Printer tools).'
+    $model = AskPrinter
+    $prints = [bool]$model
+    Write-FirstRun $prints $model
     if (-not $prints) {
         Say 'OpenDTF is set up for design and export only.'
+    } elseif ($model -eq 'm1630') {
+        Say 'OpenDTF is set up for the original M1630 (beta). Measure its carriage travel'
+        Say 'first: Settings > Printer > Calibration > Measure...'
     }
 }
 if ($prints) {

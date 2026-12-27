@@ -1716,6 +1716,7 @@ pub const SCENES: &[Scene] = &[
     ("prefs-behavior", scene_prefs_behavior),
     ("prefs-costs", scene_prefs_costs),
     ("welcome", scene_welcome),
+    ("welcome-m1630", scene_welcome_m1630),
     ("design-only", scene_design_only),
     ("design-only-view-menu", scene_design_only_view_menu),
     ("prefs-printer-tools", scene_prefs_printer_tools),
@@ -1769,12 +1770,14 @@ pub const SCENES: &[Scene] = &[
     ("prefs-connection-model", scene_prefs_printer),
     ("prefs-connection-original", |s| {
         scene_prefs_printer(s);
-        s.prefs.prefs.printer_model = Some(opendtf_protocol::model::PrinterModel::Original);
+        // As the menu does: the M1630's print start and no cutter.
+        s.set_printer_model(opendtf_protocol::model::PrinterModel::Original);
     }),
     ("model-ask", scene_model_ask),
     ("calibration-original", |s| {
         prefs_page(s, crate::prefs::Page::Calibration);
-        s.prefs.prefs.printer_model = Some(opendtf_protocol::model::PrinterModel::Original);
+        // As the menu does: the M1630's print start and no cutter.
+        s.set_printer_model(opendtf_protocol::model::PrinterModel::Original);
     }),
     ("prefs-calibration", |s| {
         prefs_page(s, crate::prefs::Page::Calibration)
@@ -2180,10 +2183,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.8.4");
+    s.scene_version = Some("1.8.5");
     let r = crate::update::Release {
-        tag: "v1.8.5".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.5".into(),
+        tag: "v1.8.6".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.6".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2204,13 +2207,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.8.5 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.8.6 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.8.5 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.8.6 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2357,18 +2360,18 @@ fn scene_whats_new_ahead(s: &mut State) {
     }
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.8.5".
+/// The first launch after an update: "What's new in OpenDTF 1.8.6".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.8.5".into(),
-        from: "1.8.4".into(),
+        version: "1.8.6".into(),
+        from: "1.8.5".into(),
         notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.8.4...v1.8.5"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.8.5...v1.8.6"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.5".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.8.6".into(),
         ahead: false,
     });
 }
@@ -2645,9 +2648,17 @@ fn scene_prefs_search(s: &mut State) {
     s.prefs_query_changed();
 }
 
-/// First launch of a new install: "Welcome to OpenDTF", Yes preselected.
+/// First launch of a new install: "Welcome to OpenDTF" (which printer do
+/// you use?), M1630 Pro preselected.
 fn scene_welcome(s: &mut State) {
     s.welcome = Some(true);
+}
+
+/// The same with the original M1630 (beta) chosen.
+fn scene_welcome_m1630(s: &mut State) {
+    s.welcome_choose(crate::view_printer_tools::WelcomeCard::Printer(
+        opendtf_protocol::model::PrinterModel::Original,
+    ));
 }
 
 /// Design only (Settings › Printer tools off): no printer menu, status or

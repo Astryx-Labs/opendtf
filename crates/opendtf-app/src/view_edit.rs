@@ -1579,13 +1579,13 @@ fn about_body(s: &State) -> El {
         )))
         .child(crate::view_update::about_line(s))
         .child(
-            label("DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro.")
+            label("DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro (and the original M1630, in beta).")
                 .w_full()
                 .wrap(),
         )
         .child(
             label(
-                "An independent DTF RIP and direct USB driver for the M1630 Pro (Epson XP600 head): \
+                "An independent DTF RIP and direct USB driver for the Lancelot M1630 Pro and M1630 (Epson XP600 head): \
                  sheet layout, non-destructive photo edits, artistic halftones, white underbase \
                  control and printing without the vendor software.",
             )

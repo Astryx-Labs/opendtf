@@ -1635,15 +1635,18 @@ fn control_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let free = idle && s.idle();
     let can_print = has_items;
     let help = if !has_items {
-        "Add artwork first"
+        "Add artwork first".to_string()
     } else if free {
-        "Plan the job, then print it on the M1630 Pro (⌘P) · ▾ for the queue"
+        format!(
+            "Plan the job, then print it on the {} (⌘P) · ▾ for the queue",
+            s.prefs.prefs.printer_model.map_or("printer", |m| m.label())
+        )
     } else {
-        "The printer is busy: adds this sheet to the queue (⇧⌘P)"
+        "The printer is busy: adds this sheet to the queue (⇧⌘P)".to_string()
     };
     let mut print_seg = bar_seg(
         "print",
-        help.to_string(),
+        help,
         if can_print { c(0xf2f3f5) } else { c(0x3a3f4a) },
         if can_print { c(0xfafbfc) } else { c(0x3a3f4a) },
     )
@@ -3549,8 +3552,8 @@ fn status_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         _ if manual.is_some() => "Moving".to_string(),
         (_, Link::Starting { .. }) => "Starting printer".to_string(),
         (Some(_), Link::Ready) if narrow => "Ready".to_string(),
-        (Some(n), Link::Ready) => format!("{n} · Ready"),
-        (Some(n), _) => format!("{n} · USB 2.0"),
+        (Some(_), Link::Ready) => format!("{} · Ready", s.printer_name()),
+        (Some(_), _) => format!("{} · USB 2.0", s.printer_name()),
         (None, _) => "No printer".to_string(),
     };
     let fraction = match (printing.or(maint.map(|m| m.1)), &s.link) {

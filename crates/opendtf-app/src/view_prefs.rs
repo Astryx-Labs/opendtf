@@ -953,8 +953,9 @@ fn model_card(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     if m.beta() && s.prefs.prefs.printer_model.is_some() {
         rows.push(card_note(
-            "M1630 support is in beta: printing, cleaning and Measure… use its own settings, \
-             tested on a user's printer. Measure the carriage travel before printing wide.",
+            "M1630 support is in beta: its settings haven't been tried on a real M1630 yet. \
+             Watch the first head clean and the first print, and measure the carriage travel \
+             before printing wide.",
         ));
     }
     card(None, rows).key("prefs-model-card")

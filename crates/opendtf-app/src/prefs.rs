@@ -115,7 +115,7 @@ impl Page {
         match self {
             Page::General => "How OpenDTF opens and saves your work.",
             Page::Appearance => "Light or dark, or follow the system.",
-            Page::PrinterTools => "Show the tools for printing on a Lancelot M1630 Pro.",
+            Page::PrinterTools => "Show the tools for printing on a Lancelot M1630 or M1630 Pro.",
             Page::Updates => "Keep OpenDTF up to date.",
             Page::Media => "The film and spacing new sheets start with.",
             Page::ShirtSizes => {
@@ -163,7 +163,8 @@ impl Page {
             Page::Appearance => &["theme", "dark", "light", "system", "colors"],
             Page::PrinterTools => &[
                 "printer tools",
-                "i print on a lancelot m1630 pro",
+                "i print on a lancelot m1630 or m1630 pro",
+                "m1630",
                 "design only",
                 "export only",
                 "no printer",
@@ -371,28 +372,41 @@ pub fn pages_for(query: &str, printer_tools: bool) -> Vec<Page> {
         .collect()
 }
 
-/// The installer's answer to "I print on a Lancelot M1630 Pro from this PC"
-/// (Windows: `{userappdata}\OpenDTF\first-run.json`, `{"printer_tools":
-/// false}`), read once on the first launch and then removed.
+/// The installer's answer to "Which printer do you use from this PC?"
+/// (Windows: `{userappdata}\OpenDTF\first-run.json`, e.g. `{"printer_tools":
+/// true, "printer_model": "m1630"}`), read once on the first launch and then
+/// removed. `printer_model` is optional (the setup .exe and installers before
+/// 1.8.5 write only `printer_tools`; OpenDTF then asks which printer it is
+/// when one connects).
 pub const FIRST_RUN_FILE: &str = "first-run.json";
 
-#[derive(Debug, Deserialize)]
-struct FirstRun {
-    printer_tools: bool,
+/// The installer's answer.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct FirstRun {
+    pub printer_tools: bool,
+    #[serde(default)]
+    pub printer_model: Option<String>,
 }
 
-/// Read and remove the installer's first-run file: `Some(printer_tools)`,
-/// or `None` if there is none or it doesn't read (then it is removed too,
-/// and the app asks).
-pub fn take_first_run(dir: &Path) -> Option<bool> {
+impl FirstRun {
+    /// The model it names, if it's one OpenDTF knows (an unknown key is
+    /// ignored: OpenDTF asks).
+    pub fn model(&self) -> Option<opendtf_protocol::model::PrinterModel> {
+        self.printer_model
+            .as_deref()
+            .and_then(opendtf_protocol::model::PrinterModel::from_key)
+    }
+}
+
+/// Read and remove the installer's first-run file, or `None` if there is
+/// none or it doesn't read (then it is removed too, and the app asks).
+pub fn take_first_run(dir: &Path) -> Option<FirstRun> {
     let path = dir.join(FIRST_RUN_FILE);
     let text = std::fs::read(&path).ok()?;
     let _ = std::fs::remove_file(&path);
     // A UTF-8 byte order mark (some Windows tools write one) is fine.
     let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&text);
-    serde_json::from_slice::<FirstRun>(text)
-        .ok()
-        .map(|f| f.printer_tools)
+    serde_json::from_slice::<FirstRun>(text).ok()
 }
 
 /// Files only an OpenDTF that has been used leaves in the settings folder:
@@ -520,7 +534,7 @@ pub struct Prefs {
     pub pricing: crate::pricing::Pricing,
     /// File › Customer proof…: the last-used settings.
     pub proof: crate::proof::ProofPrefs,
-    /// Settings › Printer tools ("I print on a Lancelot M1630 Pro"). Off =
+    /// Settings › Printer tools ("I print on a Lancelot M1630 or M1630 Pro"). Off =
     /// design and export only: no printer menus or status, and the printer
     /// service (USB) never runs. On for everyone from before 1.3.
     pub printer_tools: bool,
@@ -819,8 +833,18 @@ impl Prefs {
             ..Self::default()
         };
         match installer {
-            Some(on) => {
+            Some(f) => {
+                let on = f.printer_tools;
                 p.printer_tools = on;
+                // The installer's printer, if it named one (with the M1630's
+                // own print start, as choosing it in the app does).
+                if let Some(m) = f.model().filter(|_| on) {
+                    p.printer_model = Some(m);
+                    p.margin_mm = m.default_margin_mm();
+                    if !m.has_cutter() {
+                        p.manual_cutter = false;
+                    }
+                }
                 let _ = p.save(dir);
                 (p, FirstLaunch::Installer(on))
             }
@@ -1617,7 +1641,60 @@ mod tests {
         ] {
             let dir = temp_dir("first-ps1");
             std::fs::write(dir.join(FIRST_RUN_FILE), text).unwrap();
-            assert_eq!(take_first_run(&dir), Some(want));
+            assert_eq!(take_first_run(&dir).map(|f| f.printer_tools), Some(want));
+        }
+    }
+
+    #[test]
+    fn the_installers_printer_model_is_applied_on_a_new_install() {
+        use opendtf_protocol::model::PrinterModel;
+        // install.ps1 1.8.5: which printer, so the app asks nothing.
+        for (text, tools, model) in [
+            (
+                r#"{"printer_tools": true, "printer_model": "m1630-pro"}"#,
+                true,
+                Some(PrinterModel::Pro),
+            ),
+            (
+                r#"{"printer_tools": true, "printer_model": "m1630"}"#,
+                true,
+                Some(PrinterModel::Original),
+            ),
+            (r#"{"printer_tools": false}"#, false, None),
+            // The setup .exe and older installers: no model, asked later.
+            (r#"{"printer_tools": true}"#, true, None),
+            // An unknown model is ignored (asked later), never guessed.
+            (
+                r#"{"printer_tools": true, "printer_model": "x9000"}"#,
+                true,
+                None,
+            ),
+            // No printer tools: a model is never set.
+            (
+                r#"{"printer_tools": false, "printer_model": "m1630"}"#,
+                false,
+                None,
+            ),
+        ] {
+            let dir = temp_dir("first-model");
+            std::fs::write(dir.join(FIRST_RUN_FILE), text).unwrap();
+            let mut s = State::default();
+            s.init_prefs(&dir);
+            assert_eq!(s.welcome, None, "the installer answered: {text}");
+            assert_eq!(s.prefs.prefs.printer_tools, tools, "{text}");
+            assert_eq!(s.prefs.prefs.printer_model, model, "{text}");
+            if model == Some(PrinterModel::Original) {
+                assert!(
+                    (s.prefs.prefs.margin_mm - 92.0).abs() < 0.01,
+                    "the M1630's start"
+                );
+                assert!((s.print.margin_mm - 92.0).abs() < 0.01, "on the sheet too");
+                assert!(!s.model_ask_open(), "never asked which printer");
+            }
+            // Saved: the next launch is an existing install with the same.
+            let (p, first) = Prefs::launch(&dir);
+            assert_eq!(first, FirstLaunch::Existing);
+            assert_eq!(p.printer_model, model, "{text}");
         }
     }
 

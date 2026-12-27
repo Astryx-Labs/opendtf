@@ -1642,9 +1642,12 @@ pub struct State {
     /// "Print sheet": the sheet as it was when the dialog opened; it joins
     /// the queue as its active job when the print is confirmed.
     pub print_now: Option<queue::QueueJob>,
-    /// First launch of a new install: "Welcome to OpenDTF" asks whether
-    /// you print on the M1630 Pro; the choice made so far (Yes = true).
+    /// First launch of a new install: "Welcome to OpenDTF" asks which
+    /// printer you use; the choice made so far (a printer = true, "No
+    /// printer" = false). With a printer, [`Self::welcome_model`] says which.
     pub welcome: Option<bool>,
+    /// The welcome dialog's printer card (M1630 Pro unless changed).
+    pub welcome_model: opendtf_protocol::model::PrinterModel,
     /// The welcome dialog's "Keep OpenDTF up to date automatically".
     pub welcome_updates: bool,
     /// The automatic update's download and its stage (`updater.rs`).
@@ -1860,6 +1863,7 @@ impl Default for State {
             hot: None,
             print_now: None,
             welcome: None,
+            welcome_model: opendtf_protocol::model::PrinterModel::Pro,
             welcome_updates: true,
             updater: updater::Updater::default(),
             updater_seen: 0,
