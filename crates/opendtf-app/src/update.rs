@@ -1,5 +1,5 @@
-//! Update check: asks GitHub at most once a day whether a newer OpenDTF is
-//! out, and says so quietly (status bar, Help → About). Downloading and
+//! Update check: asks GitHub at each launch, and once a day while the app
+//! stays open, whether a newer OpenDTF is out, and says so quietly (status bar, Help → About). Downloading and
 //! installing a release it found is [`crate::updater`]'s job (only with
 //! automatic updates on, and only a release whose signature verifies).
 //!
@@ -224,10 +224,41 @@ pub fn pick(releases: &[Release], running: &Version) -> Option<Release> {
         .map(|(_, r)| r.clone())
 }
 
-/// The automatic check is due: never checked, a day has passed, or the clock
-/// went back.
+/// The automatic check is due again while the app stays open: never
+/// checked, a day has passed, or the clock went back. (Every launch checks.)
 pub fn due(last_secs: u64, now_secs: u64) -> bool {
     last_secs == 0 || now_secs < last_secs || now_secs - last_secs >= CHECK_EVERY.as_secs()
+}
+
+/// What the open app does about the automatic check ([`while_open`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    /// Automatic checks are off, or the launch check hasn't run.
+    Never,
+    CheckNow,
+    /// Look again then.
+    In(Duration),
+}
+
+/// While the app stays open: check again a day after the last automatic
+/// check (`tried_at`, 0 = the launch hasn't checked yet), not while
+/// printing (a minute later instead).
+pub fn while_open(on: bool, tried_at: u64, now: u64, printing: bool) -> Next {
+    if !on || tried_at == 0 {
+        return Next::Never;
+    }
+    if due(tried_at, now) {
+        return if printing {
+            Next::In(Duration::from_secs(60))
+        } else {
+            Next::CheckNow
+        };
+    }
+    Next::In(Duration::from_secs(
+        (tried_at + CHECK_EVERY.as_secs())
+            .saturating_sub(now)
+            .max(1),
+    ))
 }
 
 /// Seconds since 1970.
@@ -500,6 +531,25 @@ mod tests {
         assert!(!due(1_000, 1_000 + day - 1));
         assert!(due(1_000, 1_000 + day));
         assert!(due(5_000, 1_000), "the clock went back");
+        // While open: a day after the last check, never while printing,
+        // nothing when off or before the launch check.
+        let t = 1_000_000;
+        assert_eq!(while_open(false, t, t + day, false), Next::Never);
+        assert_eq!(while_open(true, 0, t, false), Next::Never);
+        assert_eq!(while_open(true, t, t + day, false), Next::CheckNow);
+        assert_eq!(
+            while_open(true, t, t + day, true),
+            Next::In(Duration::from_secs(60))
+        );
+        assert_eq!(
+            while_open(true, t, t + 10, false),
+            Next::In(Duration::from_secs(day - 10))
+        );
+        assert_eq!(
+            while_open(true, t, t - 5, false),
+            Next::CheckNow,
+            "clock went back"
+        );
     }
 
     /// One test owns the shared status (tests run in parallel).

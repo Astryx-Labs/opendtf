@@ -1,6 +1,6 @@
 [package]
 name = "opendtf-win"
-description = "The few Windows system calls OpenDTF needs (power, printing), behind a safe API (no-ops elsewhere)"
+description = "The few Windows system calls OpenDTF needs (power, printing, USB driver and process checks), behind a safe API (no-ops elsewhere)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,10 +12,15 @@ publish.workspace = true
 [target.'cfg(windows)'.dependencies]
 # Already in every Windows build through other dependencies.
 windows-sys = { version = "0.61", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Printing",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Storage_Xps",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Power",
+    "Win32_System_Threading",
 ] }

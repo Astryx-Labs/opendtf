@@ -789,12 +789,7 @@ impl RealOps {
 
 impl Ops for RealOps {
     fn colorbox(&mut self) -> Result<Option<String>, String> {
-        match self.mode("-CheckColorbox")? {
-            (Some(0), _) => Ok(None),
-            (Some(3), names) if names.is_empty() => Ok(Some("Colorbox".into())),
-            (Some(3), names) => Ok(Some(names)),
-            (c, out) => Err(format!("exit {c:?}: {out}")),
-        }
+        colorbox_running()
     }
 
     fn close_colorbox(&mut self) -> Result<String, String> {
@@ -839,14 +834,16 @@ fn output_text(stdout: &[u8], stderr: &[u8], file: &str) -> String {
     lines.join("\n")
 }
 
-/// Read the query's output (the last non-empty line).
-pub fn parse_query(out: &str) -> Option<DriverKind> {
-    let line = out.lines().map(str::trim).rfind(|l| !l.is_empty())?;
-    Some(match line {
-        "absent" => DriverKind::NotPlugged,
-        "none" => DriverKind::NoDriver,
-        _ => {
-            let svc = line.strip_prefix("service=")?.trim();
+/// The driver for what Windows reports bound to the printer (USB
+/// 04B4:00F1): its service name (`WinUSB`, `CYUSB3`, …), none, or not
+/// plugged in.
+pub fn driver_kind(d: &opendtf_win::device::UsbDriver) -> DriverKind {
+    use opendtf_win::device::UsbDriver;
+    match d {
+        UsbDriver::Absent => DriverKind::NotPlugged,
+        UsbDriver::NoService => DriverKind::NoDriver,
+        UsbDriver::Service(svc) => {
+            let svc = svc.trim();
             match svc.to_ascii_lowercase().as_str() {
                 "" => DriverKind::NoDriver,
                 "winusb" => DriverKind::OpenDtf,
@@ -854,16 +851,88 @@ pub fn parse_query(out: &str) -> Option<DriverKind> {
                 _ => DriverKind::Other(svc.to_string()),
             }
         }
-    })
+    }
 }
 
-/// Prints `absent`, `none` or `service=<name>` for the printer (USB
-/// 04B4:00F1). Needs no administrator rights.
-const QUERY: &str = "$ErrorActionPreference='SilentlyContinue'; \
-$d = Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'USB\\VID_04B4&PID_00F1*' } | Select-Object -First 1; \
-if (-not $d) { 'absent' } else { \
-$s = (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName 'DEVPKEY_Device_Service').Data; \
-if ($s) { \"service=$s\" } else { 'none' } }";
+/// Colorbox's processes, by the rules install-driver.ps1's
+/// `Get-ColorboxProcesses` uses: by name (`Colorbox*` or `C_M1630*`, its
+/// driver helper); if none, by install folder (a `Colorbox…` folder in the
+/// path) or as the vendor's listener on its driver's ports (21005 control,
+/// 9100 jobs: only when the owner's path names Colorbox, the M1630 or
+/// Lancelot, since a print server may listen on 9100 too). Never this
+/// process. Returns the names, joined with ", " (`None`: not running).
+pub fn find_colorbox(
+    procs: &[opendtf_win::process::Process],
+    me: u32,
+    path_of: impl Fn(u32) -> Option<PathBuf>,
+    listeners: impl Fn(&[u16]) -> Vec<u32>,
+) -> Option<String> {
+    let named: Vec<u32> = procs
+        .iter()
+        .filter(|p| p.pid != me && colorbox_name(p.name()))
+        .map(|p| p.pid)
+        .collect();
+    let ids = if named.is_empty() {
+        let mut ids: Vec<u32> = procs
+            .iter()
+            .filter(|p| p.pid != me && path_of(p.pid).is_some_and(|x| in_colorbox_folder(&x)))
+            .map(|p| p.pid)
+            .collect();
+        for pid in listeners(&[21005, 9100]) {
+            if pid > 4 && pid != me && path_of(pid).is_some_and(|x| vendor_path(&x)) {
+                ids.push(pid);
+            }
+        }
+        ids
+    } else {
+        named
+    };
+    let mut names: Vec<&str> = Vec::new();
+    for id in ids {
+        if let Some(p) = procs.iter().find(|p| p.pid == id)
+            && !names.contains(&p.name())
+        {
+            names.push(p.name());
+        }
+    }
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+/// `Colorbox*` or `C_M1630*` (case doesn't matter, as PowerShell's -like).
+fn colorbox_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.starts_with("colorbox") || n.starts_with("c_m1630")
+}
+
+/// A folder named `Colorbox…` somewhere in the path (not the file itself):
+/// PowerShell's `\\Colorbox[^\\]*\\`.
+fn in_colorbox_folder(path: &Path) -> bool {
+    let s = path.to_string_lossy().to_ascii_lowercase();
+    s.split('\\')
+        .rev()
+        .skip(1)
+        .any(|part| part.starts_with("colorbox"))
+}
+
+/// The vendor's software: the path names Colorbox, the M1630 or Lancelot.
+fn vendor_path(path: &Path) -> bool {
+    let s = path.to_string_lossy().to_ascii_lowercase();
+    ["colorbox", "m1630", "lancelot"]
+        .iter()
+        .any(|k| s.contains(k))
+}
+
+/// Colorbox's processes now (see [`find_colorbox`]), read through Windows.
+fn colorbox_running() -> Result<Option<String>, String> {
+    use opendtf_win::process;
+    let procs = process::processes().map_err(|e| format!("process list: {e}"))?;
+    Ok(find_colorbox(
+        &procs,
+        process::current_pid(),
+        process::image_path,
+        |ports| process::listeners(ports).unwrap_or_default(),
+    ))
+}
 
 pub(crate) fn powershell() -> std::process::Command {
     let mut c = std::process::Command::new("powershell.exe");
@@ -882,12 +951,19 @@ pub(crate) fn powershell() -> std::process::Command {
     c
 }
 
+/// The printer's driver, from SetupAPI (`None` off Windows or when the
+/// query fails; the failure is logged).
 fn query() -> Option<DriverKind> {
     if !cfg!(windows) {
         return None;
     }
-    let out = powershell().args(["-Command", QUERY]).output().ok()?;
-    parse_query(&String::from_utf8_lossy(&out.stdout))
+    match opendtf_win::device::usb_driver(0x04B4, 0x00F1) {
+        Ok(d) => Some(driver_kind(&d)),
+        Err(e) => {
+            crate::support::info(format!("driver query failed: {e}"));
+            None
+        }
+    }
 }
 
 fn run_script(script: &Path) -> Script {
@@ -993,23 +1069,68 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_the_query() {
-        assert_eq!(parse_query("absent\r\n"), Some(DriverKind::NotPlugged));
-        assert_eq!(parse_query("none"), Some(DriverKind::NoDriver));
-        assert_eq!(parse_query("service=WinUSB\r\n"), Some(DriverKind::OpenDtf));
-        assert_eq!(parse_query("service=CYUSB3"), Some(DriverKind::Lancelot));
-        assert_eq!(parse_query("service=CyUsb3"), Some(DriverKind::Lancelot));
+    fn maps_the_bound_driver() {
+        use opendtf_win::device::UsbDriver;
+        let svc = |n: &str| driver_kind(&UsbDriver::Service(n.into()));
+        assert_eq!(driver_kind(&UsbDriver::Absent), DriverKind::NotPlugged);
+        assert_eq!(driver_kind(&UsbDriver::NoService), DriverKind::NoDriver);
+        assert_eq!(svc("WinUSB"), DriverKind::OpenDtf);
+        assert_eq!(svc("CYUSB3"), DriverKind::Lancelot);
+        assert_eq!(svc("CyUsb3"), DriverKind::Lancelot);
+        assert_eq!(svc(" "), DriverKind::NoDriver);
+        assert_eq!(svc("libusbK"), DriverKind::Other("libusbK".into()));
+    }
+
+    #[test]
+    fn finds_colorbox_like_the_script() {
+        use opendtf_win::process::Process;
+        let p = |pid: u32, exe: &str| Process {
+            pid,
+            exe: exe.into(),
+        };
+        let none = |_: u32| None;
+        let quiet = |_: &[u16]| Vec::new();
+        // By name, never this process; names once each.
+        let procs = [
+            p(10, "Colorbox.exe"),
+            p(11, "C_M1630 Pro_Driver.exe"),
+            p(12, "colorbox.exe"),
+            p(13, "explorer.exe"),
+            p(99, "Colorbox Helper.exe"),
+        ];
         assert_eq!(
-            parse_query("service=libusbK"),
-            Some(DriverKind::Other("libusbK".into()))
+            find_colorbox(&procs, 99, none, quiet).as_deref(),
+            Some("Colorbox, C_M1630 Pro_Driver, colorbox")
         );
-        // A warning first, the answer last.
+        let plain = [p(13, "explorer.exe"), p(14, "server.exe")];
+        assert_eq!(find_colorbox(&plain, 1, none, quiet), None);
+        // By install folder (not the file name).
+        let folder = |pid: u32| {
+            Some(PathBuf::from(match pid {
+                14 => r"C:\Program Files\ColorboxRIP\bin\server.exe",
+                _ => r"C:\Windows\explorer.exe",
+            }))
+        };
         assert_eq!(
-            parse_query("WARNING: something\n\nservice=WinUSB\n"),
-            Some(DriverKind::OpenDtf)
+            find_colorbox(&plain, 1, folder, quiet).as_deref(),
+            Some("server")
         );
-        assert_eq!(parse_query(""), None);
-        assert_eq!(parse_query("garbage"), None);
+        let file_only = |_: u32| Some(PathBuf::from(r"C:\Tools\colorbox-notes.exe"));
+        assert_eq!(find_colorbox(&plain, 1, file_only, quiet), None);
+        // A listener on 9100 counts only when it is the vendor's.
+        let print_server = |_: u32| Some(PathBuf::from(r"C:\PrintServer\server.exe"));
+        let on_9100 = |_: &[u16]| vec![14];
+        assert_eq!(find_colorbox(&plain, 1, print_server, on_9100), None);
+        let vendor = |pid: u32| (pid == 14).then(|| PathBuf::from(r"C:\Lancelot\M1630\svc.exe"));
+        assert_eq!(
+            find_colorbox(&plain, 1, vendor, on_9100).as_deref(),
+            Some("server")
+        );
+        // System processes (pid <= 4) never count.
+        let system = |_: &[u16]| vec![4];
+        let any = |_: u32| Some(PathBuf::from(r"C:\Lancelot\x.exe"));
+        let sys = [p(4, "System")];
+        assert_eq!(find_colorbox(&sys, 1, any, system), None);
     }
 
     fn ex(c: i32) -> Ended {

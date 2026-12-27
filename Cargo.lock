@@ -1179,7 +1179,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "opendtf-app"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1204,7 +1204,7 @@ dependencies = [
 
 [[package]]
 name = "opendtf-capture"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "opendtf-protocol",
  "thiserror",
@@ -1212,7 +1212,7 @@ dependencies = [
 
 [[package]]
 name = "opendtf-cli"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1227,11 +1227,11 @@ dependencies = [
 
 [[package]]
 name = "opendtf-head"
-version = "1.11.0"
+version = "1.11.1"
 
 [[package]]
 name = "opendtf-protocol"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "serde",
  "thiserror",
@@ -1240,7 +1240,7 @@ dependencies = [
 
 [[package]]
 name = "opendtf-rip"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "hayro",
  "heic-decoder",
@@ -1260,7 +1260,7 @@ dependencies = [
 
 [[package]]
 name = "opendtf-usb"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "nusb",
  "opendtf-protocol",
@@ -1269,7 +1269,7 @@ dependencies = [
 
 [[package]]
 name = "opendtf-win"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "windows-sys 0.61.2",
 ]

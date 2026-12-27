@@ -3359,32 +3359,34 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                     }
                     .to_string()
                 }),
-        )
-        .child(
-            small("Load…")
-                .help(
-                    "Load the printer's profile package (.pmm) or a CMYK output profile (.icc)"
-                        .to_string(),
-                )
-                .on_press(|_: &mut State, tx: &mut Tx| printer_profile_dialog(tx))
-                .build(k)
-                .key("printer-load"),
         );
-    let mut body = view_kit::rows().child(printer);
+    // The buttons on their own row, under the name: the name gets the whole
+    // width ("Built-in M1630 Pro profile" on one line).
+    let load = small("Load…")
+        .help(
+            "Load the printer's profile package (.pmm) or a CMYK output profile (.icc)".to_string(),
+        )
+        .on_press(|_: &mut State, tx: &mut Tx| printer_profile_dialog(tx))
+        .build(k)
+        .key("printer-load");
+    let mut buttons = row()
+        .w_full()
+        .gap(view_kit::COL_GAP)
+        .child(el().w(view_kit::LABEL_W))
+        .child(load);
     if managed {
-        body = body.child(
-            row().w_full().child(el().w(view_kit::LABEL_W)).child(
-                small("Use built-in profile")
-                    .on_press(|s: &mut State| {
-                        s.set_color(|c| {
-                            c.printer = None;
-                        });
-                        s.set_print(|p| p.dot_max = crate::Print::default().dot_max);
-                    })
-                    .build(k),
-            ),
+        buttons = buttons.child(
+            small("Use built-in profile")
+                .on_press(|s: &mut State| {
+                    s.set_color(|c| {
+                        c.printer = None;
+                    });
+                    s.set_print(|p| p.dot_max = crate::Print::default().dot_max);
+                })
+                .build(k),
         );
     }
+    let mut body = view_kit::rows().child(printer).child(buttons);
     if let Some(e) = &cm.error {
         body = body.child(
             text(e.clone())

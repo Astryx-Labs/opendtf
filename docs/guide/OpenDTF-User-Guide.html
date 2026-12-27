@@ -12,7 +12,7 @@
   <h1>User Guide</h1>
   <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
-  <div class="meta"><span>Version 1.11.0</span><span>December 2026</span><span>opendtf.dev</span></div>
+  <div class="meta"><span>Version 1.11.1</span><span>December 2026</span><span>opendtf.dev</span></div>
 </section>
 
 <nav class="toc">
@@ -342,7 +342,7 @@
   <li>A value that differs from the built-in size is outlined in amber, and the line under the cards names the changed sizes. <b>Double-click</b> a value to put it back; <span class="ui">Reset to defaults</span> brings back all the built-in groups and sizes.</li>
   <li>A size must be more than 0 and at most 60 in (1524 mm); anything else is refused with a message and the size keeps its value.</li>
 </ul>
-<figure><img src="img/prefs-shirt-sizes.jpg" alt="Settings, Shirt sizes"><figcaption>Settings → Media &amp; layout → Shirt sizes, with Youth XL widened to 11.5 in and a Toddler group added.</figcaption></figure>
+<figure><img src="img/prefs-shirt-sizes.jpg" alt="Settings, Shirt sizes"><figcaption>Settings → Media &amp; layout → Shirt sizes, with Youth XL widened to 11.5 in.</figcaption></figure>
 
 <h2 id="snap">Snapping, smart guides and the grid</h2>
 <p>When you drag or resize an item, its edges and center snap to nearby lines, and <b>smart guides</b> show what it lined up with and the distances. Snap is on by default.</p>
@@ -786,7 +786,7 @@
 
 <h2 id="updates">Updates</h2>
 <div class="callout warn"><b>Windows, 1.4.0</b> automatic updates didn't install on Windows in 1.4.0 (a bug, fixed in 1.5): <span class="ui">Restart to install</span> closed OpenDTF but the update didn't run. Windows installs on 1.4.0 must install 1.5 by hand once, with the one-line installer or the setup program; your settings are kept. From 1.5 on, updates are automatic. macOS and Linux AppImage updates worked in 1.4.0.</div>
-<p>OpenDTF asks GitHub once a day whether a newer version is out. Nothing else is sent. <b>Settings → Updates</b> shows the version you're on, where the update stands, and two switches:</p>
+<p>OpenDTF asks GitHub whether a newer version is out each time it starts, and again once a day while it stays open (after the print, if one is running). Nothing else is sent. <b>Settings → Updates</b> shows the version you're on, where the update stands, and two switches:</p>
 <ul>
   <li><b>Install updates automatically</b> (on by default, also after updating from 1.3): a new stable release downloads in the background while you work, and installs when you <b>restart</b> or the next time you <b>quit</b> OpenDTF. The status bar then shows <span class="ui">Update ready</span>; its <span class="ui">Restart to install</span> quits (asking about unsaved changes first, as on any quit), installs and opens the new version. Nothing pops up over your work.</li>
   <li><b>Check for updates</b>: off, OpenDTF never contacts GitHub and nothing downloads or installs. You can still check by hand with <span class="ui">Check now</span> or <b>Help → Check for Updates…</b>.</li>

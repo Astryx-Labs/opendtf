@@ -587,7 +587,8 @@ pub struct Prefs {
     /// counts (1/720 in), added to the home-ward fire start; clamped to
     /// ±[`opendtf_protocol::pass::HOME_ADJUST_MAX`] when a job uses it.
     pub bidi_adjust: [i32; 3],
-    /// Ask GitHub once a day whether a newer OpenDTF is out.
+    /// Ask GitHub at each launch and once a day while open whether a newer
+    /// OpenDTF is out.
     pub check_updates: bool,
     /// When the automatic check last got an answer, seconds since 1970.
     pub update_checked_at: u64,
@@ -993,6 +994,9 @@ pub struct PrefsUi {
     pub white_bad: [Option<f64>; 4],
     /// Settings › M1630: the profile's values shown ("Details…").
     pub profile_details: bool,
+    /// Screenshot scenes: show only this part of a merged page (the waste
+    /// bottle without scrolling past the rest of Maintenance).
+    pub scene_section: Option<Page>,
 }
 
 /// Headless review only: `OPENDTF_THEME=light … --snap … --scene NAME`
@@ -1024,6 +1028,7 @@ impl Default for PrefsUi {
             white_fields: std::array::from_fn(|_| NumberFieldState::new(None)),
             white_bad: [None; 4],
             profile_details: false,
+            scene_section: None,
         }
     }
 }

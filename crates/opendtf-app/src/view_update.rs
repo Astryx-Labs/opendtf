@@ -616,7 +616,7 @@ pub fn page(s: &State, k: &Kit) -> Vec<El> {
     let p = &s.prefs.prefs;
     let intro = row().w_full().px(4.0).child(
         text(format!(
-            "You're on OpenDTF {}. OpenDTF checks GitHub for a newer release once a day.",
+            "You're on OpenDTF {}. OpenDTF checks GitHub for a newer release at each launch and once a day while it stays open.",
             s.version_shown()
         ))
         .font(BODY)

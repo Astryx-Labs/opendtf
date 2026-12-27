@@ -6,7 +6,9 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod device;
 pub mod print;
+pub mod process;
 
 use std::sync::mpsc;
 use std::thread::JoinHandle;

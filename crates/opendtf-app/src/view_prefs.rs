@@ -336,6 +336,9 @@ fn page_body(s: &State, k: &Kit, layer: &mut Vec<El>, p: Page) -> Vec<El> {
     // A page shows its own groups, then those of the pages merged into it
     // (General: Appearance, Printer tools; Maintenance: Schedule, Ink &
     // waste; …), so every setting they had is still here.
+    if let Some(only) = s.prefs.scene_section {
+        return section_body(s, k, layer, only);
+    }
     let mut out = section_body(s, k, layer, p);
     for m in p.merged() {
         out.extend(section_body(s, k, layer, *m));

@@ -1632,6 +1632,9 @@ pub struct State {
     pub update_open: bool,
     /// The update check's last finished generation this state has seen.
     pub update_seen: u64,
+    /// When this run last asked GitHub on its own (seconds since 1970; 0 =
+    /// not yet): every launch, then every [`update::CHECK_EVERY`].
+    update_tried_at: u64,
     /// Preferences (defaults, theme, behavior) and their window.
     pub prefs: prefs::PrefsUi,
     /// [`State::ink_overlaps`] for the last layout it saw.
@@ -1863,6 +1866,7 @@ impl Default for State {
             cost_open: false,
             update_open: false,
             update_seen: 0,
+            update_tried_at: 0,
             prefs: prefs::PrefsUi::default(),
             overlap_cache: Default::default(),
             ink_masks: Default::default(),
@@ -6299,7 +6303,7 @@ fn first_line(t: &str) -> String {
 
 impl State {
     /// Launch: show a newer release a previous check found, and ask GitHub
-    /// again when the daily check is due (and allowed).
+    /// again (when automatic checks are on).
     pub fn launch_update_check(&mut self) {
         let p = &self.prefs.prefs;
         if !p.check_updates {
@@ -6310,13 +6314,34 @@ impl State {
         {
             update::seed(update::Status::Available(r.clone()));
         }
-        if update::due(p.update_checked_at, update::now_secs()) {
-            update::check();
-        }
+        // Every launch asks (and then every day while the app stays open:
+        // tick_update_check).
+        update::check();
+        self.update_tried_at = update::now_secs();
         self.maybe_download_update();
     }
 
-    /// Help → Check for Updates…: ask now (no daily limit, skips ignored).
+    /// While the app stays open: ask again a day after the last automatic
+    /// check (not while printing; then right after). Wakes the loop when
+    /// the day is up.
+    pub fn tick_update_check(&mut self, tx: &mut rune::Tx) {
+        if headless() {
+            return;
+        }
+        let now = update::now_secs();
+        let on = self.prefs.prefs.check_updates;
+        match update::while_open(on, self.update_tried_at, now, !self.idle()) {
+            update::Next::Never => {}
+            update::Next::CheckNow => {
+                update::check();
+                self.update_tried_at = now;
+                tx.wake_after(update::CHECK_EVERY);
+            }
+            update::Next::In(d) => tx.wake_after(d),
+        }
+    }
+
+    /// Help → Check for Updates…: ask now (skips ignored).
     pub fn check_updates_now(&mut self) {
         self.help = Some(Help::Updates);
         update::check();
@@ -6370,7 +6395,7 @@ impl State {
         self.set_prefs(|p| p.update_skip = tag);
     }
 
-    /// Preferences → Updates: the daily check on or off.
+    /// Preferences → Updates: the automatic checks on or off.
     pub fn set_check_updates(&mut self, on: bool) {
         self.update_open = false;
         self.set_prefs(|p| p.check_updates = on);
@@ -6555,6 +6580,7 @@ fn main() {
             // Right after the worker's result: the run's next step starts
             // before the queue could take the printer.
             changed |= s.tick_schedule(tx);
+            s.tick_update_check(tx);
             changed |= s.poll_driver();
             changed |= s.tick_usb_ports();
             changed |= s.tick_daily();
