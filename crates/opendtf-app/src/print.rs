@@ -2901,6 +2901,9 @@ mod tests {
         0x8af6_c31e_a9fa_500a,
     ];
 
+    /// [`SHEET_LOCKED`]'s sheet with smooth outlines (1.12.5).
+    const SHEET_SMOOTH: u64 = 0xf2b8_2c77_2944_b5ff;
+
     /// The same sheet composed with mirror off, from before 1.11.2.
     const SHEET_UNMIRRORED: u64 = 0x3466_c8ee_87ea_e408;
 
@@ -3193,7 +3196,11 @@ mod tests {
     /// The composed sheet and its woven passes stay byte-identical.
     #[test]
     fn sheet_output_is_locked() {
-        let items = golden_items();
+        // 1.12.5 smooths outlines: with that off, every byte is as before.
+        let mut items = golden_items();
+        for it in &mut items {
+            it.settings.smooth_edges = false;
+        }
         let sheet = compose_sheet(&items, 100.0, true).unwrap();
         let h = sheet.header;
         let seed = 0xcbf2_9ce4_8422_2325u64;
@@ -3222,5 +3229,11 @@ mod tests {
         let plain = compose_sheet(&items, 100.0, false).unwrap();
         let plain_hash = fnv(fnv(seed, &plain.header.encode()), &plain.data);
         assert_eq!(plain_hash, SHEET_UNMIRRORED, "{plain_hash:#018x}");
+        // With smooth outlines (the default): the golden art's cleared
+        // circles are outlines, so their edges are new.
+        let items = golden_items();
+        let sheet = compose_sheet(&items, 100.0, true).unwrap();
+        let sheet_hash = fnv(fnv(seed, &sheet.header.encode()), &sheet.data);
+        assert_eq!(sheet_hash, SHEET_SMOOTH, "{sheet_hash:#018x}");
     }
 }

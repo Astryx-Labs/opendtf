@@ -139,7 +139,8 @@ use textart::TextSpec;
 /// Canvas points per millimetre shown as "100 %".
 pub const ZOOM_100: f32 = 1.6;
 pub const ZOOM_MIN: f32 = 0.1;
-pub const ZOOM_MAX: f32 = 8.0;
+/// 3200 % (like common design apps): edges can be judged pixel by pixel.
+pub const ZOOM_MAX: f32 = ZOOM_100 * 32.0;
 /// White underbase modes (vendor parity), in [`WhiteMode::ALL`] order.
 pub const WHITE_MODES: [&str; 6] = [
     "Under any colored pixel",
@@ -1419,6 +1420,9 @@ pub struct State {
     /// The status bar's zoom % field and its presets menu.
     pub zoom_field: NumberFieldState,
     pub zoom_menu: bool,
+    /// The full-resolution crops shown at high zoom, one per item on screen
+    /// (filled while drawing; see `view::hires_crop`).
+    pub hires: std::sync::Mutex<std::collections::HashMap<usize, crate::view::HiresCrop>>,
     /// X, Y, W, H fields for the selected item, in display units.
     pub fields: [NumberFieldState; 4],
     pub gesture: Option<Gesture>,
@@ -1752,6 +1756,7 @@ impl Default for State {
             help: None,
             zoom_field: NumberFieldState::new(None),
             zoom_menu: false,
+            hires: Default::default(),
             msg_seen: None,
             msg_log: Vec::new(),
             msg_unread: false,
@@ -5976,6 +5981,7 @@ impl State {
             builtin_color: self.builtin_color(),
             builtin_scale: self.builtin_scale(),
             three_drops: self.print_mode().drops == 3,
+            smooth_edges: true,
         }
     }
 
@@ -8494,6 +8500,44 @@ mod tests {
                 "{view:?}: centered: {left} {right}"
             );
         }
+    }
+
+    /// Zoom goes to 3200 %; past the display copy's resolution the Image
+    /// view shows a crisp full-resolution crop of only the part on screen.
+    #[test]
+    fn high_zoom_shows_the_designs_own_pixels() {
+        let mut s = State::default();
+        let img = image::RgbaImage::from_fn(3200, 2000, |x, y| {
+            image::Rgba([(x % 256) as u8, (y % 256) as u8, 90, 255])
+        });
+        s.items.push(Item::new("big.png", img, 120.0));
+        s.items[0].x_mm = 10.0;
+        s.items[0].y_mm = 10.0;
+        s.items[0].process_now();
+        s.original_view = true;
+        s.view_size = [1200.0, 800.0];
+        s.set_zoom_pct(Some(5000.0));
+        assert!((s.zoom - ZOOM_MAX).abs() < 1e-4, "capped at 3200 %");
+        assert!((ZOOM_MAX / ZOOM_100 - 32.0).abs() < 1e-4);
+        let render = |s: State| {
+            let mut rt =
+                rune::Runtime::new(s, view::view, (1200.0, 800.0), rune::Env::new(true, 1.0));
+            rt.frame(1.0 / 60.0);
+            rt.elements()
+                .into_iter()
+                .any(|e| e.key.as_deref() == Some("hires-0"))
+        };
+        // At 100 % the display copy is enough.
+        let mut a = State::default();
+        a.items.push(s.items[0].clone());
+        a.original_view = true;
+        a.view_size = [1200.0, 800.0];
+        a.set_zoom_pct(Some(100.0));
+        assert!(!render(a), "no crop at 100 %");
+        // At 1600 % over the design: a crop, bounded to what's on screen.
+        s.set_zoom_pct(Some(1600.0));
+        s.pan = crate::pan::center_on([40.0, 30.0], s.zoom, s.view_size, s.ruler_w());
+        assert!(render(s), "a full-resolution crop at 1600 %");
     }
 
     /// Both film guards shade the canvas and bound the printable width;

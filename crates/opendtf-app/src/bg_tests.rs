@@ -502,3 +502,70 @@ fn dachshund_areas_clear_the_floor_but_keep_the_collar_lining() {
     assert!(buckle < 0.01, "buckle {buckle}");
     assert!(lining < 0.05, "collar lining {lining}");
 }
+
+/// An anti-aliased red disc on light gray (a logo exported with its
+/// background), 4×4 supersampled.
+fn logo() -> RgbaImage {
+    let (bg, fg) = ([225.0f32, 228.0, 232.0], [200.0f32, 30.0, 40.0]);
+    RgbaImage::from_fn(120, 120, |x, y| {
+        let mut c = 0.0;
+        for sy in 0..4 {
+            for sx in 0..4 {
+                let (px, py) = (
+                    x as f32 + (sx as f32 + 0.5) / 4.0,
+                    y as f32 + (sy as f32 + 0.5) / 4.0,
+                );
+                if ((px - 60.0).powi(2) + (py - 60.0).powi(2)).sqrt() < 45.0 {
+                    c += 1.0 / 16.0;
+                }
+            }
+        }
+        let m = |i: usize| (fg[i] * c + bg[i] * (1.0 - c)).round() as u8;
+        Rgba([m(0), m(1), m(2), 255])
+    })
+}
+
+/// 1.12.5 refines the cutout's edge: the ghost-pixel check still finds
+/// none on the clean result (every pixel fully opaque or fully clear).
+#[test]
+fn a_refined_cutout_has_no_ghost_pixels() {
+    let mut s = State::default();
+    s.items.push(Item::new("logo.png", logo(), 40.0));
+    s.select(Some(0));
+    s.set_tool(Tool::RemoveBg);
+    s.remove_bg_at(0, 0.02, 0.02, true, false);
+    crate::scenes::render_all_now(&mut s);
+    assert!(
+        s.items[0].image.pixels().any(|p| p.0[3] == 0),
+        "background cleared"
+    );
+    assert_eq!(s.items[0].semi_px, 0);
+}
+
+/// The preview is the print job at a lower dpi: it smooths outlines the
+/// same way (a cutout's preview differs from 1.12.4's raster), so the
+/// canvas shows what prints.
+#[test]
+fn the_preview_smooths_outlines_like_the_print() {
+    let mut img = logo();
+    for p in img.pixels_mut() {
+        if p.0[0] > 210 {
+            p.0[3] = 0;
+        }
+    }
+    // 120 px over 80 mm: 38 px/in, smoothed when printed.
+    let s = crate::render::Settings {
+        width_mm: 80.0,
+        ..Default::default()
+    };
+    let on = crate::render::render(&img, s.clone()).unwrap();
+    let off = crate::render::render(
+        &img,
+        crate::render::Settings {
+            smooth_edges: false,
+            ..s
+        },
+    )
+    .unwrap();
+    assert_ne!(on.garment.data, off.garment.data);
+}

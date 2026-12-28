@@ -85,6 +85,7 @@ impl State {
             builtin_color: self.builtin_color(),
             builtin_scale: self.builtin_scale(),
             three_drops: self.print_mode().drops == 3,
+            smooth_edges: true,
         };
         if self.lpi.test.ink == Ink::CmykGray {
             // No white: as the sheet's White off does it.

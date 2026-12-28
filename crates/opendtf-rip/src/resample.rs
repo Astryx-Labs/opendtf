@@ -68,8 +68,42 @@ fn taps(src: u32, dst: u32) -> Vec<Taps> {
 /// 1 = gray) onto `nw × nh`, optionally mirrored left–right, produced any
 /// band of output rows at a time. Every row is byte-identical to
 /// `imageops::resize(.., FilterType::Triangle)` (+ `flip_horizontal`).
+/// A resampler's source pixels: borrowed, or shared with a cache.
+pub enum Src<'a> {
+    Borrowed(&'a [u8]),
+    Shared(std::sync::Arc<Vec<u8>>),
+}
+
+impl std::ops::Deref for Src<'_> {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Src::Borrowed(s) => s,
+            Src::Shared(s) => s,
+        }
+    }
+}
+
+impl<'a> From<&'a [u8]> for Src<'a> {
+    fn from(s: &'a [u8]) -> Self {
+        Src::Borrowed(s)
+    }
+}
+
+impl<'a> From<&'a Vec<u8>> for Src<'a> {
+    fn from(s: &'a Vec<u8>) -> Self {
+        Src::Borrowed(s)
+    }
+}
+
+impl From<std::sync::Arc<Vec<u8>>> for Src<'_> {
+    fn from(s: std::sync::Arc<Vec<u8>>) -> Self {
+        Src::Shared(s)
+    }
+}
+
 pub struct Resampler<'a, const C: usize> {
-    src: &'a [u8],
+    src: Src<'a>,
     sw: usize,
     sh: usize,
     nw: usize,
@@ -81,7 +115,8 @@ pub struct Resampler<'a, const C: usize> {
 
 impl<'a, const C: usize> Resampler<'a, C> {
     /// `src` is `sw × sh` pixels of `C` bytes, row-major.
-    pub fn new(src: &'a [u8], sw: u32, sh: u32, nw: u32, nh: u32, mirror: bool) -> Self {
+    pub fn new(src: impl Into<Src<'a>>, sw: u32, sh: u32, nw: u32, nh: u32, mirror: bool) -> Self {
+        let src = src.into();
         assert_eq!(src.len(), sw as usize * sh as usize * C, "source size");
         // `imageops::resize` copies when the size is unchanged and returns
         // black when the source is empty; no taps are needed then.

@@ -144,7 +144,7 @@ pub fn area_mask(img: &RgbaImage, a: &BgArea) -> Mask {
 }
 
 /// A fingerprint of the image's pixels (xxHash64-style lanes).
-fn fingerprint(img: &RgbaImage) -> u64 {
+pub(crate) fn fingerprint(img: &RgbaImage) -> u64 {
     const P1: u64 = 0x9E37_79B1_85EB_CA87;
     const P2: u64 = 0xC2B2_AE3D_27D4_EB4F;
     let round = |acc: u64, x: u64| {
@@ -298,10 +298,89 @@ pub fn clear(img: &mut RgbaImage, areas: &[BgArea]) {
     if w == 0 || h == 0 || areas.is_empty() {
         return;
     }
+    let src = img.clone();
+    let all = clear_hard(img, areas);
+    refine_edges(&src, img, &all, areas);
+}
+
+/// Every pixel in any area's region cleared (alpha 0), nothing else
+/// changed: the region rule, as it has been since areas (1.3). Returns the
+/// region.
+fn clear_hard(img: &mut RgbaImage, areas: &[BgArea]) -> Mask {
     let all = union(img, areas);
     for (i, p) in img.as_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
         if all.get(i) {
             p[3] = 0;
+        }
+    }
+    all
+}
+
+/// Kept pixels this close to a cleared one are edge pixels: anti-aliasing
+/// blended them with the background.
+const EDGE_BAND: i64 = 2;
+
+/// The edge of a cutout: each kept pixel within [`EDGE_BAND`] of the
+/// cleared region is a blend of the art and the background. Its share of
+/// art (projected between the background color and the most distinct art
+/// color nearby) decides it: under half is background (cleared), otherwise
+/// it keeps the art's color with the background's tint taken out. Pixels
+/// stay fully opaque or fully clear, and the outline follows the blend
+/// rather than the tolerance's pixel steps.
+fn refine_edges(src: &RgbaImage, img: &mut RgbaImage, all: &Mask, areas: &[BgArea]) {
+    let (w, h) = (src.width() as i64, src.height() as i64);
+    let px = src.as_raw().as_chunks::<4>().0;
+    let cleared = |x: i64, y: i64| all.get((y * w + x) as usize);
+    let kept = |x: i64, y: i64| !cleared(x, y) && px[(y * w + x) as usize][3] > 0;
+    let out = img.as_mut().as_chunks_mut::<4>().0;
+    let f = |p: &[u8; 4], i: usize| p[i] as f32;
+    for y in 0..h {
+        for x in 0..w {
+            if !kept(x, y) {
+                continue;
+            }
+            let window = |r: i64| {
+                (-r..=r)
+                    .flat_map(move |dy| (-r..=r).map(move |dx| (x + dx, y + dy)))
+                    .filter(|&(nx, ny)| nx >= 0 && ny >= 0 && nx < w && ny < h)
+            };
+            if !window(EDGE_BAND).any(|(nx, ny)| cleared(nx, ny)) {
+                continue;
+            }
+            let p = &px[(y * w + x) as usize];
+            // The background this edge was blended with: the nearest area's.
+            let Some(area) = areas.iter().min_by(|a, b| {
+                crate::edit::dist_pct(p, a.color).total_cmp(&crate::edit::dist_pct(p, b.color))
+            }) else {
+                continue;
+            };
+            let bg = area.color.map(|c| c as f32);
+            // The art's own color: the kept pixel nearby most unlike it.
+            let Some(art) = window(EDGE_BAND + 1)
+                .filter(|&(nx, ny)| kept(nx, ny))
+                .map(|(nx, ny)| &px[(ny * w + nx) as usize])
+                .max_by(|a, b| {
+                    crate::edit::dist_pct(*a, area.color)
+                        .total_cmp(&crate::edit::dist_pct(*b, area.color))
+                })
+            else {
+                continue;
+            };
+            let d: [f32; 3] = std::array::from_fn(|i| f(art, i) - bg[i]);
+            let dd: f32 = d.iter().map(|v| v * v).sum();
+            // Too little contrast to tell art from background: leave it.
+            if crate::edit::dist_pct(art, area.color) < area.tolerance.max(4.0) * 1.5 || dd <= 0.0 {
+                continue;
+            }
+            let a = ((0..3).map(|i| (f(p, i) - bg[i]) * d[i]).sum::<f32>() / dd).clamp(0.0, 1.0);
+            let o = &mut out[(y * w + x) as usize];
+            if a < 0.5 {
+                o[3] = 0;
+            } else {
+                for i in 0..3 {
+                    o[i] = (bg[i] + (f(p, i) - bg[i]) / a).round().clamp(0.0, 255.0) as u8;
+                }
+            }
         }
     }
 }
@@ -420,6 +499,8 @@ mod tests {
     }
 
     #[test]
+    /// The region an area clears is the old single-color removal's, byte
+    /// for byte (1.12.5 then refines the edge: [`refine_edges`]).
     fn one_area_renders_byte_identically_to_the_old_single_color_removal() {
         for (salt, (w, h)) in [(1, (64, 48)), (2, (97, 131)), (3, (1, 40)), (4, (300, 200))] {
             let img = art(w, h, salt);
@@ -430,7 +511,7 @@ mod tests {
                             let mut old = img.clone();
                             legacy_remove_bg(&mut old, color, tol, mode, seed);
                             let mut new = img.clone();
-                            remove_bg(&mut new, &RemoveBg::one(area(color, tol, mode, seed)));
+                            clear_hard(&mut new, &[area(color, tol, mode, seed)]);
                             assert!(
                                 old.as_raw() == new.as_raw(),
                                 "{w}×{h} {mode:?} {seed:?} tol {tol} {color:?}"
@@ -456,19 +537,21 @@ mod tests {
         both.push(b);
         both.push(c);
         let mut out = img.clone();
-        remove_bg(&mut out, &both);
+        clear_hard(&mut out, both.areas());
         for (i, p) in out.pixels().enumerate() {
             let want = ma.get(i) || mb.get(i) || mc.get(i);
             let src = img.as_raw()[i * 4 + 3];
             assert_eq!(p.0[3], if want { 0 } else { src }, "pixel {i}");
         }
-        // Order doesn't matter, and the colors stay (only alpha changes).
-        let mut rev = img.clone();
-        remove_bg(&mut rev, &RemoveBg::from_areas(&[c, b, a]).unwrap());
-        assert_eq!(rev.as_raw(), out.as_raw());
+        // The region clears only alpha.
         for (p, q) in out.pixels().zip(img.pixels()) {
             assert_eq!(p.0[..3], q.0[..3]);
         }
+        // With the edge refined, order still doesn't matter.
+        let (mut fwd, mut rev) = (img.clone(), img.clone());
+        remove_bg(&mut fwd, &both);
+        remove_bg(&mut rev, &RemoveBg::from_areas(&[c, b, a]).unwrap());
+        assert_eq!(rev.as_raw(), fwd.as_raw());
     }
 
     #[test]
@@ -679,5 +762,63 @@ mod tests {
         let mt = masks(&flat, &a);
         assert_eq!((mt[0].w, mt[0].h), (360, 300));
         assert_eq!(*mt[0], area_mask(&flat, &a[0]));
+    }
+
+    /// An anti-aliased logo on a flat background: the edge pixels blended
+    /// with the background are decided by their share of art (under half:
+    /// cleared), the kept ones lose the background's tint, and every pixel
+    /// stays fully opaque or fully clear (no ghost pixels).
+    #[test]
+    fn a_cutout_edge_follows_the_blend_without_a_tinted_rim() {
+        let (bg, fg) = ([225.0f32, 228.0, 232.0], [200.0f32, 30.0, 40.0]);
+        // A disc of radius 30, 4×4 supersampled.
+        let cover = |x: u32, y: u32| {
+            let mut c = 0.0;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let (px, py) = (
+                        x as f32 + (sx as f32 + 0.5) / 4.0,
+                        y as f32 + (sy as f32 + 0.5) / 4.0,
+                    );
+                    if ((px - 40.0).powi(2) + (py - 40.0).powi(2)).sqrt() < 30.0 {
+                        c += 1.0 / 16.0;
+                    }
+                }
+            }
+            c
+        };
+        let img = RgbaImage::from_fn(80, 80, |x, y| {
+            let c = cover(x, y);
+            let m = |i: usize| (fg[i] * c + bg[i] * (1.0 - c)).round() as u8;
+            image::Rgba([m(0), m(1), m(2), 255])
+        });
+        let mut out = img.clone();
+        remove_bg(
+            &mut out,
+            &RemoveBg::one(area([225, 228, 232], 12.0, BgMode::Flood, None)),
+        );
+        assert_eq!(crate::edit::semi_transparent(&out), 0, "no ghost pixels");
+        let (mut kept_area, mut want_area) = (0.0f32, 0.0f32);
+        for y in 0..80 {
+            for x in 0..80 {
+                let p = out.get_pixel(x, y).0;
+                want_area += cover(x, y);
+                if p[3] == 255 {
+                    kept_area += 1.0;
+                    // No pink rim: every kept pixel has the art's color.
+                    let d = (0..3)
+                        .map(|i| (p[i] as f32 - fg[i]).abs())
+                        .fold(0.0, f32::max);
+                    assert!(d <= 12.0, "({x}, {y}) {p:?}");
+                } else {
+                    assert!(cover(x, y) <= 0.55, "({x}, {y}) cleared at {}", cover(x, y));
+                }
+            }
+        }
+        // The cutout's area is the disc's (within half a pixel all round).
+        assert!(
+            (kept_area - want_area).abs() < 2.0 * std::f32::consts::PI * 30.0 * 0.5,
+            "{kept_area} vs {want_area}"
+        );
     }
 }

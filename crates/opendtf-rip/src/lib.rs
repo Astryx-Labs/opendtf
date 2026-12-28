@@ -12,6 +12,7 @@ pub mod builtin_m1630_pro1080;
 pub mod builtin_m1630_pro_sml1080;
 pub mod choke_sheet;
 pub mod color;
+pub mod edges;
 pub mod edit;
 pub mod export;
 pub mod filters;

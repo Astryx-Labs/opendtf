@@ -2241,11 +2241,26 @@ fn placed(i: usize, it: &Item, s: &State) -> [El; 3] {
             Cursor::Pointer
         });
     body = match item_pixels(s, i, it) {
-        Some(p) => body.pixels_fit(p, SurfaceFit::Fill),
+        Some(p) => {
+            // Past one image pixel per screen point, show pixels as squares
+            // (nearest neighbor), not a blurred upscale.
+            let b = body.pixels_fit(p, SurfaceFit::Fill);
+            if w > p.size().0 as f32 * 1.5 {
+                b.image_filter(rune::ImageFilter::Nearest)
+            } else {
+                b
+            }
+        }
         None => body
             .fill(c(0x2f333c))
             .pixels_fit(&it.thumb, SurfaceFit::Fit),
     };
+    // The design's own pixels where the display copy is coarser than the
+    // screen (Image view and editing tools): a full-resolution crop of the
+    // part on screen only.
+    if let Some(crop) = hires_crop(s, i, it, [x, y, w, h]) {
+        body = body.child(crop);
+    }
     let body = body.on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
         let z = s.zoom;
         let (u, v) = (d.x / d.w.max(1.0), d.y / d.h.max(1.0));
@@ -4305,6 +4320,15 @@ fn zoom_controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         }))
         .child(entry("zoom-400", "400 %", "", |s| {
             s.set_zoom_pct(Some(400.0))
+        }))
+        .child(entry("zoom-800", "800 %", "", |s| {
+            s.set_zoom_pct(Some(800.0))
+        }))
+        .child(entry("zoom-1600", "1600 %", "", |s| {
+            s.set_zoom_pct(Some(1600.0))
+        }))
+        .child(entry("zoom-3200", "3200 %", "", |s| {
+            s.set_zoom_pct(Some(3200.0))
         }));
     let presets = Popover::new("zoom-menu")
         .trigger(trigger)
@@ -4676,5 +4700,92 @@ fn far_guard_banner(s: &State, k: &Kit) -> Option<El> {
                     .build(k)
                     .key("far-guard-none"),
             ),
+    )
+}
+
+/// A full-resolution crop of an item's working image, for high zoom.
+pub struct HiresCrop {
+    /// The image it was cut from (by address) and the crop, image pixels.
+    key: (usize, [u32; 4]),
+    px: rune::Pixels,
+}
+
+/// Image pixels per crop tile edge: crops snap to this grid, so panning
+/// re-cuts only when the view crosses a tile.
+const HIRES_TILE: u32 = 256;
+/// The largest crop cut (pixels per side); beyond it the display copy shows.
+const HIRES_MAX: u32 = 4096;
+
+/// At high zoom in the Image view (or with an editing tool), the part of
+/// item `i` on screen from its full-resolution working image, nearest
+/// neighbor; `None` when the display copy is already sharp enough.
+fn hires_crop(s: &State, i: usize, it: &Item, r: [f32; 4]) -> Option<El> {
+    if !s.shows_image() || s.compare.mode == crate::compare::Compare::Before {
+        return None;
+    }
+    let img = &it.image;
+    let (iw, ih) = (img.width(), img.height());
+    if iw == 0 || ih == 0 || it.art.size().0 >= iw {
+        return None;
+    }
+    let [x, y, w, h] = r;
+    // Only when the display copy is upscaled on screen.
+    if w <= it.art.size().0 as f32 * 1.25 {
+        return None;
+    }
+    // The item's on-screen part, in image pixels.
+    let o = s.sheet_origin();
+    let [vw, vh] = s.view_size;
+    let (vw, vh) = if vw > 0.0 && vh > 0.0 {
+        (vw, vh)
+    } else {
+        (1440.0, 900.0)
+    };
+    let (sx, sy) = (o[0] + x, o[1] + y);
+    let u0 = ((0.0 - sx) / w).clamp(0.0, 1.0);
+    let u1 = ((vw - sx) / w).clamp(0.0, 1.0);
+    let v0 = ((0.0 - sy) / h).clamp(0.0, 1.0);
+    let v1 = ((vh - sy) / h).clamp(0.0, 1.0);
+    if u1 <= u0 || v1 <= v0 {
+        return None;
+    }
+    let t = HIRES_TILE;
+    let snap_lo = |f: f32, n: u32| ((f * n as f32) as u32 / t).saturating_sub(1) * t;
+    let snap_hi = |f: f32, n: u32| {
+        (((f * n as f32).ceil() as u32).div_ceil(t) + 1)
+            .saturating_mul(t)
+            .min(n)
+    };
+    let (cx0, cx1) = (snap_lo(u0, iw), snap_hi(u1, iw));
+    let (cy0, cy1) = (snap_lo(v0, ih), snap_hi(v1, ih));
+    if cx1 <= cx0 || cy1 <= cy0 || cx1 - cx0 > HIRES_MAX || cy1 - cy0 > HIRES_MAX {
+        return None;
+    }
+    let key = (std::sync::Arc::as_ptr(img) as usize, [cx0, cy0, cx1, cy1]);
+    let mut cache = s.hires.lock().ok()?;
+    let px = match cache.get(&i) {
+        Some(c) if c.key == key => c.px.clone(),
+        _ => {
+            let crop =
+                image::imageops::crop_imm(img.as_ref(), cx0, cy0, cx1 - cx0, cy1 - cy0).to_image();
+            let px = rune::Pixels::from_rgba(crop.width(), crop.height(), crop.into_raw());
+            cache.insert(
+                i,
+                HiresCrop {
+                    key,
+                    px: px.clone(),
+                },
+            );
+            px
+        }
+    };
+    let (fx, fy) = (w / iw as f32, h / ih as f32);
+    Some(
+        el().key(format!("hires-{i}"))
+            .absolute(cx0 as f32 * fx, cy0 as f32 * fy)
+            .size((cx1 - cx0) as f32 * fx, (cy1 - cy0) as f32 * fy)
+            .pixels_fit(&px, SurfaceFit::Stretch)
+            .image_filter(rune::ImageFilter::Nearest)
+            .inert(),
     )
 }

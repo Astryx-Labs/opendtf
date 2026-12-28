@@ -50,6 +50,9 @@ pub struct Settings {
     pub builtin_scale: f32,
     /// Three drop sizes on K C M Y (the M1630 Pro's 720 × 1080 SML).
     pub three_drops: bool,
+    /// Smooth outlines at print resolution (always on; off reproduces
+    /// 1.12.4's raster for the locked tests).
+    pub smooth_edges: bool,
 }
 
 /// The built-in color model for a printer profile's `[color] builtin`.
@@ -81,6 +84,7 @@ impl Default for Settings {
             builtin_color: BuiltinColor::M1630,
             builtin_scale: 1.0,
             three_drops: false,
+            smooth_edges: true,
         }
     }
 }
@@ -248,6 +252,7 @@ pub fn job_options(s: &Settings, dpi_x: u32, dpi_y: u32) -> JobOptions {
         opt.ink_volume = opt.ink_volume.map(|v| v * s.builtin_scale);
     }
     opt.white_screen = s.white_screen;
+    opt.smooth_edges = s.smooth_edges;
     opt
 }
 

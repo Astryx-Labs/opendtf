@@ -53,6 +53,9 @@ pub struct JobOptions {
     /// Halftoned white underbase: screen the white plane (after mode,
     /// choke, spread and calibration). `None` = solid white, as before.
     pub white_screen: Option<underbase::WhiteScreen>,
+    /// Smooth outlines at print resolution ([`crate::edges`]). Always on in
+    /// the app; off reproduces the raster of 1.12.4 and earlier (tests).
+    pub smooth_edges: bool,
     /// ICC color management. `None` = the built-in conversion chosen by
     /// [`Self::builtin_color`]. With a profile, `gcr` and `ink_limit` are
     /// unused: the profile does black generation and the package's
@@ -108,6 +111,7 @@ impl Default for JobOptions {
                 ..Default::default()
             },
             white_screen: None,
+            smooth_edges: true,
             color: None,
             builtin_color: BuiltinColor::Naive,
         }
@@ -143,21 +147,43 @@ struct Band {
 pub struct ArtworkStage<'a> {
     art: resample::Resampler<'a, 4>,
     threshold: u8,
+    /// Outline pixels ([`crate::edges`]), on the output grid: cut at
+    /// [`crate::edges::EDGE_CUT`] instead of `threshold`.
+    zone: Option<resample::Resampler<'static, 1>>,
 }
 
 impl<'a> ArtworkStage<'a> {
     /// `img` resampled to `width × height`, optionally mirrored, dropping
     /// alpha at or below `threshold`.
     pub fn new(img: &'a RgbaImage, width: u32, height: u32, mirror: bool, threshold: u8) -> Self {
-        let art = resample::Resampler::<4>::new(
-            img.as_raw(),
-            img.width(),
-            img.height(),
-            width,
-            height,
-            mirror,
-        );
-        Self { art, threshold }
+        let smooth = crate::edges::applies(img.width(), img.height(), width, height);
+        Self::with_edges(img, width, height, mirror, threshold, smooth)
+    }
+
+    /// [`Self::new`], smoothing outlines when `smooth` ([`crate::edges`]).
+    pub fn with_edges(
+        img: &'a RgbaImage,
+        width: u32,
+        height: u32,
+        mirror: bool,
+        threshold: u8,
+        smooth: bool,
+    ) -> Self {
+        let (sw, sh) = img.dimensions();
+        match smooth.then(|| crate::edges::prepare_cached(img)).flatten() {
+            Some(p) => Self {
+                art: resample::Resampler::<4>::new(p.rgba, sw, sh, width, height, mirror),
+                threshold,
+                zone: Some(resample::Resampler::<1>::new(
+                    p.zone, sw, sh, width, height, mirror,
+                )),
+            },
+            None => Self {
+                art: resample::Resampler::<4>::new(img.as_raw(), sw, sh, width, height, mirror),
+                threshold,
+                zone: None,
+            },
+        }
     }
 
     /// Output rows from `y0` (RGBA, whole rows) into `out`. Resampling
@@ -165,8 +191,23 @@ impl<'a> ArtworkStage<'a> {
     /// the threshold becomes fully transparent.
     pub fn rows(&self, y0: usize, out: &mut [u8]) {
         self.art.rows(y0, out);
-        for p in out.as_chunks_mut::<4>().0 {
-            if p[3] <= self.threshold {
+        let Some(zone) = &self.zone else {
+            for p in out.as_chunks_mut::<4>().0 {
+                if p[3] <= self.threshold {
+                    p[3] = 0;
+                }
+            }
+            return;
+        };
+        let mut z = vec![0u8; out.len() / 4];
+        zone.rows(y0, &mut z);
+        for (p, z) in out.as_chunks_mut::<4>().0.iter_mut().zip(z) {
+            let cut = if z > 0 {
+                crate::edges::EDGE_CUT
+            } else {
+                self.threshold
+            };
+            if p[3] <= cut {
                 p[3] = 0;
             }
         }
@@ -189,7 +230,11 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
     let rows = (height_in * opt.dpi_y as f32).round().max(1.0) as u32;
     let (w, h) = (width_px as usize, rows as usize);
     let threshold = opt.underbase.alpha_threshold;
-    let art = ArtworkStage::new(img, width_px, rows, opt.mirror, threshold);
+    // Smoothed by the art's own resolution, not the output's, so the
+    // preview (the same job at a lower dpi) shows what prints.
+    let ppi = img.width() as f32 / (opt.width_mm / 25.4).max(1e-3);
+    let smooth = opt.smooth_edges && crate::edges::smooths_at(ppi);
+    let art = ArtworkStage::with_edges(img, width_px, rows, opt.mirror, threshold, smooth);
     let device_rows = |y0: usize, out: &mut [u8]| art.rows(y0, out);
 
     // White. Spot and inverse white come from a mask at the artwork's
@@ -691,38 +736,51 @@ mod tests {
     #[test]
     fn builtin_conversion_is_locked() {
         let img = test_card();
-        let vendor = build_job(
-            &img,
-            &JobOptions {
+        let run = |smooth_edges: bool| {
+            let vendor = build_job(
+                &img,
+                &JobOptions {
+                    width_mm: 30.0,
+                    smooth_edges,
+                    ..Default::default()
+                },
+            );
+            let mut app = JobOptions {
                 width_mm: 30.0,
+                mirror: false,
+                dot_max: 0.8,
+                cmyk_drops: CmykDrops::SmallLarge,
+                ink_volume: [1.1, 0.9, 1.0, 1.2],
+                smooth_edges,
                 ..Default::default()
-            },
-        );
-        let mut app = JobOptions {
-            width_mm: 30.0,
-            mirror: false,
-            dot_max: 0.8,
-            cmyk_drops: CmykDrops::SmallLarge,
-            ink_volume: [1.1, 0.9, 1.0, 1.2],
-            ..Default::default()
+            };
+            app.underbase.dark_reduce = 0.5;
+            app.underbase.black_knockout = 25;
+            let app = build_job(&img, &app);
+            let fill = build_job(
+                &img,
+                &JobOptions {
+                    width_mm: 30.0,
+                    white_mode: underbase::WhiteMode::FillAll,
+                    smooth_edges,
+                    ..Default::default()
+                },
+            );
+            [fnv(&vendor), fnv(&app), fnv(&fill)]
         };
-        app.underbase.dark_reduce = 0.5;
-        app.underbase.black_knockout = 25;
-        let app = build_job(&img, &app);
-        let fill = build_job(
-            &img,
-            &JobOptions {
-                width_mm: 30.0,
-                white_mode: underbase::WhiteMode::FillAll,
-                ..Default::default()
-            },
-        );
-        assert_eq!(
-            [fnv(&vendor), fnv(&app), fnv(&fill)],
-            LOCKED,
-            "the built-in conversion changed"
-        );
+        assert_eq!(run(false), LOCKED, "the built-in conversion changed");
+        let got = run(true);
+        assert_eq!(got, LOCKED_SMOOTH, "smooth outlines changed: {got:#018x?}");
     }
+
+    /// [`builtin_conversion_is_locked`] with smooth outlines (1.12.5): the
+    /// card's cleared corner is an outline, so its edge is new; with
+    /// `smooth_edges` off every byte is still [`LOCKED`].
+    const LOCKED_SMOOTH: [u64; 3] = [
+        0x24d8_5645_0cab_d12e,
+        0xdaed_b508_8725_8a31,
+        0xb10e_fea0_ccae_2545,
+    ];
 
     /// Hashes of [`app_pipeline_is_locked`], locked before the RIP was
     /// parallelized (print output must stay byte-identical).
@@ -732,6 +790,17 @@ mod tests {
         0xc3de_57f2_c7b6_48f7,
         0xa78e_2934_9e91_3f5a,
         0xeb7c_4287_19f8_1d55,
+    ];
+
+    /// [`app_pipeline_is_locked`] with smooth outlines (1.12.5): the card's
+    /// cleared corner is an outline; with `smooth_edges` off every byte is
+    /// still [`PIPELINE_LOCKED`].
+    const PIPELINE_SMOOTH: [u64; 5] = [
+        0xd062_fa50_a947_80b7,
+        0xba3e_4e7d_4ea7_4453,
+        0x316f_c867_95d3_ee21,
+        0x083e_8eb4_e5ea_e39c,
+        0xd48e_0fbc_20cf_0717,
     ];
 
     /// The app's pipeline (fitted M1630 conversion, small + large drops,
@@ -765,9 +834,24 @@ mod tests {
             white_mode: underbase::WhiteMode::Inverse,
             ..base.clone()
         };
-        let got =
-            [&base, &dark, &small, &icc, &JobOptions::default()].map(|o| fnv(&build_job(&img, o)));
+        let run = |smooth_edges: bool| {
+            [&base, &dark, &small, &icc, &JobOptions::default()].map(|o| {
+                fnv(&build_job(
+                    &img,
+                    &JobOptions {
+                        smooth_edges,
+                        ..o.clone()
+                    },
+                ))
+            })
+        };
+        let got = run(false);
         assert_eq!(got, PIPELINE_LOCKED, "print output changed: {got:#018x?}");
+        let got = run(true);
+        assert_eq!(
+            got, PIPELINE_SMOOTH,
+            "smooth outlines changed: {got:#018x?}"
+        );
     }
 
     /// With a profile loaded, the job uses it: a generic CMYK profile (made in
