@@ -152,6 +152,7 @@ impl State {
             white_screen: self.print.white_screen,
             builtin_color: self.builtin_color(),
             builtin_scale: self.builtin_scale(),
+            three_drops: self.print_mode().drops == 3,
         };
         if s.white_mode == opendtf_rip::underbase::WhiteMode::SpotChannel {
             s.white_mode = opendtf_rip::underbase::WhiteMode::UnderColor;

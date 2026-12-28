@@ -430,6 +430,39 @@ mod tests {
         assert!(line.contains("less white under darks off"), "{line}");
     }
 
+    /// Drop sizes: offered only on the M1630 Pro at 720 × 1080; 2 by default
+    /// (today's output); 3 makes the mode SML, its own built-in and the
+    /// dialog's "· 3 drops"; kept with the sheet; ignored where not offered.
+    #[test]
+    fn drop_sizes_are_offered_on_the_pro_at_1080_only() {
+        use opendtf_protocol::mode::{ML_720X1080, ML_720X1440, SML_720X1080};
+        use opendtf_protocol::printers::ColorBuiltin;
+        let mut s = State::new();
+        s.set_printer_model(PrinterModel::Pro);
+        assert!(!s.offers_three_drops(), "not at 1440");
+        s.set_resolution(1080);
+        assert!(s.offers_three_drops());
+        assert_eq!(s.print_mode(), ML_720X1080, "2 by default");
+        s.set_drop_sizes(true);
+        assert_eq!(
+            (s.print_mode(), s.job_weave().mode),
+            (SML_720X1080, SML_720X1080)
+        );
+        assert_eq!(s.color_builtin(), ColorBuiltin::M1630ProSml1080);
+        let f = s.project_file(None, crate::project::Embed::Never).unwrap();
+        assert!(f.sheet.print.three_drops, "saved with the sheet");
+        s.set_resolution(1440);
+        assert_eq!(s.print_mode(), ML_720X1440, "ignored at 1440");
+        assert!(!s.offers_three_drops());
+        s.set_printer_model(PrinterModel::Original);
+        s.set_resolution(1080);
+        assert!(!s.offers_three_drops(), "not on the original");
+        assert_eq!(s.print_mode(), ML_720X1080);
+        let mut plan = crate::print::Plan::example(10);
+        plan.mode = SML_720X1080;
+        assert!(s.job_log_line(&plan).contains("720 × 1080 dpi, 3 drops"));
+    }
+
     /// The resolution: each printer's default (the Pro 1440, the original
     /// 1080), a choice kept per sheet, one the printer doesn't offer
     /// ignored; the weave, the built-in color and the job follow it.

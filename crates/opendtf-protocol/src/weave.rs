@@ -1130,8 +1130,12 @@ impl<'j, 'a> Weaver<'j, 'a> {
         let pass = pass_for(self.volume, n, xmin, xmax, width);
         let mut buf = pass.empty_buffer();
         for &(x, r, q, v) in &self.dots {
-            // 2 = small, 3 = large; 1 never occurs and is printed small.
-            let drop = if v == 3 { Drop::Large } else { Drop::Small };
+            // 1 = tiny (2.5 pl, the three-drop mode), 2 = small, 3 = large.
+            let drop = match v {
+                3 => Drop::Large,
+                2 => Drop::Small,
+                _ => Drop::Tiny,
+            };
             pass.set_dot(&mut buf, x, ROWS[r as usize], q as u32, drop);
         }
         Some(WeavePass { n, pass, buf })

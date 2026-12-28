@@ -132,9 +132,12 @@ impl HeadRow {
     }
 }
 
-/// Drop size: the two nozzle planes of the XP600 (value 2 = small, 3 = large).
+/// Drop size: the two nozzle planes of the XP600 (value 2 = small, 3 =
+/// large; 1 = the smallest, 2.5 pl, which only the three-drop mode uses:
+/// Colorbox's SML jobs, capture 019, plane 1 alone).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drop {
+    Tiny,
     Small,
     Large,
 }
@@ -286,8 +289,9 @@ impl Pass {
     pub fn set_dot(&self, buf: &mut [u8], x: u32, r: HeadRow, q: u32, drop: Drop) {
         let col = self.column_of(x, r);
         // Plane 0 (q) carries value bit 1, plane 1 (q + 180) value bit 0;
-        // small = 2 = plane 0 only, large = 3 = both.
+        // tiny = 1 = plane 1 only, small = 2 = plane 0 only, large = 3 = both.
         let planes: &[u32] = match drop {
+            Drop::Tiny => &[q + 180],
             Drop::Small => &[q],
             Drop::Large => &[q, q + 180],
         };
@@ -576,6 +580,36 @@ pub fn limit_writes() -> Vec<(u16, u8)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The three drop sizes on the wire (capture 019's SML job): tiny = value
+    /// 1 = plane 1 (q + 180) alone, small = plane 0 alone, large = both.
+    #[test]
+    fn a_tiny_drop_is_plane_one_alone() {
+        let p = Pass {
+            x0: 0,
+            x1: 64,
+            direction: Direction::Away,
+            origin: DEFAULT_ORIGIN,
+            speed: PrintSpeed::High,
+            home_adjust: 0,
+            model: crate::model::PrinterModel::Pro,
+        };
+        let bits = |d: Drop| {
+            let mut buf = p.empty_buffer();
+            p.set_dot(&mut buf, 10, HeadRow::C, 100, d);
+            buf
+        };
+        let (t, s, l) = (bits(Drop::Tiny), bits(Drop::Small), bits(Drop::Large));
+        let ones = |b: &[u8]| b.iter().map(|v| v.count_ones()).sum::<u32>();
+        assert_eq!((ones(&t), ones(&s), ones(&l)), (1, 1, 2));
+        // Large = tiny | small, and tiny and small never share a bit.
+        assert!(t.iter().zip(&s).all(|(a, b)| a & b == 0));
+        assert!(
+            l.iter()
+                .zip(t.iter().zip(&s))
+                .all(|(l, (a, b))| *l == a | b)
+        );
+    }
 
     /// The origin offset moves both directions' fire start (and so the
     /// pre-roll and run-out every bound check uses). Both M1630s have none:

@@ -816,6 +816,9 @@ pub struct Print {
     /// Resolution along the film, dpi (1080 or 1440): `None` = the printer
     /// profile's default mode. A value the printer doesn't offer is ignored.
     pub resolution: Option<u32>,
+    /// Drop sizes 3 (Output › Drop sizes): the 2.5 pl drop added on K C M Y
+    /// where the printer offers it (the M1630 Pro at 720 × 1080); else 2.
+    pub three_drops: bool,
 }
 
 impl Print {
@@ -851,6 +854,7 @@ impl Default for Print {
             white_screen: None,
             garment: None,
             resolution: None,
+            three_drops: false,
         }
     }
 }
@@ -2637,10 +2641,15 @@ impl State {
         let (n, d) = model.feed();
         let adj = feed_adjust();
         format!(
-            "job: {} passes, {} dpi, mirror {}, {}, feather {}, white {}, less white under \
+            "job: {} passes, {} dpi{}, mirror {}, {}, feather {}, white {}, less white under \
              darks {}, color {}, feed {n}/{d} steps per nozzle ({:.2} steps/mm){}",
             plan.passes,
             plan.mode.label(),
+            if plan.mode.drops == 3 {
+                ", 3 drops"
+            } else {
+                ""
+            },
             if self.print.mirror { "on" } else { "off" },
             plan.direction.label().to_lowercase(),
             plan.feather.label().to_lowercase(),
@@ -5937,6 +5946,7 @@ impl State {
             white_screen: self.print.white_screen,
             builtin_color: self.builtin_color(),
             builtin_scale: self.builtin_scale(),
+            three_drops: self.print_mode().drops == 3,
         }
     }
 
@@ -5968,10 +5978,33 @@ impl State {
     /// [`Self::print_mode`] for another sheet's print settings.
     pub fn mode_for(&self, print: &Print) -> opendtf_protocol::mode::PrintMode {
         let p = self.active_model().unwrap_or_default().printer();
-        print
+        let m = print
             .resolution
             .and_then(|y| p.modes.iter().copied().find(|m| m.dpi_y == y))
-            .unwrap_or(p.default_mode)
+            .unwrap_or(p.default_mode);
+        if print.three_drops && p.three_drop_modes.contains(&m) {
+            m.with_drops(3)
+        } else {
+            m
+        }
+    }
+
+    /// Whether the printer offers three drop sizes at the chosen resolution
+    /// (Output › Drop sizes is shown).
+    pub fn offers_three_drops(&self) -> bool {
+        let p = self.active_model().unwrap_or_default().printer();
+        p.three_drop_modes
+            .contains(&self.print_mode().with_drops(2))
+    }
+
+    /// Output › Drop sizes: 2 or 3 (saved with the sheet).
+    pub fn set_drop_sizes(&mut self, three: bool) {
+        self.set_print(|p| p.three_drops = three);
+        // The built-in color and the halftone follow.
+        for i in 0..self.items.len() {
+            self.enqueue(i);
+        }
+        self.sheet_changed();
     }
 
     /// The print modes the printer in use offers.

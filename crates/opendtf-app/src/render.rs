@@ -48,6 +48,8 @@ pub struct Settings {
     /// The built-in's inks scaled for the print mode's rows (1.0 when the
     /// model was made for it; 0.75 for a 720 × 1080 model at 1440).
     pub builtin_scale: f32,
+    /// Three drop sizes on K C M Y (the M1630 Pro's 720 × 1080 SML).
+    pub three_drops: bool,
 }
 
 /// The built-in color model for a printer profile's `[color] builtin`.
@@ -56,6 +58,7 @@ pub fn builtin_color_for(c: opendtf_protocol::printers::ColorBuiltin) -> Builtin
         opendtf_protocol::printers::ColorBuiltin::M1630Pro => BuiltinColor::M1630,
         opendtf_protocol::printers::ColorBuiltin::M1630Original => BuiltinColor::M1630Original,
         opendtf_protocol::printers::ColorBuiltin::M1630Pro1080 => BuiltinColor::M1630Pro1080,
+        opendtf_protocol::printers::ColorBuiltin::M1630ProSml1080 => BuiltinColor::M1630ProSml1080,
     }
 }
 
@@ -77,6 +80,7 @@ impl Default for Settings {
             white_screen: None,
             builtin_color: BuiltinColor::M1630,
             builtin_scale: 1.0,
+            three_drops: false,
         }
     }
 }
@@ -218,7 +222,9 @@ pub fn job_options(s: &Settings, dpi_x: u32, dpi_y: u32) -> JobOptions {
                 p.clone()
             }
         }),
-        cmyk_drops: if s.large_drops {
+        cmyk_drops: if s.three_drops {
+            CmykDrops::ThreeDrops
+        } else if s.large_drops {
             CmykDrops::SmallLarge
         } else {
             CmykDrops::SmallOnly

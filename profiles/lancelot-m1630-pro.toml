@@ -58,10 +58,13 @@ present = true
 # Two-drop modes; 720 × 1440 (8 passes) is the default.
 modes = ["720x1440", "720x1080"]
 default_mode = "720x1440"
+# 720 × 1080 may also print with three drop sizes (Colorbox SML).
+three_drops = ["720x1080"]
 
 [color]
-# One built-in per mode: 720 × 1440 and 720 × 1080.
-builtins = ["m1630-pro", "m1630-pro-1080"]
+# One built-in per mode: 720 × 1440, 720 × 1080 and 720 × 1080 with three
+# drop sizes.
+builtins = ["m1630-pro", "m1630-pro-1080", "m1630-pro-sml-1080"]
 
 [text]
 motion = "Pro speeds (High / Medium / Low)"

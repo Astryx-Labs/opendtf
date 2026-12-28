@@ -768,7 +768,12 @@ fn plan_rows(s: &State, p: &Plan) -> El {
         .children((!p.nozzle_check).then(|| {
             kv(
                 "Resolution",
-                format!("{} dpi · {} passes", p.mode.label(), p.mode.passes),
+                format!(
+                    "{} dpi · {} passes{}",
+                    p.mode.label(),
+                    p.mode.passes,
+                    if p.mode.drops == 3 { " · 3 drops" } else { "" }
+                ),
             )
         }))
         .children((!p.nozzle_check).then(|| {
@@ -3385,6 +3390,11 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                              equipment profile and the M1630 Pro's measured 720 × 1080 \
                              calibration, ink limits included. Load a profile to use your own."
                         }
+                        opendtf_protocol::printers::ColorBuiltin::M1630ProSml1080 => {
+                            "OpenDTF's built-in M1630 Pro profile for 720 × 1080 with three drop \
+                             sizes, fitted to the printer's own SML profile package, ink limits \
+                             included. Load the package (.pmm) to use it exactly."
+                        }
                         opendtf_protocol::printers::ColorBuiltin::M1630Pro1080 => {
                             "OpenDTF's built-in M1630 Pro profile for 720 × 1080, fitted to the \
                              printer's own 720 × 1080 profile package (about 1 ΔE from it on \
@@ -3652,6 +3662,7 @@ fn output(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         // ── Quality
         .child(view_kit::group_label("Quality"))
         .children(resolution_row(s))
+        .children(drop_sizes_row(s))
         .child(view_kit::segmented_row(
             "Feather",
             view_kit::Segmented::new(
@@ -4436,7 +4447,9 @@ fn resolution_row(s: &State) -> Option<El> {
         return None;
     }
     let labels: Vec<&'static str> = modes.iter().map(|m| m.label()).collect();
-    let at = modes.iter().position(|m| *m == s.print_mode());
+    let at = modes
+        .iter()
+        .position(|m| *m == s.print_mode().with_drops(2));
     let mut seg = view_kit::Segmented::new("resolution", &labels, at, move |s: &mut State, i| {
         let modes = s.print_modes();
         if let Some(m) = modes.get(i) {
@@ -4592,4 +4605,19 @@ fn hatch() -> &'static rune::Pixels {
         };
     }
     HATCH.with(|h| *h)
+}
+
+/// Output › Quality › Drop sizes (2 | 3), under Resolution: only where the
+/// printer offers three drop sizes (the M1630 Pro at 720 × 1080).
+fn drop_sizes_row(s: &State) -> Option<El> {
+    if !s.offers_three_drops() {
+        return None;
+    }
+    let at = Some((s.print_mode().drops == 3) as usize);
+    let seg = view_kit::Segmented::new("drop-sizes", &["2", "3"], at, |s: &mut State, i| {
+        s.set_drop_sizes(i == 1)
+    })
+    .help(0, "Small and large drops")
+    .help(1, "Adds the smallest drop for smoother light tones.");
+    Some(view_kit::segmented_row("Drop sizes", seg))
 }

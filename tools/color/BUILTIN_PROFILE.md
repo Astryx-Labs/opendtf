@@ -201,3 +201,9 @@ used). After the curves no color takes more than about 177 % ink or 0.6 K, so th
 `opendtf_rip::builtin_m1630_pro1080`, fitted exactly like section 3 to the Pro's ML 720×1080 package
 (sRGB → ISO Coated v2, Perceptual → its device link → its curves → its 200 % limit). Largest K 0.731.
 Pro knots. Check grid: mean ΔE2000 1.21, p95 2.57, max 4.84.
+
+## 8. The M1630 Pro at 720 × 1080 with three drop sizes
+
+`opendtf_rip::builtin_m1630_pro_sml1080`, fitted like section 7 to the Pro's SML 720×1080 package
+(the 2.5 pl drop added; its curves and 210 % limit). Largest K 0.56. Pro knots. Check grid: mean
+ΔE2000 1.21, p95 2.66, max 4.90.

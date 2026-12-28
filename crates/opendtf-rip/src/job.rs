@@ -17,6 +17,10 @@ pub enum CmykDrops {
     /// (≈ 7.5 pl). The tone is ink relative to the large drop, so solids get
     /// large drops and light tints small ones: smoother, denser photos.
     SmallLarge,
+    /// Four-level error diffusion over none / tiny (≈ 2.5 pl, wire 1) /
+    /// small / large: Colorbox's SML (capture 019), weights 1/3, 2/3, 1. Only
+    /// K C M Y; white keeps its levels.
+    ThreeDrops,
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +80,9 @@ pub enum BuiltinColor {
     /// OpenDTF's fitted M1630 Pro model for 720 × 1080 prints
     /// ([`crate::builtin_m1630_pro1080`]). Use with a 100 % `dot_max`.
     M1630Pro1080,
+    /// The same for 720 × 1080 with three drop sizes
+    /// ([`crate::builtin_m1630_pro_sml1080`]).
+    M1630ProSml1080,
 }
 
 impl Default for JobOptions {
@@ -108,8 +115,14 @@ impl Default for JobOptions {
 }
 
 /// Halftone level index (0 = none, 1 = small, 2 = large) to the on-wire 2-bit
-/// value. The vendor RIP uses 0 / 2 / 3 and never 1 (captures 001 and 003).
-const WIRE: [u8; 3] = [0, 2, 3];
+/// value. The vendor RIP uses 0 / 2 / 3 and never 1 in its two-drop modes
+/// (captures 001 and 003).
+const WIRE: [u8; 4] = [0, 2, 3, 3];
+/// Three drop sizes: the level index is the wire value (0 / 1 tiny / 2 small
+/// / 3 large; capture 019).
+const WIRE3: [u8; 4] = [0, 1, 2, 3];
+/// The three-drop levels' ink, relative to the large drop.
+pub const THREE_DROPS: [f32; 4] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
 
 /// Device rows per band in the streamed stages.
 const BAND_ROWS: usize = 256;
@@ -244,7 +257,12 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
         channels: 5,
         bits: 2,
         passes: opt.passes,
-        vsd: 2,
+        // VSD 1 = three drop sizes (OpenDTF's own header; never on the wire).
+        vsd: if opt.cmyk_drops == CmykDrops::ThreeDrops {
+            1
+        } else {
+            2
+        },
     };
     let mut out = vec![0u8; JOB_HEADER_LEN + header.data_len() as usize];
     out[..JOB_HEADER_LEN].copy_from_slice(&header.encode());
@@ -267,6 +285,9 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
         (None, BuiltinColor::M1630Pro1080) => {
             crate::builtin_m1630_pro1080::separate_rows(src, kcmy)
         }
+        (None, BuiltinColor::M1630ProSml1080) => {
+            crate::builtin_m1630_pro_sml1080::separate_rows(src, kcmy)
+        }
     };
 
     // The ink cap and volume scale each CMYK tone before halftoning
@@ -282,9 +303,10 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
     // SmallOnly matches the vendor's drop usage (captures 001/003): binary
     // halftone whose "on" level is the small drop (index 1). SmallLarge
     // diffuses over none / small / large by ink weight. White stays 3-level.
-    let cmyk_w: &[f32] = match opt.cmyk_drops {
-        CmykDrops::SmallOnly => &[0.0, 1.0],
-        CmykDrops::SmallLarge => &halftone::SMALL_LARGE,
+    let (cmyk_w, cmyk_wire): (&[f32], &[u8; 4]) = match opt.cmyk_drops {
+        CmykDrops::SmallOnly => (&[0.0, 1.0], &WIRE),
+        CmykDrops::SmallLarge => (&halftone::SMALL_LARGE, &WIRE),
+        CmykDrops::ThreeDrops => (&THREE_DROPS, &WIRE3),
     };
 
     // Each job row is K C M Y W rows of `row_bytes`: hand every channel its
@@ -301,7 +323,7 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
         // White: the whole plane is ready.
         s.spawn(move || {
             halftone::diffuse_rows(&white, &[0.0, 0.5, 1.0], &halftone::IDENTITY, |y, l| {
-                pack_row(l, dw[y])
+                pack_row(l, dw[y], &WIRE)
             });
         });
         // K C M Y: fed band by band.
@@ -321,7 +343,9 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
                         *t = map[v as usize] as f32;
                     }
                 };
-                halftone::diffuse_with(w, h, cmyk_w, load, |y, l| pack_row(l, rows_out[y]));
+                halftone::diffuse_with(w, h, cmyk_w, load, |y, l| {
+                    pack_row(l, rows_out[y], cmyk_wire)
+                });
             });
         }
         // Separate band by band (each in parallel) into the feeds; a full
@@ -345,18 +369,18 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
 }
 
 /// Pack level indices into a 2-bit wire row (4 pixels per byte, MSB first).
-fn pack_row(levels: &[u8], row: &mut [u8]) {
+fn pack_row(levels: &[u8], row: &mut [u8], wire: &[u8; 4]) {
     let (quads, rest) = levels.as_chunks::<4>();
     for (b, q) in row.iter_mut().zip(quads) {
-        *b = WIRE[q[0] as usize] << 6
-            | WIRE[q[1] as usize] << 4
-            | WIRE[q[2] as usize] << 2
-            | WIRE[q[3] as usize];
+        *b = wire[q[0] as usize] << 6
+            | wire[q[1] as usize] << 4
+            | wire[q[2] as usize] << 2
+            | wire[q[3] as usize];
     }
     if !rest.is_empty() {
         let mut b = 0u8;
         for (k, &v) in rest.iter().enumerate() {
-            b |= WIRE[v as usize] << (6 - 2 * k);
+            b |= wire[v as usize] << (6 - 2 * k);
         }
         row[quads.len()] = b;
     }
@@ -408,6 +432,47 @@ mod tests {
             bytes[JOB_HEADER_LEN..]
                 .iter()
                 .all(|b| (0..4).all(|s| (b >> (2 * s)) & 3 != 1))
+        );
+    }
+
+    /// Three drop sizes: K C M Y use the tiny drop (wire 1) for light tones
+    /// and every level up to large; white never uses it; the header says
+    /// VSD 1. Two drops stay as they were (no value 1, VSD 2).
+    #[test]
+    fn three_drops_add_the_tiny_drop_to_color_only() {
+        // A ramp from light to full cyan, opaque.
+        let img = RgbaImage::from_fn(400, 60, |x, _| {
+            let v = 255 - (x * 255 / 399) as u8;
+            Rgba([v, 255, 255, 255])
+        });
+        let opt = |three: bool| JobOptions {
+            width_mm: 14.0,
+            dot_max: 1.0,
+            cmyk_drops: if three {
+                CmykDrops::ThreeDrops
+            } else {
+                CmykDrops::SmallLarge
+            },
+            ..Default::default()
+        };
+        let three = build_job(&img, &opt(true));
+        let job = Job::parse(&three).unwrap();
+        assert_eq!(job.header.vsd, 1);
+        let vals = |c: u32| -> std::collections::BTreeSet<u8> {
+            (0..job.header.rows)
+                .flat_map(|y| (0..job.header.width_px).map(move |x| (x, y)))
+                .map(|(x, y)| pixel(job.row(c, y), x, 2))
+                .collect()
+        };
+        assert_eq!(vals(1), [0, 1, 2, 3].into(), "cyan uses every drop");
+        assert!(!vals(4).contains(&1), "white never uses the tiny drop");
+        let two = build_job(&img, &opt(false));
+        assert_eq!(Job::parse(&two).unwrap().header.vsd, 2);
+        assert!(
+            two[JOB_HEADER_LEN..]
+                .iter()
+                .all(|b| (0..4).all(|s| (b >> (2 * s)) & 3 != 1)),
+            "two drops never use value 1"
         );
     }
 

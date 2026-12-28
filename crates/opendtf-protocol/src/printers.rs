@@ -88,6 +88,9 @@ pub struct PrintSection {
     pub modes: Option<Vec<String>>,
     /// One of `modes`; the first if absent.
     pub default_mode: Option<String>,
+    /// Modes that may also print with three drop sizes (`["720x1080"]` on
+    /// the M1630 Pro: Colorbox's SML); none if absent.
+    pub three_drops: Option<Vec<String>>,
 }
 
 /// `[color]`: the built-in color model used when no printer profile
@@ -113,6 +116,8 @@ pub enum ColorBuiltin {
     M1630Original,
     /// Fitted to the M1630 Pro's ML 720×1080 profile package.
     M1630Pro1080,
+    /// Fitted to the M1630 Pro's SML 720×1080 package (three drop sizes).
+    M1630ProSml1080,
 }
 
 impl ColorBuiltin {
@@ -121,6 +126,15 @@ impl ColorBuiltin {
             ColorBuiltin::M1630Pro => "m1630-pro",
             ColorBuiltin::M1630Original => "m1630-original",
             ColorBuiltin::M1630Pro1080 => "m1630-pro-1080",
+            ColorBuiltin::M1630ProSml1080 => "m1630-pro-sml-1080",
+        }
+    }
+
+    /// The drop sizes the model was made for (2, or 3 for the SML model).
+    pub fn reference_drops(self) -> u8 {
+        match self {
+            ColorBuiltin::M1630ProSml1080 => 3,
+            _ => 2,
         }
     }
 
@@ -128,7 +142,9 @@ impl ColorBuiltin {
     pub fn reference_dpi_y(self) -> u32 {
         match self {
             ColorBuiltin::M1630Pro => 1440,
-            ColorBuiltin::M1630Original | ColorBuiltin::M1630Pro1080 => 1080,
+            ColorBuiltin::M1630Original
+            | ColorBuiltin::M1630Pro1080
+            | ColorBuiltin::M1630ProSml1080 => 1080,
         }
     }
 
@@ -137,6 +153,7 @@ impl ColorBuiltin {
             "m1630-pro" => Some(ColorBuiltin::M1630Pro),
             "m1630-original" => Some(ColorBuiltin::M1630Original),
             "m1630-pro-1080" => Some(ColorBuiltin::M1630Pro1080),
+            "m1630-pro-sml-1080" => Some(ColorBuiltin::M1630ProSml1080),
             _ => None,
         }
     }
@@ -147,6 +164,7 @@ impl ColorBuiltin {
             ColorBuiltin::M1630Pro => "Built-in M1630 Pro profile",
             ColorBuiltin::M1630Original => "Built-in M1630 profile",
             ColorBuiltin::M1630Pro1080 => "Built-in M1630 Pro profile (720 × 1080)",
+            ColorBuiltin::M1630ProSml1080 => "Built-in M1630 Pro profile (720 × 1080, 3 drops)",
         }
     }
 }
@@ -493,6 +511,8 @@ pub struct Printer {
     /// default.
     pub modes: Vec<crate::mode::PrintMode>,
     pub default_mode: crate::mode::PrintMode,
+    /// The modes that may also print with three drop sizes.
+    pub three_drop_modes: Vec<crate::mode::PrintMode>,
     /// `[text] status`: where the profile stands, in one line.
     pub status_text: Option<String>,
     pub motion_text: String,
@@ -511,7 +531,7 @@ impl Printer {
         match self
             .color_builtins
             .iter()
-            .find(|b| b.reference_dpi_y() == mode.dpi_y)
+            .find(|b| b.reference_dpi_y() == mode.dpi_y && b.reference_drops() == mode.drops)
         {
             Some(b) => (*b, 1.0),
             None => (
@@ -1097,9 +1117,10 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
     for k in &keys {
         match ColorBuiltin::parse(k) {
             Some(c)
-                if color_builtins
-                    .iter()
-                    .any(|b| b.reference_dpi_y() == c.reference_dpi_y()) =>
+                if color_builtins.iter().any(|b| {
+                    b.reference_dpi_y() == c.reference_dpi_y()
+                        && b.reference_drops() == c.reference_drops()
+                }) =>
             {
                 err(
                     &mut notes,
@@ -1135,6 +1156,16 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
     }
     if modes.is_empty() {
         modes.push(crate::mode::ML_720X1440);
+    }
+    let mut three_drop_modes = Vec::new();
+    for k in print.three_drops.clone().unwrap_or_default() {
+        match crate::mode::PrintMode::parse(&k).filter(|m| modes.contains(m)) {
+            Some(m) => three_drop_modes.push(m),
+            None => err(
+                &mut notes,
+                format!("print.three_drops {k:?}: not one of print.modes"),
+            ),
+        }
     }
     let default_mode = match print.default_mode.as_deref() {
         None => modes[0],
@@ -1225,6 +1256,7 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
         color_builtins,
         modes,
         default_mode,
+        three_drop_modes,
         warnings,
     };
     Ok((printer, notes))
@@ -1951,6 +1983,14 @@ mod tests {
             "preroll_move = [9000, 13649728]",
             "motion.preroll_move",
         );
+        // Three drop sizes: the Pro at 720 × 1080 (its SML model), not the
+        // original.
+        assert_eq!(p.three_drop_modes, [crate::mode::ML_720X1080]);
+        assert!(o.three_drop_modes.is_empty());
+        assert_eq!(
+            p.color_builtin_for(crate::mode::SML_720X1080),
+            (ColorBuiltin::M1630ProSml1080, 1.0)
+        );
         // Both film guards: 12.5 mm on each stock M1630, limits checked.
         assert_eq!((p.film_edge_mm, p.far_guard_mm), (12.5, 12.5));
         assert_eq!((o.film_edge_mm, o.far_guard_mm), (12.5, 12.5));
@@ -1970,7 +2010,11 @@ mod tests {
         use crate::mode::{ML_720X1080, ML_720X1440};
         assert_eq!(
             p.color_builtins,
-            [ColorBuiltin::M1630Pro, ColorBuiltin::M1630Pro1080]
+            [
+                ColorBuiltin::M1630Pro,
+                ColorBuiltin::M1630Pro1080,
+                ColorBuiltin::M1630ProSml1080
+            ]
         );
         assert_eq!(
             (p.modes.clone(), p.default_mode),

@@ -46,7 +46,7 @@ The built-in profiles:
 - **`[film]`**: `image_rotation`, `0` or `180` (the printer's frame turned half a turn; default 0).
 - **`[cutter]`**: `present`.
 - **`[color]`**: `builtin`, the built-in color profile: `"m1630-pro"` (default), `"m1630-pro-1080"` or `"m1630-original"`; or `builtins = [...]`, one per print mode (the first for any other mode, its ink scaled to that mode's rows).
-- **`[print]`** (optional): `modes` (`"720x1080"` 6 passes, `"720x1440"` 8 passes; default `["720x1440"]`) and `default_mode`.
+- **`[print]`** (optional): `modes` (`"720x1080"` 6 passes, `"720x1440"` 8 passes; default `["720x1440"]`), `default_mode`, and `three_drops` (modes that may also print with three drop sizes, e.g. `["720x1080"]`).
 - **`[text]`**: optional short lines for Settings.
 
 Unknown fields are refused. A missing `[motion]`, `[carriage]` or `[cutter]` falls back to safe values. A profile with no `[pump]` is refused.

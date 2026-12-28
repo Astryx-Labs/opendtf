@@ -62,6 +62,7 @@ fn mode_of(h: &JobHeader) -> PrintMode {
         .into_iter()
         .find(|m| m.dpi_y == h.dpi_y)
         .unwrap_or_default()
+        .with_drops(if h.vsd == 1 { 3 } else { 2 })
 }
 /// Layer-A channels, wire order K C M Y W.
 pub const CHANNELS: u32 = 5;
@@ -448,7 +449,7 @@ pub fn compose_sheet_with(
         channels: CHANNELS,
         bits: 2,
         passes: mode.passes,
-        vsd: 2,
+        vsd: mode.vsd() as u32,
     };
     Ok(SheetJob {
         header,
@@ -3069,6 +3070,58 @@ mod tests {
                 .warnings
                 .iter()
                 .any(|w| w.contains("“left.png” runs 0.25 in past the film edge"))
+        );
+    }
+
+    /// Three drop sizes (the Pro's SML 720 × 1080) print end to end on the
+    /// simulator: a VSD 1 sheet, the tiny drop on color only, the same
+    /// 6-pass feeds as two drops, no violations, pump off.
+    #[test]
+    fn a_three_drop_sheet_prints_safely() {
+        use opendtf_protocol::mode::SML_720X1080;
+        use opendtf_protocol::model::PrinterModel;
+        use opendtf_usb::sim_wire::sim_printer;
+        let mut items = golden_items();
+        for it in &mut items {
+            it.settings.three_drops = true;
+            it.settings.builtin_color = opendtf_rip::job::BuiltinColor::M1630ProSml1080;
+        }
+        let weave = WeaveParams::white(WhiteVolume::Normal)
+            .with_model(PrinterModel::Pro)
+            .with_mode(SML_720X1080);
+        let prep = prepare_with(&items, 100.0, true, 105.0, weave, 13_000).unwrap();
+        assert!(prep.plan.printable(), "{:?}", prep.plan.blocker);
+        assert_eq!(prep.plan.mode, SML_720X1080);
+        let Source::Sheet { header, data, .. } = &prep.source else {
+            panic!("a sheet")
+        };
+        assert_eq!((header.dpi_y, header.passes, header.vsd), (1080, 6, 1));
+        let job = Job {
+            header: *header,
+            data,
+        };
+        let has = |c: u32, v: u8| {
+            (0..header.rows).any(|y| {
+                (0..header.width_px).any(|x| opendtf_protocol::job::pixel(job.row(c, y), x, 2) == v)
+            })
+        };
+        assert!((0..4).any(|c| has(c, 1)), "the tiny drop on color");
+        assert!(!has(4, 1), "never on white");
+        let (mut p, sim) = sim_printer(13_000);
+        p.set_model(PrinterModel::Pro);
+        run_on(&mut p, &prep, &mut |_| {}, &JobControl::new()).unwrap();
+        drop(p);
+        let s = sim.lock().unwrap();
+        assert!(s.violations.is_empty(), "{:?}", s.violations);
+        assert!(!s.pump_on());
+        assert_eq!(s.passes_done.len(), prep.plan.passes);
+        let feeds: Vec<u32> = s.feeds.iter().copied().filter(|&f| f > 0).collect();
+        let cycle = [248u32, 250, 250, 248, 250, 210];
+        assert!(
+            feeds
+                .windows(6)
+                .any(|w| (0..6).any(|k| (0..6).all(|i| w[i] == cycle[(i + k) % 6]))),
+            "{feeds:?}"
         );
     }
 

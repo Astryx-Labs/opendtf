@@ -11,17 +11,28 @@ pub struct PrintMode {
     pub dpi_y: u32,
     /// Passes of the weave (one per row phase between two nozzles).
     pub passes: u32,
+    /// Drop sizes the color uses: 2 (small and large, VSD 2) or 3 (adds the
+    /// 2.5 pl drop, VSD 1: Colorbox's SML, capture 019). White is unchanged.
+    pub drops: u8,
 }
 
 /// 720 × 1080 dpi, 6 passes.
 pub const ML_720X1080: PrintMode = PrintMode {
     dpi_y: 1080,
     passes: 6,
+    drops: 2,
+};
+/// 720 × 1080 dpi, 6 passes, three drop sizes (Colorbox SML720x1080).
+pub const SML_720X1080: PrintMode = PrintMode {
+    dpi_y: 1080,
+    passes: 6,
+    drops: 3,
 };
 /// 720 × 1440 dpi, 8 passes (the M1630 Pro's default).
 pub const ML_720X1440: PrintMode = PrintMode {
     dpi_y: 1440,
     passes: 8,
+    drops: 2,
 };
 
 /// Every mode OpenDTF can print.
@@ -57,6 +68,17 @@ impl PrintMode {
         }
     }
 
+    /// The same resolution with `drops` drop sizes (2 or 3).
+    pub const fn with_drops(mut self, drops: u8) -> Self {
+        self.drops = if drops == 3 { 3 } else { 2 };
+        self
+    }
+
+    /// The job header's VSD value: 1 with three drops, else 2.
+    pub const fn vsd(self) -> u8 {
+        if self.drops == 3 { 1 } else { 2 }
+    }
+
     /// Rows between two nozzles of a head row (the nozzle pitch, 1/180 in).
     pub const fn nozzle_rows(self) -> i64 {
         (self.dpi_y / 180) as i64
@@ -75,5 +97,8 @@ mod tests {
         }
         assert_eq!(PrintMode::parse("720x720"), None);
         assert_eq!(PrintMode::default(), ML_720X1440);
+        assert_eq!(ML_720X1080.with_drops(3), SML_720X1080);
+        assert_eq!((SML_720X1080.vsd(), ML_720X1080.vsd()), (1, 2));
+        assert_eq!(PrintMode::parse("720x1080"), Some(ML_720X1080), "two drops");
     }
 }
