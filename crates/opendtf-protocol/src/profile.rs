@@ -47,7 +47,14 @@ pub struct PrinterProfile {
     /// profile's (Settings › Printers › Calibration), clamped to
     /// ±[`FILM_EDGE_ADJUST_MAX`]. 0 if absent.
     pub film_edge_adjust: i32,
+    /// Far-side film guard, tenths of a mm on top of the printer profile's,
+    /// clamped to ±[`FAR_GUARD_ADJUST_MAX`] (the total is kept within
+    /// 0–40 mm). 0 if absent.
+    pub far_guard_adjust: i32,
 }
+
+/// Far-guard adjustment limit, tenths of a mm (±40 mm).
+pub const FAR_GUARD_ADJUST_MAX: i32 = 400;
 
 /// Film edge adjustment limit, tenths of a mm (±20 mm; the result is also
 /// kept within the profile's hard limit).
@@ -59,6 +66,7 @@ impl Default for PrinterProfile {
             max_travel: DEFAULT_MAX_TRAVEL,
             feed_adjust: 0,
             film_edge_adjust: 0,
+            far_guard_adjust: 0,
         }
     }
 }
@@ -151,6 +159,9 @@ impl PrinterProfile {
         p.film_edge_adjust = p
             .film_edge_adjust
             .clamp(-FILM_EDGE_ADJUST_MAX, FILM_EDGE_ADJUST_MAX);
+        p.far_guard_adjust = p
+            .far_guard_adjust
+            .clamp(-FAR_GUARD_ADJUST_MAX, FAR_GUARD_ADJUST_MAX);
         f.migrate(key);
         f.printers.insert(key.to_string(), p);
         f.save_to(path)?;
@@ -221,8 +232,10 @@ impl PrinterFile {
             let p = match &section {
                 Some(name) => f.printers.get_mut(name).expect("section entry"),
                 None => {
-                    has_legacy |=
-                        k == "max_travel" || k == "feed_adjust" || k == "film_edge_adjust";
+                    has_legacy |= k == "max_travel"
+                        || k == "feed_adjust"
+                        || k == "film_edge_adjust"
+                        || k == "far_guard_adjust";
                     &mut legacy
                 }
             };
@@ -246,6 +259,11 @@ impl PrinterFile {
                     .parse()
                     .map_err(|_| format!("line {}: film_edge_adjust must be an integer", i + 1))?;
                 p.film_edge_adjust = n.clamp(-FILM_EDGE_ADJUST_MAX, FILM_EDGE_ADJUST_MAX);
+            } else if k == "far_guard_adjust" {
+                let n: i32 = v
+                    .parse()
+                    .map_err(|_| format!("line {}: far_guard_adjust must be an integer", i + 1))?;
+                p.far_guard_adjust = n.clamp(-FAR_GUARD_ADJUST_MAX, FAR_GUARD_ADJUST_MAX);
             }
         }
         f.legacy = has_legacy.then_some(legacy);
@@ -259,6 +277,8 @@ impl PrinterFile {
              # far-end sensor, minus 30 counts); print jobs never go above\n\
              # min(max_travel, {TRAVEL_CEILING}). feed_adjust is the feed calibration,\n\
              # hundredths of a percent; film_edge_adjust the film edge to print\n\
+             # start and far_guard_adjust the far-side film guard, tenths of\n\
+             # a mm on the printer profile's;\n\
              # start, tenths of a mm (Settings › Printers › Calibration).\n"
         );
         if let Some(l) = self.legacy {
@@ -269,8 +289,8 @@ impl PrinterFile {
         }
         for (k, p) in &self.printers {
             s.push_str(&format!(
-                "\n[printers.\"{k}\"]\nmax_travel = {}\nfeed_adjust = {}\nfilm_edge_adjust = {}\n",
-                p.max_travel, p.feed_adjust, p.film_edge_adjust
+                "\n[printers.\"{k}\"]\nmax_travel = {}\nfeed_adjust = {}\nfilm_edge_adjust = {}\nfar_guard_adjust = {}\n",
+                p.max_travel, p.feed_adjust, p.film_edge_adjust, p.far_guard_adjust
             ));
         }
         s
@@ -327,6 +347,7 @@ mod tests {
             max_travel,
             feed_adjust: 0,
             film_edge_adjust: 0,
+            far_guard_adjust: 0,
         };
         assert_eq!(at(13_786).effective_max_travel(), 13_786);
         assert_eq!(at(99_999).effective_max_travel(), 13_900);
@@ -348,7 +369,8 @@ mod tests {
             PrinterProfile {
                 max_travel: 13_600,
                 feed_adjust: -35,
-                film_edge_adjust: 0
+                film_edge_adjust: 0,
+                far_guard_adjust: 0
             }
         );
         assert_eq!(f.get("file:other"), PrinterProfile::default());
@@ -378,7 +400,8 @@ mod tests {
             PrinterProfile {
                 max_travel: 13_786,
                 feed_adjust: -100,
-                film_edge_adjust: 0
+                film_edge_adjust: 0,
+                far_guard_adjust: 0
             }
         );
         assert_eq!(
@@ -386,7 +409,8 @@ mod tests {
             PrinterProfile {
                 max_travel: 13_600,
                 feed_adjust: 40,
-                film_edge_adjust: 0
+                film_edge_adjust: 0,
+                far_guard_adjust: 0
             }
         );
         // Reset one: the other's stays.
@@ -408,6 +432,7 @@ mod tests {
             max_travel: 13_750,
             feed_adjust: 25,
             film_edge_adjust: 0,
+            far_guard_adjust: 0,
         };
         let f = PrinterFile::load_from(&path).unwrap();
         assert_eq!((f.get(PRO), f.get(ORIGINAL)), (old, old));
@@ -427,7 +452,8 @@ mod tests {
             PrinterProfile {
                 max_travel: 13_750,
                 feed_adjust: 10,
-                film_edge_adjust: 0
+                film_edge_adjust: 0,
+                far_guard_adjust: 0
             }
         );
         // Over the ceiling in the file: stored as is, clamped when used.
@@ -450,6 +476,25 @@ mod tests {
         assert_eq!(f.get(PRO).film_edge_adjust, 15);
         assert_eq!(f.get(ORIGINAL).film_edge_adjust, -FILM_EDGE_ADJUST_MAX);
         assert_eq!(PrinterFile::parse(&f.to_toml()).unwrap(), f);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// The far guard adjustment: per printer, kept, clamped; an old file
+    /// without it reads 0 (the profile's guard).
+    #[test]
+    fn the_far_guard_adjustment_is_per_printer_and_old_files_read_zero() {
+        let path = tmp("far-guard");
+        PrinterProfile::update_at(&path, PRO, |p| p.far_guard_adjust = -125).unwrap();
+        let f = PrinterFile::load_from(&path).unwrap();
+        assert_eq!(f.get(PRO).far_guard_adjust, -125);
+        assert_eq!(f.get(ORIGINAL).far_guard_adjust, 0);
+        assert_eq!(PrinterFile::parse(&f.to_toml()).unwrap(), f);
+        let old =
+            PrinterFile::parse("[printers.\"m1630-pro\"]\nmax_travel = 13900\nfeed_adjust = 0\n")
+                .unwrap();
+        assert_eq!(old.get(PRO).far_guard_adjust, 0);
+        let c = PrinterFile::parse("[printers.\"m1630-pro\"]\nfar_guard_adjust = 9999\n").unwrap();
+        assert_eq!(c.get(PRO).far_guard_adjust, FAR_GUARD_ADJUST_MAX);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

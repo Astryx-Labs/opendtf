@@ -51,6 +51,9 @@ travel_default = 13600
 print_start_mm = 92
 # Film edge to print start, mm: the Pro's until measured on this printer.
 film_edge_to_print_start_mm = 12.5
+# Film the far-side guard covers at the film's far edge (0–40 mm; 0
+# without a far guard). Stock printers ship with both guards.
+far_film_guard_mm = 12.5
 # Wellprint fires sheet column c at 2608 + c for its 92 mm (ben-r5: the
 # page is the full 13 in and is never cropped across the film). The 720
 # counts once read as an offset were that test design's left margin.

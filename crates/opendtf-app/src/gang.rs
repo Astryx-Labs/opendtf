@@ -1853,7 +1853,7 @@ mod tests {
     /// A roll whose printable width is `mm` (the film is wider by the film
     /// guard).
     fn set_roll(s: &mut State, mm: f32) {
-        let guard = s.film_guard_mm();
+        let guard = s.film_guard_mm() + s.far_guard_mm();
         s.set_media(|m| {
             m.kind = crate::media::MediaKind::Roll;
             m.roll_preset = crate::media::CUSTOM_ROLL;

@@ -187,6 +187,22 @@ impl State {
         }
     }
 
+    /// Settings › Printers › Calibration › Far-side film guard: tenths of a
+    /// mm on the printer profile's, saved in printer.toml for the chosen
+    /// printer (0 mm without a far guard).
+    pub fn set_far_guard_adjust(&mut self, tenths: i32) {
+        let m = opendtf_protocol::profile::FAR_GUARD_ADJUST_MAX;
+        let v = tenths.clamp(-m, m);
+        match PrinterProfile::update(|p| p.far_guard_adjust = v) {
+            Ok(_) => {
+                crate::support::info(format!("far-side film guard: {:+.1} mm", v as f64 / 10.0));
+                self.refresh_roll();
+                self.sheet_changed();
+            }
+            Err(e) => self.message = Some(format!("Couldn't save the far guard: {e}")),
+        }
+    }
+
     /// Settings › Calibration › Feed calibration: hundredths of a percent on
     /// the printer profile's feed scale (clamped to ±1 %), saved in
     /// printer.toml for the chosen printer, with its carriage travel. Prints

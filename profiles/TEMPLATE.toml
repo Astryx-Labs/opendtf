@@ -80,6 +80,9 @@ print_start_mm = 105
 # Film between its home-side edge and the print start (0–40 mm): the part of
 # the film under the edge guard that can't be printed. 12.5 if absent.
 film_edge_to_print_start_mm = 12.5
+# Film the far-side guard covers at the film's far edge (0–40 mm; 0
+# without a far guard). Stock printers ship with both guards.
+far_film_guard_mm = 12.5
 # Counts (0–1500) added to the print origin so a print start lands where the
 # vendor app's does: compare where its first column fires in a capture with
 # print_start_mm / 25.4 × 720. Leave 0 if unsure.

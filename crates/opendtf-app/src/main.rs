@@ -1927,6 +1927,29 @@ fn film_edge_adjust() -> i32 {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: the far-guard adjustment printer.toml would hold.
+    pub static TEST_FAR_ADJUST: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+}
+
+/// The user's far-guard adjustment for the chosen printer, tenths of a mm
+/// (printer.toml; 0 in tests and headless renders).
+fn far_guard_adjust() -> i32 {
+    #[cfg(test)]
+    {
+        TEST_FAR_ADJUST.with(|c| c.get())
+    }
+    #[cfg(not(test))]
+    if headless() {
+        0
+    } else {
+        opendtf_protocol::profile::PrinterProfile::load()
+            .0
+            .far_guard_adjust
+    }
+}
+
 fn feed_adjust() -> i32 {
     if cfg!(test) || headless() {
         0
@@ -4788,8 +4811,27 @@ impl State {
         if !self.printer_tools() || self.sheet_printer.is_some() {
             return 0.0;
         }
+        self.home_guard_raw()
+    }
+
+    /// The home-side guard on this printer (profile + adjustment).
+    fn home_guard_raw(&self) -> f32 {
         let (lo, hi) = opendtf_protocol::printers::FILM_EDGE_RANGE_MM;
         (self.printer_model().film_edge_mm() + film_edge_adjust() as f32 / 10.0).clamp(lo, hi)
+    }
+
+    /// Film the far-side guard covers, mm (the printer profile's with the
+    /// user's adjustment). 0 without printer tools or on a system printer.
+    pub fn far_guard_mm(&self) -> f32 {
+        if !self.printer_tools() || self.sheet_printer.is_some() {
+            return 0.0;
+        }
+        self.far_guard_raw()
+    }
+
+    fn far_guard_raw(&self) -> f32 {
+        let (lo, hi) = opendtf_protocol::printers::FILM_EDGE_RANGE_MM;
+        (self.printer_model().far_guard_mm() + far_guard_adjust() as f32 / 10.0).clamp(lo, hi)
     }
 
     /// The film's (or sheet's) whole width, mm.
@@ -4797,19 +4839,22 @@ impl State {
         self.media.width_mm().max(10.0)
     }
 
-    /// The canvas's printable width, mm: from the print start to the film's
-    /// far edge, or to where the carriage stops if that comes first. What
-    /// placement, align and nest use ([`Self::roll_mm`]).
     /// The printable width at a print start and carriage travel (the
-    /// Settings and Measure… texts): film − film guard, capped by the reach.
+    /// Settings and Measure… texts): film − both film guards, capped by the
+    /// reach.
     pub fn usable_at(&self, margin_mm: f32, max_travel: i32) -> f32 {
         if !self.printer_tools() || self.sheet_printer.is_some() {
             return self.film_mm();
         }
         let reach = media::printable_width_mm(margin_mm, max_travel, self.printer_model());
-        (self.film_mm() - self.film_guard_mm()).min(reach).max(10.0)
+        (self.film_mm() - self.home_guard_raw() - self.far_guard_raw())
+            .min(reach)
+            .max(10.0)
     }
 
+    /// The canvas's printable width, mm: from the print start to the far
+    /// guard's edge, or to where the carriage stops if that comes first.
+    /// What placement, align and nest use ([`Self::roll_mm`]).
     pub fn usable_mm(&self) -> f32 {
         self.usable_with(
             self.film_mm(),
@@ -4824,18 +4869,16 @@ impl State {
         if system || !self.printer_tools() {
             return film_mm.max(10.0);
         }
-        let (lo, hi) = opendtf_protocol::printers::FILM_EDGE_RANGE_MM;
-        let guard =
-            (self.printer_model().film_edge_mm() + film_edge_adjust() as f32 / 10.0).clamp(lo, hi);
-        (film_mm - guard)
+        (film_mm - self.home_guard_raw() - self.far_guard_raw())
             .min(self.printable_at(margin_mm))
             .max(10.0)
     }
 
-    /// Film past the printable width the carriage can't reach, mm (the
-    /// canvas's "Out of reach" strip; 0 when it reaches the far edge).
+    /// Film between the printable width and the far guard the carriage
+    /// can't reach, mm (the canvas's "Out of reach" strip; 0 when it reaches
+    /// the far guard).
     pub fn out_of_reach_mm(&self) -> f32 {
-        (self.film_mm() - self.film_guard_mm() - self.roll_mm).max(0.0)
+        (self.film_mm() - self.film_guard_mm() - self.far_guard_mm() - self.roll_mm).max(0.0)
     }
 
     /// Recompute the printable width (after the media, the printer, the
@@ -5064,7 +5107,8 @@ impl State {
         let r = [
             -guard,
             0.0,
-            self.film_mm().max(self.roll_mm + guard),
+            self.film_mm()
+                .max(self.roll_mm + guard + self.far_guard_mm()),
             self.length_mm(),
         ];
         self.fit_rect(r);
@@ -7911,8 +7955,10 @@ mod tests {
             let (stage, sheet) = (rect(&rt, "stage"), rect(&rt, "sheet"));
             // The whole film is fitted: the guard strip and the sheet.
             let guard = rect(&rt, "film-guard");
+            let far = rect(&rt, "far-film-guard");
             let left = guard[0] - stage[0] - view::RULER;
-            let right = stage[0] + stage[2] - (sheet[0] + sheet[2]);
+            let right = stage[0] + stage[2] - (far[0] + far[2]);
+            let _ = sheet;
             assert!(close(left, right), "fit centers across: {left} vs {right}");
             let top = sheet[1] - stage[1] - view::RULER;
             let bottom = stage[1] + stage[3] - (sheet[1] + sheet[3]);
@@ -8038,6 +8084,9 @@ mod tests {
         fn dragging_one_item_moves_the_group_and_undo_is_one_step() {
             let mut rt = app(1.0, [0.0, 0.0]);
             rt.update(|s, _| {
+                for it in &mut s.items {
+                    it.w_mm = it.w_mm.min(120.0);
+                }
                 s.items[0].x_mm = 2.0;
                 // The second photo ends 2 mm inside the printable edge (the
                 // film less its guard).
@@ -8203,9 +8252,13 @@ mod tests {
         // The user's case: two 12.5 in photos stacked at x 0.
         let mut s = State::default();
         scenes::two_photos(&mut s);
+        // 11.5 in wide: inside a stock printer's printable 12.02 in.
+        for it in &mut s.items {
+            it.w_mm = 11.5 * 25.4;
+        }
         s.select_all();
         s.align(Align::HCenter);
-        let want = (s.roll_mm - 12.5 * 25.4) / 2.0;
+        let want = (s.roll_mm - 11.5 * 25.4) / 2.0;
         for it in &s.items {
             assert!((it.x_mm - want).abs() < 1e-3, "{}", it.x_mm);
         }
@@ -8320,13 +8373,14 @@ mod tests {
             s.set_printer_model(model);
             assert_eq!(s.film_guard_mm(), 12.5, "{model:?}");
             assert_eq!(s.film_mm(), 330.2);
-            let want = (330.2f32 - 12.5).min(s.printable_mm());
+            assert_eq!(s.far_guard_mm(), 12.5, "{model:?}");
+            let want = (330.2f32 - 12.5 - 12.5).min(s.printable_mm());
             assert!(
                 (s.roll_mm - want).abs() < 1e-3,
                 "{model:?}: {} vs {want}",
                 s.roll_mm
             );
-            assert!((s.out_of_reach_mm() - (330.2 - 12.5 - s.roll_mm)).abs() < 1e-3);
+            assert!((s.out_of_reach_mm() - (330.2 - 25.0 - s.roll_mm)).abs() < 1e-3);
             photo(&mut s);
             s.select_all();
             s.align(Align::Right);
@@ -8366,7 +8420,7 @@ mod tests {
             let o = s.sheet_origin();
             let z = s.zoom;
             let left = o[0] - s.film_guard_mm() * z;
-            let right = o[0] + (s.roll_mm + s.out_of_reach_mm()) * z;
+            let right = o[0] + (s.roll_mm + s.out_of_reach_mm() + s.far_guard_mm()) * z;
             let w = if view[0] > 100.0 { view[0] } else { 820.0 };
             assert!(left >= s.ruler_w() - 0.5, "{view:?}: guard strip at {left}");
             assert!(
@@ -8378,6 +8432,41 @@ mod tests {
                 "{view:?}: centered: {left} {right}"
             );
         }
+    }
+
+    /// Both film guards shade the canvas and bound the printable width;
+    /// align right ends at the far guard's edge. Without a far guard (the
+    /// owner's Pro: 0 mm) the canvas is 1.12.1's: film − home guard, no far
+    /// strip.
+    #[test]
+    fn both_film_guards_shade_and_bound_the_printable_width() {
+        let mut s = State::default();
+        s.set_printer_model(opendtf_protocol::model::PrinterModel::Pro);
+        photo(&mut s);
+        s.items[0].w_mm = 100.0;
+        let near = (330.2f32 - 25.0).min(s.printable_mm());
+        assert!((s.roll_mm - near).abs() < 1e-3, "{}", s.roll_mm);
+        s.select_all();
+        s.align(Align::Right);
+        assert!((s.items[0].x_mm + 100.0 - s.roll_mm).abs() < 0.01);
+        let mut rt = rune::Runtime::new(s, view::view, (1440.0, 900.0), rune::Env::new(true, 1.0));
+        rt.frame(1.0 / 60.0);
+        let keys: Vec<String> = rt.elements().into_iter().filter_map(|e| e.key).collect();
+        assert!(
+            keys.iter().any(|k| k == "film-guard") && keys.iter().any(|k| k == "far-film-guard")
+        );
+        // No far guard: today's behavior.
+        TEST_FAR_ADJUST.with(|c| c.set(-125));
+        let mut s = State::default();
+        s.set_printer_model(opendtf_protocol::model::PrinterModel::Pro);
+        assert_eq!(s.far_guard_mm(), 0.0);
+        let near = (330.2f32 - 12.5).min(s.printable_mm());
+        assert!((s.roll_mm - near).abs() < 1e-3, "{}", s.roll_mm);
+        let mut rt = rune::Runtime::new(s, view::view, (1440.0, 900.0), rune::Env::new(true, 1.0));
+        rt.frame(1.0 / 60.0);
+        let keys: Vec<String> = rt.elements().into_iter().filter_map(|e| e.key).collect();
+        assert!(!keys.iter().any(|k| k == "far-film-guard"));
+        TEST_FAR_ADJUST.with(|c| c.set(0));
     }
 
     /// A sheet made on the old 13 in canvas opens with every design where
@@ -8939,7 +9028,7 @@ mod tests {
         });
         // The canvas's printable width: the sheet less the film guard.
         assert_eq!(s.film_mm(), 210.0);
-        assert_eq!(s.roll_mm, 210.0 - s.film_guard_mm());
+        assert_eq!(s.roll_mm, 210.0 - s.film_guard_mm() - s.far_guard_mm());
         assert_eq!(s.length_mm(), 297.0);
         assert!(s.items[0].x_mm + s.items[0].w_mm <= s.roll_mm + 1e-3);
         s.request_print();

@@ -423,8 +423,8 @@ mod tests {
 
     /// 1.12.1: the print start is set only in Settings (Print start from
     /// home): the right panel has no Start margin slider; its help gives the
-    /// canvas's printable width (film − film guard, capped by the reach),
-    /// 12.51 in for the Pro on a 13 in film, without "Colorbox".
+    /// canvas's printable width (film − both film guards, capped by the
+    /// reach), 12.02 in for a stock Pro on a 13 in film, without "Colorbox".
     #[test]
     fn the_print_start_lives_in_settings_with_the_canvas_printable_width() {
         let rt = inspector_app(true);
@@ -442,7 +442,8 @@ mod tests {
         s.open_prefs();
         s.prefs.page = crate::prefs::Page::Calibration;
         let want = s.usable_at(s.prefs.prefs.margin_mm, 13_900);
-        assert!((want - (330.2 - 12.5)).abs() < 0.01, "{want}");
+        // Both stock guards, 12.5 mm each.
+        assert!((want - (330.2 - 12.5 - 12.5)).abs() < 0.01, "{want}");
         assert!((s.roll_mm - want).abs() < 0.01, "the canvas's width");
         let mut rt = Runtime::new(s, crate::view::view, (1440.0, 3200.0), Env::new(true, 1.0));
         settle(&mut rt);
@@ -450,7 +451,7 @@ mod tests {
             .into_iter()
             .find(|w| w.starts_with("Where printing begins"))
             .expect("the Print start from home help");
-        assert!(help.contains("printable width 12.51 in"), "{help}");
+        assert!(help.contains("printable width 12.02 in"), "{help}");
         assert!(!help.contains("Colorbox"), "{help}");
     }
 

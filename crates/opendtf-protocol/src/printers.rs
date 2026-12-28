@@ -320,7 +320,14 @@ pub struct CarriageSection {
     /// Film between its home-side edge and the print start, mm: the film
     /// guard the edge runs under (0–40; [`FILM_EDGE_DEFAULT_MM`] if absent).
     pub film_edge_to_print_start_mm: Option<f32>,
+    /// Film the far-side guard covers at the film's far edge, mm (0–40;
+    /// [`FAR_GUARD_DEFAULT_MM`] if absent; 0 without a far guard).
+    pub far_film_guard_mm: Option<f32>,
 }
+
+/// The far-side film guard when a profile doesn't say: stock M1630s ship
+/// with guards on both sides.
+pub const FAR_GUARD_DEFAULT_MM: f32 = 12.5;
 
 /// Film edge to print start when a profile doesn't say: the M1630 Pro's,
 /// measured by the owner (2026-12-27: ≈13 mm at the 105 mm print start).
@@ -465,6 +472,8 @@ pub struct Printer {
     pub print_start_mm: f32,
     /// Film between its home-side edge and the print start, mm (the guard).
     pub film_edge_mm: f32,
+    /// Film the far-side guard covers, mm.
+    pub far_guard_mm: f32,
     /// Added to every print origin (both directions), encoder counts.
     pub origin_offset_counts: i32,
     /// Home-ward fire bias per speed (High, Medium, Low), counts.
@@ -826,6 +835,20 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
                 ),
             );
             FILM_EDGE_DEFAULT_MM
+        }
+    };
+    let far_guard_mm = match file.carriage.as_ref().and_then(|c| c.far_film_guard_mm) {
+        None => FAR_GUARD_DEFAULT_MM,
+        Some(v) if (FILM_EDGE_RANGE_MM.0..=FILM_EDGE_RANGE_MM.1).contains(&v) => v,
+        Some(v) => {
+            err(
+                &mut notes,
+                format!(
+                    "carriage.far_film_guard_mm {v} is outside {}..={}",
+                    FILM_EDGE_RANGE_MM.0, FILM_EDGE_RANGE_MM.1
+                ),
+            );
+            FAR_GUARD_DEFAULT_MM
         }
     };
     let (travel, start, origin_offset) = match &file.carriage {
@@ -1191,6 +1214,7 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
         travel_default: travel,
         print_start_mm: start,
         film_edge_mm,
+        far_guard_mm,
         origin_offset_counts: origin_offset,
         home_fire_bias,
         feed,
@@ -1926,6 +1950,19 @@ mod tests {
             "preroll_move = [1600, 13649728]",
             "preroll_move = [9000, 13649728]",
             "motion.preroll_move",
+        );
+        // Both film guards: 12.5 mm on each stock M1630, limits checked.
+        assert_eq!((p.film_edge_mm, p.far_guard_mm), (12.5, 12.5));
+        assert_eq!((o.film_edge_mm, o.far_guard_mm), (12.5, 12.5));
+        bad(
+            "far_film_guard_mm = 12.5",
+            "far_film_guard_mm = 55",
+            "carriage.far_film_guard_mm",
+        );
+        let no_far = PRO.replace("far_film_guard_mm = 12.5\n", "");
+        assert_eq!(
+            check(&no_far, None).unwrap().0.far_guard_mm,
+            FAR_GUARD_DEFAULT_MM
         );
         // Built-ins and print modes: the Pro has a model per mode and prints
         // 720 × 1440 by default; the original has its 1080 model, printed

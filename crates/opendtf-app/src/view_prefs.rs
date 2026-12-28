@@ -2238,7 +2238,7 @@ fn calibration(s: &State, k: &Kit) -> Vec<El> {
     let guard = (s.printer_model().film_edge_mm() + fe as f32 / 10.0).clamp(lo, hi);
     let edge_row = setting(
         "Film edge to print start",
-        "How far in from the film's home-side edge printing starts (the film guard). The canvas shades it.",
+        "How far in from the film's home-side edge printing starts (the home-side film guard). The canvas shades it.",
         row()
             .gap(10.0)
             .center_y()
@@ -2267,7 +2267,65 @@ fn calibration(s: &State, k: &Kit) -> Vec<El> {
             ),
     )
     .key("prefs-film-edge");
-    let mut carriage = vec![travel_row, start_row, edge_row, feed_row];
+    // Far-side film guard: tenths of a mm on the profile's, in printer.toml.
+    let fg = profile.far_guard_adjust;
+    let base = s.printer_model().far_guard_mm();
+    let far_now = (base + fg as f32 / 10.0).clamp(lo, hi);
+    let fg_step = |title: &'static str, d: i32, key: &'static str| {
+        let m = opendtf_protocol::profile::FAR_GUARD_ADJUST_MAX;
+        // The total stays within the hard limit.
+        let next = (fg + d).clamp(-m, m).clamp(
+            ((lo - base) * 10.0).round() as i32,
+            ((hi - base) * 10.0).round() as i32,
+        );
+        let mut b = Button::new(title).variant(ButtonVariant::Ghost);
+        if next == fg {
+            b = b.disabled(true);
+        } else {
+            b = b.on_press(move |s: &mut State| s.set_far_guard_adjust(next));
+        }
+        b.build(k).key(key)
+    };
+    let far_row = setting(
+        "Far-side film guard",
+        "How much of the film's far edge the guard covers. The canvas shades it.",
+        row()
+            .gap(10.0)
+            .center_y()
+            .children((fg != 0).then(|| {
+                LinkButton::new("Reset")
+                    .on_press(|s: &mut State| s.set_far_guard_adjust(0))
+                    .build(k)
+                    .key("prefs-far-guard-reset")
+            }))
+            .children((far_now > 0.0).then(|| {
+                LinkButton::new("None")
+                    .on_press(move |s: &mut State| {
+                        s.set_far_guard_adjust(-((base * 10.0).round() as i32))
+                    })
+                    .build(k)
+                    .key("prefs-far-guard-none")
+            }))
+            .child(
+                row()
+                    .gap(2.0)
+                    .center_y()
+                    .border(1.0, c(0x3a3f4a))
+                    .radius(8.0)
+                    .child(fg_step("−", -1, "far-guard-minus"))
+                    .child(
+                        row().w(64.0).center().child(
+                            text(format!("{far_now:.1} mm"))
+                                .font(crate::view_kit::NUM)
+                                .color(txt())
+                                .key("far-guard-value"),
+                        ),
+                    )
+                    .child(fg_step("+", 1, "far-guard-plus")),
+            ),
+    )
+    .key("prefs-far-guard");
+    let mut carriage = vec![travel_row, start_row, edge_row, far_row, feed_row];
     if let Some(e) = err {
         carriage.push(card_note(format!("printer.toml: {e}")).key("prefs-travel-err"));
     }

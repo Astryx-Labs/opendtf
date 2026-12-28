@@ -4538,6 +4538,24 @@ fn film_strips(s: &State, o: [f32; 2]) -> Vec<El> {
         ));
     }
     let far = s.out_of_reach_mm();
+    let far_guard = s.far_guard_mm();
+    if far_guard > 0.05 {
+        let w = far_guard * z;
+        out.push(strip(
+            "far-film-guard",
+            o[0] + (s.roll_mm + far) * z,
+            w,
+            "FILM GUARD",
+            // The printable edge line, unless an out-of-reach strip comes
+            // first (it draws the line then).
+            if far > 0.05 { -10.0 } else { 0.0 },
+            format!(
+                "Film guard: {} of the film's far edge under the guard, which the head \
+                 can't print. Settings › Printers › Calibration › Far-side film guard.",
+                s.fmt_len(far_guard)
+            ),
+        ));
+    }
     if far > 0.05 {
         out.push(strip(
             "out-of-reach",

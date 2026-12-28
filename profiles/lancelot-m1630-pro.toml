@@ -38,6 +38,9 @@ print_start_mm = 105
 # Film between its home-side edge and the print start (the film guard the
 # edge runs under), mm: owner-measured 2026-12-27. The canvas shades it.
 film_edge_to_print_start_mm = 12.5
+# Film the far-side guard covers at the film's far edge (0–40 mm; 0
+# without a far guard). Stock printers ship with both guards.
+far_film_guard_mm = 12.5
 # Home-ward fire start past X1 + the origin, per speed (High, Medium, Low).
 home_fire_bias = [574, 572, 570]
 

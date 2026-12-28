@@ -95,6 +95,11 @@ impl PrinterModel {
         self.printer().film_edge_mm
     }
 
+    /// Film the far-side guard covers, mm (the profile's).
+    pub fn far_guard_mm(self) -> f32 {
+        self.printer().far_guard_mm
+    }
+
     /// Default print start from home, mm.
     pub fn default_margin_mm(self) -> f32 {
         self.printer().print_start_mm

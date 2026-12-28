@@ -12,7 +12,7 @@
   <h1>User Guide</h1>
   <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
-  <div class="meta"><span>Version 1.12.1</span><span>December 2026</span><span>opendtf.dev</span></div>
+  <div class="meta"><span>Version 1.12.2</span><span>December 2026</span><span>opendtf.dev</span></div>
 </section>
 
 <nav class="toc">
@@ -629,7 +629,8 @@
 <p><b>Feed calibration</b>, on the same page, corrects the film feed by up to ±1 %. Print a design of known height and measure it: if 200 mm prints as 199 mm, set +0.50 %. <span class="ui">Reset</span> goes back to the printer profile's value. Each printer model keeps its own feed calibration and measured carriage travel.</p>
 <p><b>Print start from home</b>, on the same page, is where printing begins (105 mm by default; 92 mm on the original M1630). A smaller start leaves more width.</p>
 <h3 id="film-edge">Film edge to print start</h3>
-<p>The canvas shows the whole film. The shaded <span class="ui">Film guard</span> strip on the left is film under the edge guard that can't be printed. <b>Print start from home</b> moves the ink; <b>Film edge to print start</b> (12.5 mm by default) only tells the canvas where the film begins and doesn't move ink. A shaded <span class="ui">Out of reach</span> strip on the right is film the carriage can't reach: run <span class="ui">Measure…</span> to use it.</p>
+<p>The canvas shows the whole film. The shaded <span class="ui">Film guard</span> strip on the left is film under the edge guard that can't be printed. <b>Print start from home</b> is how far the carriage travels from home before it starts printing. On an M1630 Pro that's 105 mm: about 92.5 mm to the film's edge, then about 12.5 mm more, which clears the film guard (about 10 mm) with a little room to spare. <b>Film edge to print start</b> (12.5 mm by default) only tells the canvas where the film begins and doesn't move ink. A shaded <span class="ui">Out of reach</span> strip on the right is film the carriage can't reach: run <span class="ui">Measure…</span> to use it.</p>
+<p><b>Far-side film guard</b> is the same on the far edge: set it to how much film the far guard covers, or 0 (<span class="ui">None</span>) if you don't use one.</p>
 <ol>
   <li>Align a design to the left and print it.</li>
   <li>Measure from the film's home-side edge to the first ink.</li>
