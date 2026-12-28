@@ -635,6 +635,11 @@ pub struct Prefs {
     /// preferences, so a later "off" sticks.
     #[serde(default)]
     pub grid_default_applied: bool,
+    /// The 1.12.4 far-side film guard notice was answered (or never needed:
+    /// new installs start with it done; preferences from before it read
+    /// false, so an upgrader is asked once).
+    #[serde(default)]
+    pub far_guard_notice_done: bool,
     /// Settings › Media & layout › Shirt sizes: each size's largest print area (Shirt size
     /// in the options bar). Older preferences get the built-in sizes.
     pub shirt_sizes: crate::shirt::ShirtSizes,
@@ -830,6 +835,7 @@ impl Default for Prefs {
             printer_tools_applied: true,
             driver_staged: false,
             grid_default_applied: true,
+            far_guard_notice_done: true,
             shirt_sizes: crate::shirt::ShirtSizes::default(),
             size_order_nest: true,
             maint_schedule_on: false,
@@ -1525,6 +1531,7 @@ mod tests {
             printer_tools_applied: true,
             driver_staged: true,
             grid_default_applied: true,
+            far_guard_notice_done: true,
             shirt_sizes: crate::shirt::ShirtSizes {
                 groups: vec![crate::shirt::ShirtGroup {
                     name: "Hoodie".into(),

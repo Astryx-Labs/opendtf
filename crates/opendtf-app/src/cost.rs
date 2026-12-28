@@ -18,6 +18,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::print::SETUP_SECS;
 
+/// The smallest XP600 drop, picoliters (on-wire value 1: three drop sizes
+/// only, Colorbox's SML weights 1/3 of the large).
+pub const TINY_PL: f64 = 2.5;
 /// Small XP600 drop, picoliters (on-wire value 2).
 pub const SMALL_PL: f64 = 5.0;
 /// Large XP600 drop, picoliters (on-wire value 3).
@@ -32,20 +35,22 @@ const PRICES_FILE: &str = "prices.json";
 /// Drops per channel (K C M Y W) in a job, by size.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Drops {
+    pub tiny: [u64; 5],
     pub small: [u64; 5],
     pub large: [u64; 5],
 }
 
-/// For each byte of 2-bit pixels: (small drops, large drops) in it.
-const fn lut() -> [(u8, u8); 256] {
-    let mut t = [(0u8, 0u8); 256];
+/// For each byte of 2-bit pixels: (tiny, small, large drops) in it.
+const fn lut() -> [(u8, u8, u8); 256] {
+    let mut t = [(0u8, 0u8, 0u8); 256];
     let mut b = 0;
     while b < 256 {
         let mut k = 0;
         while k < 4 {
             match (b >> (k * 2)) & 3 {
-                2 => t[b].0 += 1,
-                3 => t[b].1 += 1,
+                1 => t[b].0 += 1,
+                2 => t[b].1 += 1,
+                3 => t[b].2 += 1,
                 _ => {}
             }
             k += 1;
@@ -54,7 +59,7 @@ const fn lut() -> [(u8, u8); 256] {
     }
     t
 }
-static LUT: [(u8, u8); 256] = lut();
+static LUT: [(u8, u8, u8); 256] = lut();
 
 impl Drops {
     /// Count the drops of a layer-A job (`header` + its row data). Linear in
@@ -71,12 +76,14 @@ impl Drops {
             if c >= ch || row.iter().all(|&b| b == 0) {
                 continue;
             }
-            let (mut s, mut l) = (0u64, 0u64);
+            let (mut t, mut s, mut l) = (0u64, 0u64, 0u64);
             for &b in row {
-                let (a, z) = LUT[b as usize];
+                let (x, a, z) = LUT[b as usize];
+                t += x as u64;
                 s += a as u64;
                 l += z as u64;
             }
+            d.tiny[c] += t;
             d.small[c] += s;
             d.large[c] += l;
         }
@@ -85,7 +92,11 @@ impl Drops {
 
     /// Picoliters per channel in the job itself (before the weave repeats white).
     pub fn pl(&self) -> [f64; 5] {
-        std::array::from_fn(|c| self.small[c] as f64 * SMALL_PL + self.large[c] as f64 * LARGE_PL)
+        std::array::from_fn(|c| {
+            self.tiny[c] as f64 * TINY_PL
+                + self.small[c] as f64 * SMALL_PL
+                + self.large[c] as f64 * LARGE_PL
+        })
     }
 }
 
@@ -398,7 +409,8 @@ mod tests {
     #[test]
     fn drops_are_counted_by_size_per_channel() {
         // 10 × 4 px: K all large, C every other pixel small, M nothing,
-        // Y one large drop, W all small. Value 1 (never encoded) counts as none.
+        // Y one large drop, W all small. Value 1 is the 2.5 pl drop (three
+        // drop sizes).
         let (h, data) = job(10, 4, |c, x, y| match c {
             0 => 3,
             1 => {
@@ -415,8 +427,9 @@ mod tests {
         let d = Drops::count(&h, &data);
         assert_eq!(d.large, [40, 0, 0, 1, 0]);
         assert_eq!(d.small, [0, 20, 0, 0, 40]);
+        assert_eq!(d.tiny, [0, 20, 0, 0, 0]);
         let pl = d.pl();
-        assert_eq!(pl, [300.0, 100.0, 0.0, 7.5, 200.0]);
+        assert_eq!(pl, [300.0, 150.0, 0.0, 7.5, 200.0]);
         // White fires once per white head row; double white twice more.
         let n = fired_ml(pl, WhiteVolume::Normal);
         assert!((n[0] - 300e-9).abs() < 1e-15);
@@ -434,6 +447,11 @@ mod tests {
         assert_eq!(d.large[0], 1_036_800);
         let ml = fired_ml(d.pl(), WhiteVolume::Normal);
         assert!((ml[0] - 0.007_776).abs() < 1e-9, "{}", ml[0]);
+        // Three drop sizes: value 1 is the 2.5 pl drop, counted too.
+        let (h3, data3) = job(720, 1440, |c, _, _| if c == 0 { 1 } else { 0 });
+        let t = Drops::count(&h3, &data3);
+        assert_eq!((t.tiny[0], t.small[0], t.large[0]), (1_036_800, 0, 0));
+        assert!((t.pl()[0] - 1_036_800.0 * TINY_PL).abs() < 1e-6);
     }
 
     #[test]

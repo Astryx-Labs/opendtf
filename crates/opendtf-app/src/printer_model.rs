@@ -430,6 +430,71 @@ mod tests {
         assert!(line.contains("less white under darks off"), "{line}");
     }
 
+    /// An upgrader: an M1630 Pro chosen, preferences from before 1.12.4
+    /// (the far-guard notice unanswered), the far guard never adjusted.
+    fn upgrader() -> Box<State> {
+        crate::TEST_FAR_ADJUST.with(|c| c.set(0));
+        let mut s = Box::new(State::new());
+        s.set_printer_model(PrinterModel::Pro);
+        s.prefs.prefs.far_guard_notice_done = false;
+        s
+    }
+
+    /// The one-time far-guard notice shows to an upgrader, in the window.
+    #[test]
+    fn the_far_guard_notice_shows_to_an_upgrader() {
+        let s = upgrader();
+        assert!(s.far_guard_notice());
+        let mut rt = rune::Runtime::new(
+            *s,
+            crate::view::view,
+            (1440.0, 900.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.elements()
+                .into_iter()
+                .any(|e| e.key.as_deref() == Some("far-guard-banner"))
+        );
+    }
+
+    /// Never to a new install, while printing, or with no far guard.
+    #[test]
+    fn the_far_guard_notice_never_shows_to_new_installs_or_while_printing() {
+        crate::TEST_FAR_ADJUST.with(|c| c.set(0));
+        let mut s = Box::new(State::new());
+        s.set_printer_model(PrinterModel::Pro);
+        assert!(
+            s.prefs.prefs.far_guard_notice_done && !s.far_guard_notice(),
+            "new install"
+        );
+        let mut s = upgrader();
+        s.print_flow = crate::PrintFlow::Preparing;
+        assert!(!s.far_guard_notice(), "not while printing");
+        let s = upgrader();
+        crate::TEST_FAR_ADJUST.with(|c| c.set(-125));
+        assert_eq!(s.far_guard_mm(), 0.0);
+        assert!(!s.far_guard_notice(), "no far guard");
+        crate::TEST_FAR_ADJUST.with(|c| c.set(0));
+    }
+
+    /// "Keep it" keeps 12.5 mm; "No far guard" sets this printer's to 0;
+    /// either way it never shows again.
+    #[test]
+    fn the_far_guard_notice_buttons_write_their_answer() {
+        let mut s = upgrader();
+        s.far_guard_notice_keep();
+        assert!(!s.far_guard_notice() && s.prefs.prefs.far_guard_notice_done);
+        assert_eq!(s.far_guard_mm(), 12.5);
+        let mut s = upgrader();
+        s.far_guard_notice_none();
+        assert_eq!(crate::TEST_FAR_ADJUST.with(|c| c.get()), -125);
+        assert_eq!(s.far_guard_mm(), 0.0);
+        assert!(!s.far_guard_notice() && s.prefs.prefs.far_guard_notice_done);
+        crate::TEST_FAR_ADJUST.with(|c| c.set(0));
+    }
+
     /// Drop sizes: offered only on the M1630 Pro at 720 × 1080; 2 by default
     /// (today's output); 3 makes the mode SML, its own built-in and the
     /// dialog's "· 3 drops"; kept with the sheet; ignored where not offered.

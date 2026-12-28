@@ -4829,6 +4829,35 @@ impl State {
         (self.printer_model().film_edge_mm() + film_edge_adjust() as f32 / 10.0).clamp(lo, hi)
     }
 
+    /// The one-time 1.12.4 notice: an upgrader's M1630 now leaves room for a
+    /// far-side film guard it may not have. Shown while unanswered, the
+    /// printer is an M1630 (built-in profile) with a non-zero far guard that
+    /// was never adjusted, and nothing is printing.
+    pub fn far_guard_notice(&self) -> bool {
+        use opendtf_protocol::model::PrinterModel;
+        let m = self.printer_model();
+        !self.prefs.prefs.far_guard_notice_done
+            && self.printer_tools()
+            && self.welcome.is_none()
+            && matches!(m, PrinterModel::Pro | PrinterModel::Original)
+            && self.prefs.prefs.printer_model == Some(m)
+            && self.far_guard_mm() > 0.0
+            && far_guard_adjust() == 0
+            && self.idle()
+    }
+
+    /// The notice's "No far guard": this printer's far guard to 0 (None).
+    pub fn far_guard_notice_none(&mut self) {
+        let base = self.printer_model().far_guard_mm();
+        self.set_far_guard_adjust(-((base * 10.0).round() as i32));
+        self.set_prefs(|p| p.far_guard_notice_done = true);
+    }
+
+    /// The notice's "Keep it": never asked again.
+    pub fn far_guard_notice_keep(&mut self) {
+        self.set_prefs(|p| p.far_guard_notice_done = true);
+    }
+
     /// Film the far-side guard covers, mm (the printer profile's with the
     /// user's adjustment). 0 without printer tools or on a system printer.
     pub fn far_guard_mm(&self) -> f32 {

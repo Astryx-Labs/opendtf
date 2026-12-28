@@ -193,7 +193,15 @@ impl State {
     pub fn set_far_guard_adjust(&mut self, tenths: i32) {
         let m = opendtf_protocol::profile::FAR_GUARD_ADJUST_MAX;
         let v = tenths.clamp(-m, m);
-        match PrinterProfile::update(|p| p.far_guard_adjust = v) {
+        // Tests never write the real printer.toml.
+        #[cfg(test)]
+        let saved: Result<(), String> = {
+            crate::TEST_FAR_ADJUST.with(|c| c.set(v));
+            Ok(())
+        };
+        #[cfg(not(test))]
+        let saved = PrinterProfile::update(|p| p.far_guard_adjust = v).map(|_| ());
+        match saved {
             Ok(_) => {
                 crate::support::info(format!("far-side film guard: {:+.1} mm", v as f64 / 10.0));
                 self.refresh_roll();

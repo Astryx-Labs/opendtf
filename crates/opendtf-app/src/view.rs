@@ -4381,6 +4381,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             cx.window_size().0,
         ))
         .children(startup_banner(s, &k))
+        .children(far_guard_banner(s, &k))
         .children(crate::view_queue::safety_banner(s, &k).filter(|_| s.printer_tools()))
         .children(banner(s, &k))
         .child(
@@ -4620,4 +4621,60 @@ fn drop_sizes_row(s: &State) -> Option<El> {
     .help(0, "Small and large drops")
     .help(1, "Adds the smallest drop for smoother light tones.");
     Some(view_kit::segmented_row("Drop sizes", seg))
+}
+
+/// The one-time 1.12.4 notice about the far-side film guard (the start-up
+/// banner's information style).
+fn far_guard_banner(s: &State, k: &Kit) -> Option<El> {
+    if !s.far_guard_notice() {
+        return None;
+    }
+    Some(
+        row()
+            .key("far-guard-banner")
+            .w_full()
+            .gap(12.0)
+            .px(14.0)
+            .py(10.0)
+            .center_y()
+            .fill(c(0x1d2a3a))
+            .border_sides([0.0, 0.0, 1.0, 0.0], c(0x2e4a7a))
+            .child(text("Film guard").font(type_::TITLE).color(c(0xb4d0ff)))
+            .child(
+                text(format!(
+                    "OpenDTF now leaves room for a far-side film guard ({}), so the printable \
+                     width is a little narrower. No guard on that side of your printer?",
+                    s.fmt_len(s.far_guard_mm())
+                ))
+                .role("alert")
+                .font(type_::LABEL)
+                .color(txt())
+                .grow(1.0)
+                .shrink()
+                .wrap(),
+            )
+            .child(
+                rune_kit::Link::new("Settings…")
+                    .on_press(|s: &mut State| {
+                        s.open_prefs();
+                        s.prefs_open_page(crate::prefs::Page::Calibration);
+                    })
+                    .build(k)
+                    .key("far-guard-settings"),
+            )
+            .child(
+                Button::new("Keep it")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|s: &mut State| s.far_guard_notice_keep())
+                    .build(k)
+                    .key("far-guard-keep"),
+            )
+            .child(
+                Button::new("No far guard")
+                    .variant(ButtonVariant::Contrast)
+                    .on_press(|s: &mut State| s.far_guard_notice_none())
+                    .build(k)
+                    .key("far-guard-none"),
+            ),
+    )
 }
