@@ -640,6 +640,10 @@ pub struct Prefs {
     /// false, so an upgrader is asked once).
     #[serde(default)]
     pub far_guard_notice_done: bool,
+    /// The one-design "add more designs" hint was closed, or a sheet has
+    /// had two or more designs: it never shows again on this computer.
+    #[serde(default)]
+    pub add_more_hint_done: bool,
     /// Settings › Media & layout › Shirt sizes: each size's largest print area (Shirt size
     /// in the options bar). Older preferences get the built-in sizes.
     pub shirt_sizes: crate::shirt::ShirtSizes,
@@ -836,6 +840,7 @@ impl Default for Prefs {
             driver_staged: false,
             grid_default_applied: true,
             far_guard_notice_done: true,
+            add_more_hint_done: false,
             shirt_sizes: crate::shirt::ShirtSizes::default(),
             size_order_nest: true,
             maint_schedule_on: false,
@@ -1532,6 +1537,7 @@ mod tests {
             driver_staged: true,
             grid_default_applied: true,
             far_guard_notice_done: true,
+            add_more_hint_done: false,
             shirt_sizes: crate::shirt::ShirtSizes {
                 groups: vec![crate::shirt::ShirtGroup {
                     name: "Hoodie".into(),

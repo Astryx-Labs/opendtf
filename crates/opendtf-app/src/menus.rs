@@ -38,6 +38,8 @@ fn keyed(item: MenuItem<State>, chord: &str) -> MenuItem<State> {
 pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
     let has = s.has_selection();
     let idle = s.idle();
+    // Printer actions: idle, and not blocked by the Lancelot driver.
+    let usb_ok = idle && s.driver_blocked().is_none();
     let mut v = vec![
         keyed(
             MenuItem::new("New project", |s: &mut State, tx: &mut Tx| {
@@ -380,32 +382,32 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
         })
         .id("printer-start")
         .menu("Printer")
-        .enabled(native || (s.link.present() && idle)),
+        .enabled(native || (s.link.present() && usb_ok)),
         MenuItem::separator().menu("Printer"),
         MenuItem::new("Nozzle check…", |s: &mut State, _: &mut Tx| {
             s.request_nozzle_check()
         })
         .id("printer-nozzle")
         .menu("Printer")
-        .enabled(native || idle),
+        .enabled(native || usb_ok),
         MenuItem::new("Head cleaning…", |s: &mut State, _: &mut Tx| {
             s.request_maint(crate::print::MaintOp::Clean)
         })
         .id("printer-clean")
         .menu("Printer")
-        .enabled(native || idle),
+        .enabled(native || usb_ok),
         MenuItem::new("Power flush…", |s: &mut State, _: &mut Tx| {
             s.request_maint(crate::print::MaintOp::PowerFlush)
         })
         .id("printer-power-flush")
         .menu("Printer")
-        .enabled(native || idle),
+        .enabled(native || usb_ok),
         MenuItem::new("Load ink…", |s: &mut State, _: &mut Tx| {
             s.request_maint(crate::print::MaintOp::LoadInk)
         })
         .id("printer-load-ink")
         .menu("Printer")
-        .enabled(native || idle),
+        .enabled(native || usb_ok),
         // Moved here from Settings: the waste bottle was emptied (OpenDTF
         // asks how full it was and learns from it).
         MenuItem::new(
@@ -419,20 +421,20 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
         })
         .id("printer-lpi-test")
         .menu("Printer")
-        .enabled(native || idle),
+        .enabled(native || usb_ok),
         MenuItem::separator().menu("Printer"),
         MenuItem::new("Carriage & film…", |s: &mut State, _: &mut Tx| {
             s.jog_open = true
         })
         .id("printer-jog")
         .menu("Printer")
-        .enabled(native || idle),
+        .enabled(native || usb_ok),
         MenuItem::new("Home & cap", |s: &mut State, _: &mut Tx| {
             s.manual(crate::print::ManualOp::HomeAndCap)
         })
         .id("printer-home-cap")
         .menu("Printer")
-        .enabled(native || idle),
+        .enabled(native || usb_ok),
         MenuItem::separator().menu("Printer"),
         MenuItem::new(
             if s.print_flow

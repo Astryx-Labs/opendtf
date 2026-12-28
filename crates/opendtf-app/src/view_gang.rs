@@ -61,7 +61,17 @@ pub fn arrange_rows(s: &State, k: &Kit) -> El {
         .center_y()
         .key("copies-row")
         .child(crate::view_kit::label_col("Copies"))
-        .child(copies_field(s, k, "copies-field"))
+        .child(if s.add_more_hint() {
+            // The first-design hint points here: a soft outline.
+            rune::el::el()
+                .key("copies-outline")
+                .radius(8.0)
+                .padding(1.0)
+                .border(2.0, crate::view::c(0x8cc3ff))
+                .child(copies_field(s, k, "copies-field"))
+        } else {
+            copies_field(s, k, "copies-field")
+        })
         .child(wide(
             Button::new("Add copies")
                 .variant(ButtonVariant::Outline)

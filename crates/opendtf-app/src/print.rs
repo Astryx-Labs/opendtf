@@ -1081,8 +1081,27 @@ fn pass_done(line: &str) -> Option<usize> {
 }
 
 /// Add a hint to driver errors the user can act on.
+/// What the user sees when the printer is still on another USB driver
+/// (Windows: the Lancelot driver Colorbox uses).
+pub const DRIVER_CONFLICT: &str = if cfg!(windows) {
+    "The printer is still using the Lancelot driver, so OpenDTF can't control it."
+} else {
+    "Another driver has the printer, so OpenDTF can't control it."
+};
+
+/// A USB error saying another driver owns the device (nusb's "incompatible
+/// driver is installed for this device", or a not-supported transfer).
+pub fn driver_conflict(err: &str) -> bool {
+    let e = err.to_ascii_lowercase();
+    e.contains("incompatible driver") || (e.contains("usb:") && e.contains("not supported"))
+}
+
 pub fn explain(err: &str) -> String {
-    if err.contains("not idle") || err.contains("opendtf init") {
+    if driver_conflict(err) {
+        // The raw error stays in the support log.
+        crate::support::info(format!("printer error (driver conflict): {err}"));
+        DRIVER_CONFLICT.to_string()
+    } else if err.contains("not idle") || err.contains("opendtf init") {
         format!(
             "{err}\nThe printer hasn't been started up. Press \"Start printer\" next to the \
              printer status (or run `opendtf init` in a terminal), then press Print again."

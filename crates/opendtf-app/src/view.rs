@@ -497,7 +497,9 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
         ),
         steps("jog-step", &jn, s.jog_step, |s, i| s.jog_step = i),
     );
-    // The printer actions, as a menu.
+    // The printer actions, as a menu. Blocked by the Lancelot driver, a
+    // disabled action says how to fix it.
+    let blocked = s.driver_blocked();
     let item = |key: &'static str,
                 title: &'static str,
                 time: &'static str,
@@ -518,7 +520,10 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
             )
             .child(el().grow(1.0))
             .child(label(time))
-            .help(help.to_string());
+            .help(match blocked {
+                Some(b) if !on => b.to_string(),
+                _ => help.to_string(),
+            });
         if on {
             r = r
                 .role("menuitem")
@@ -1296,6 +1301,10 @@ fn banner(s: &State, k: &Kit) -> Option<El> {
                     .shrink()
                     .wrap(),
             )
+            .children(driver_switch_button(
+                k,
+                msg == crate::print::DRIVER_CONFLICT,
+            ))
             .child(
                 Button::new("Dismiss")
                     .variant(ButtonVariant::Ghost)
@@ -1303,6 +1312,27 @@ fn banner(s: &State, k: &Kit) -> Option<El> {
                     .build(k),
             ),
     )
+}
+
+/// "Switch to OpenDTF driver…" in a banner about the Lancelot driver
+/// (Windows, with the driver scripts installed).
+fn driver_switch_button(k: &Kit, conflict: bool) -> Option<El> {
+    (conflict && crate::windows() && crate::driver::scripts_dir().is_some()).then(|| {
+        Button::new("Switch to OpenDTF driver…")
+            .variant(ButtonVariant::Contrast)
+            .disabled(!crate::driver::can_switch())
+            .help(
+                "Switch the printer's USB driver from the Lancelot driver to OpenDTF's (Windows \
+                 asks for permission). Colorbox can't print until you switch back in Settings."
+                    .to_string(),
+            )
+            .on_press(|s: &mut State| {
+                s.banner = None;
+                s.switch_driver(crate::driver::Target::OpenDtf)
+            })
+            .build(k)
+            .key("banner-switch-driver")
+    })
 }
 
 /// Start-up needs the user's capture once, or the start-up failed.
@@ -1318,6 +1348,13 @@ fn startup_banner(s: &State, k: &Kit) -> Option<El> {
             0x1d2a3a,
             0x2e4a7a,
             0xb4d0ff,
+        ),
+        Link::Failed(e) if crate::print::driver_conflict(e) => (
+            "Start-up failed",
+            crate::print::DRIVER_CONFLICT.to_string(),
+            0x3a1d22,
+            0x7a2e37,
+            0xffb4b4,
         ),
         Link::Failed(e) => (
             "Start-up failed",
@@ -1338,6 +1375,8 @@ fn startup_banner(s: &State, k: &Kit) -> Option<El> {
         _ => return None,
     };
     let need = s.link == Link::NeedScript;
+    let conflict = matches!(&s.link, Link::Failed(e) if crate::print::driver_conflict(e));
+    let switch = driver_switch_button(k, conflict);
     Some(
         row()
             .key("startup-banner")
@@ -1358,7 +1397,9 @@ fn startup_banner(s: &State, k: &Kit) -> Option<El> {
                     .shrink()
                     .wrap(),
             )
-            .child(if need {
+            .child(if let Some(b) = switch {
+                b
+            } else if need {
                 Button::new("Choose capture…")
                     .variant(ButtonVariant::Contrast)
                     .help("Pick a .pcap/.pcapng of the vendor software starting the printer; it's read once and kept in your app-support folder".to_string())
@@ -1940,9 +1981,16 @@ fn control_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     // joins the queue; the ▾ menu has both and "Add copies…".
     let has_items = !s.items.is_empty();
     let free = idle && s.idle();
-    let can_print = has_items;
+    // The M1630 still on the Lancelot driver can't print (a printer on the
+    // computer's own driver can).
+    let blocked = s
+        .driver_blocked()
+        .filter(|_| s.sheet_sys_printer().is_none());
+    let can_print = has_items && blocked.is_none();
     let help = if !has_items {
         "Add artwork first".to_string()
+    } else if let Some(b) = blocked {
+        b.to_string()
     } else if free {
         format!(
             "Plan the job, then print it on the {} (⌘P) · ▾ for the queue",
@@ -2159,10 +2207,16 @@ fn layers(s: &State, k: &Kit) -> El {
                 )
                 .child(
                     IconButton::new(&icons::ADD)
-                        .variant(rune_kit::IconButtonVariant::Ghost)
+                        // A soft fill while the sheet is empty: where artwork comes from.
+                        .variant(if s.items.is_empty() {
+                            rune_kit::IconButtonVariant::Neutral
+                        } else {
+                            rune_kit::IconButtonVariant::Ghost
+                        })
                         .help("Add artwork".to_string())
                         .on_press(|_: &mut State, tx: &mut Tx| open_dialog(tx))
-                        .build(k),
+                        .build(k)
+                        .key("layers-add"),
                 ),
         )
         .child(
@@ -2619,34 +2673,7 @@ fn canvas(s: &State, k: &Kit) -> El {
         .children(crate::snap::overlay(s))
         .children(crate::view_shirt::canvas_overlay(s));
 
-    let body = if s.items.is_empty() {
-        col()
-            .key("empty")
-            .w_full()
-            .grow(1.0)
-            .center()
-            .child(
-                col()
-                    .w(480.0)
-                    .padding(40.0)
-                    .gap(12.0)
-                    .center()
-                    .radius(14.0)
-                    .border(1.0, c(0x2a2e37))
-                    .fill(bg_panel())
-                    .child(icon(&icons::ADD, 28.0).color(muted()))
-                    .child(text("Drop artwork onto the sheet").font(type_::TITLE).color(txt()))
-                    .child(
-                        text("PNG, TIFF or JPEG. Transparent areas get no ink and no white. Drop several files to gang them on one sheet.")
-                            .font(type_::BODY)
-                            .color(muted())
-                            .w_full()
-                            .wrap()
-                            .center(),
-                    )
-                    .child(Button::new("Add artwork…").variant(ButtonVariant::Contrast).on_press(|_: &mut State, tx: &mut Tx| open_dialog(tx)).build(k)),
-            )
-    } else {
+    let body = {
         let panning = matches!(s.gesture, Some(Gesture::Pan { .. }));
         let stage = el()
             .key("stage")
@@ -2724,7 +2751,177 @@ fn canvas(s: &State, k: &Kit) -> El {
         .h_full()
         .fill(bg_canvas())
         .child(col().w_full().grow(1.0).shrink().min_h(0.0).child(body))
+        .children(empty_drop_zone(s, k))
+        .children(add_more_hint(s, k))
         .children(crate::view_queue::toast(s))
+        .children(drop_over(s))
+}
+
+/// The canvas's size, or a stand-in before the first layout.
+fn canvas_size(s: &State) -> [f32; 2] {
+    let [w, h] = s.view_size;
+    [
+        if w > 1.0 { w } else { 820.0 },
+        if h > 1.0 { h } else { 640.0 },
+    ]
+}
+
+/// An empty sheet: a quiet drop zone on the film saying what to do.
+fn empty_drop_zone(s: &State, k: &Kit) -> Option<El> {
+    if !s.items.is_empty() {
+        return None;
+    }
+    let [w, h] = canvas_size(s);
+    let (zw, zh) = (400.0f32.min(w - 32.0), 228.0);
+    Some(
+        col()
+            .key("empty-drop")
+            .absolute((w - zw) / 2.0, ((h - zh) / 2.0).max(16.0))
+            .w(zw)
+            .padding(24.0)
+            .gap(8.0)
+            .center()
+            .radius(14.0)
+            .border(1.5, c(0x3a404c))
+            .fill(c(0x17191e).alpha(0.92))
+            .child(icon(&icons::DOWNLOAD, 28.0).color(muted()))
+            .child(text("Drop images here").font(type_::TITLE).color(txt()))
+            .child(
+                text(
+                    "or click + Add artwork\nPNG, JPG, TIFF, PDF, SVG, HEIC · folders and ZIP too",
+                )
+                .font(type_::LABEL)
+                .color(muted())
+                .w_full()
+                .wrap()
+                .center(),
+            )
+            .child(
+                Button::new("Add artwork")
+                    .variant(ButtonVariant::Contrast)
+                    .leading_with(|col| icon(&icons::ADD, 14.0).color(col))
+                    .on_press(|_: &mut State, tx: &mut Tx| open_dialog(tx))
+                    .build(k)
+                    .key("empty-add")
+                    .mt(6.0),
+            ),
+    )
+}
+
+/// After the first design: a one-time hint on how to add more.
+fn add_more_hint(s: &State, k: &Kit) -> Option<El> {
+    if !s.add_more_hint() {
+        return None;
+    }
+    let [w, h] = canvas_size(s);
+    let cw = (w - 32.0).min(560.0);
+    Some(
+        row()
+            .key("add-more-hint")
+            .role("note")
+            .absolute((w - cw) / 2.0, (h - 118.0).max(16.0))
+            .w(cw)
+            .gap(12.0)
+            .px(14.0)
+            .py(12.0)
+            .radius(10.0)
+            .fill(c(0x1d2027))
+            .border(1.0, c(0x3a404c))
+            .child(icon(&icons::ADD, 16.0).color(c(0x8cc3ff)))
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(4.0)
+                    .child(
+                        text("Add more designs with + or drag them onto the sheet.")
+                            .font(type_::BODY)
+                            .color(txt())
+                            .w_full()
+                            .wrap(),
+                    )
+                    .child(
+                        text("Need several of one? Use Copies in the right panel. Auto-nest packs them for you.")
+                            .font(type_::LABEL)
+                            .color(muted())
+                            .w_full()
+                            .wrap(),
+                    )
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .mt(6.0)
+                            .child(
+                                Button::new("Add artwork")
+                                    .variant(ButtonVariant::Outline)
+                                    .control_size(rune_kit::ControlSize::Small)
+                                    .leading_with(|col| icon(&icons::ADD, 14.0).color(col))
+                                    .on_press(|_: &mut State, tx: &mut Tx| open_dialog(tx))
+                                    .build(k)
+                                    .key("hint-add"),
+                            )
+                            .child(
+                                Button::new("Add copies…")
+                                    .variant(ButtonVariant::Outline)
+                                    .control_size(rune_kit::ControlSize::Small)
+                                    .leading_with(|col| icon(&icons::COPIES, 14.0).color(col))
+                                    .on_press(|s: &mut State| s.add_more_hint_copies())
+                                    .build(k)
+                                    .key("hint-copies"),
+                            ),
+                    ),
+            )
+            .child(
+                IconButton::new(&icons::CLOSE)
+                    .variant(rune_kit::IconButtonVariant::Ghost)
+                    .help("Don't show this again".to_string())
+                    .size_px(24.0, 24.0)
+                    .on_press(|s: &mut State| s.add_more_hint_close())
+                    .build(k)
+                    .key("hint-close"),
+            ),
+    )
+}
+
+/// Files dragged over the window: the canvas lights up as the drop target.
+fn drop_over(s: &State) -> Option<El> {
+    let n = s.drop_over?;
+    let [w, h] = canvas_size(s);
+    let files = match n {
+        0 => String::new(),
+        1 => "1 file".to_string(),
+        n => format!("{n} files"),
+    };
+    Some(
+        col()
+            .key("drop-over")
+            .absolute(6.0, 6.0)
+            .size(w - 12.0, h - 12.0)
+            .radius(10.0)
+            .border(2.0, select_col())
+            .fill(select_col().alpha(0.14))
+            .center()
+            .inert()
+            .child(
+                col()
+                    .px(18.0)
+                    .py(12.0)
+                    .gap(3.0)
+                    .center()
+                    .radius(10.0)
+                    .fill(c(0x1d2027))
+                    .border(1.0, select_col())
+                    .child(
+                        text("Drop to add to the sheet")
+                            .font(type_::TITLE)
+                            .color(txt()),
+                    )
+                    .children(
+                        (!files.is_empty()).then(|| text(files).font(type_::LABEL).color(muted())),
+                    ),
+            ),
+    )
 }
 
 // ── inspector ─────────────────────────────────────────────────────────
@@ -4426,7 +4623,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         )
         .child(status_bar(s, &k, &mut layer))
         .on_drop_files(|s: &mut State, files: &[PathBuf], tx: &mut Tx| {
+            s.drop_over = None;
             crate::open_files(s, files, tx)
+        })
+        .on_drop_hover(|s: &mut State, over: bool, tx: &mut Tx| {
+            s.drop_over = over.then(|| tx.drag_paths().map_or(0, |p| p.len()));
         });
     print_dialog(s, &k, &mut layer);
     maint_dialog(s, &k, &mut layer);

@@ -1423,6 +1423,9 @@ pub struct State {
     /// The full-resolution crops shown at high zoom, one per item on screen
     /// (filled while drawing; see `view::hires_crop`).
     pub hires: std::sync::Mutex<std::collections::HashMap<usize, crate::view::HiresCrop>>,
+    /// Files dragged over the window from another app: how many (the
+    /// canvas shows "Drop to add to the sheet").
+    pub drop_over: Option<usize>,
     /// X, Y, W, H fields for the selected item, in display units.
     pub fields: [NumberFieldState; 4],
     pub gesture: Option<Gesture>,
@@ -1757,6 +1760,7 @@ impl Default for State {
             zoom_field: NumberFieldState::new(None),
             zoom_menu: false,
             hires: Default::default(),
+            drop_over: None,
             msg_seen: None,
             msg_log: Vec::new(),
             msg_unread: false,
@@ -1935,6 +1939,25 @@ fn film_edge_adjust() -> i32 {
             .film_edge_adjust
     }
 }
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: act as the Windows build for the driver checks.
+    pub static TEST_WINDOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Windows (or a test standing in for it).
+pub fn windows() -> bool {
+    #[cfg(test)]
+    if TEST_WINDOWS.with(|c| c.get()) {
+        return true;
+    }
+    cfg!(windows)
+}
+
+/// Tooltip and message while the printer is still on the Lancelot driver.
+pub const DRIVER_BLOCKED: &str = "The printer is still using the Lancelot driver, so OpenDTF \
+     can't control it. Use Switch to OpenDTF driver… in the printer menu first.";
 
 #[cfg(test)]
 thread_local! {
@@ -2574,6 +2597,10 @@ impl State {
     }
 
     pub fn manual(&mut self, op: print::ManualOp) {
+        if let Some(m) = self.driver_blocked() {
+            self.message = Some(m.into());
+            return;
+        }
         if let Err(e) = self.manual_ready() {
             self.message = Some(e.into());
             return;
@@ -4851,6 +4878,50 @@ impl State {
             && self.idle()
     }
 
+    /// Windows: the printer is on USB but can't be opened, almost always
+    /// because it still uses the Lancelot driver. Printing, maintenance and
+    /// start-up are refused (and their buttons disabled) until it's
+    /// switched, so the raw USB error never comes up.
+    pub fn driver_blocked(&self) -> Option<&'static str> {
+        (windows() && self.printer_tools() && self.link == device::Link::InUse)
+            .then_some(DRIVER_BLOCKED)
+    }
+
+    /// The one-time hint after the first design: how to add more (+, drag
+    /// and drop, Copies). Only with exactly one design, until closed or
+    /// until a sheet has had two or more; never in headless renders.
+    pub fn add_more_hint(&self) -> bool {
+        self.items.len() == 1
+            && !self.prefs.prefs.add_more_hint_done
+            && self.welcome.is_none()
+            && !headless()
+    }
+
+    /// The hint's ×: never shown again on this computer.
+    pub fn add_more_hint_close(&mut self) {
+        self.set_prefs_quiet(|p| p.add_more_hint_done = true);
+    }
+
+    /// Two or more designs on a sheet: the hint has done its job. Returns
+    /// whether the preference changed.
+    pub fn tick_add_more_hint(&mut self) -> bool {
+        if self.items.len() >= 2 && !self.prefs.prefs.add_more_hint_done {
+            self.set_prefs_quiet(|p| p.add_more_hint_done = true);
+            return true;
+        }
+        false
+    }
+
+    /// The hint's "Add copies…": the Copies dialog for the one design.
+    pub fn add_more_hint_copies(&mut self) {
+        if !self.items.is_empty() {
+            if !self.has_selection() {
+                self.select(Some(0));
+            }
+            self.gang.copies_open = true;
+        }
+    }
+
     /// The notice's "No far guard": this printer's far guard to 0 (None).
     pub fn far_guard_notice_none(&mut self) {
         let base = self.printer_model().far_guard_mm();
@@ -6917,6 +6988,7 @@ fn main() {
             changed |= s.tick_daily();
             changed |= s.tick_awake(tx);
             changed |= s.tick_travel();
+            changed |= s.tick_add_more_hint();
             let (queued, retry) = s.pump_queue();
             changed |= queued;
             if retry {

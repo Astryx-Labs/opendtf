@@ -32,6 +32,10 @@ impl State {
             self.message = Some(OFF.into());
             return true;
         }
+        if let Some(m) = self.driver_blocked() {
+            self.message = Some(m.into());
+            return true;
+        }
         self.refuse_no_model()
     }
 

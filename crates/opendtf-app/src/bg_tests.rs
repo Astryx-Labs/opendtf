@@ -569,3 +569,124 @@ fn the_preview_smooths_outlines_like_the_print() {
     .unwrap();
     assert_ne!(on.garment.data, off.garment.data);
 }
+
+mod add_more {
+    use super::*;
+
+    fn keys(s: State) -> (Vec<String>, State) {
+        let mut rt = rune::Runtime::new(
+            s,
+            crate::view::view,
+            (1400.0, 900.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(1.0 / 60.0);
+        let k = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key.clone())
+            .collect();
+        (k, std::mem::take(&mut rt.state))
+    }
+
+    fn has(k: &[String], key: &str) -> bool {
+        k.iter().any(|x| x == key)
+    }
+
+    fn one() -> State {
+        let mut s = State::default();
+        s.prefs.prefs.add_more_hint_done = false;
+        s.items.push(Item::new("logo.png", logo(), 40.0));
+        s
+    }
+
+    /// An empty sheet shows the drop zone and its button, and the list's +.
+    #[test]
+    fn an_empty_sheet_shows_the_drop_zone() {
+        let (k, _) = keys(State::default());
+        assert!(
+            has(&k, "empty-drop") && has(&k, "empty-add") && has(&k, "layers-add"),
+            "{k:?}"
+        );
+        assert!(!has(&k, "add-more-hint"));
+        // The sheet itself is drawn too (the film with its guard strips).
+        assert!(has(&k, "stage"), "{k:?}");
+    }
+
+    /// One design: the hint (and no drop zone); closing it is for good.
+    #[test]
+    fn one_design_shows_the_hint_until_it_is_closed() {
+        let (k, mut s) = keys(one());
+        assert!(has(&k, "add-more-hint") && !has(&k, "empty-drop"), "{k:?}");
+        assert!(has(&k, "hint-add") && has(&k, "hint-copies") && has(&k, "hint-close"));
+        s.add_more_hint_close();
+        assert!(s.prefs.prefs.add_more_hint_done);
+        let (k, _) = keys(s);
+        assert!(!has(&k, "add-more-hint"));
+    }
+
+    /// Two or more designs: no hint, and it doesn't come back at one.
+    #[test]
+    fn two_designs_end_the_hint_for_good() {
+        let mut s = one();
+        assert!(s.add_more_hint());
+        assert!(!s.tick_add_more_hint(), "one design: nothing to do");
+        s.items.push(Item::new("logo2.png", logo(), 40.0));
+        assert!(!s.add_more_hint());
+        assert!(s.tick_add_more_hint());
+        assert!(s.prefs.prefs.add_more_hint_done);
+        s.items.truncate(1);
+        assert!(!s.add_more_hint(), "never again");
+        let (k, _) = keys(s);
+        assert!(!has(&k, "add-more-hint"));
+    }
+
+    /// The hint's Add copies… opens Copies for the design; while the hint
+    /// shows, the Copies field is outlined.
+    #[test]
+    fn the_hint_points_at_copies() {
+        let mut s = one();
+        s.collapsed = [false; 6];
+        s.select(Some(0));
+        let (k, mut s) = keys(s);
+        assert!(has(&k, "copies-outline"), "{k:?}");
+        s.select(None);
+        s.add_more_hint_copies();
+        assert!(s.gang.copies_open && s.is_selected(0));
+    }
+
+    /// Files dragged over the window light up the canvas with their count;
+    /// leaving or dropping clears it.
+    #[test]
+    fn dragging_files_over_the_window_shows_the_drop_target() {
+        let mut rt = rune::Runtime::new(
+            one(),
+            crate::view::view,
+            (1400.0, 900.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(1.0 / 60.0);
+        let files = vec![
+            std::path::PathBuf::from("/tmp/a.png"),
+            std::path::PathBuf::from("/tmp/b.png"),
+            std::path::PathBuf::from("/tmp/c.png"),
+        ];
+        rt.drag_files(files, Some((700.0, 450.0)));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.drop_over, Some(3));
+        assert!(
+            rt.elements()
+                .into_iter()
+                .any(|e| e.key.as_deref() == Some("drop-over"))
+        );
+        rt.drag_files_leave();
+        rt.frame(1.0);
+        rt.frame(1.0);
+        assert_eq!(rt.state.drop_over, None);
+        assert!(
+            !rt.elements()
+                .into_iter()
+                .any(|e| e.key.as_deref() == Some("drop-over"))
+        );
+    }
+}

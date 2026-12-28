@@ -623,4 +623,71 @@ mod tests {
         assert!(!s.model_ask_open());
         assert!(s.refuse_printer_off());
     }
+
+    /// A USB error from the Lancelot driver, from any printer action, reads
+    /// as a plain sentence (the raw text goes to the support log only).
+    #[test]
+    fn the_lancelot_driver_error_is_explained() {
+        let raw = "usb: incompatible driver is installed for this device";
+        assert!(crate::print::driver_conflict(raw));
+        assert!(crate::print::driver_conflict(
+            "Head cleaning: USB: Incompatible driver is installed"
+        ));
+        assert!(crate::print::driver_conflict(
+            "usb: operation not supported"
+        ));
+        assert!(!crate::print::driver_conflict("no device 1234:5678 found"));
+        assert_eq!(crate::print::explain(raw), crate::print::DRIVER_CONFLICT);
+        assert!(!crate::print::explain(raw).contains("usb:"));
+        // Other errors are unchanged.
+        assert!(crate::print::explain("no device 1234:5678 found").contains("Check the cable"));
+    }
+
+    /// Windows, printer on USB but held by the Lancelot driver (link In
+    /// use): printing, maintenance, start-up and moves are refused with the
+    /// fix, and their menu items are disabled; elsewhere nothing changes.
+    #[test]
+    fn printer_actions_wait_for_the_driver_switch() {
+        let mut s = State::new();
+        s.prefs.prefs.printer_model = Some(PrinterModel::Pro);
+        s.link = crate::device::Link::InUse;
+        assert_eq!(s.driver_blocked(), None, "not on Windows");
+        crate::TEST_WINDOWS.with(|c| c.set(true));
+        assert_eq!(s.driver_blocked(), Some(crate::DRIVER_BLOCKED));
+        s.request_maint(crate::print::MaintOp::Clean);
+        assert!(
+            matches!(s.print_flow, crate::PrintFlow::Idle),
+            "no confirmation opened"
+        );
+        assert_eq!(s.message.as_deref(), Some(crate::DRIVER_BLOCKED));
+        s.message = None;
+        s.request_nozzle_check();
+        assert!(matches!(s.print_flow, crate::PrintFlow::Idle));
+        assert_eq!(s.message.as_deref(), Some(crate::DRIVER_BLOCKED));
+        s.request_start(None);
+        assert!(
+            s.device.lock().unwrap().request.is_none(),
+            "no start-up asked"
+        );
+        s.message = None;
+        s.manual(crate::print::ManualOp::HomeAndCap);
+        assert_eq!(s.message.as_deref(), Some(crate::DRIVER_BLOCKED));
+        let menu = crate::menus::items(&s, false);
+        for id in [
+            "printer-start",
+            "printer-nozzle",
+            "printer-clean",
+            "printer-power-flush",
+        ] {
+            let m = menu
+                .iter()
+                .find(|m| m.item_id() == id)
+                .unwrap_or_else(|| panic!("{id}"));
+            assert!(!m.meta.enabled, "{id} disabled");
+        }
+        // Switched (the link leaves In use): allowed again.
+        s.link = crate::device::Link::Absent;
+        assert_eq!(s.driver_blocked(), None);
+        crate::TEST_WINDOWS.with(|c| c.set(false));
+    }
 }
