@@ -56,6 +56,7 @@ mod panel;
 mod pdf;
 #[cfg(test)]
 mod perf_tests;
+mod ppi;
 mod prefs;
 mod presets;
 mod pricing;

@@ -1781,7 +1781,8 @@ fn passes_skip_the_reposition_when_the_run_up_suffices() {
 }
 
 /// An original M1630 job whose first pass prints far out, home-ward (Ben's
-/// sheet, r6b: a small block on the far side of a 180°-turned sheet): pass
+/// sheet, r6b: a small block on the far side; with the top printed first,
+/// a design far out at the top does the same at the start of a job): pass
 /// 0's pre-roll at 8 077, reached by a positioning move from home.
 fn far_job() -> Job {
     use opendtf_protocol::model::PrinterModel;
@@ -1790,7 +1791,7 @@ fn far_job() -> Job {
             let mut p = Pass {
                 x0: 0,
                 x1: 400,
-                // The first pass prints home-ward (the 180°-turned sheet):
+                // The first pass prints home-ward:
                 // the carriage has to go out to its pre-roll first.
                 direction: if k % 2 == 0 {
                     Direction::Toward
@@ -1825,6 +1826,12 @@ fn run_far(short: f64, hops: bool) -> Ran {
 }
 
 fn run_original(passes: Job, short: f64, hops: bool) -> Ran {
+    run_original_with(passes, short, None, hops)
+}
+
+/// [`run_original`], with the print setting's moves longer than `steps`
+/// also stopping `short` of their length: `print_short = Some((steps, short))`.
+fn run_original_with(passes: Job, short: f64, print_short: Option<(f64, f64)>, hops: bool) -> Ran {
     use opendtf_protocol::model::PrinterModel;
     let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
     let (mut p, sim) = sim_printer(13_600);
@@ -1835,6 +1842,7 @@ fn run_original(passes: Job, short: f64, hops: bool) -> Ran {
         s.model = PrinterModel::Original;
         // Wellprint's longest move on this profile was 3 055 steps.
         s.short_long_moves = Some((13_649_728, 3_100.0, short));
+        s.short_long_moves_2 = print_short.map(|(steps, short)| (22_717_570, steps, short));
     }
     let mut it = passes.into_iter();
     let mut lines = Vec::new();
@@ -1925,4 +1933,63 @@ fn a_far_first_pre_roll_on_the_original_goes_in_checked_hops() {
             lines.join("\n")
         );
     }
+}
+
+/// Ben's sheet (r6b) on 1.12.9+: the ~8 000-count move to the first
+/// pre-roll goes in ONE move on the print setting (Wellprint moves ~11 900
+/// counts on it every pass), checked on arrival; no hops, no jerks. The
+/// pre-roll setting still stops short as Ben's did, and is not used.
+#[test]
+fn a_far_first_pre_roll_on_the_original_is_one_print_setting_move() {
+    for stop in [7_800.0, 7_773.0, 7_760.0] {
+        let short = (8_077.0 - stop) / 8_077.0;
+        let (r, lines, _) = run_far(short, true);
+        assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("pre-roll 8077 reached in one move")),
+            "{}",
+            lines.join("\n")
+        );
+        assert!(
+            !lines
+                .iter()
+                .any(|l| l.starts_with("pre-roll 8077") && l.contains("hops")),
+            "{}",
+            lines.join("\n")
+        );
+        // A move under long_move_min_counts (7 500; pass 2's ~2 400 counts back)
+        // keeps its hops.
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("pre-roll 1276 reached in 3 hops")),
+            "{}",
+            lines.join("\n")
+        );
+    }
+}
+
+/// If the one long move comes up short too (here 3.5 %, like the pre-roll
+/// setting's), the job finishes the way in checked hops from where the
+/// carriage stopped and prints.
+#[test]
+fn a_short_long_move_falls_back_to_checked_hops() {
+    let (r, lines, _) = run_original_with(far_job(), 0.035, Some((12_000.0, 0.035)), true);
+    assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("one move stopped at") && l.contains("finishing in hops")),
+        "{}",
+        lines.join("\n")
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("pre-roll 8077 reached in") && l.contains("hops")),
+        "{}",
+        lines.join("\n")
+    );
 }

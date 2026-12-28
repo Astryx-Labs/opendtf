@@ -835,6 +835,40 @@ impl Printer {
         }
     }
 
+    /// One long positioning move to `to` on `long` (the print setting,
+    /// nothing armed), checked on arrival with the usual tolerance once the
+    /// carriage has settled. If it stops short (between where it started and
+    /// the target) it finishes in checked hops on `hop` from where it is;
+    /// anywhere else stops the job.
+    fn one_long_move(
+        &mut self,
+        to: i32,
+        long: Profile,
+        hop: Profile,
+        max: i32,
+        log: &mut dyn FnMut(&str),
+    ) -> Result<i32, PassError> {
+        let m = self.move_to(to, long, &[])?;
+        let tol = opendtf_protocol::motion::arrive_tolerance(m.from, m.to);
+        self.wait_profile_done()?;
+        let got = self.wait_settled(Duration::from_millis(250), Duration::from_secs(8))?;
+        if (got - m.to).abs() <= tol {
+            log(&format!("pre-roll {to} reached in one move (at {got})"));
+            return Ok(got);
+        }
+        let (lo, hi) = (m.from.min(m.to), m.from.max(m.to));
+        if !(lo - tol..=hi + tol).contains(&got) {
+            return Err(PassError::Check(format!(
+                "carriage at {got} after a move from {} to {to}: stopping",
+                m.from
+            )));
+        }
+        log(&format!(
+            "pre-roll {to}: one move stopped at {got}; finishing in hops"
+        ));
+        self.hop_to(to, hop, max, log)
+    }
+
     /// Move to `to` (counts) from the commanded step counter `cmd`, as soon
     /// as the previous profile has ended, after checking the in-flight
     /// encoder against the commanded position.
@@ -1497,7 +1531,17 @@ impl Printer {
                             && profile == mt.preroll_move
                             && (pass.pre_roll() - cmd_counts(cmd)).abs() > max =>
                     {
-                        let got = self.hop_to(pass.pre_roll(), profile, max, log)?;
+                        let got = match mt.long_move_min_counts {
+                            Some(min) if (pass.pre_roll() - cmd_counts(cmd)).abs() >= min => self
+                                .one_long_move(
+                                pass.pre_roll(),
+                                pass.print_profile(),
+                                profile,
+                                max,
+                                log,
+                            )?,
+                            _ => self.hop_to(pass.pre_roll(), profile, max, log)?,
+                        };
                         cmd = (got as f64 * X_STEPS_PER_COUNT).round() as i64;
                     }
                     _ => self.fast_move(&mut cmd, pass.pre_roll(), profile, &[])?,

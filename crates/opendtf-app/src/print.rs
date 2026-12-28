@@ -2502,10 +2502,9 @@ mod tests {
     }
 
     /// Mirror flips each design in its own box (Colorbox): the layout
-    /// stays, the corner moves to the other side. The original M1630's
-    /// half-turned frame also turns each design in place and prints the
-    /// sheet bottom-first (Ben's F test: unmirrored, an F came out turned
-    /// half a turn; mirrored, flipped top to bottom).
+    /// stays, the corner moves to the other side. `image_rotation = 180`
+    /// (no built-in profile uses it since 1.12.10) also turns each design
+    /// in place and prints the sheet bottom-first.
     #[test]
     fn each_design_is_mirrored_and_turned_in_its_own_box() {
         let it = item(corner_art(), 60.0, 0.0, 40.0);
@@ -2531,13 +2530,35 @@ mod tests {
             (left, ("right", "top")),
             "mirrored in place"
         );
-        // The original M1630: turned half a turn on top of the mirror.
+        // image_rotation = 180: turned half a turn on top of the mirror.
         assert_eq!(at(false, true), (left, ("right", "bottom")), "turned");
         assert_eq!(
             at(true, true),
             (left, ("left", "bottom")),
             "flipped top to bottom"
         );
+    }
+
+    /// The original M1630 prints the top of the canvas first, like the Pro:
+    /// the same composed rows, mirrored or not (the corner art's ink stays
+    /// at the top, the rows go out top first).
+    #[test]
+    fn the_original_prints_the_top_first_like_the_pro() {
+        use opendtf_protocol::model::PrinterModel::{Original, Pro};
+        assert_eq!(Original.image_rotation(), 0);
+        let it = item(corner_art(), 60.0, 0.0, 40.0);
+        for mirror in [false, true] {
+            let sheet = |model: opendtf_protocol::model::PrinterModel| {
+                let weave = WeaveParams::white(WhiteVolume::Normal).with_model(model);
+                let rotate = weave.model.image_rotation() == 180;
+                compose_sheet_with(std::slice::from_ref(&it), 330.2, mirror, rotate, weave.mode)
+                    .unwrap()
+            };
+            let (p, o) = (sheet(Pro), sheet(Original));
+            assert_eq!(p.data, o.data, "mirror {mirror}");
+            assert_eq!(ink_corner(&o), ink_corner(&p));
+            assert_eq!(ink_corner(&o).1, "top");
+        }
     }
 
     /// A design centered on the 13 in roll prints centered on the film:

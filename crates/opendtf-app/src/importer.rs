@@ -184,11 +184,21 @@ pub fn load_entry(e: &import::Entry, roll_mm: f32) -> Result<(Item, Option<Vec<u
         Err(m) => return Err(open(m)),
     }
     let Artwork { image, spot, icc } = load_artwork(&e.path)?;
-    let w_mm = (image.width() as f32 / 300.0 * 25.4).round();
+    let w_mm = import_width_mm(image.width(), crate::ppi::file_ppi(&e.path));
     let mut it = Item::new(e.name.clone(), image, w_mm);
     it.spot = spot;
     it.path = Some(e.path.clone());
     Ok((it, icc))
+}
+
+/// The width a raster artwork comes in at: its file's own resolution when it
+/// has a usable one ([`crate::ppi`]), else 300 ppi rounded to the millimeter
+/// as before.
+pub fn import_width_mm(width_px: u32, file_ppi: Option<f32>) -> f32 {
+    match file_ppi {
+        Some(ppi) => width_px as f32 / ppi * 25.4,
+        None => (width_px as f32 / 300.0 * 25.4).round(),
+    }
 }
 
 /// Run `work` on a worker; its answer lands in the poll (in request order).

@@ -43,7 +43,7 @@ The built-in profiles:
 - **`[carriage]`**: `travel_default` (until measured), `print_start_mm`, `origin_offset_counts` (shifts the print start), `home_fire_bias` (one value or one per speed, 540–610; default 574, 572, 570).
 - **`[maintenance]`** (optional, defaults are the M1630 Pro's): `wipe_sweep_steps` (3000–4300), `clean_return_divider` (40–400 million), `cap_from_clean`, `job_tray_height` (800–2000), `spit_ms` (2000–6000).
 - **`[feed]`**: `steps_per_nozzle = [numerator, denominator]`, the film feed scale (38.4–42.5; default 728091/18000).
-- **`[film]`**: `image_rotation`, `0` or `180` (the printer's frame turned half a turn; default 0).
+- **`[film]`**: `image_rotation`, `0` or `180` (180 prints the sheet bottom-first, each design turned half a turn in place; default 0, the top first).
 - **`[cutter]`**: `present`.
 - **`[color]`**: `builtin`, the built-in color profile: `"m1630-pro"` (default), `"m1630-pro-1080"` or `"m1630-original"`; or `builtins = [...]`, one per print mode (the first for any other mode, its ink scaled to that mode's rows).
 - **`[print]`** (optional): `modes` (`"720x1080"` 6 passes, `"720x1440"` 8 passes; default `["720x1440"]`), `default_mode`, and `three_drops` (modes that may also print with three drop sizes, e.g. `["720x1080"]`).

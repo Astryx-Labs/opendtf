@@ -274,6 +274,12 @@ pub struct MotionSection {
     /// settled position and checked on arrival. No limit if absent.
     #[serde(default)]
     pub preroll_max_counts: Option<i32>,
+    /// A positioning move longer than `preroll_max_counts` and at least this
+    /// long (counts) goes in ONE move on the print setting (unarmed),
+    /// checked on arrival; the hops are only the fallback when it arrives
+    /// short. Hops only if absent.
+    #[serde(default)]
+    pub long_move_min_counts: Option<i32>,
     /// Set bit 4 (0x10) in the 0x4108 values as Wellprint does on the
     /// original M1630. Its function isn't known: accepted but not used yet.
     #[serde(default)]
@@ -311,6 +317,8 @@ pub struct Maintenance {
     pub return_move: Move,
     /// See [`MotionSection::preroll_max_counts`] (`None`: one move).
     pub preroll_max_counts: Option<i32>,
+    /// See [`MotionSection::long_move_min_counts`] (`None`: hops only).
+    pub long_move_min_counts: Option<i32>,
 }
 
 /// The M1630 Pro's: today's constants.
@@ -323,6 +331,7 @@ pub const PRO_MAINTENANCE: Maintenance = Maintenance {
     preroll_move: crate::motion::PROFILE_SLOW,
     return_move: crate::motion::PROFILE_SLOW,
     preroll_max_counts: None,
+    long_move_min_counts: None,
 };
 
 fn settle_max() -> u64 {
@@ -1113,6 +1122,14 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
             Some(n) => err(
                 &mut notes,
                 format!("motion.preroll_max_counts {n}: 200..=14000"),
+            ),
+            None => {}
+        }
+        match mo.long_move_min_counts {
+            Some(n) if (3_000..=14_000).contains(&n) => maintenance.long_move_min_counts = Some(n),
+            Some(n) => err(
+                &mut notes,
+                format!("motion.long_move_min_counts {n}: 3000..=14000"),
             ),
             None => {}
         }
@@ -1930,7 +1947,7 @@ mod tests {
         let (o, _) = check(ORIG, None).unwrap();
         assert_eq!(o.feed, (6009, 149));
         assert_eq!(o.home_fire_bias, [571; 3]);
-        assert_eq!((o.image_rotation, o.pump.white_circulation), (180, false));
+        assert_eq!((o.image_rotation, o.pump.white_circulation), (0, false));
         assert_eq!(o.origin_offset_counts, 0);
         assert_eq!(o.pump.load_ink_ms, 7_600);
         // Absent sections: the Pro's values.
@@ -1970,7 +1987,7 @@ mod tests {
             "carriage.home_fire_bias",
         );
         bad(
-            "image_rotation = 180",
+            "image_rotation = 0",
             "image_rotation = 90",
             "film.image_rotation",
         );

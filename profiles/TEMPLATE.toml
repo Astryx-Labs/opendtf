@@ -98,8 +98,8 @@ origin_offset_counts = 0
 steps_per_nozzle = [728091, 18000]
 
 [film]
-# 0, or 180 if this printer's frame is turned half a turn from the Pro's
-# (it prints the image bottom-first).
+# 0 (the top of the canvas prints first), or 180 to print the sheet
+# bottom-first with each design turned half a turn in place.
 image_rotation = 0
 
 [cutter]

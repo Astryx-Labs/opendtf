@@ -46,6 +46,13 @@ return_move = [850, 24873481]
 # longest: 3 055 steps); one ~8 000-count move stopped 280–320 counts short
 # on Ben's printer (r6b). Longer moves to a pre-roll go in checked hops.
 preroll_max_counts = 1000
+# Wellprint moves ~11 900 counts on the print setting every pass (ben-r2,
+# 102 passes) and OpenDTF's own 7 400–10 200-count print moves on Ben's
+# printer never came up short (r3–r7): a positioning move of at least
+# 7 500 counts (inside that captured range) goes in one move on the print
+# setting, checked on arrival; the hops are only its fallback. Shorter
+# moves keep the hops.
+long_move_min_counts = 7500
 # Wellprint sets bit 4 in its 0x4108 values; its function isn't known, so
 # it stays off until verified.
 reg_4108_bit4 = false
@@ -83,9 +90,10 @@ spit_ms = 4000
 steps_per_nozzle = [6009, 149]
 
 [film]
-# Ben's F test: this printer's frame is turned half a turn from the Pro's
-# (Wellprint prints the image bottom-first).
-image_rotation = 180
+# The top of the canvas prints first, as on the Pro. (180 printed it
+# bottom-first; the transfer only came out turned half a turn on the film,
+# which presses the same.)
+image_rotation = 0
 
 [cutter]
 present = false
