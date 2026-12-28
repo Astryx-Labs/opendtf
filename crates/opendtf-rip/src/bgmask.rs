@@ -319,6 +319,9 @@ fn clear_hard(img: &mut RgbaImage, areas: &[BgArea]) -> Mask {
 /// Kept pixels this close to a cleared one are edge pixels: anti-aliasing
 /// blended them with the background.
 const EDGE_BAND: i64 = 2;
+/// Cosine between two colors' directions from the background for them to
+/// be on the same blend line.
+const SAME_LINE: f32 = 0.95;
 
 /// The edge of a cutout: each kept pixel within [`EDGE_BAND`] of the
 /// cleared region is a blend of the art and the background. Its share of
@@ -355,14 +358,25 @@ fn refine_edges(src: &RgbaImage, img: &mut RgbaImage, all: &Mask, areas: &[BgAre
                 continue;
             };
             let bg = area.color.map(|c| c as f32);
-            // The art's own color: the kept pixel nearby most unlike it.
+            // The art's own color: of the kept pixels nearby on the same
+            // blend line (seen from the background, the same direction as
+            // this pixel), the one furthest from the background. Another
+            // color nearby (a dark outline) is a different art color, not
+            // what this pixel was blended from.
+            let v: [f32; 3] = std::array::from_fn(|i| f(p, i) - bg[i]);
+            let vv: f32 = v.iter().map(|x| x * x).sum();
+            let along = |q: &[u8; 4]| {
+                let u: [f32; 3] = std::array::from_fn(|i| f(q, i) - bg[i]);
+                let uu: f32 = u.iter().map(|x| x * x).sum();
+                let dot: f32 = (0..3).map(|i| u[i] * v[i]).sum();
+                (dot > 0.0 && dot * dot >= SAME_LINE * SAME_LINE * uu * vv).then_some(uu)
+            };
             let Some(art) = window(EDGE_BAND + 1)
                 .filter(|&(nx, ny)| kept(nx, ny))
                 .map(|(nx, ny)| &px[(ny * w + nx) as usize])
-                .max_by(|a, b| {
-                    crate::edit::dist_pct(*a, area.color)
-                        .total_cmp(&crate::edit::dist_pct(*b, area.color))
-                })
+                .filter_map(|q| along(q).map(|uu| (q, uu)))
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(q, _)| q)
             else {
                 continue;
             };
@@ -377,8 +391,11 @@ fn refine_edges(src: &RgbaImage, img: &mut RgbaImage, all: &Mask, areas: &[BgAre
             if a < 0.5 {
                 o[3] = 0;
             } else {
+                // Never past the art's own color: a pixel just over half
+                // art would otherwise be pushed beyond it (bright specks).
                 for i in 0..3 {
-                    o[i] = (bg[i] + (f(p, i) - bg[i]) / a).round().clamp(0.0, 255.0) as u8;
+                    let (lo, hi) = (f(p, i).min(f(art, i)), f(p, i).max(f(art, i)));
+                    o[i] = (bg[i] + (f(p, i) - bg[i]) / a).clamp(lo, hi).round() as u8;
                 }
             }
         }
@@ -820,5 +837,50 @@ mod tests {
             (kept_area - want_area).abs() < 2.0 * std::f32::consts::PI * 30.0 * 0.5,
             "{kept_area} vs {want_area}"
         );
+    }
+
+    /// A pixel just over half art on a red/pink edge over gray, with and
+    /// without a dark outline nearby: the de-tinting used to overshoot the
+    /// art's color or blend toward the outline (redder specks). The kept
+    /// color stays between the pixel and the pink, channel by channel.
+    #[test]
+    fn de_tinting_never_goes_past_the_art_color() {
+        let bg = [225u8, 228, 232];
+        let art = [230u8, 20, 120];
+        // Art on the left, background on the right, one edge column whose
+        // pixels are a 55 % blend with noise toward the art.
+        let img = RgbaImage::from_fn(24, 12, |x, y| {
+            let c = match x {
+                // A dark outline inside the art, within reach of the edge.
+                9 | 10 if y < 6 => [14, 0, 4],
+                0..=11 => art,
+                12 => {
+                    let m = |i: usize, n: f32| {
+                        (art[i] as f32 * 0.55 + bg[i] as f32 * 0.45 + n).round() as u8
+                    };
+                    let n = if y % 2 == 0 { -6.0 } else { 6.0 };
+                    [m(0, n), m(1, -n), m(2, n)]
+                }
+                _ => bg,
+            };
+            image::Rgba([c[0], c[1], c[2], 255])
+        });
+        let mut out = img.clone();
+        remove_bg(
+            &mut out,
+            &RemoveBg::one(area(bg, 12.0, BgMode::Flood, None)),
+        );
+        for y in 0..12 {
+            let (p, q) = (img.get_pixel(12, y).0, out.get_pixel(12, y).0);
+            assert_eq!(q[3], 255, "row {y}: more art than background, kept");
+            for i in 0..3 {
+                let (lo, hi) = (p[i].min(art[i]), p[i].max(art[i]));
+                assert!(
+                    (lo..=hi).contains(&q[i]),
+                    "row {y} channel {i}: {} not in {lo}..={hi}",
+                    q[i]
+                );
+            }
+        }
     }
 }

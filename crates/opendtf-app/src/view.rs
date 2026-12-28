@@ -4265,7 +4265,8 @@ fn zoom_controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .on_edit(|s: &mut State| &mut s.zoom_field)
         .on_commit(|s: &mut State, v| s.set_zoom_pct(v))
         .build(k)
-        .w(60.0)
+        // Room for "3200".
+        .w(72.0)
         .key("zoom-field");
     let small = |ic: &'static Icon, help: &str, f: fn(&mut State)| {
         IconButton::new(ic)
