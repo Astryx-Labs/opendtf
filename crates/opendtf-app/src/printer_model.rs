@@ -773,4 +773,41 @@ mod tests {
         };
         assert_eq!(s.drops(), Drops::Two);
     }
+
+    /// The Print dialog says the resolution once: Passes is just the count,
+    /// Resolution carries the mode, passes per band and drops.
+    #[test]
+    fn the_print_dialog_names_the_resolution_once() {
+        let scene = crate::scenes::SCENES
+            .iter()
+            .find(|(n, _)| *n == "print-confirm")
+            .unwrap()
+            .1;
+        let mut s = State::new();
+        scene(&mut s);
+        let mut rt = rune::Runtime::new(
+            s,
+            crate::view::view,
+            (1440.0, 900.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(1.0 / 60.0);
+        let texts: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.text.clone())
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.ends_with(" passes") && t.chars().next().unwrap().is_ascii_digit()),
+            "{texts:?}"
+        );
+        assert!(!texts.iter().any(|t| t.contains("pass weave")), "{texts:?}");
+        assert_eq!(
+            texts.iter().filter(|t| t.contains("720 × 1440")).count(),
+            1,
+            "{texts:?}"
+        );
+    }
 }

@@ -758,7 +758,7 @@ fn plan_rows(s: &State, p: &Plan) -> El {
             } else if p.nozzle_check {
                 "1 · single pass, large drops".to_string()
             } else {
-                format!("{} · 8-pass weave, 720 × 1440", p.passes)
+                format!("{} passes", p.passes)
             },
         ))
         .children((!p.nozzle_check).then(|| {
