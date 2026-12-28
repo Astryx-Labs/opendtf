@@ -2170,12 +2170,8 @@ fn calibration(s: &State, k: &Kit) -> Vec<El> {
     let start_row = setting(
         "Print start from home",
         &format!(
-            "Where printing begins (Colorbox: 105 mm); printable width {}.",
-            s.fmt_len(media::printable_width_mm(
-                s.print.margin_mm,
-                profile.max_travel,
-                s.printer_model()
-            ))
+            "Where printing begins; printable width {}.",
+            s.fmt_len(s.usable_at(s.prefs.prefs.margin_mm, profile.max_travel))
         ),
         field(s, k, F_MARGIN, "Print start from home", "mm", false),
     )

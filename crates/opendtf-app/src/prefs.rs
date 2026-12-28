@@ -1154,6 +1154,11 @@ impl State {
 
     pub fn set_prefs(&mut self, f: impl FnOnce(&mut Prefs)) {
         f(&mut self.prefs.prefs);
+        // The sheet prints at the printer's print start.
+        let m = self.prefs.prefs.margin_mm;
+        if self.print.margin_mm != m {
+            self.set_print(|p| p.margin_mm = m);
+        }
         // The printer, its tools or its print start may have changed.
         self.refresh_roll();
         self.push_keep_alive();

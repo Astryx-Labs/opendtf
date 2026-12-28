@@ -1059,6 +1059,12 @@ impl State {
         self.refresh_roll();
         self.spacing_mm = o.sheet.spacing_mm;
         self.set_print(|p| *p = o.sheet.print);
+        // The print start is the printer's setting, not the sheet's (old
+        // files that stored one still open).
+        let m = self.prefs.prefs.margin_mm;
+        if self.print.margin_mm != m {
+            self.set_print(|p| p.margin_mm = m);
+        }
         // The project's color choices (not saved as the app default).
         o.sheet.color.apply(&mut self.color);
         self.sheet_printer = o.sheet.printer.clone();
@@ -1568,7 +1574,8 @@ pub mod tests {
             p.ink_volume = [5, -5, 10, 0];
             p.white_volume = WhiteVolume::Double;
             p.mirror = false;
-            p.margin_mm = 90.0;
+            // The printer's print start (sheets follow it; see below).
+            p.margin_mm = 105.0;
             p.feather = opendtf_protocol::weave::WeaveStep::Fine;
             p.direction = opendtf_protocol::weave::PrintDirection::Unidirectional;
             p.auto_cut = true;
@@ -1706,6 +1713,13 @@ pub mod tests {
         // Settings count too.
         t.set_print(|p| p.mirror = !p.mirror);
         assert!(t.is_dirty());
+        // A sheet saved with another print start opens at the printer's:
+        // the print start is a printer setting (Settings › Printers ›
+        // Calibration), not the sheet's.
+        let mut f = s.project_file(None, Embed::Never).unwrap();
+        f.sheet.print.margin_mm = 80.0;
+        s.load_project(f, None);
+        assert_eq!(s.print.margin_mm, s.prefs.prefs.margin_mm);
     }
 
     #[test]

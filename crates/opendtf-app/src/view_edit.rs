@@ -1418,26 +1418,26 @@ pub fn media_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 ));
         }
     }
-    let limit = s.printable_mm();
+    // The canvas's printable width (film − film guard, capped by the
+    // carriage's reach): the same number everywhere.
+    let limit = s.roll_mm;
     let span = s.artwork_span_mm();
-    // Design only: the printer's printable width (its carriage travel)
-    // doesn't apply.
+    // Design only: the printer's printable width doesn't apply.
     let tools = s.printer_tools();
     let over = tools && span > limit + 0.5;
     body = body
-        .child(view_kit::info_row(
-            if tools { "Printable width" } else { "Width" },
-            s.fmt_len(s.roll_mm),
-        ))
-        .child(view_kit::info_row("Artwork reaches", s.fmt_len(span)))
-        .children(tools.then(|| {
-            view_kit::info_row("Printable width", format!("≈ {}", s.fmt_len(limit)))
-                .help(format!(
-                    "At the {:.0} mm print start. Measure the carriage travel in Settings › Printers › Calibration to print up to the full 13 in.",
-                    s.print.margin_mm
-                ))
-                .key("media-printable")
-        }));
+        .child(
+            view_kit::info_row(
+                if tools { "Printable width" } else { "Width" },
+                s.fmt_len(s.roll_mm),
+            )
+            .key(if tools {
+                "media-printable"
+            } else {
+                "media-width"
+            }),
+        )
+        .child(view_kit::info_row("Artwork reaches", s.fmt_len(span)));
     if over {
         body = body.child(
             view_kit::warn(format!(

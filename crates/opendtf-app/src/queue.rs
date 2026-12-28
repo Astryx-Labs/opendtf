@@ -2011,9 +2011,14 @@ impl State {
         Ok(JobInput {
             sheet: t.sheet_jobs(),
             // This printer's printable width for that sheet's film and start.
-            roll_mm: self.usable_with(t.film_mm(), t.print.margin_mm, t.sheet_printer.is_some()),
+            // The printer's print start (not the one the snapshot stored).
+            roll_mm: self.usable_with(
+                t.film_mm(),
+                self.prefs.prefs.margin_mm,
+                t.sheet_printer.is_some(),
+            ),
             mirror: t.print.mirror,
-            margin_mm: t.print.margin_mm,
+            margin_mm: self.prefs.prefs.margin_mm,
             weave: self.weave_for(&t.print),
         })
     }

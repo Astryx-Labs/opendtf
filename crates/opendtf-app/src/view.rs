@@ -3628,7 +3628,6 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 
 fn output(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let dbl = s.print.white_volume == WhiteVolume::Double && !s.print.white_off;
-    let margin_default = crate::Print::default().margin_mm;
     view_kit::rows()
         .child(view_kit::control_row(
             "Preset",
@@ -3648,20 +3647,8 @@ fn output(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             s.print.mirror,
             |s: &mut State| s.set_print(|p| p.mirror = !p.mirror),
         ))
-        .child(
-            SliderRow::new(
-                "margin",
-                "Start margin",
-                s.print.margin_mm,
-                0.0..=150.0,
-                |s: &mut State, v, _| s.set_print(|p| p.margin_mm = v),
-            )
-            .step(1.0)
-            .unit("mm")
-            .default(margin_default)
-            .help("Distance from the home end to the first printed row")
-            .build(s, k),
-        )
+        // (The print start is the printer's: Settings › Printers ›
+        // Calibration › Print start from home.)
         // ── Quality
         .child(view_kit::group_label("Quality"))
         .children(resolution_row(s))

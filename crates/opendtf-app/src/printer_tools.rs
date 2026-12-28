@@ -421,6 +421,39 @@ mod tests {
         rt
     }
 
+    /// 1.12.1: the print start is set only in Settings (Print start from
+    /// home): the right panel has no Start margin slider; its help gives the
+    /// canvas's printable width (film − film guard, capped by the reach),
+    /// 12.51 in for the Pro on a 13 in film, without "Colorbox".
+    #[test]
+    fn the_print_start_lives_in_settings_with_the_canvas_printable_width() {
+        let rt = inspector_app(true);
+        let shown = keys_shown(&rt);
+        assert!(
+            shown.iter().any(|k| k == "mirror"),
+            "Mirror for transfer stays"
+        );
+        assert!(
+            !shown.iter().any(|k| k == "margin"),
+            "no Start margin slider"
+        );
+        assert!(!words(&rt).iter().any(|w| w == "Start margin"));
+        let mut s = sheet(true);
+        s.open_prefs();
+        s.prefs.page = crate::prefs::Page::Calibration;
+        let want = s.usable_at(s.prefs.prefs.margin_mm, 13_900);
+        assert!((want - (330.2 - 12.5)).abs() < 0.01, "{want}");
+        assert!((s.roll_mm - want).abs() < 0.01, "the canvas's width");
+        let mut rt = Runtime::new(s, crate::view::view, (1440.0, 3200.0), Env::new(true, 1.0));
+        settle(&mut rt);
+        let help = words(&rt)
+            .into_iter()
+            .find(|w| w.starts_with("Where printing begins"))
+            .expect("the Print start from home help");
+        assert!(help.contains("printable width 12.51 in"), "{help}");
+        assert!(!help.contains("Colorbox"), "{help}");
+    }
+
     fn rt_printable(rt: &Runtime<State>) -> f32 {
         rt.state.printable_mm()
     }

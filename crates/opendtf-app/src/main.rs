@@ -4800,6 +4800,16 @@ impl State {
     /// The canvas's printable width, mm: from the print start to the film's
     /// far edge, or to where the carriage stops if that comes first. What
     /// placement, align and nest use ([`Self::roll_mm`]).
+    /// The printable width at a print start and carriage travel (the
+    /// Settings and Measure… texts): film − film guard, capped by the reach.
+    pub fn usable_at(&self, margin_mm: f32, max_travel: i32) -> f32 {
+        if !self.printer_tools() || self.sheet_printer.is_some() {
+            return self.film_mm();
+        }
+        let reach = media::printable_width_mm(margin_mm, max_travel, self.printer_model());
+        (self.film_mm() - self.film_guard_mm()).min(reach).max(10.0)
+    }
+
     pub fn usable_mm(&self) -> f32 {
         self.usable_with(
             self.film_mm(),
@@ -6285,8 +6295,9 @@ impl State {
             }
         }
         // Designs keep their place across the film: what counts is how far
-        // the artwork reaches from the sheet's left edge (the home end).
-        let limit = self.printable_mm();
+        // the artwork reaches from the print start, against the printable
+        // width (film − film guard, capped by the reach).
+        let limit = self.roll_mm;
         let span = self.artwork_span_mm();
         if span > limit + 0.5 {
             out.push((
