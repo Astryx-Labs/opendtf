@@ -42,3 +42,8 @@ heic = ["dep:heic-decoder"]
 serde = ["dep:serde"]
 # Synthetic ICC profiles (color::synthetic) for other crates' tests.
 test-support = []
+
+# The downloadable test chart (tools/testchart).
+[[example]]
+name = "testchart"
+path = "../../tools/testchart/testchart.rs"

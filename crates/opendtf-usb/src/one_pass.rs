@@ -797,6 +797,44 @@ impl Printer {
         Ok(home)
     }
 
+    /// Move to `to` in hops of at most `max` counts: each planned from the
+    /// carriage's settled position and checked on arrival with the usual
+    /// tolerance ([`opendtf_protocol::motion::arrive_tolerance`]), so a move
+    /// that stops short is caught at once. Returns the settled position at
+    /// `to`.
+    fn hop_to(
+        &mut self,
+        to: i32,
+        profile: Profile,
+        max: i32,
+        log: &mut dyn FnMut(&str),
+    ) -> Result<i32, PassError> {
+        let max = max.max(1);
+        let mut hops = 0;
+        loop {
+            let at = self.wait_settled(Duration::from_millis(200), Duration::from_secs(8))?;
+            let left = to - at;
+            let next = if left.abs() > max {
+                at + max * left.signum()
+            } else {
+                to
+            };
+            let m = self.move_to(next, profile, &[])?;
+            let got =
+                self.expect_at(&m, opendtf_protocol::motion::arrive_tolerance(m.from, m.to))?;
+            hops += 1;
+            if next == to {
+                log(&format!("pre-roll {to} reached in {hops} hops (at {got})"));
+                return Ok(got);
+            }
+            if hops > 40 {
+                return Err(PassError::Check(format!(
+                    "pre-roll {to}: still at {got} after {hops} hops"
+                )));
+            }
+        }
+    }
+
     /// Move to `to` (counts) from the commanded step counter `cmd`, as soon
     /// as the previous profile has ended, after checking the in-flight
     /// encoder against the commanded position.
@@ -1449,7 +1487,21 @@ impl Printer {
                 } else {
                     self.model().maintenance().preroll_move
                 };
-                self.fast_move(&mut cmd, pass.pre_roll(), profile, &[])?;
+                let mt = self.model().maintenance();
+                match mt.preroll_max_counts {
+                    // A printer whose pre-roll move is only proven over short
+                    // distances (the original M1630): a long one goes in
+                    // checked hops from the settled position.
+                    Some(max)
+                        if !self.no_preroll_hops
+                            && profile == mt.preroll_move
+                            && (pass.pre_roll() - cmd_counts(cmd)).abs() > max =>
+                    {
+                        let got = self.hop_to(pass.pre_roll(), profile, max, log)?;
+                        cmd = (got as f64 * X_STEPS_PER_COUNT).round() as i64;
+                    }
+                    _ => self.fast_move(&mut cmd, pass.pre_roll(), profile, &[])?,
+                }
                 if ret {
                     self.wait_profile_done()?;
                     let rest =

@@ -12,7 +12,7 @@
   <h1>User Guide</h1>
   <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
-  <div class="meta"><span>Version 1.12.7</span><span>December 2026</span><span>opendtf.dev</span></div>
+  <div class="meta"><span>Version 1.12.8</span><span>December 2026</span><span>opendtf.dev</span></div>
 </section>
 
 <nav class="toc">
@@ -117,7 +117,7 @@
   <tr><td>Cutter</td><td>On</td><td>Off: cut the film by hand</td></tr>
   <tr><td>Print start from home</td><td>105 mm</td><td>92 mm</td></tr>
 </table>
-<div class="callout warn"><b>The M1630 profile is alpha</b>It has printed on a real M1630, but print position, Measure… and color still need work. Measure the carriage travel first, and watch the first prints and the first head clean (ink should reach the waste bottle).</div>
+<div class="callout warn"><b>The M1630 profile is alpha</b>Tested on a real M1630 by its owner; print quality is still being fine-tuned. Measure the carriage travel first, and watch the first prints and the first head clean (ink should reach the waste bottle).</div>
 
 <h2 id="design-only">Printer tools (design only)</h2>
 <p>If you don't print on a Lancelot M1630 or M1630 Pro, turn the printer tools off: <b>Settings → General → Printer tools</b>, or untick <b>View → Show printer tools</b>. OpenDTF is then for design and export only:</p>
@@ -213,7 +213,7 @@
   <tr><th>Section</th><th>What's in it</th></tr>
   <tr><td>Preview</td><td><span class="ui">Image</span> or <span class="ui">Print</span> view, single channels (W K C M Y), and <span class="ui">On garment</span> colors.</td></tr>
   <tr><td>Layout</td><td>Upscaling, copies, step and repeat, auto-nest.</td></tr>
-  <tr><td>Ink volume</td><td>Ink per channel (±%), drop sizes and the ink cap.</td></tr>
+  <tr><td>Ink volume</td><td>Ink per channel (±%) and the ink cap.</td></tr>
   <tr><td>White</td><td>White underbase, white mode, choke and spread, halftoned white, white volume.</td></tr>
   <tr><td>Color</td><td>The color profile: built in, or a loaded <code>.pmm</code> or <code>.icc</code>.</td></tr>
   <tr><td>Output</td><td>Presets, mirror, resolution, feather, direction, speed and the cutter. The print start is in Settings › Printers › Calibration.</td></tr>
@@ -249,13 +249,13 @@
 <div class="callout tip"><b>Tip: customer orders</b>Put a customer's designs in one folder with the counts in the names (<code>Front_x24.png</code>, <code>Pocket_x24.png</code>), drag the folder in, check Preflight and print.</div>
 
 <h2 id="resolution">Resolution and upscaling</h2>
-<p>The <span class="ui">Layout</span> section shows the item's resolution at its print size, in amber below 150 dpi. <span class="ui">Upscale</span> offers 2×, 3×, 4× or 300 dpi.</p>
+<p>The <span class="ui">Layout</span> section shows the item's resolution at its print size (ppi), in amber below 150 ppi. <span class="ui">Upscale</span> offers 2×, 3×, 4×, 360 or 720 ppi; 360 lands evenly on the print grid. <span class="ui">Method</span> sets how new pixels are made, for the upscale and the print: <span class="ui">Automatic</span> uses Nearest neighbor for pixel art and flat logos, Preserve details for everything else.</p>
 
 <h2 id="preflight">Preflight</h2>
 <p>Preflight checks the sheet before you print:</p>
 <table class="wrap">
   <tr><th>Check</th><th>What it means, and the fix</th></tr>
-  <tr><td>Resolution ≥ 150 dpi</td><td>Low-resolution art prints soft. Upscale it, or print it smaller.</td></tr>
+  <tr><td>Resolution ≥ 150 ppi</td><td>Low-resolution art prints soft. Upscale it, or print it smaller.</td></tr>
   <tr><td>No ghost pixels</td><td>Semi-transparent edges print as a white halo. Fix it with <span class="ui">Solid edges</span>.</td></tr>
   <tr><td>Overlapping ink</td><td>Designs whose ink overlaps; click to select them.</td></tr>
   <tr><td>Fits the media width</td><td>A design hangs over the edge.</td></tr>
@@ -421,10 +421,11 @@
 <ul>
   <li><b>The built-in profile</b> is the default, chosen by your printer: <span class="ui">Built-in M1630 Pro profile</span> or <span class="ui">Built-in M1630 profile</span>.</li>
   <li><b>Your own profile</b> (optional): load the printer's package (<code>.pmm</code>) or an <code>.icc</code> with <span class="ui">Color → Printer → Load…</span>. <span class="ui">Use built-in profile</span> goes back. Packages made for "ISO Coated v2 (ECI)" also need that profile installed (a free download from eci.org).</li>
+  <li><b>Pure colors</b> (off by default, per sheet): exact pure cyan, magenta, yellow and black print as solid single inks, and red, green and blue as two solid inks, for test sheets and flat logos. Everything else goes through the profile.</li>
 </ul>
 
 <h2>Ink volume</h2>
-<p>The <span class="ui">Ink volume</span> section adjusts each channel and the total by ± percent (<span class="ui">Default</span> means no change), and sets the drop sizes and the ink cap.</p>
+<p>The <span class="ui">Ink volume</span> section adjusts each channel and the total by ± percent (<span class="ui">Default</span> means no change), and sets the ink cap.</p>
 
 <!-- ───────────────────────────────── 8 ───────────────────────────────── -->
 <h1 class="chapter" id="printing"><span class="num">8</span>Printing</h1>
@@ -435,7 +436,7 @@
   <tr><td>Preset</td><td>Saved combinations of output settings.</td></tr>
   <tr><td>Mirror for transfer</td><td>Flips each design in place, as DTF transfers need (on by default). The layout stays as on screen.</td></tr>
   <tr><td>Resolution</td><td><span class="ui">720 × 1080</span> (6 passes, faster, less ink) or <span class="ui">720 × 1440</span> (8 passes, finer). Each printer starts at its own default: the M1630 Pro 1440, the original M1630 1080.</td></tr>
-  <tr><td>Drop sizes</td><td>On the M1630 Pro at 720 × 1080: <span class="ui">2</span> (small and large) or <span class="ui">3</span>, which adds the smallest drop for smoother light tones.</td></tr>
+  <tr><td>Drop sizes</td><td><span class="ui">Small only</span>, <span class="ui">2</span> (small and large) or, at 720 × 1080, <span class="ui">3</span>, which adds the smallest drop for smoother light tones. The original M1630 uses 3 at 720 × 1080 unless you choose otherwise.</td></tr>
   <tr><td>Feather</td><td><span class="ui">Standard</span> or <span class="ui">Fine</span>: how passes blend, to hide banding.</td></tr>
   <tr><td>Direction</td><td><span class="ui">Both ways</span> (faster) or <span class="ui">One way</span>.</td></tr>
   <tr><td>Speed</td><td><span class="ui">High</span>, <span class="ui">Medium</span> or <span class="ui">Low</span>. Slower is sharper and takes longer.</td></tr>
@@ -571,7 +572,8 @@
 
 <h2 id="waste-bottle">The waste ink bottle</h2>
 <p>Cleanings, flushes and ink loads fill the waste bottle. <b>Settings → Printers → Maintenance → Waste ink bottle</b> counts them since you last emptied it.</p>
-<p>When you empty it, choose <b>Printer → I emptied the waste bottle…</b> and say how full it was. OpenDTF learns from that and then shows an estimate, for example <span class="ui">About 60 % full</span>. At your warning level (70, 80 or 90 %) the status bar warns, and scheduled maintenance waits instead of overfilling it.</p>
+<p>When you empty it, choose <b>Printer → I emptied the waste bottle…</b> and say how full it was. OpenDTF learns from that and then shows an estimate, for example <span class="ui">About 60 % full</span>. At your warning level (70, 80 or 90 %) the status bar warns.</p>
+<p>Scheduled runs that would fill it past <span class="ui">Pause scheduled maintenance when the bottle is</span> (90 % by default) are skipped until you empty it. Printing still works, and a cleaning from the Printer menu asks first.</p>
 
 <h2 id="long-prints">Head cleaning during long prints</h2>
 <p>Like Colorbox, OpenDTF cleans the head every <b>800 printed passes</b> (Off, 400, 800 or 1600 in Settings → Printers → Maintenance). It waits for a safe point, cleans, and continues. <b>The film doesn't move, so the print stays in register.</b></p>

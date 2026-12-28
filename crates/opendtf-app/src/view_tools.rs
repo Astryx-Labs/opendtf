@@ -8,7 +8,7 @@ use rune::{Color, Cursor, Drag, El, Shape, Tx, canvas_with, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use crate::State;
-use crate::tools::{CHANNELS, Pick, UPSCALE_TARGET_DPI};
+use crate::tools::{CHANNELS, Pick, UPSCALE_TARGETS};
 use crate::view::{c, muted};
 use crate::view_edit::{changed_note, group, hex, pair, swatch, wide_button};
 use crate::view_kit::{self, SliderRow};
@@ -591,50 +591,70 @@ pub fn denoise_body(s: &State, k: &Kit) -> (El, usize) {
 
 // ── upscale ───────────────────────────────────────────────────────────
 
-const UPSCALE_STEPS: [&str; 5] = ["Off", "2×", "3×", "4×", "300"];
+const UPSCALE_STEPS: [&str; 6] = ["Off", "2×", "3×", "4×", "360", "720"];
 
-fn upscale_index(f: Option<f32>) -> usize {
-    match f {
-        None => 0,
-        Some(2.0) => 1,
-        Some(3.0) => 2,
-        Some(4.0) => 3,
-        Some(_) => 4,
+/// The step shown as chosen: `None` for a factor no step makes (an older
+/// project's "300" keeps its factor and shows none).
+fn upscale_index(u: Option<opendtf_rip::filters::Upscale>) -> Option<usize> {
+    match u {
+        None => Some(0),
+        Some(u) => match (u.target_ppi, u.factor) {
+            (Some(360), _) => Some(4),
+            (Some(720), _) => Some(5),
+            (None, 2.0) => Some(1),
+            (None, 3.0) => Some(2),
+            (None, 4.0) => Some(3),
+            _ => None,
+        },
     }
 }
 
 fn upscale_picker(s: &State) -> El {
-    let f = s.item().and_then(|it| it.edits.upscale).map(|u| u.factor);
+    let u = s.item().and_then(|it| it.edits.upscale);
     view_kit::Segmented::new(
         "upscale",
         &UPSCALE_STEPS,
-        Some(upscale_index(f)),
+        upscale_index(u),
         |s: &mut State, i| match i {
             0 => s.set_upscale(1.0),
             1..=3 => s.set_upscale(i as f32 + 1.0),
-            _ => s.upscale_to_target(),
+            4 => s.upscale_to_target(UPSCALE_TARGETS[0]),
+            _ => s.upscale_to_target(UPSCALE_TARGETS[1]),
         },
     )
     .help(
         4,
-        format!("Upscale to {UPSCALE_TARGET_DPI:.0} dpi at the current size"),
+        "Upscale to 360 ppi at the current size: an even fit on the print grid".to_string(),
+    )
+    .help(
+        5,
+        "Upscale to 720 ppi: one pixel per dot across".to_string(),
     )
     .build()
 }
 
-/// "96 dpi → 288 dpi" (or just the resolution without an upscale), under
-/// the Upscale row; amber while too low to print well.
+/// "150 ppi → 360 ppi (2.40×) · even on the print grid" (or just the art's
+/// resolution without an upscale), under the Upscale row; amber while too
+/// low to print well. "ppi" is the art's; "dpi" stays the printer's.
 fn dpi_line(s: &State) -> Option<El> {
     let it = s.item()?;
     let base = s.base_dpi()?;
     let f = it.edits.upscale_factor();
     let low = base < 150.0;
-    let t = if f > 1.0 {
-        format!("{base:.0} dpi → {:.0} dpi ({f:.2}×)", base * f)
-    } else if low {
-        format!("{base:.0} dpi: below 150, upscale for print")
+    let to = base * f;
+    let grid = if (to - 360.0).abs() < 2.0 {
+        " · even on the print grid"
+    } else if (to - 720.0).abs() < 2.0 {
+        " · one pixel per dot across"
     } else {
-        format!("{base:.0} dpi")
+        ""
+    };
+    let t = if f > 1.0 {
+        format!("{base:.0} ppi → {to:.0} ppi ({f:.2}×){grid}")
+    } else if low {
+        format!("{base:.0} ppi: below 150, upscale for print")
+    } else {
+        format!("{base:.0} ppi")
     };
     Some(
         row()
@@ -657,8 +677,61 @@ fn dpi_line(s: &State) -> Option<El> {
     )
 }
 
+/// Method: how new pixels are made (upscale and print step); Automatic
+/// says what it picked.
+fn method_row(s: &State, k: &Kit, layer: &mut Vec<El>, key: &'static str) -> El {
+    use opendtf_rip::resample::Method;
+    let Some(it) = s.item() else {
+        return el();
+    };
+    let cur = Method::ALL
+        .iter()
+        .position(|m| *m == it.edits.method)
+        .unwrap_or(0);
+    let opts: Vec<view_kit::Opt> = Method::ALL
+        .iter()
+        .map(|m| {
+            let name = if *m == Method::Automatic && *m == it.edits.method {
+                format!("Automatic · {}", it.method().name())
+            } else {
+                m.name().to_string()
+            };
+            view_kit::Opt::new(name, Some(m.hint()))
+        })
+        .collect();
+    view_kit::select_row(
+        s,
+        k,
+        layer,
+        key,
+        "Method",
+        &opts,
+        cur,
+        |s: &mut State, i, _| s.set_method(Method::ALL[i]),
+    )
+}
+
+/// Reduce noise, for Preserve details with an upscale on.
+fn reduce_noise_row(s: &State, k: &Kit) -> Option<El> {
+    let it = s.item()?;
+    let u = it.edits.upscale.filter(|u| u.factor > 1.0)?;
+    (it.method() == opendtf_rip::resample::Method::PreserveDetails).then(|| {
+        SliderRow::new(
+            "up-noise",
+            "Reduce noise",
+            u.reduce_noise,
+            0.0..=100.0,
+            |s: &mut State, v, done| s.edit_upscale(done, |u| u.reduce_noise = v),
+        )
+        .step(5.0)
+        .unit("%")
+        .help("Cleans JPEG blocks and grain before enlarging")
+        .build(s, k)
+    })
+}
+
 /// The item panel's Upscale row (select tool).
-pub fn upscale_compact(s: &State, _k: &Kit) -> El {
+pub fn upscale_compact(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(it) = s.item() else {
         return el();
     };
@@ -670,10 +743,12 @@ pub fn upscale_compact(s: &State, _k: &Kit) -> El {
         .gap(4.0)
         .child(view_kit::control_row("Upscale", upscale_picker(s)))
         .children(dpi_line(s))
+        .child(method_row(s, k, layer, "method-layout"))
+        .children(reduce_noise_row(s, k))
 }
 
 /// The Adjust panel's Resolution group: the upscale with its options.
-pub fn upscale_group(s: &State, k: &Kit) -> El {
+pub fn upscale_group(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(it) = s.item() else {
         return el();
     };
@@ -683,7 +758,7 @@ pub fn upscale_group(s: &State, k: &Kit) -> El {
             _ => "SVG",
         };
         let body = view_kit::info_row("Vector", format!("{kind} · always sharp")).help(format!(
-            "Re-rasterized at {:.0} dpi whenever it's resized, so it stays sharp.",
+            "Re-rasterized at {:.0} ppi whenever it's resized, so it stays sharp.",
             opendtf_rip::vector::VECTOR_DPI
         ));
         return group(s, "Resolution", Some("vector".into()), body);
@@ -691,8 +766,11 @@ pub fn upscale_group(s: &State, k: &Kit) -> El {
     let u = it.edits.upscale;
     let mut body = view_kit::rows()
         .child(view_kit::control_row("Upscale", upscale_picker(s)))
-        .children(dpi_line(s));
-    if let Some(u) = u {
+        .children(dpi_line(s))
+        .child(method_row(s, k, layer, "method-adjust"))
+        .children(reduce_noise_row(s, k));
+    // Preserve details' finer options (today's upscaler).
+    if let Some(u) = u.filter(|_| it.method() == opendtf_rip::resample::Method::PreserveDetails) {
         body = body
             .child(view_kit::switch_row(
                 k,

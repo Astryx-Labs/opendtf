@@ -56,6 +56,12 @@ pub struct JobOptions {
     /// Smooth outlines at print resolution ([`crate::edges`]). Always on in
     /// the app; off reproduces the raster of 1.12.4 and earlier (tests).
     pub smooth_edges: bool,
+    /// The filter onto the device grid: the design's method
+    /// ([`crate::resample::Method::kernel`]); bilinear by default, as before.
+    pub resample: resample::Kernel,
+    /// Pure colors: exact primaries (within [`PURE_TOLERANCE`]) print as
+    /// solid ink, bypassing the color conversion ([`pure_ink`]).
+    pub pure_colors: bool,
     /// ICC color management. `None` = the built-in conversion chosen by
     /// [`Self::builtin_color`]. With a profile, `gcr` and `ink_limit` are
     /// unused: the profile does black generation and the package's
@@ -112,6 +118,8 @@ impl Default for JobOptions {
             },
             white_screen: None,
             smooth_edges: true,
+            resample: resample::Kernel::Triangle,
+            pure_colors: false,
             color: None,
             builtin_color: BuiltinColor::Naive,
         }
@@ -169,17 +177,50 @@ impl<'a> ArtworkStage<'a> {
         threshold: u8,
         smooth: bool,
     ) -> Self {
+        Self::with_filter(
+            img,
+            width,
+            height,
+            mirror,
+            threshold,
+            smooth,
+            resample::Kernel::Triangle,
+        )
+    }
+
+    /// [`Self::with_edges`] onto the grid with `kernel` (Nearest never
+    /// smooths outlines: pixel art keeps its steps).
+    pub fn with_filter(
+        img: &'a RgbaImage,
+        width: u32,
+        height: u32,
+        mirror: bool,
+        threshold: u8,
+        smooth: bool,
+        kernel: resample::Kernel,
+    ) -> Self {
+        let smooth = smooth && kernel != resample::Kernel::Nearest;
         let (sw, sh) = img.dimensions();
         match smooth.then(|| crate::edges::prepare_cached(img)).flatten() {
             Some(p) => Self {
-                art: resample::Resampler::<4>::new(p.rgba, sw, sh, width, height, mirror),
+                art: resample::Resampler::<4>::with_kernel(
+                    p.rgba, sw, sh, width, height, mirror, kernel,
+                ),
                 threshold,
                 zone: Some(resample::Resampler::<1>::new(
                     p.zone, sw, sh, width, height, mirror,
                 )),
             },
             None => Self {
-                art: resample::Resampler::<4>::new(img.as_raw(), sw, sh, width, height, mirror),
+                art: resample::Resampler::<4>::with_kernel(
+                    img.as_raw(),
+                    sw,
+                    sh,
+                    width,
+                    height,
+                    mirror,
+                    kernel,
+                ),
                 threshold,
                 zone: None,
             },
@@ -214,6 +255,41 @@ impl<'a> ArtworkStage<'a> {
     }
 }
 
+/// Pure colors: how far (per channel, 8-bit) a pixel may be from a primary
+/// and still count as it (a test sheet saved as JPEG).
+pub const PURE_TOLERANCE: u8 = 3;
+
+/// Pure colors: the solid K C M Y tones for an exact primary, `None` for
+/// any other color. Cyan, magenta, yellow → that ink at 100 %; black → K
+/// 100 %; red, green, blue → their two inks at 100 % each. Held to the
+/// total ink limit `limit` (1.0 = 100 %).
+pub fn pure_ink(rgb: [u8; 3], limit: f32) -> Option<[u8; 4]> {
+    let near = |v: u8, t: u8| v.abs_diff(t) <= PURE_TOLERANCE;
+    let is = |t: [u8; 3]| (0..3).all(|i| near(rgb[i], t[i]));
+    // K C M Y.
+    let (k, c, m, y) = if is([0, 255, 255]) {
+        (0, 1, 0, 0)
+    } else if is([255, 0, 255]) {
+        (0, 0, 1, 0)
+    } else if is([255, 255, 0]) {
+        (0, 0, 0, 1)
+    } else if is([0, 0, 0]) {
+        (1, 0, 0, 0)
+    } else if is([255, 0, 0]) {
+        (0, 0, 1, 1)
+    } else if is([0, 255, 0]) {
+        (0, 1, 0, 1)
+    } else if is([0, 0, 255]) {
+        (0, 1, 1, 0)
+    } else {
+        return None;
+    };
+    let n = (k + c + m + y) as f32;
+    let each = (limit / n).min(1.0);
+    let v = (each * 255.0).round() as u8;
+    Some([k, c, m, y].map(|on| if on == 1 { v } else { 0 }))
+}
+
 /// Render `img` into a complete job (header + data), ready to send to :9100.
 ///
 /// Streamed and on all cores, byte-identical to doing each stage over the
@@ -234,7 +310,15 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
     // preview (the same job at a lower dpi) shows what prints.
     let ppi = img.width() as f32 / (opt.width_mm / 25.4).max(1e-3);
     let smooth = opt.smooth_edges && crate::edges::smooths_at(ppi);
-    let art = ArtworkStage::with_edges(img, width_px, rows, opt.mirror, threshold, smooth);
+    let art = ArtworkStage::with_filter(
+        img,
+        width_px,
+        rows,
+        opt.mirror,
+        threshold,
+        smooth,
+        opt.resample,
+    );
     let device_rows = |y0: usize, out: &mut [u8]| art.rows(y0, out);
 
     // White. Spot and inverse white come from a mask at the artwork's
@@ -320,7 +404,7 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
             .map_err(|e| eprintln!("color management failed ({e}); using the built-in conversion"))
             .ok()
     });
-    let separate = |src: &[u8], kcmy: [&mut [u8]; 4]| match (&managed, opt.builtin_color) {
+    let convert = |src: &[u8], kcmy: [&mut [u8]; 4]| match (&managed, opt.builtin_color) {
         (Some(f), _) => f(src, kcmy),
         (None, BuiltinColor::Naive) => separation::naive_rows(src, opt.gcr, opt.ink_limit, kcmy),
         (None, BuiltinColor::M1630) => crate::builtin_m1630::separate_rows(src, kcmy),
@@ -332,6 +416,29 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
         }
         (None, BuiltinColor::M1630ProSml1080) => {
             crate::builtin_m1630_pro_sml1080::separate_rows(src, kcmy)
+        }
+    };
+    // The total ink limit solids are held to: the built-in model's, else
+    // the job's.
+    let limit = match (&managed, opt.builtin_color) {
+        (None, BuiltinColor::M1630) => crate::builtin_m1630::TOTAL_LIMIT,
+        (None, BuiltinColor::M1630Original) => crate::builtin_m1630_original::TOTAL_LIMIT,
+        (None, BuiltinColor::M1630Pro1080) => crate::builtin_m1630_pro1080::TOTAL_LIMIT,
+        (None, BuiltinColor::M1630ProSml1080) => crate::builtin_m1630_pro_sml1080::TOTAL_LIMIT,
+        _ => opt.ink_limit as f32 / 100.0,
+    };
+    let separate = |src: &[u8], kcmy: [&mut [u8]; 4]| {
+        let [k, c, m, y] = kcmy;
+        convert(src, [&mut *k, &mut *c, &mut *m, &mut *y]);
+        if opt.pure_colors {
+            for (i, p) in src.as_chunks::<4>().0.iter().enumerate() {
+                if p[3] == 0 {
+                    continue;
+                }
+                if let Some(v) = pure_ink([p[0], p[1], p[2]], limit) {
+                    (k[i], c[i], m[i], y[i]) = (v[0], v[1], v[2], v[3]);
+                }
+            }
         }
     };
 
@@ -886,6 +993,62 @@ mod tests {
             centre_values(&managed, 4),
             "white unchanged"
         );
+    }
+
+    #[test]
+    fn pure_colors_are_solid_single_inks_within_three_levels() {
+        assert_eq!(pure_ink([0, 255, 255], 2.0), Some([0, 255, 0, 0]));
+        assert_eq!(
+            pure_ink([2, 252, 253], 2.0),
+            Some([0, 255, 0, 0]),
+            "a JPEG's cyan"
+        );
+        assert_eq!(
+            pure_ink([4, 255, 255], 2.0),
+            None,
+            "4 off: through the profile"
+        );
+        assert_eq!(pure_ink([255, 0, 255], 2.0), Some([0, 0, 255, 0]));
+        assert_eq!(pure_ink([255, 255, 0], 2.0), Some([0, 0, 0, 255]));
+        assert_eq!(pure_ink([0, 0, 0], 2.0), Some([255, 0, 0, 0]), "K only");
+        assert_eq!(pure_ink([255, 0, 0], 2.0), Some([0, 0, 255, 255]));
+        assert_eq!(pure_ink([0, 255, 0], 2.0), Some([0, 255, 0, 255]));
+        assert_eq!(pure_ink([0, 0, 255], 2.0), Some([0, 255, 255, 0]));
+        // Two-ink solids are held to the total ink limit (1.8: 90 % each).
+        assert_eq!(pure_ink([255, 0, 0], 1.8), Some([0, 0, 230, 230]));
+        assert_eq!(pure_ink([255, 255, 255], 2.0), None, "white: no ink");
+        assert_eq!(pure_ink([128, 128, 128], 2.0), None);
+    }
+
+    /// With Pure colors on, a black square prints K only and a cyan one C
+    /// only; the white underbase is the same either way.
+    #[test]
+    fn pure_colors_print_solid_ink_and_leave_the_white_alone() {
+        let inked = |b: &[u8], c| centre_values(b, c).iter().filter(|&&v| v != 0).count();
+        for (rgb, ch) in [([0u8, 0, 0], 0u32), ([0, 255, 255], 1)] {
+            let img = RgbaImage::from_pixel(100, 100, Rgba([rgb[0], rgb[1], rgb[2], 255]));
+            let base = JobOptions {
+                width_mm: 20.0,
+                builtin_color: BuiltinColor::M1630,
+                ..Default::default()
+            };
+            let pure = JobOptions {
+                pure_colors: true,
+                ..base.clone()
+            };
+            let (a, b) = (build_job(&img, &base), build_job(&img, &pure));
+            for other in 0..4u32 {
+                if other != ch {
+                    assert_eq!(inked(&b, other), 0, "{rgb:?}: channel {other} empty");
+                }
+            }
+            assert!(inked(&b, ch) > inked(&a, ch), "{rgb:?}: solid");
+            assert_eq!(
+                centre_values(&a, 4),
+                centre_values(&b, 4),
+                "white unchanged"
+            );
+        }
     }
 
     /// Inked fraction of channel `c` in the left and right halves of the job.

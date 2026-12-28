@@ -384,6 +384,9 @@ pub struct Edits {
     /// fading through halftone dots ([`crate::knockout`]). Runs last, so the
     /// result is fully opaque or fully clear.
     pub knockout: Option<crate::knockout::Knockout>,
+    /// How new pixels are made: in the upscale and in the print step
+    /// ([`crate::resample::Method`]; Automatic by default).
+    pub method: crate::resample::Method,
 }
 
 /// The default solid-edges cutoff: 50 % alpha.
@@ -461,7 +464,7 @@ pub fn apply(src: &RgbaImage, e: &Edits) -> RgbaImage {
     let up;
     let src = match &e.upscale {
         Some(u) if u.factor > 1.0 => {
-            up = crate::filters::upscale(src, u);
+            up = crate::filters::upscale_with(src, u, e.method.resolve(src));
             &up
         }
         _ => src,
@@ -498,10 +501,42 @@ pub fn apply_scaled(proxy: &RgbaImage, e: &Edits, k: f32) -> RgbaImage {
         ((proxy.width() as f32 * fp).round() as u32).max(1),
         ((proxy.height() as f32 * fp).round() as u32).max(1),
     );
-    let mut img = crate::filters::resize_premultiplied(proxy, nw, nh);
     // Proxy pixels per working-image pixel.
     let kp = k * fp / f;
-    crate::filters::upscale_finish(&mut img, &u, f, kp);
+    use crate::resample::Method;
+    let img = match e.method.resolve(proxy) {
+        Method::Automatic | Method::PreserveDetails => {
+            let src;
+            let p = if u.reduce_noise > 0.0 {
+                src = crate::filters::denoise(
+                    proxy,
+                    &crate::filters::Denoise {
+                        strength: u.reduce_noise.clamp(0.0, 100.0),
+                        radius: (crate::filters::Denoise::default().radius * k).max(0.6),
+                    },
+                );
+                &src
+            } else {
+                proxy
+            };
+            let mut img = crate::filters::resize_premultiplied(p, nw, nh);
+            crate::filters::upscale_finish(&mut img, &u, f, kp);
+            img
+        }
+        Method::Nearest => imageops::resize(proxy, nw, nh, imageops::FilterType::Nearest),
+        Method::Bilinear => {
+            crate::filters::resize_filter(proxy, nw, nh, imageops::FilterType::Triangle)
+        }
+        Method::Smooth => {
+            crate::filters::resize_filter(proxy, nw, nh, imageops::FilterType::CatmullRom)
+        }
+        Method::Lanczos => crate::filters::resize_premultiplied(proxy, nw, nh),
+        Method::Sharp => {
+            let mut img = crate::filters::resize_premultiplied(proxy, nw, nh);
+            crate::filters::sharpen_after(&mut img, crate::filters::SHARP_AMOUNT, f, kp);
+            img
+        }
+    };
     let rest = Edits {
         upscale: None,
         ..e.scaled(kp)

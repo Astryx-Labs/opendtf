@@ -258,7 +258,7 @@ fn adjust_panel(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         group(s, "Color", changed_note(nc), color),
         crate::view_tools::replace_group(s, k, layer),
         group(s, "Detail", changed_note(nd), detail),
-        crate::view_tools::upscale_group(s, k),
+        crate::view_tools::upscale_group(s, k, layer),
         group(s, "Transform", changed_note(nt), transform),
     ]
 }

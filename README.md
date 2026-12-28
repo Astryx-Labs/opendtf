@@ -165,7 +165,7 @@ From each product's own pages, December 2026. "?" means the pages don't say.
 Each printer has a [printer profile](docs/PRINTER-PROFILES.md) with a status of Stable, Beta or Alpha.
 
 - **Lancelot M1630 Pro** (13" roll, single Epson XP600 head): Stable, fully supported.
-- **Lancelot M1630 (original)**: Alpha. It has printed on a real M1630, but print position, Measure… and color still need work. Choose **M1630** on first launch or in Settings › Printers › M1630, and run Measure… first. The cutter stays off. Thanks to Benjamin Freedman for the captures.
+- **Lancelot M1630 (original)**: Alpha. Tested on a real M1630 by its owner; print quality is still being fine-tuned. Choose **M1630** on first launch or in Settings › Printers › M1630, and run Measure… first. The cutter stays off. Thanks to Benjamin Freedman for the captures.
 - **Sister models:** B Transfer's and other rebrands are likely the same machine, but untested. If you have one, please [tell us how it goes](https://github.com/Astryx-Labs/opendtf/issues).
 
 ## Install

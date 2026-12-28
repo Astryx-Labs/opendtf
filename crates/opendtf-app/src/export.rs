@@ -970,7 +970,7 @@ impl State {
             .collect();
         if low.is_empty() {
             out.push(Check::ok(format!(
-                "Every design is {MIN_DPI:.0} dpi or more at its print size"
+                "Every design is {MIN_DPI:.0} ppi or more at its print size"
             )));
         }
         let low = self.distinct_names(low);
@@ -980,12 +980,12 @@ impl State {
             let k = dpi / MIN_DPI;
             out.push(Check::warn(
                 format!(
-                    "{} is {dpi:.0} dpi at {}",
+                    "{} is {dpi:.0} ppi at {}",
                     name(i),
                     self.fmt_size(it.w_mm, it.h_mm())
                 ),
                 format!(
-                    "At {MIN_DPI:.0} dpi it would be {}. Or upscale it.",
+                    "At {MIN_DPI:.0} ppi it would be {}. Or upscale it.",
                     self.fmt_size(it.w_mm * k, it.h_mm() * k)
                 ),
                 (it.vector.is_none()).then_some(Fix::Upscale(i)),
@@ -993,7 +993,7 @@ impl State {
         }
         if low.len() > 3 {
             out.push(Check::warn(
-                format!("{} more designs below {MIN_DPI:.0} dpi", low.len() - 3),
+                format!("{} more designs below {MIN_DPI:.0} ppi", low.len() - 3),
                 "Select each one and upscale it, or print it smaller.",
                 None,
             ));
@@ -1863,13 +1863,13 @@ mod tests {
         let c = s.export_checks();
         let l = c
             .iter()
-            .find(|c| c.text.contains("low.png is 150 dpi"))
+            .find(|c| c.text.contains("low.png is 150 ppi"))
             .unwrap();
         assert_eq!(l.ok, Some(false));
         assert_eq!(l.fix, Some(Fix::Upscale(0)));
         assert_eq!(
             l.hint.as_deref(),
-            Some("At 300 dpi it would be 2.00 × 1.33 in. Or upscale it.")
+            Some("At 300 ppi it would be 2.00 × 1.33 in. Or upscale it.")
         );
         // 600 px across 2 in: 300 dpi.
         let s = check_state(vec![photo("ok.png", 2.0)]);
@@ -1877,7 +1877,7 @@ mod tests {
         assert!(
             s.export_checks()[0]
                 .text
-                .starts_with("Every design is 300 dpi")
+                .starts_with("Every design is 300 ppi")
         );
         // The fix opens the upscale tool for that design.
         let mut s = check_state(vec![photo("a.png", 2.0), photo("low.png", 4.0)]);

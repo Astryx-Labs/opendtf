@@ -360,6 +360,9 @@ pub struct Item {
     art_seq: u64,
     /// `semi_px` of the untouched source.
     src_semi: u64,
+    /// The source has few colors and hard edges (pixel art, a flat logo):
+    /// Automatic resamples it with Nearest neighbor.
+    pub src_few_colors: bool,
     pub x_mm: f32,
     pub y_mm: f32,
     pub w_mm: f32,
@@ -391,6 +394,7 @@ impl Item {
         };
         let before = Pixels::from_rgba(proxy.width(), proxy.height(), proxy.as_raw().to_vec());
         let semi = semi_px_of(&source);
+        let few = opendtf_rip::resample::hard_edged_few_colors(&source);
         let src_hist = Arc::new(Histogram::compute(&proxy));
         Self {
             name: name.into(),
@@ -405,6 +409,7 @@ impl Item {
             live_made: (Edits::default(), None),
             art_seq: 0,
             src_semi: semi,
+            src_few_colors: few,
             semi_px: semi,
             image: source.clone(),
             edited_w: source.width(),
@@ -431,6 +436,18 @@ impl Item {
         self.w_mm * h as f32 / w.max(1) as f32
     }
     /// The proportions are locked (the height follows the width).
+    /// The resampling method in use: Automatic decided by the source
+    /// (Nearest neighbor for few colors with hard edges, else Preserve
+    /// details).
+    pub fn method(&self) -> opendtf_rip::resample::Method {
+        use opendtf_rip::resample::Method;
+        match self.edits.method {
+            Method::Automatic if self.src_few_colors => Method::Nearest,
+            Method::Automatic => Method::PreserveDetails,
+            m => m,
+        }
+    }
+
     pub fn aspect_locked(&self) -> bool {
         self.h_free.is_none()
     }
@@ -550,6 +567,7 @@ impl Item {
         self.before = fresh.before;
         self.src_hist = fresh.src_hist;
         self.src_semi = fresh.src_semi;
+        self.src_few_colors = fresh.src_few_colors;
         // A NaN halftone never equals anything, so the item is stale until re-made.
         let never = Some(ArtHalftone {
             lpi: f32::NAN,
@@ -760,6 +778,17 @@ fn process_until(
 /// Full-resolution work waits this long after the last slider step.
 const SETTLE: Duration = Duration::from_millis(250);
 
+/// Output › Quality › Drop sizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drops {
+    /// Only the small drop.
+    SmallOnly,
+    /// Small and large drops.
+    Two,
+    /// Adds the smallest drop (720 × 1080 on both M1630s).
+    Three,
+}
+
 /// Settings that apply to the whole sheet (saved in projects and presets).
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -818,8 +847,17 @@ pub struct Print {
     /// profile's default mode. A value the printer doesn't offer is ignored.
     pub resolution: Option<u32>,
     /// Drop sizes 3 (Output › Drop sizes): the 2.5 pl drop added on K C M Y
-    /// where the printer offers it (the M1630 Pro at 720 × 1080); else 2.
+    /// where the printer offers it (720 × 1080 on both M1630s); else 2.
     pub three_drops: bool,
+    /// Output › Drop sizes as chosen (2 or 3); `None` until chosen: the
+    /// printer profile's default (3 on the original M1630, else 2). Files
+    /// from before 1.12.8 have only `three_drops`: true means 3 was chosen.
+    #[serde(default)]
+    pub drop_sizes: Option<u8>,
+    /// Pure colors (Color section): exact primaries print as solid ink
+    /// instead of through the color profile. Off by default.
+    #[serde(default)]
+    pub pure_colors: bool,
 }
 
 impl Print {
@@ -856,6 +894,8 @@ impl Default for Print {
             garment: None,
             resolution: None,
             three_drops: false,
+            drop_sizes: None,
+            pure_colors: false,
         }
     }
 }
@@ -1327,7 +1367,11 @@ impl SheetSettings {
         add(p.white_screen != q.white_screen, "Halftone white");
         add(p.ink_volume != q.ink_volume, "Ink volume");
         add(p.dot_max != q.dot_max, "Ink cap");
-        add(p.large_drops != q.large_drops, "Drop sizes");
+        add(
+            (p.large_drops, p.drop_sizes, p.three_drops)
+                != (q.large_drops, q.drop_sizes, q.three_drops),
+            "Drop sizes",
+        );
         add(p.mirror != q.mirror, "Mirror");
         add(p.feather != q.feather, "Feathering");
         add(p.direction != q.direction, "Print direction");
@@ -1570,6 +1614,11 @@ pub struct State {
     /// "How full was the bottle?" is open, with the answer picked so far
     /// (an index into `waste::ANSWERS`).
     pub waste_answer: Option<Option<usize>>,
+    /// A scheduled run was skipped for the waste bottle (its % then): the
+    /// "Maintenance paused" banner, until emptied or dismissed.
+    pub waste_paused: Option<f64>,
+    /// Run now on a schedule that would overfill the bottle: asked first.
+    pub waste_run_confirm: Option<usize>,
     /// Settings › Calibration › Measure… (`travel_ui.rs`).
     pub travel_ui: Option<travel_ui::TravelUi>,
     /// "Which block's lines are straight?" after the alignment strip.
@@ -1847,6 +1896,8 @@ impl Default for State {
             awake_checked: None,
             battery_warn: None,
             waste_answer: None,
+            waste_paused: None,
+            waste_run_confirm: None,
             travel_ui: None,
             align_pick: None,
             choke_pick: None,
@@ -2677,10 +2728,10 @@ impl State {
              darks {}, color {}, feed {n}/{d} steps per nozzle ({:.2} steps/mm){}",
             plan.passes,
             plan.mode.label(),
-            if plan.mode.drops == 3 {
-                ", 3 drops"
-            } else {
-                ""
+            match (plan.mode.drops, self.print.large_drops) {
+                (3, _) => ", 3 drops",
+                (_, true) => ", 2 drops",
+                _ => ", small drops only",
             },
             if self.print.mirror { "on" } else { "off" },
             plan.direction.label().to_lowercase(),
@@ -6033,6 +6084,8 @@ impl State {
 
     fn settings_with_white(&self, it: &Item) -> Settings {
         Settings {
+            resample: it.method().kernel(),
+            pure_colors: self.print.pure_colors,
             width_mm: it.w_mm,
             mirror: false,
             dot_max: self.print.dot_max,
@@ -6088,7 +6141,15 @@ impl State {
             .resolution
             .and_then(|y| p.modes.iter().copied().find(|m| m.dpi_y == y))
             .unwrap_or(p.default_mode);
-        if print.three_drops && p.three_drop_modes.contains(&m) {
+        // Chosen, else what an older sheet had: 3 saved → 3, small drops
+        // only → never 3, else the printer's default.
+        let drops = match print.drop_sizes {
+            Some(n) => n,
+            None if print.three_drops => 3,
+            None if !print.large_drops => 2,
+            None => p.default_drops,
+        };
+        if drops == 3 && p.three_drop_modes.contains(&m) {
             m.with_drops(3)
         } else {
             m
@@ -6103,9 +6164,40 @@ impl State {
             .contains(&self.print_mode().with_drops(2))
     }
 
+    /// Color › Pure colors (saved with the sheet): the previews follow.
+    pub fn set_pure_colors(&mut self, on: bool) {
+        self.set_print(|p| p.pure_colors = on);
+        for i in 0..self.items.len() {
+            self.enqueue(i);
+        }
+        self.sheet_changed();
+    }
+
     /// Output › Drop sizes: 2 or 3 (saved with the sheet).
     pub fn set_drop_sizes(&mut self, three: bool) {
-        self.set_print(|p| p.three_drops = three);
+        self.set_drops(if three { Drops::Three } else { Drops::Two });
+    }
+
+    /// The sheet's drop sizes as printed: small only, small + large, or
+    /// three sizes (where the printer offers them at this resolution).
+    pub fn drops(&self) -> Drops {
+        if self.print_mode().drops == 3 {
+            Drops::Three
+        } else if self.print.large_drops {
+            Drops::Two
+        } else {
+            Drops::SmallOnly
+        }
+    }
+
+    /// Output › Quality › Drop sizes (saved with the sheet). Three is
+    /// ignored where the printer doesn't offer it.
+    pub fn set_drops(&mut self, d: Drops) {
+        self.set_print(|p| {
+            p.large_drops = d != Drops::SmallOnly;
+            p.three_drops = d == Drops::Three;
+            p.drop_sizes = Some(if d == Drops::Three { 3 } else { 2 });
+        });
         // The built-in color and the halftone follow.
         for i in 0..self.items.len() {
             self.enqueue(i);
@@ -6426,12 +6518,12 @@ impl State {
         }
         let low = self.items.iter().filter(|i| i.dpi() < 150.0).count();
         out.push(if low == 0 {
-            (true, "Resolution ≥ 150 dpi on all items".into())
+            (true, "Resolution ≥ 150 ppi on all items".into())
         } else {
             (
                 false,
                 format!(
-                    "{low} {} below 150 dpi",
+                    "{low} {} below 150 ppi",
                     if low == 1 { "item" } else { "items" }
                 ),
             )

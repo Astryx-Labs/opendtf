@@ -91,6 +91,10 @@ pub struct PrintSection {
     /// Modes that may also print with three drop sizes (`["720x1080"]` on
     /// the M1630 Pro: Colorbox's SML); none if absent.
     pub three_drops: Option<Vec<String>>,
+    /// Drop sizes (2 or 3) where both are offered, until the user picks:
+    /// 3 on the original M1630 (Wellprint prints it with three, ben-r6);
+    /// 2 if absent.
+    pub default_drops: Option<u8>,
 }
 
 /// `[color]`: the built-in color model used when no printer profile
@@ -265,6 +269,11 @@ pub struct MotionSection {
     /// slow profile if absent.
     #[serde(default)]
     pub return_move: Option<[u32; 2]>,
+    /// The longest single move on `preroll_move`, encoder counts: a longer
+    /// move to a pass's pre-roll goes in hops of at most this, each from the
+    /// settled position and checked on arrival. No limit if absent.
+    #[serde(default)]
+    pub preroll_max_counts: Option<i32>,
     /// Set bit 4 (0x10) in the 0x4108 values as Wellprint does on the
     /// original M1630. Its function isn't known: accepted but not used yet.
     #[serde(default)]
@@ -300,6 +309,8 @@ pub struct Maintenance {
     pub spit_ms: u64,
     pub preroll_move: Move,
     pub return_move: Move,
+    /// See [`MotionSection::preroll_max_counts`] (`None`: one move).
+    pub preroll_max_counts: Option<i32>,
 }
 
 /// The M1630 Pro's: today's constants.
@@ -311,6 +322,7 @@ pub const PRO_MAINTENANCE: Maintenance = Maintenance {
     spit_ms: 5_000,
     preroll_move: crate::motion::PROFILE_SLOW,
     return_move: crate::motion::PROFILE_SLOW,
+    preroll_max_counts: None,
 };
 
 fn settle_max() -> u64 {
@@ -513,6 +525,8 @@ pub struct Printer {
     pub default_mode: crate::mode::PrintMode,
     /// The modes that may also print with three drop sizes.
     pub three_drop_modes: Vec<crate::mode::PrintMode>,
+    /// 2 or 3: the drop sizes where both are offered, until chosen.
+    pub default_drops: u8,
     /// `[text] status`: where the profile stands, in one line.
     pub status_text: Option<String>,
     pub motion_text: String,
@@ -1094,6 +1108,14 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
         if let Some(m) = moves("return_move", mo.return_move) {
             maintenance.return_move = m;
         }
+        match mo.preroll_max_counts {
+            Some(n) if (200..=14_000).contains(&n) => maintenance.preroll_max_counts = Some(n),
+            Some(n) => err(
+                &mut notes,
+                format!("motion.preroll_max_counts {n}: 200..=14000"),
+            ),
+            None => {}
+        }
         if mo.reg_4108_bit4 {
             warnings
                 .push("motion.reg_4108_bit4: not used yet (its function isn't verified)".into());
@@ -1167,6 +1189,17 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
             ),
         }
     }
+    let default_drops = match print.default_drops {
+        None | Some(2) => 2,
+        Some(3) if !three_drop_modes.is_empty() => 3,
+        Some(n) => {
+            err(
+                &mut notes,
+                format!("print.default_drops {n}: 2, or 3 with print.three_drops"),
+            );
+            2
+        }
+    };
     let default_mode = match print.default_mode.as_deref() {
         None => modes[0],
         Some(k) => match crate::mode::PrintMode::parse(k).filter(|m| modes.contains(m)) {
@@ -1257,6 +1290,7 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
         modes,
         default_mode,
         three_drop_modes,
+        default_drops,
         warnings,
     };
     Ok((printer, notes))
@@ -1983,10 +2017,24 @@ mod tests {
             "preroll_move = [9000, 13649728]",
             "motion.preroll_move",
         );
-        // Three drop sizes: the Pro at 720 × 1080 (its SML model), not the
-        // original.
+        // Long pre-roll moves in hops on the original only (r6b).
+        assert_eq!(m.preroll_max_counts, Some(1_000));
+        assert_eq!(p.maintenance.preroll_max_counts, None);
+        bad(
+            "preroll_max_counts = 1000",
+            "preroll_max_counts = 50",
+            "motion.preroll_max_counts",
+        );
+        // Three drop sizes: the Pro at 720 × 1080 (its SML model).
         assert_eq!(p.three_drop_modes, [crate::mode::ML_720X1080]);
-        assert!(o.three_drop_modes.is_empty());
+        // The original too, three by default (as Wellprint, ben-r6), with
+        // its own built-in color (no three-drop model: scale 1.0).
+        assert_eq!(o.three_drop_modes, [crate::mode::ML_720X1080]);
+        assert_eq!((o.default_drops, p.default_drops), (3, 2));
+        assert_eq!(
+            o.color_builtin_for(crate::mode::SML_720X1080),
+            (ColorBuiltin::M1630Original, 1.0)
+        );
         assert_eq!(
             p.color_builtin_for(crate::mode::SML_720X1080),
             (ColorBuiltin::M1630ProSml1080, 1.0)
@@ -2069,10 +2117,7 @@ mod tests {
         );
         assert_eq!(
             check(ORIG, None).unwrap().0.status_text.as_deref(),
-            Some(
-                "It has printed on a real M1630, but print position, Measure… and color still \
-                 need work."
-            )
+            Some("Tested on a real M1630 by its owner; print quality is still being fine-tuned.")
         );
         // Absent: the Pro's. Unknown: refused.
         let t = PRO.replace("builtins = [\"m1630-pro\", \"m1630-pro-1080\"]\n", "");

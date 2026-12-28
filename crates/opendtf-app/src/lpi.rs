@@ -86,6 +86,8 @@ impl State {
             builtin_scale: self.builtin_scale(),
             three_drops: self.print_mode().drops == 3,
             smooth_edges: true,
+            resample: opendtf_rip::resample::Kernel::Triangle,
+            pure_colors: false,
         };
         if self.lpi.test.ink == Ink::CmykGray {
             // No white: as the sheet's White off does it.

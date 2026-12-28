@@ -68,6 +68,8 @@ pub struct Printer {
     /// Tests only: reposition before every pass whose pre-roll differs, as
     /// before 1.11 (to measure what skipping saves).
     pub(crate) always_reposition: bool,
+    /// Tests: one move to a far pre-roll, as 1.12.6 did (no hops).
+    pub(crate) no_preroll_hops: bool,
 }
 
 fn hexs(b: &[u8]) -> String {
@@ -133,6 +135,7 @@ impl Printer {
             white_ink: crate::maint::WhiteTiming::default(),
             model: opendtf_protocol::model::PrinterModel::Pro,
             always_reposition: false,
+            no_preroll_hops: false,
         };
         p.drain();
         Ok(p)
@@ -152,6 +155,7 @@ impl Printer {
             white_ink: crate::maint::WhiteTiming::default(),
             model: opendtf_protocol::model::PrinterModel::Pro,
             always_reposition: false,
+            no_preroll_hops: false,
         };
         p.drain();
         p

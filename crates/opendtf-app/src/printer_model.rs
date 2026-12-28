@@ -495,11 +495,12 @@ mod tests {
         crate::TEST_FAR_ADJUST.with(|c| c.set(0));
     }
 
-    /// Drop sizes: offered only on the M1630 Pro at 720 × 1080; 2 by default
-    /// (today's output); 3 makes the mode SML, its own built-in and the
-    /// dialog's "· 3 drops"; kept with the sheet; ignored where not offered.
+    /// Drop sizes: offered at 720 × 1080; 2 by default on the Pro, 3 on the
+    /// original (as Wellprint). 3 makes the mode SML (the Pro's own built-in,
+    /// the original's usual one) and the dialog's "· 3 drops"; kept with the
+    /// sheet; ignored where not offered.
     #[test]
-    fn drop_sizes_are_offered_on_the_pro_at_1080_only() {
+    fn drop_sizes_are_offered_at_1080_three_by_default_on_the_original() {
         use opendtf_protocol::mode::{ML_720X1080, ML_720X1440, SML_720X1080};
         use opendtf_protocol::printers::ColorBuiltin;
         let mut s = State::new();
@@ -519,10 +520,30 @@ mod tests {
         s.set_resolution(1440);
         assert_eq!(s.print_mode(), ML_720X1440, "ignored at 1440");
         assert!(!s.offers_three_drops());
+        // The original: offered at 720 × 1080 and 3 by default (as
+        // Wellprint), with its own built-in color at full ink; a choice of 2
+        // sticks, and a file from before 1.12.8 (three_drops false, no
+        // choice) gets the default.
         s.set_printer_model(PrinterModel::Original);
         s.set_resolution(1080);
-        assert!(!s.offers_three_drops(), "not on the original");
+        s.print.drop_sizes = None;
+        s.print.three_drops = false;
+        assert!(s.offers_three_drops(), "on the original too");
+        assert_eq!(s.print_mode(), SML_720X1080, "3 by default");
+        assert_eq!(
+            (s.color_builtin(), s.builtin_scale()),
+            (ColorBuiltin::M1630Original, 1.0)
+        );
+        s.set_drop_sizes(false);
+        assert_eq!(s.print_mode(), ML_720X1080, "2 when chosen");
+        s.set_printer_model(PrinterModel::Pro);
+        s.set_resolution(1080);
+        assert_eq!(s.print_mode(), ML_720X1080, "the Pro's default stays 2");
+        s.print.drop_sizes = None;
         assert_eq!(s.print_mode(), ML_720X1080);
+        s.set_printer_model(PrinterModel::Original);
+        s.set_resolution(1440);
+        assert!(!s.offers_three_drops(), "not at 1440");
         let mut plan = crate::print::Plan::example(10);
         plan.mode = SML_720X1080;
         assert!(s.job_log_line(&plan).contains("720 × 1080 dpi, 3 drops"));
@@ -554,11 +575,13 @@ mod tests {
         assert_eq!((s.print_mode(), s.print.resolution), (ML_720X1440, None));
         assert_eq!(s.color_builtin(), ColorBuiltin::M1630Pro);
         s.set_printer_model(PrinterModel::Original);
-        assert_eq!(s.print_mode(), ML_720X1080);
-        assert_eq!(s.job_weave().mode, ML_720X1080);
+        // The original prints 720 × 1080 with three drop sizes by default.
+        let sml = ML_720X1080.with_drops(3);
+        assert_eq!(s.print_mode(), sml);
+        assert_eq!(s.job_weave().mode, sml);
         // A saved value the printer doesn't offer is ignored.
         s.print.resolution = Some(2160);
-        assert_eq!(s.print_mode(), ML_720X1080);
+        assert_eq!(s.print_mode(), sml);
     }
 
     #[test]
@@ -689,5 +712,65 @@ mod tests {
         s.link = crate::device::Link::Absent;
         assert_eq!(s.driver_blocked(), None);
         crate::TEST_WINDOWS.with(|c| c.set(false));
+    }
+
+    /// One Drop sizes control (Output › Quality): Small only · 2 · 3, with
+    /// 3 only where offered; older sheets keep what they printed with; the
+    /// choice reaches the RIP as its drop mode.
+    #[test]
+    fn one_drop_sizes_control_migrates_and_maps_to_the_rip() {
+        use crate::Drops;
+        use opendtf_rip::job::CmykDrops;
+        let cmyk = |s: &State| {
+            let st = crate::render::Settings {
+                three_drops: s.print_mode().drops == 3,
+                large_drops: s.print.large_drops,
+                ..Default::default()
+            };
+            crate::render::job_options(&st, 720, 1080).cmyk_drops
+        };
+        let mut s = State::new();
+        // The Pro: 2 by default; 3 offered at 1080 only.
+        s.set_printer_model(PrinterModel::Pro);
+        assert_eq!(s.drops(), Drops::Two);
+        assert!(!s.offers_three_drops(), "1440: Small only and 2");
+        s.set_resolution(1080);
+        assert!(s.offers_three_drops());
+        for (d, want) in [
+            (Drops::SmallOnly, CmykDrops::SmallOnly),
+            (Drops::Two, CmykDrops::SmallLarge),
+            (Drops::Three, CmykDrops::ThreeDrops),
+        ] {
+            s.set_drops(d);
+            assert_eq!((s.drops(), cmyk(&s)), (d, want));
+        }
+        s.set_resolution(1440);
+        assert_eq!(s.drops(), Drops::Two, "3 isn't offered at 1440: 2");
+        // The original: 3 by default at 1080, 2 at 1440.
+        s.set_printer_model(PrinterModel::Original);
+        s.print = crate::Print::default();
+        assert_eq!(s.drops(), Drops::Three);
+        s.set_resolution(1440);
+        assert_eq!(s.drops(), Drops::Two);
+        // Older sheets: small drops only stays small only (even on the
+        // original at 1080); a saved 3 stays 3; large drops gets the default.
+        let old = |json: &str| -> crate::Print { serde_json::from_str(json).unwrap() };
+        s.set_resolution(1080);
+        s.print = crate::Print {
+            resolution: Some(1080),
+            ..old(r#"{"large_drops": false}"#)
+        };
+        assert_eq!(s.drops(), Drops::SmallOnly);
+        s.print = crate::Print {
+            resolution: Some(1080),
+            ..old(r#"{"large_drops": true, "three_drops": true}"#)
+        };
+        assert_eq!(s.drops(), Drops::Three);
+        s.set_printer_model(PrinterModel::Pro);
+        s.print = crate::Print {
+            resolution: Some(1080),
+            ..old(r#"{"large_drops": true}"#)
+        };
+        assert_eq!(s.drops(), Drops::Two);
     }
 }

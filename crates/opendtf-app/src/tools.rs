@@ -56,7 +56,9 @@ pub const CURVE_HIT: f32 = 0.045;
 const CURVE_OUT: f32 = 0.08;
 
 /// Target resolution of "Upscale to 300 dpi".
-pub const UPSCALE_TARGET_DPI: f32 = 300.0;
+/// The upscale's resolution steps, ppi: 360 lands exactly on the head's grid
+/// (2 dots across, 3 or 4 rows down); 720 is one pixel per dot across.
+pub const UPSCALE_TARGETS: [u32; 2] = [360, 720];
 
 impl State {
     /// The selected item's curve for the panel's channel.
@@ -263,24 +265,58 @@ impl State {
         }
         let keep = it.edits.upscale.unwrap_or_default();
         self.edit(|e| {
-            e.upscale = (factor > 1.0).then_some(Upscale { factor, ..keep });
+            e.upscale = (factor > 1.0).then_some(Upscale {
+                factor,
+                target_ppi: None,
+                ..keep
+            });
         });
-        let dpi = self.base_dpi().unwrap_or(0.0);
+        let ppi = self.base_dpi().unwrap_or(0.0);
         self.message = Some(if factor > 1.0 {
             format!(
-                "Upscaled {factor:.2}×: {dpi:.0} → {:.0} dpi (non-destructive).",
-                dpi * factor
+                "Upscaled {factor:.2}×: {ppi:.0} → {:.0} ppi (non-destructive).",
+                ppi * factor
             )
         } else {
             "Upscale removed.".into()
         });
     }
 
-    /// Upscale to [`UPSCALE_TARGET_DPI`] at the current print size.
-    pub fn upscale_to_target(&mut self) {
-        if let Some(dpi) = self.base_dpi() {
-            let f = Upscale::factor_for(dpi, UPSCALE_TARGET_DPI);
-            self.set_upscale((f * 100.0).round() / 100.0);
+    /// Upscale to `ppi` at the current print size (the 360 / 720 steps).
+    pub fn upscale_to_target(&mut self, ppi: u32) {
+        let Some(base) = self.base_dpi() else { return };
+        let f = (Upscale::factor_for(base, ppi as f32) * 100.0).round() / 100.0;
+        if f <= 1.0 {
+            self.message = Some(format!(
+                "Already {base:.0} ppi: no upscale needed for {ppi}."
+            ));
+            return;
+        }
+        if self.item().is_some_and(|it| it.vector.is_some()) {
+            return;
+        }
+        let keep = self
+            .item()
+            .and_then(|it| it.edits.upscale)
+            .unwrap_or_default();
+        // One edit (one undo step).
+        self.edit(|e| {
+            e.upscale = Some(Upscale {
+                factor: f,
+                target_ppi: Some(ppi),
+                ..keep
+            });
+        });
+        self.message = Some(format!(
+            "Upscaled {f:.2}×: {base:.0} → {:.0} ppi (non-destructive).",
+            base * f
+        ));
+    }
+
+    /// The design's resampling method (upscale and print step).
+    pub fn set_method(&mut self, m: opendtf_rip::resample::Method) {
+        if self.item().is_some_and(|it| it.edits.method != m) {
+            self.edit(|e| e.method = m);
         }
     }
 
@@ -414,13 +450,14 @@ mod tests {
         assert_eq!(s.items[0].w_mm, 100.0);
         assert!((s.items[0].dpi() - 228.6).abs() < 0.5);
         assert!((s.base_dpi().unwrap() - dpi).abs() < 0.01);
-        s.upscale_to_target();
+        s.upscale_to_target(360);
         s.items[0].process_now();
         assert!(
-            (s.items[0].dpi() - 300.0).abs() < 3.0,
+            (s.items[0].dpi() - 360.0).abs() < 3.0,
             "{}",
             s.items[0].dpi()
         );
+        assert_eq!(s.items[0].edits.upscale.unwrap().target_ppi, Some(360));
         s.set_upscale(1.0);
         assert!(s.items[0].edits.upscale.is_none());
         assert!(s.undo.len() >= 3, "each upscale is one undo step");
@@ -562,5 +599,138 @@ mod tests {
         let json = serde_json::to_string(&s.print).unwrap();
         let back: crate::Print = serde_json::from_str(&json).unwrap();
         assert_eq!(back.white_screen, s.print.white_screen);
+    }
+
+    /// 360 and 720 steps record their target; an older project's "300"
+    /// (a factor no step makes) keeps its factor and its output; the method
+    /// is saved per design, Automatic by default, and decides by content.
+    #[test]
+    fn upscale_steps_method_and_old_projects() {
+        use opendtf_rip::resample::{Kernel, Method};
+        let mut s = State::default();
+        let photo = image::RgbaImage::from_fn(900, 600, |x, y| {
+            image::Rgba([
+                (x % 251) as u8,
+                (y * 3 % 253) as u8,
+                ((x * y) % 249) as u8,
+                255,
+            ])
+        });
+        s.items.push(Item::new("photo.png", photo, 100.0));
+        s.select(Some(0));
+        assert_eq!(s.items[0].edits.method, Method::Automatic);
+        assert_eq!(s.items[0].method(), Method::PreserveDetails);
+        s.upscale_to_target(720);
+        let u = s.items[0].edits.upscale.unwrap();
+        assert_eq!(u.target_ppi, Some(720));
+        assert!((u.factor - 720.0 / 228.6).abs() < 0.02, "{}", u.factor);
+        // An old project's upscale to 300: no target, its factor as saved.
+        let old: opendtf_rip::filters::Upscale =
+            serde_json::from_str(r#"{"factor": 3.94, "sharpen": 40.0, "smooth": true}"#).unwrap();
+        assert_eq!(
+            (old.target_ppi, old.factor, old.reduce_noise),
+            (None, 3.94, 0.0)
+        );
+        // Pixel art: Automatic picks Nearest neighbor for the print step.
+        let art = image::RgbaImage::from_fn(32, 32, |x, y| {
+            if (x / 4 + y / 4) % 2 == 0 {
+                image::Rgba([220, 30, 40, 255])
+            } else {
+                image::Rgba([20, 20, 20, 255])
+            }
+        });
+        s.items.push(Item::new("badge.png", art, 20.0));
+        s.select(Some(1));
+        assert_eq!(s.items[1].method(), Method::Nearest);
+        assert_eq!(s.settings_for(&s.items[1]).resample, Kernel::Nearest);
+        // A chosen method is saved with the design and used to print.
+        s.set_method(Method::Smooth);
+        assert_eq!(s.items[1].edits.method, Method::Smooth);
+        assert_eq!(s.settings_for(&s.items[1]).resample, Kernel::CatmullRom);
+        assert_eq!(
+            s.settings_for(&s.items[0]).resample,
+            Kernel::Triangle,
+            "photos as before"
+        );
+    }
+
+    /// Layout › Upscale shows the six steps, the ppi line and Method; Reduce
+    /// noise appears for Preserve details with an upscale.
+    #[test]
+    fn the_layout_panel_shows_upscale_method_and_reduce_noise() {
+        let mut s = State::default();
+        let photo = image::RgbaImage::from_fn(600, 400, |x, y| {
+            image::Rgba([
+                (x % 251) as u8,
+                (y * 3 % 253) as u8,
+                ((x * y) % 249) as u8,
+                255,
+            ])
+        });
+        s.items.push(Item::new("photo.png", photo, 100.0));
+        s.select(Some(0));
+        s.collapsed = [false; 6];
+        s.upscale_to_target(360);
+        s.items[0].process_now();
+        let mut rt = rune::Runtime::new(
+            s,
+            crate::view::view,
+            (1400.0, 900.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(1.0 / 60.0);
+        let keys: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key.clone())
+            .collect();
+        for k in ["upscale-dpi", "method-layout-trigger", "up-noise"] {
+            assert!(keys.iter().any(|x| x.starts_with(k)), "{k}: {keys:?}");
+        }
+        let line = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("upscale-dpi"))
+            .and_then(|e| e.text.clone())
+            .unwrap_or_default();
+        assert!(
+            line.contains("ppi → 360 ppi") && line.contains("even on the print grid"),
+            "{line}"
+        );
+    }
+
+    /// Color › Pure colors: off by default, per sheet (saved with it), into
+    /// every design's print settings; the row and its line follow.
+    #[test]
+    fn pure_colors_is_a_sheet_setting_off_by_default() {
+        let mut s = State::default();
+        s.items.push(Item::new(
+            "strip.png",
+            image::RgbaImage::from_pixel(40, 20, image::Rgba([0, 255, 255, 255])),
+            30.0,
+        ));
+        assert!(!s.print.pure_colors);
+        assert!(!s.settings_for(&s.items[0]).pure_colors);
+        s.set_pure_colors(true);
+        assert!(s.settings_for(&s.items[0]).pure_colors);
+        let f = s.project_file(None, crate::project::Embed::Never).unwrap();
+        assert!(f.sheet.print.pure_colors, "saved with the sheet");
+        let old: crate::Print = serde_json::from_str("{}").unwrap();
+        assert!(!old.pure_colors, "older files: off");
+        s.collapsed = [false; 6];
+        let mut rt = rune::Runtime::new(
+            s,
+            crate::view::view,
+            (1400.0, 900.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(1.0 / 60.0);
+        let line = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("pure-colors-line"))
+            .and_then(|e| e.text.clone())
+            .unwrap_or_default();
+        assert_eq!(line, "Pure C, M, Y, K, R, G, B print as solid ink");
     }
 }

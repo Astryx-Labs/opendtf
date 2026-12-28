@@ -3,7 +3,9 @@
 
 use rune::tok::type_;
 use rune::{Cursor, El, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, Progress, SegmentedControl};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, Dialog, Kit, Progress, SegmentedControl, Switch,
+};
 
 use crate::State;
 use crate::view::{c, muted, txt};
@@ -86,7 +88,7 @@ pub fn card_el(s: &State, k: &Kit) -> El {
     let cur = pct.iter().position(|p| *p == w.warn_pct);
     let warn = setting(
         "Warn when it's about",
-        "A status bar notice; scheduled maintenance waits instead of overfilling it.",
+        "A status bar notice.",
         SegmentedControl::new(&["70 %", "80 %", "90 %"], cur)
             .on_pick(move |s: &mut State, i, _| s.set_prefs(|p| p.waste.warn_pct = pct[i]))
             .segment_size(52.0, 24.0)
@@ -98,7 +100,84 @@ pub fn card_el(s: &State, k: &Kit) -> El {
     if learned {
         rows.push(warn);
     }
+    rows.push(pause_row(s, k, learned));
+    rows.push(
+        row().w_full().px(14.0).py(9.0).child(el().grow(1.0)).child(
+            Button::new("I emptied the waste bottle…")
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .on_press(|s: &mut State| s.waste_ask())
+                .build(k)
+                .key("waste-emptied"),
+        ),
+    );
     card(Some(title), rows)
+}
+
+/// "Pause scheduled maintenance when the bottle is [− 90 % +] (on)":
+/// disabled until the waste rate is learned.
+fn pause_row(s: &State, k: &Kit, learned: bool) -> El {
+    use crate::waste::{PAUSE_MAX, PAUSE_MIN, PAUSE_STEP};
+    let w = &s.prefs.prefs.waste;
+    let v = w.pause_pct;
+    let live = learned && w.pause_on;
+    let step = |title: &'static str, next: u8, key: &'static str| {
+        let mut b = Button::new(title)
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Small);
+        if !live || next == v {
+            b = b.disabled(true);
+        } else {
+            b = b.on_press(move |s: &mut State| s.set_waste_pause_pct(next));
+        }
+        b.build(k).key(key)
+    };
+    let stepper = row()
+        .gap(2.0)
+        .center_y()
+        .border(1.0, c(0x3a3f4a))
+        .radius(8.0)
+        .child(step(
+            "−",
+            v.saturating_sub(PAUSE_STEP).max(PAUSE_MIN),
+            "waste-pause-minus",
+        ))
+        .child(
+            row().w(44.0).center().child(
+                text(format!("{v} %"))
+                    .font(crate::view_kit::NUM)
+                    .color(if live { txt() } else { muted() })
+                    .key("waste-pause-value"),
+            ),
+        )
+        .child(step(
+            "+",
+            (v + PAUSE_STEP).min(PAUSE_MAX),
+            "waste-pause-plus",
+        ));
+    let mut toggle = Switch::new(w.pause_on)
+        .label("Pause scheduled maintenance".to_string())
+        .hide_label();
+    toggle = if learned {
+        toggle.on_toggle(|s: &mut State| s.set_prefs(|p| p.waste.pause_on = !p.waste.pause_on))
+    } else {
+        toggle.disabled(true)
+    };
+    setting(
+        "Pause scheduled maintenance when the bottle is",
+        if learned {
+            "Scheduled runs that would fill it past this wait until you empty it. Printing and \
+             the Printer menu still work."
+        } else {
+            "Available once OpenDTF has learned your printer's waste rate."
+        },
+        row()
+            .gap(12.0)
+            .center_y()
+            .child(stepper)
+            .child(toggle.build(k).key("waste-pause-on")),
+    )
+    .key("waste-pause")
 }
 
 /// "How full was the bottle?"

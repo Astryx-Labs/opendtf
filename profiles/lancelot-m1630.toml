@@ -42,6 +42,10 @@ settle_max_ms = 2000
 # Wellprint's moves to a pass's pre-roll and back home at the end (ben-r5).
 preroll_move = [1600, 13649728]
 return_move = [850, 24873481]
+# Wellprint never moves further than ~1 000 counts on preroll_move (its
+# longest: 3 055 steps); one ~8 000-count move stopped 280–320 counts short
+# on Ben's printer (r6b). Longer moves to a pre-roll go in checked hops.
+preroll_max_counts = 1000
 # Wellprint sets bit 4 in its 0x4108 values; its function isn't known, so
 # it stays off until verified.
 reg_4108_bit4 = false
@@ -90,6 +94,10 @@ present = false
 # Wellprint prints this printer at 720 × 1080 in 6 passes (ben-r4).
 modes = ["720x1080", "720x1440"]
 default_mode = "720x1080"
+# Wellprint prints 720 × 1080 with three drop sizes on this printer, the
+# smallest one most in light tones (ben-r6): three by default.
+three_drops = ["720x1080"]
+default_drops = 3
 
 [color]
 # Fitted to this printer's Colorbox equipment profile (v720x1080-DTF-4C),
@@ -104,7 +112,7 @@ builtin = "m1630-original"
 # ML 720×1080 curves within about 0.05.
 
 [text]
-status = "It has printed on a real M1630, but print position, Measure… and color still need work."
+status = "Tested on a real M1630 by its owner; print quality is still being fine-tuned."
 motion = "Wellprint's speed (one speed for now)"
 pump = "The pump signal this printer expects, with Wellprint's timings"
 cutter = "Off until tested (cut by hand)"

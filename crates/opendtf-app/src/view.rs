@@ -777,7 +777,11 @@ fn plan_rows(s: &State, p: &Plan) -> El {
                     "{} dpi · {} passes{}",
                     p.mode.label(),
                     p.mode.passes,
-                    if p.mode.drops == 3 { " · 3 drops" } else { "" }
+                    match (p.mode.drops, s.print.large_drops) {
+                        (3, _) => " · 3 drops",
+                        (_, true) => " · 2 drops",
+                        _ => " · small drops only",
+                    }
                 ),
             )
         }))
@@ -1335,6 +1339,109 @@ fn driver_switch_button(k: &Kit, conflict: bool) -> Option<El> {
     })
 }
 
+/// A scheduled run was skipped for the waste bottle.
+fn waste_paused_banner(s: &State, k: &Kit) -> Option<El> {
+    let pct = s.waste_paused.filter(|_| s.printer_tools())?;
+    Some(
+        row()
+            .key("waste-paused-banner")
+            .w_full()
+            .gap(12.0)
+            .px(14.0)
+            .py(10.0)
+            .center_y()
+            .fill(c(0x2a2618))
+            .border_sides([0.0, 0.0, 1.0, 0.0], c(0x5a4e2a))
+            .child(
+                text("Maintenance paused")
+                    .font(type_::TITLE)
+                    .color(c(0xd8c48e)),
+            )
+            .child(
+                text(format!(
+                    "Scheduled maintenance paused: the waste bottle is about {pct:.0} % full. \
+                     Empty it, then choose I emptied the waste bottle…"
+                ))
+                .role("alert")
+                .font(type_::LABEL)
+                .color(txt())
+                .grow(1.0)
+                .shrink()
+                .wrap(),
+            )
+            .child(
+                Button::new("I emptied the waste bottle…")
+                    .variant(ButtonVariant::Contrast)
+                    .on_press(|s: &mut State| s.waste_ask())
+                    .build(k)
+                    .key("waste-paused-emptied"),
+            )
+            .child(
+                Button::new("Settings…")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|s: &mut State| {
+                        s.open_prefs();
+                        s.prefs_open_page(crate::prefs::Page::Maintenance);
+                    })
+                    .build(k)
+                    .key("waste-paused-settings"),
+            )
+            .child(
+                IconButton::new(&icons::CLOSE)
+                    .variant(rune_kit::IconButtonVariant::Ghost)
+                    .help("Dismiss (scheduled runs stay paused until it's emptied)".to_string())
+                    .size_px(24.0, 24.0)
+                    .on_press(|s: &mut State| s.waste_paused = None)
+                    .build(k)
+                    .key("waste-paused-dismiss"),
+            ),
+    )
+}
+
+/// Run now on a schedule paused for the waste bottle: the same warning as
+/// a head cleaning, once.
+fn waste_run_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(idx) = s.waste_run_confirm else {
+        return;
+    };
+    let body = col().w_full().gap(10.0).child(notice(
+        &format!(
+            "The waste bottle is {} full. This run's cleanings add more waste ink. Run anyway?",
+            s.waste_pct_words()
+        ),
+        c(0xe5b94e),
+    ));
+    let actions = row()
+        .w_full()
+        .px(16.0)
+        .py(12.0)
+        .gap(8.0)
+        .justify_end()
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.waste_run_confirm = None)
+                .build(k)
+                .key("waste-run-cancel"),
+        )
+        .child(
+            Button::new("Run anyway")
+                .variant(ButtonVariant::Contrast)
+                .on_press(move |s: &mut State| s.run_schedule_now_confirmed(idx))
+                .build(k)
+                .key("waste-run-go"),
+        );
+    Dialog::new("waste-run-confirm", "Run maintenance now?")
+        .width(520.0)
+        .fit()
+        .body_padded(true)
+        .open(true)
+        .on_close(|s: &mut State| s.waste_run_confirm = None)
+        .child(body)
+        .footer(actions)
+        .build(k, layer);
+}
+
 /// Start-up needs the user's capture once, or the start-up failed.
 fn startup_banner(s: &State, k: &Kit) -> Option<El> {
     if !s.printer_tools() {
@@ -1460,9 +1567,21 @@ fn daily_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         return;
     }
     let name = s.printer_name();
+    let overfill = s.waste_overfills(crate::schedule::run_pump_s(&crate::schedule::FULL_STEPS));
     let body = col()
         .w_full()
         .gap(12.0)
+        .children(overfill.then(|| {
+            notice(
+                &format!(
+                    "The waste bottle is {} full. Two head cleanings add more waste ink. Run \
+                     anyway?",
+                    s.waste_pct_words()
+                ),
+                c(0xe5b94e),
+            )
+            .key("daily-waste-warning")
+        }))
         .child(
             text(format!(
                 "The {name} is ready, and there's been no print, nozzle check or maintenance \
@@ -1505,11 +1624,15 @@ fn daily_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .key("daily-not-today"),
         )
         .child(
-            Button::new("Run full maintenance")
-                .variant(ButtonVariant::Contrast)
-                .on_press(|s: &mut State| s.daily_run())
-                .build(k)
-                .key("daily-run"),
+            Button::new(if overfill {
+                "Run anyway"
+            } else {
+                "Run full maintenance"
+            })
+            .variant(ButtonVariant::Contrast)
+            .on_press(|s: &mut State| s.daily_run())
+            .build(k)
+            .key("daily-run"),
         );
     Dialog::new("daily-offer", "Start the day with Full maintenance?")
         .width(500.0)
@@ -1546,9 +1669,22 @@ fn full_maint_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             )
             .child(text(d.to_string()).font(type_::LABEL).color(muted()))
     };
+    // The waste bottle near its pause level: the same warning, asked once.
+    let overfill = s.waste_overfills(crate::schedule::run_pump_s(&crate::schedule::FULL_STEPS));
     let body = col()
         .w_full()
         .gap(8.0)
+        .children(overfill.then(|| {
+            notice(
+                &format!(
+                    "The waste bottle is {} full. Two head cleanings add more waste ink. Run \
+                     anyway?",
+                    s.waste_pct_words()
+                ),
+                c(0xe5b94e),
+            )
+            .key("full-maint-waste-warning")
+        }))
         .child(step("1", "Head cleaning", "≈ 40 s"))
         .child(step("2", "Head cleaning again", "≈ 40 s"))
         .child(step("3", "Nozzle check", "≈ 20 s"))
@@ -1579,11 +1715,15 @@ fn full_maint_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .key("full-maint-cancel"),
         )
         .child(
-            Button::new("Run full maintenance")
-                .variant(ButtonVariant::Contrast)
-                .on_press(|s: &mut State| s.confirm_full_maint())
-                .build(k)
-                .key("full-maint-go"),
+            Button::new(if overfill {
+                "Run anyway"
+            } else {
+                "Run full maintenance"
+            })
+            .variant(ButtonVariant::Contrast)
+            .on_press(|s: &mut State| s.confirm_full_maint())
+            .build(k)
+            .key("full-maint-go"),
         );
     Dialog::new("full-maint-confirm", "Run full maintenance?")
         .description("About 2 minutes, start to capped.")
@@ -1602,6 +1742,30 @@ fn maint_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         return;
     };
     let mut body = col().w_full().gap(8.0);
+    // The waste bottle near its pause level: never blocked, asked once.
+    let overfill = s.waste_overfills(crate::waste::Waste::pump_of(op));
+    if overfill {
+        body = body.child(
+            notice(
+                &format!(
+                    "The waste bottle is {} full. {} adds more waste ink. {} anyway?",
+                    s.waste_pct_words(),
+                    match op {
+                        print::MaintOp::PowerFlush => "A power flush",
+                        print::MaintOp::LoadInk => "Loading ink",
+                        _ => "A head cleaning",
+                    },
+                    match op {
+                        print::MaintOp::PowerFlush => "Flush",
+                        print::MaintOp::LoadInk => "Load",
+                        _ => "Clean",
+                    }
+                ),
+                c(0xe5b94e),
+            )
+            .key("maint-waste-warning"),
+        );
+    }
     let line = |name: &str, what: &str| {
         row()
             .w_full()
@@ -1654,11 +1818,14 @@ fn maint_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .key("maint-cancel"),
         )
         .child(
-            Button::new(match op {
-                print::MaintOp::Clean => "Clean the head",
-                print::MaintOp::PowerFlush => "Power flush",
-                print::MaintOp::LoadInk => "Load ink",
-                print::MaintOp::Cut => "Cut the film",
+            Button::new(match (op, overfill) {
+                (print::MaintOp::Clean, true) => "Clean anyway",
+                (print::MaintOp::PowerFlush, true) => "Flush anyway",
+                (print::MaintOp::LoadInk, true) => "Load anyway",
+                (print::MaintOp::Clean, false) => "Clean the head",
+                (print::MaintOp::PowerFlush, false) => "Power flush",
+                (print::MaintOp::LoadInk, false) => "Load ink",
+                (print::MaintOp::Cut, _) => "Cut the film",
             })
             .variant(ButtonVariant::Contrast)
             .on_press(|s: &mut State| s.confirm_maint())
@@ -2998,7 +3165,7 @@ pub(crate) fn size_fields(s: &State, k: &Kit, it: &crate::Item) -> El {
         )
 }
 
-fn arrange(s: &State, k: &Kit) -> El {
+fn arrange(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(it) = s.item() else {
         return view_kit::empty(
             "Select an item on the sheet, or drag across the sheet to select several.",
@@ -3030,7 +3197,7 @@ fn arrange(s: &State, k: &Kit) -> El {
     // and Hand show it); Layout keeps what only it has: resolution and copies.
     view_kit::rows()
         .child(head)
-        .children((!s.is_multi()).then(|| crate::view_tools::upscale_compact(s, k)))
+        .children((!s.is_multi()).then(|| crate::view_tools::upscale_compact(s, k, layer)))
         .child(view_kit::divider())
         .child(crate::view_gang::arrange_rows(s, k))
 }
@@ -3107,41 +3274,30 @@ fn ink_volume(s: &State, k: &Kit) -> El {
     }
     let dot_max_default = PROFILE_DOT_MAX * 100.0;
     // Ink use per channel is read in the Preview panel (one ink readout).
-    body.child(view_kit::group_label("Drops"))
-        .child(view_kit::segmented_row(
-            "Drop sizes",
-            view_kit::Segmented::new(
-                "drops",
-                &["Small only", "Small + large"],
-                Some(s.print.large_drops as usize),
-                |s: &mut State, i| s.set_print(|p| p.large_drops = i == 1),
-            )
-            .help(0, "Small drops only (5 pl)")
-            .help(1, "Small and large drops (5 + 7.5 pl)"),
-        ))
-        .child(
-            SliderRow::new(
-                "dotmax",
-                "Ink cap",
-                s.print.dot_max * 100.0,
-                30.0..=100.0,
-                |s: &mut State, v, done| {
-                    if done {
-                        s.set_print(|p| p.dot_max = v / 100.0)
-                    } else {
-                        s.print.dot_max = v / 100.0
-                    }
-                },
-            )
-            .step(5.0)
-            .unit("%")
-            .default(dot_max_default)
-            .help(
-                "Ink cap per channel. The printer profile (built in, or the loaded \
-             package) already limits the ink, so 100% is the default.",
-            )
-            .build(s, k),
+    // Drop sizes moved to Output › Quality (one control).
+    body.child(
+        SliderRow::new(
+            "dotmax",
+            "Ink cap",
+            s.print.dot_max * 100.0,
+            30.0..=100.0,
+            |s: &mut State, v, done| {
+                if done {
+                    s.set_print(|p| p.dot_max = v / 100.0)
+                } else {
+                    s.print.dot_max = v / 100.0
+                }
+            },
         )
+        .step(5.0)
+        .unit("%")
+        .default(dot_max_default)
+        .help(
+            "Ink cap per channel. The printer profile (built in, or the loaded \
+             package) already limits the ink, so 100% is the default.",
+        )
+        .build(s, k),
+    )
 }
 
 /// "0.11 mm" for an inflation in 720 dpi pixels ("" at zero).
@@ -3643,7 +3799,41 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .build(k),
         );
     }
-    let mut body = view_kit::rows().child(printer).child(buttons);
+    let pure = s.print.pure_colors;
+    let pure_row = view_kit::rows()
+        .gap(2.0)
+        .child(view_kit::switch_row(
+            k,
+            "pure-colors",
+            "Pure colors",
+            Some(
+                "Print exact pure cyan, magenta, yellow and black as solid single inks at full \
+                 strength — for test sheets and flat logos. Red, green and blue print as two \
+                 solid inks. Everything else goes through the profile. Applies to the whole \
+                 sheet.",
+            ),
+            pure,
+            |s: &mut State| {
+                let on = !s.print.pure_colors;
+                s.set_pure_colors(on);
+            },
+        ))
+        .child(
+            text(if pure {
+                "Pure C, M, Y, K, R, G, B print as solid ink"
+            } else {
+                "Through the color profile, like all colors"
+            })
+            .font(view_kit::CAPTION)
+            .color(muted())
+            .w_full()
+            .wrap()
+            .key("pure-colors-line"),
+        );
+    let mut body = view_kit::rows()
+        .child(printer)
+        .child(buttons)
+        .child(pure_row);
     if let Some(e) = &cm.error {
         body = body.child(
             text(e.clone())
@@ -3964,10 +4154,10 @@ fn output(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(view_kit::info_row("Resolution", "720 × 1440 dpi"))
         .child(view_kit::info_row(
             "Inks",
-            if s.print.large_drops {
-                "K C M Y W · 2 drop sizes"
-            } else {
-                "K C M Y small · W 2 sizes"
+            match s.drops() {
+                crate::Drops::Three => "K C M Y W · 3 drop sizes",
+                crate::Drops::Two => "K C M Y W · 2 drop sizes",
+                crate::Drops::SmallOnly => "K C M Y small · W 2 sizes",
             },
         ))
         .child(view_kit::info_row(
@@ -3997,7 +4187,7 @@ fn inspector(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             stick_bottom: false,
         })
         .child(crate::view_preview::preview_panel(s, k, layer))
-        .child(section(0, s, arrange(s, k), None))
+        .child(section(0, s, arrange(s, k, layer), None))
         // Design only: Ink volume, White, Color and Output only change how
         // the M1630 Pro prints (export and proofs take the designs as
         // edited), so they're hidden. Embed images stays in the File menu.
@@ -4014,7 +4204,14 @@ fn inspector(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             )
         }))
         .children(tools.then(|| section(2, s, white(s, k, layer), None)))
-        .children(tools.then(|| section(3, s, color(s, k, layer), None)))
+        .children(tools.then(|| {
+            section(
+                3,
+                s,
+                color(s, k, layer),
+                s.print.pure_colors.then(|| "Pure colors".to_string()),
+            )
+        }))
         .children(tools.then(|| section(4, s, output(s, k, layer), Some(s.preset_label()))))
         .child(section(
             5,
@@ -4350,8 +4547,9 @@ fn waste_chip(s: &State) -> El {
         .hover(c(0x463c26))
         .cursor(Cursor::Pointer)
         .help(
-            "Empty the waste ink bottle, then Settings › Maintenance › I emptied it. Scheduled \
-             maintenance waits until then."
+            "Empty the waste ink bottle, then choose I emptied the waste bottle… (Printer menu \
+             or Settings › Maintenance). Scheduled runs that would overfill it are paused \
+             until then."
                 .to_string(),
         )
         .child(rune::icon(&icons::DROP, 12.0).color(c(0xf3d68a)))
@@ -4604,6 +4802,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         ))
         .children(startup_banner(s, &k))
         .children(far_guard_banner(s, &k))
+        .children(waste_paused_banner(s, &k))
         .children(crate::view_queue::safety_banner(s, &k).filter(|_| s.printer_tools()))
         .children(banner(s, &k))
         .child(
@@ -4638,6 +4837,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     crate::view_project::dialogs(s, &k, &mut layer);
     crate::view_prefs::dialog(s, &k, &mut layer);
     crate::view_prefs::sub_dialogs(s, &k, &mut layer);
+    // Above Settings (Run now is on its Maintenance page).
+    waste_run_dialog(s, &k, &mut layer);
     crate::view_gang::dialogs(s, &k, &mut layer);
     crate::view_shirt::order_dialog(s, &k, &mut layer);
     crate::view_lpi::dialog(s, &k, &mut layer);
@@ -4835,17 +5036,32 @@ fn hatch() -> &'static rune::Pixels {
 }
 
 /// Output › Quality › Drop sizes (2 | 3), under Resolution: only where the
-/// printer offers three drop sizes (the M1630 Pro at 720 × 1080).
+/// printer offers three drop sizes (720 × 1080 on both M1630s).
 fn drop_sizes_row(s: &State) -> Option<El> {
-    if !s.offers_three_drops() {
-        return None;
-    }
-    let at = Some((s.print_mode().drops == 3) as usize);
-    let seg = view_kit::Segmented::new("drop-sizes", &["2", "3"], at, |s: &mut State, i| {
-        s.set_drop_sizes(i == 1)
+    use crate::Drops;
+    let three = s.offers_three_drops();
+    let names: &[&str] = if three {
+        &["Small only", "2", "3"]
+    } else {
+        &["Small only", "2"]
+    };
+    let at = Some(match s.drops() {
+        Drops::SmallOnly => 0,
+        Drops::Two => 1,
+        Drops::Three => 2,
+    });
+    let mut seg = view_kit::Segmented::new("drop-sizes", names, at, |s: &mut State, i| {
+        s.set_drops(match i {
+            0 => Drops::SmallOnly,
+            1 => Drops::Two,
+            _ => Drops::Three,
+        })
     })
-    .help(0, "Small and large drops")
-    .help(1, "Adds the smallest drop for smoother light tones.");
+    .help(0, "Only the small drop")
+    .help(1, "Small and large drops");
+    if three {
+        seg = seg.help(2, "Adds the smallest drop for smoother light tones");
+    }
     Some(view_kit::segmented_row("Drop sizes", seg))
 }
 

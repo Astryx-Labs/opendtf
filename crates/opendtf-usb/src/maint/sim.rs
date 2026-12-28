@@ -112,6 +112,9 @@ pub struct Sim {
     /// Where a home-ward seek-profile move ends relative to its target
     /// (the vendor saw −11 … −7).
     pub home_overshoot: f64,
+    /// A move on this divider longer than `.1` steps stops short by `.2`
+    /// of its length (Ben's original M1630 on a long pre-roll move, r6b).
+    pub short_long_moves: Option<(u32, f64, f64)>,
     // ── print path (used through `crate::sim_wire::SimWire`) ──────────
     /// Print jobs allowed: fire enables may be written and `410B=DE` is
     /// accepted at the job-start tray height (1900).
@@ -224,6 +227,7 @@ impl Sim {
             white_ink: super::WhiteTiming::default(),
             fail_write: None,
             home_overshoot: -9.0,
+            short_long_moves: None,
             print_mode: false,
             x_range: (-50.0, 3_500.0),
             latched: 2,
@@ -789,7 +793,13 @@ impl Sim {
             });
         } else {
             let away = v & 0x02 != 0;
-            let d = len / X_STEPS_PER_COUNT;
+            let mut d = len / X_STEPS_PER_COUNT;
+            if let Some((div, steps, short)) = self.short_long_moves
+                && self.le32(0x405C) == div
+                && len > steps
+            {
+                d *= 1.0 - short;
+            }
             let mut to = if away { self.x + d } else { self.x - d };
             if !away && fast_tab {
                 to += self.home_overshoot;

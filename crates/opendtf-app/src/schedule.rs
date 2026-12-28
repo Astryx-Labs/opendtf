@@ -410,6 +410,8 @@ pub enum Outcome {
     SkippedPrinted,
     /// OpenDTF was closed or the computer slept past the catch-up window.
     Missed,
+    /// The run would have filled the waste bottle past the pause level.
+    SkippedWaste,
 }
 
 impl Outcome {
@@ -423,6 +425,7 @@ impl Outcome {
             Outcome::SkippedBusy => "Skipped: busy or off",
             Outcome::SkippedPrinted => "Skipped: just printed",
             Outcome::Missed => "Missed: OpenDTF closed",
+            Outcome::SkippedWaste => "Skipped: waste bottle full",
         }
     }
     pub fn good(self) -> bool {
@@ -549,6 +552,21 @@ pub fn run_steps(steps: &[Step]) -> Vec<RunStep> {
         .collect()
 }
 
+/// Pump seconds a run's steps send into the waste bottle (a strong clean is
+/// a power flush and a head cleaning; nozzle checks and feeds add none).
+pub fn run_pump_s(steps: &[Step]) -> f64 {
+    use crate::waste::{CLEAN_PUMP_S, FLUSH_PUMP_S};
+    steps
+        .iter()
+        .take(MAX_STEPS)
+        .map(|s| match s {
+            Step::Clean => CLEAN_PUMP_S,
+            Step::StrongClean => FLUSH_PUMP_S + CLEAN_PUMP_S,
+            Step::NozzleCheck | Step::Feed { .. } => 0.0,
+        })
+        .sum()
+}
+
 /// The printer as the scheduler sees it this tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Printer {
@@ -585,6 +603,7 @@ pub fn tick(
     due: impl Fn(usize) -> Due,
     printer: Printer,
     last_print_end: i64,
+    overfills: impl Fn(usize) -> bool,
 ) -> Act {
     loop {
         match phase.clone() {
@@ -622,6 +641,16 @@ pub fn tick(
                     *phase = Phase::Idle;
                     return Act::None;
                 };
+                // Its cleanings would overfill the waste bottle: skipped (not
+                // made up later; the next run is checked the same way).
+                if overfills(idx) {
+                    *phase = Phase::Idle;
+                    return Act::Skip {
+                        idx,
+                        slot,
+                        outcome: Outcome::SkippedWaste,
+                    };
+                }
                 let free = printer.free && !printer.queue_busy;
                 if !free {
                     if now - since > i64::from(s.wait_busy_min) * 60 {
@@ -679,9 +708,8 @@ impl State {
     /// The printer as the scheduler sees it: started, ready, nothing
     /// running, no manual moves or driver switch under way.
     fn sched_printer(&self) -> Printer {
-        // A full waste bottle: wait (then skip) instead of overfilling it.
+        // (A full waste bottle skips the run: see `tick`'s `overfills`.)
         let free = self.manual_ready().is_ok()
-            && !self.waste_full()
             && !self.jog_open
             && !self.driver_close_confirm
             && !self.device.lock().map_or(true, |d| d.hands_off);
@@ -788,6 +816,7 @@ impl State {
         let last_act = self.prefs.prefs.last_printer_activity;
         let printer = self.sched_printer();
         let before = self.sched.clone();
+        let paused: Vec<bool> = (0..schedules.len()).map(|i| self.sched_paused(i)).collect();
         let act = tick(
             &mut self.sched,
             &schedules,
@@ -795,6 +824,7 @@ impl State {
             |i| schedules[i].due(&now_l, last_act),
             printer,
             self.prefs.prefs.last_print_end,
+            |i| paused.get(i).copied().unwrap_or(false),
         );
         let mut changed = before != self.sched;
         match act {
@@ -802,6 +832,13 @@ impl State {
             Act::Skip { idx, slot, outcome } => {
                 let what = format!("Scheduled: {}", schedules[idx].steps_line());
                 crate::support::info(format!("scheduled maintenance: {}", outcome.label()));
+                let note = if outcome == Outcome::SkippedWaste {
+                    let pct = self.prefs.prefs.waste.pct().unwrap_or(0.0);
+                    self.waste_paused = Some(pct);
+                    format!("≈ {pct:.0} %")
+                } else {
+                    String::new()
+                };
                 self.set_prefs_quiet(|p| {
                     if let Some(s) = p.maint_schedules.get_mut(idx) {
                         s.last_slot = s.last_slot.max(slot);
@@ -816,7 +853,7 @@ impl State {
                             },
                             what,
                             outcome,
-                            note: String::new(),
+                            note,
                         },
                     );
                 });
@@ -1114,6 +1151,20 @@ impl State {
         }
         if let Err(e) = self.manual_ready() {
             self.message = Some(e.into());
+            return;
+        }
+        // Paused for the waste bottle: Run now still works, after a warning.
+        if self.sched_paused(idx) {
+            self.waste_run_confirm = Some(idx);
+            return;
+        }
+        self.run_schedule_now_confirmed(idx);
+    }
+
+    /// Run now, past the waste warning ("Run anyway").
+    pub fn run_schedule_now_confirmed(&mut self, idx: usize) {
+        self.waste_run_confirm = None;
+        if self.sched != Phase::Idle || self.manual_ready().is_err() {
             return;
         }
         let slot = self
@@ -1443,11 +1494,11 @@ mod tests {
         let s = vec![Schedule::default()];
         let mut p = Phase::Idle;
         let due = |_| Due::Run(1000);
-        assert_eq!(tick(&mut p, &s, 1000, due, free(), 0), Act::None);
+        assert_eq!(tick(&mut p, &s, 1000, due, free(), 0, |_| false), Act::None);
         assert!(matches!(p, Phase::HeadsUp { until: 1060, .. }));
-        assert_eq!(tick(&mut p, &s, 1030, due, free(), 0), Act::None);
+        assert_eq!(tick(&mut p, &s, 1030, due, free(), 0, |_| false), Act::None);
         assert_eq!(
-            tick(&mut p, &s, 1060, due, free(), 0),
+            tick(&mut p, &s, 1060, due, free(), 0, |_| false),
             Act::Start {
                 idx: 0,
                 slot: 1000,
@@ -1461,7 +1512,7 @@ mod tests {
         }];
         let mut p = Phase::Idle;
         assert!(matches!(
-            tick(&mut p, &s, 1000, due, free(), 0),
+            tick(&mut p, &s, 1000, due, free(), 0, |_| false),
             Act::Start { idx: 0, .. }
         ));
     }
@@ -1475,16 +1526,16 @@ mod tests {
             free: false,
             queue_busy: false,
         };
-        assert_eq!(tick(&mut p, &s, 0, due, busy, 0), Act::None);
+        assert_eq!(tick(&mut p, &s, 0, due, busy, 0, |_| false), Act::None);
         assert!(matches!(p, Phase::Waiting { .. }));
         // The queue counts as busy too.
         let queued = Printer {
             free: true,
             queue_busy: true,
         };
-        assert_eq!(tick(&mut p, &s, 3600, due, queued, 0), Act::None);
+        assert_eq!(tick(&mut p, &s, 3600, due, queued, 0, |_| false), Act::None);
         assert_eq!(
-            tick(&mut p, &s, 2 * 3600 + 1, due, busy, 0),
+            tick(&mut p, &s, 2 * 3600 + 1, due, busy, 0, |_| false),
             Act::Skip {
                 idx: 0,
                 slot: 0,
@@ -1502,18 +1553,18 @@ mod tests {
         }];
         let mut p = Phase::Idle;
         let due = |_| Due::Run(0);
-        tick(&mut p, &s, 0, due, free(), 0);
+        tick(&mut p, &s, 0, due, free(), 0, |_| false);
         assert!(matches!(p, Phase::HeadsUp { .. }));
         let busy = Printer {
             free: false,
             queue_busy: false,
         };
-        tick(&mut p, &s, 10, due, busy, 0);
+        tick(&mut p, &s, 10, due, busy, 0, |_| false);
         assert!(matches!(p, Phase::Waiting { since: 0, .. }));
-        tick(&mut p, &s, 1200, due, free(), 0);
+        tick(&mut p, &s, 1200, due, free(), 0, |_| false);
         assert!(matches!(p, Phase::HeadsUp { until: 1260, .. }));
         assert_eq!(
-            tick(&mut p, &s, 1260, due, free(), 0),
+            tick(&mut p, &s, 1260, due, free(), 0, |_| false),
             Act::Start {
                 idx: 0,
                 slot: 0,
@@ -1528,7 +1579,7 @@ mod tests {
         let mut p = Phase::Idle;
         let due = |_| Due::Run(10_000);
         assert_eq!(
-            tick(&mut p, &s, 10_000, due, free(), 10_000 - 59 * 60),
+            tick(&mut p, &s, 10_000, due, free(), 10_000 - 59 * 60, |_| false),
             Act::Skip {
                 idx: 0,
                 slot: 10_000,
@@ -1536,7 +1587,7 @@ mod tests {
             }
         );
         let mut p = Phase::Idle;
-        tick(&mut p, &s, 10_000, due, free(), 10_000 - 61 * 60);
+        tick(&mut p, &s, 10_000, due, free(), 10_000 - 61 * 60, |_| false);
         assert!(matches!(p, Phase::HeadsUp { .. }));
     }
 
@@ -1545,7 +1596,7 @@ mod tests {
         let s = vec![Schedule::default()];
         let mut p = Phase::Idle;
         assert_eq!(
-            tick(&mut p, &s, 99_999, |_| Due::Missed(5), free(), 0),
+            tick(&mut p, &s, 99_999, |_| Due::Missed(5), free(), 0, |_| false),
             Act::Skip {
                 idx: 0,
                 slot: 5,
@@ -1563,7 +1614,10 @@ mod tests {
             since: 0,
         };
         s[0].on = false;
-        assert_eq!(tick(&mut p, &s, 10, |_| Due::No, free(), 0), Act::None);
+        assert_eq!(
+            tick(&mut p, &s, 10, |_| Due::No, free(), 0, |_| false),
+            Act::None
+        );
         assert_eq!(p, Phase::Idle);
     }
 
@@ -1835,5 +1889,164 @@ mod tests {
             s.prefs.prefs.maint_history.is_empty(),
             "refused before starting"
         );
+    }
+
+    /// A learned waste bottle at `pct` % with the pause at 90 %.
+    fn waste_at(s: &mut State, pct: f64) {
+        let pump = 20.0 * crate::waste::CLEAN_PUMP_S;
+        s.prefs.prefs.waste = crate::waste::Waste {
+            since: 1,
+            cleans: 20,
+            pump_s: pump,
+            rate: Some(pct / 100.0 / pump),
+            learned: 2,
+            ..Default::default()
+        };
+    }
+
+    #[test]
+    fn a_run_that_would_overfill_the_waste_bottle_is_skipped_and_logged() {
+        let mut s = State::default();
+        s.prefs.prefs.maint_schedule_on = true;
+        // A clean adds ≈ 5 % here: at 87 % it would end past 90 %.
+        waste_at(&mut s, 87.0);
+        assert!(s.sched_paused(0));
+        s.sched = Phase::Waiting {
+            idx: 0,
+            slot: 4242,
+            since: now_s(),
+        };
+        assert!(s.step_schedule());
+        assert_eq!(s.sched, Phase::Idle);
+        let h = &s.prefs.prefs.maint_history[0];
+        assert_eq!(h.outcome, Outcome::SkippedWaste);
+        assert_eq!(h.note, "≈ 87 %");
+        assert_eq!(h.outcome.label(), "Skipped: waste bottle full");
+        // Not made up later: the slot counts as done.
+        assert_eq!(s.prefs.prefs.maint_schedules[0].last_slot, 4242);
+        assert_eq!(s.waste_paused.map(|p| p.round()), Some(87.0));
+        // Emptied: the banner goes and the schedule runs again.
+        s.waste_confirm(Some(0.9));
+        assert_eq!(s.waste_paused, None);
+        assert!(!s.sched_paused(0));
+    }
+
+    #[test]
+    fn a_run_that_fits_still_runs_and_nozzle_checks_never_pause() {
+        let mut s = State::default();
+        // 80 % plus one clean (≈ 4 %) stays under 90 %.
+        waste_at(&mut s, 80.0);
+        assert!(!s.sched_paused(0));
+        // Past the limit, a run with no cleaning adds nothing: not paused.
+        waste_at(&mut s, 95.0);
+        s.prefs.prefs.maint_schedules[0].steps = vec![Step::NozzleCheck, Step::Feed { mm: 50 }];
+        assert!(!s.sched_paused(0));
+        // Pause off, or still learning: never paused.
+        s.prefs.prefs.maint_schedules[0].steps = vec![Step::Clean];
+        assert!(s.sched_paused(0));
+        s.prefs.prefs.waste.pause_on = false;
+        assert!(!s.sched_paused(0));
+        s.prefs.prefs.waste.pause_on = true;
+        s.prefs.prefs.waste.rate = None;
+        assert!(!s.sched_paused(0));
+        // A strong clean counts the power flush too.
+        assert!((run_pump_s(&[Step::StrongClean]) - (23.3 + 18.3)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn run_now_on_a_paused_schedule_asks_first_and_printing_is_never_blocked() {
+        let mut s = State::default();
+        s.prefs.prefs.printer_model = Some(opendtf_protocol::model::PrinterModel::Pro);
+        s.link = crate::device::Link::Ready;
+        waste_at(&mut s, 92.0);
+        s.run_schedule_now(0);
+        assert_eq!(s.waste_run_confirm, Some(0), "asked, not started");
+        assert_eq!(s.sched, Phase::Idle);
+        s.waste_run_confirm = None;
+        // The sheet still prints: nothing in the print path checks the bottle.
+        assert!(s.driver_blocked().is_none() && s.manual_ready().is_ok());
+    }
+
+    #[test]
+    fn old_preferences_keep_their_warning_and_get_the_pause_at_90() {
+        let w: crate::waste::Waste =
+            serde_json::from_str(r#"{"warn_pct": 70, "rate": 0.001, "learned": 1}"#).unwrap();
+        assert_eq!(w.warn_pct, 70);
+        assert!(w.pause_on);
+        assert_eq!(w.pause_pct, 90);
+        let mut s = State::default();
+        s.set_waste_pause_pct(97);
+        assert_eq!(s.prefs.prefs.waste.pause_pct, 95);
+        s.set_waste_pause_pct(72);
+        assert_eq!(s.prefs.prefs.waste.pause_pct, 70);
+    }
+
+    fn keys(s: State) -> Vec<String> {
+        let mut rt = rune::Runtime::new(
+            s,
+            crate::view::view,
+            (1400.0, 900.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(1.0 / 60.0);
+        rt.elements()
+            .into_iter()
+            .filter_map(|e| e.key.clone())
+            .collect()
+    }
+
+    #[test]
+    fn the_paused_state_shows_in_the_banner_card_schedules_and_clean_dialog() {
+        let mut s = State::default();
+        s.prefs.prefs.maint_schedule_on = true;
+        waste_at(&mut s, 92.0);
+        s.waste_paused = Some(92.0);
+        s.print_flow = PrintFlow::MaintConfirm(MaintOp::Clean);
+        let k = keys(s);
+        for key in [
+            "waste-paused-banner",
+            "waste-paused-emptied",
+            "waste-paused-settings",
+            "maint-waste-warning",
+        ] {
+            assert!(k.iter().any(|x| x == key), "{key}: {k:?}");
+        }
+        // Settings › Maintenance: the pause row, the emptied button, the chip.
+        let mut s = State::default();
+        s.prefs.prefs.maint_schedule_on = true;
+        waste_at(&mut s, 92.0);
+        s.open_prefs();
+        s.prefs_open_page(crate::prefs::Page::Maintenance);
+        let k = keys(s);
+        for key in [
+            "waste-pause",
+            "waste-pause-on",
+            "waste-emptied",
+            "sched-paused-0",
+        ] {
+            assert!(k.iter().any(|x| x == key), "{key}: {k:?}");
+        }
+        // Full maintenance's confirmation warns too.
+        let mut s = State::default();
+        waste_at(&mut s, 92.0);
+        s.full_maint_confirm = true;
+        let k = keys(s);
+        assert!(k.iter().any(|x| x == "full-maint-waste-warning"), "{k:?}");
+        let mut s = State::default();
+        waste_at(&mut s, 50.0);
+        s.full_maint_confirm = true;
+        assert!(!keys(s).iter().any(|x| x == "full-maint-waste-warning"));
+        // So does the day's first connect.
+        let mut s = State::default();
+        waste_at(&mut s, 92.0);
+        s.daily_open = true;
+        assert!(keys(s).iter().any(|x| x == "daily-waste-warning"));
+        // Still learning: the row shows, disabled.
+        let mut s = State::default();
+        s.open_prefs();
+        s.prefs_open_page(crate::prefs::Page::Maintenance);
+        let k = keys(s);
+        assert!(k.iter().any(|x| x == "waste-pause"));
+        assert!(!k.iter().any(|x| x == "sched-paused-0"));
     }
 }

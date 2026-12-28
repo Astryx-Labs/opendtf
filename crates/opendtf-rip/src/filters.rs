@@ -346,6 +346,15 @@ pub struct Upscale {
     /// Edge-aware smoothing after enlarging: softens stair-stepped edges
     /// and resampling ripples while keeping edges crisp.
     pub smooth: bool,
+    /// The resolution step it was set to (360 or 720 ppi at the print size
+    /// then): the step shown as chosen. `None` for 2× / 3× / 4×, and for
+    /// projects from before 1.12.8 (their "300" keeps its factor).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub target_ppi: Option<u32>,
+    /// Preserve details only: noise reduction before enlarging, 0–100 (0 =
+    /// off), the Denoise filter at this strength.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub reduce_noise: f32,
 }
 
 impl Default for Upscale {
@@ -354,6 +363,8 @@ impl Default for Upscale {
             factor: 2.0,
             sharpen: 40.0,
             smooth: true,
+            target_ppi: None,
+            reduce_noise: 0.0,
         }
     }
 }
@@ -475,7 +486,91 @@ pub fn smooth_edges(img: &RgbaImage, sigma: f32) -> RgbaImage {
     })
 }
 
-/// The enlarged image.
+/// The enlarged image with `method` (resolved: not Automatic).
+pub fn upscale_with(img: &RgbaImage, u: &Upscale, method: crate::resample::Method) -> RgbaImage {
+    use crate::resample::Method;
+    let f = u.factor.clamp(1.0, UPSCALE_MAX);
+    let (nw, nh) = u.size(img.width(), img.height());
+    match method {
+        Method::Automatic | Method::PreserveDetails => {
+            let src;
+            let img = if u.reduce_noise > 0.0 {
+                src = denoise(
+                    img,
+                    &Denoise {
+                        strength: u.reduce_noise.clamp(0.0, 100.0),
+                        ..Default::default()
+                    },
+                );
+                &src
+            } else {
+                img
+            };
+            upscale(img, u)
+        }
+        Method::Nearest => imageops::resize(img, nw, nh, imageops::FilterType::Nearest),
+        Method::Bilinear => resize_filter(img, nw, nh, imageops::FilterType::Triangle),
+        Method::Smooth => resize_filter(img, nw, nh, imageops::FilterType::CatmullRom),
+        Method::Lanczos => resize_premultiplied(img, nw, nh),
+        Method::Sharp => {
+            let mut out = resize_premultiplied(img, nw, nh);
+            sharpen_after(&mut out, SHARP_AMOUNT, f, 1.0);
+            out
+        }
+    }
+}
+
+/// Sharp's unsharp amount, percent.
+pub const SHARP_AMOUNT: f32 = 70.0;
+
+/// Unsharp mask after an enlargement by `factor` (pixel sizes × `k`).
+pub fn sharpen_after(img: &mut RgbaImage, amount: f32, factor: f32, k: f32) {
+    let r = (factor * 0.5 * k).clamp(0.3, 10.0);
+    let blurred = imageops::fast_blur(img, r);
+    let amt = amount / 100.0;
+    for (p, b) in img.pixels_mut().zip(blurred.pixels()) {
+        for i in 0..3 {
+            let v = p.0[i] as f32 + amt * (p.0[i] as f32 - b.0[i] as f32);
+            p.0[i] = v.round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// [`resize_premultiplied`] with another filter.
+pub fn resize_filter(img: &RgbaImage, nw: u32, nh: u32, f: imageops::FilterType) -> RgbaImage {
+    if img.dimensions() == (nw, nh) {
+        return img.clone();
+    }
+    if img.pixels().all(|p| p.0[3] == 255) {
+        return imageops::resize(img, nw, nh, f);
+    }
+    let pre = image::ImageBuffer::<image::Rgba<f32>, Vec<f32>>::from_fn(
+        img.width(),
+        img.height(),
+        |x, y| {
+            let p = img.get_pixel(x, y).0;
+            let a = p[3] as f32 / 255.0;
+            image::Rgba([
+                p[0] as f32 / 255.0 * a,
+                p[1] as f32 / 255.0 * a,
+                p[2] as f32 / 255.0 * a,
+                a,
+            ])
+        },
+    );
+    let big = imageops::resize(&pre, nw, nh, f);
+    RgbaImage::from_fn(nw, nh, |x, y| {
+        let p = big.get_pixel(x, y).0;
+        let a = p[3].clamp(0.0, 1.0);
+        if a <= 1.0 / 510.0 {
+            return image::Rgba([0, 0, 0, 0]);
+        }
+        let c = |v: f32| ((v / a).clamp(0.0, 1.0) * 255.0).round() as u8;
+        image::Rgba([c(p[0]), c(p[1]), c(p[2]), (a * 255.0).round() as u8])
+    })
+}
+
+/// The enlarged image (Preserve details: today's upscaler).
 pub fn upscale(img: &RgbaImage, u: &Upscale) -> RgbaImage {
     let f = u.factor.clamp(1.0, UPSCALE_MAX);
     let (nw, nh) = u.size(img.width(), img.height());
@@ -689,6 +784,7 @@ mod tests {
                     factor: f,
                     sharpen: 0.0,
                     smooth,
+                    ..Default::default()
                 },
             )
         };
@@ -726,6 +822,7 @@ mod tests {
                 factor: 3.0,
                 sharpen: 0.0,
                 smooth: false,
+                ..Default::default()
             },
         );
         assert_eq!(out.get_pixel(2, 2).0[3], 0);
@@ -761,5 +858,58 @@ mod bench {
                 t.elapsed().as_secs_f32() * 1000.0
             );
         }
+    }
+
+    /// Each method enlarges to the same size; Nearest copies pixels;
+    /// Preserve details is today's upscaler (byte for byte without Reduce
+    /// noise); Sharp is crisper than Lanczos.
+    #[test]
+    fn upscale_methods() {
+        use crate::resample::Method;
+        let img = RgbaImage::from_fn(40, 30, |x, y| {
+            let v = if (x as i32 - 20).pow(2) + (y as i32 - 15).pow(2) < 100 {
+                230
+            } else {
+                30
+            };
+            image::Rgba([v, v / 2, 255 - v, 255])
+        });
+        let u = Upscale {
+            factor: 3.0,
+            ..Default::default()
+        };
+        for m in Method::ALL {
+            assert_eq!(upscale_with(&img, &u, m).dimensions(), (120, 90), "{m:?}");
+        }
+        assert_eq!(
+            upscale_with(&img, &u, Method::PreserveDetails),
+            upscale(&img, &u)
+        );
+        let n = upscale_with(&img, &u, Method::Nearest);
+        assert_eq!(n.get_pixel(61, 46), img.get_pixel(20, 15));
+        let contrast = |o: &RgbaImage| {
+            o.pixels()
+                .zip(o.pixels().skip(1))
+                .map(|(a, b)| a.0[0].abs_diff(b.0[0]) as u64)
+                .sum::<u64>()
+        };
+        let (l, s) = (
+            upscale_with(&img, &u, Method::Lanczos),
+            upscale_with(&img, &u, Method::Sharp),
+        );
+        assert!(contrast(&s) > contrast(&l));
+        // Reduce noise changes a noisy image's result.
+        let noisy = RgbaImage::from_fn(40, 30, |x, y| {
+            let n = ((x * 7919 + y * 104_729) % 23) as u8;
+            image::Rgba([120 + n, 120, 120, 255])
+        });
+        let quiet = Upscale {
+            reduce_noise: 60.0,
+            ..u
+        };
+        assert_ne!(
+            upscale_with(&noisy, &quiet, Method::PreserveDetails),
+            upscale_with(&noisy, &u, Method::PreserveDetails)
+        );
     }
 }

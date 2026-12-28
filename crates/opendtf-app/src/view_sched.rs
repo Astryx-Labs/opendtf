@@ -169,10 +169,33 @@ fn schedule_row(
                         .wrap(),
                 )
                 .child(
-                    text(next)
-                        .font(CAPTION)
-                        .color(muted())
-                        .key(format!("sched-next-{i}")),
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(
+                            text(next)
+                                .font(CAPTION)
+                                .color(muted())
+                                .key(format!("sched-next-{i}")),
+                        )
+                        .children((sc.on && s.sched_paused(i)).then(|| {
+                            row()
+                                .key(format!("sched-paused-{i}"))
+                                .px(8.0)
+                                .py(1.0)
+                                .radius(999.0)
+                                .fill(c(0x3a3220))
+                                .help(
+                                    "Its cleanings would fill the waste bottle past the pause \
+                                     level. Empty it, then choose I emptied the waste bottle…"
+                                        .to_string(),
+                                )
+                                .child(
+                                    text("Paused: waste bottle almost full".to_string())
+                                        .font(CAPTION)
+                                        .color(c(0xf3d68a)),
+                                )
+                        })),
                 ),
         )
         .child(run.build(k).key(format!("sched-run-{i}")))
@@ -653,12 +676,18 @@ pub fn history(s: &State, k: &Kit) -> El {
             } else {
                 amber()
             };
-            let mut result = col().w(190.0).gap(2.0).child(
-                text(e.outcome.label().to_string())
-                    .font(CAPTION)
-                    .color(color),
-            );
-            if !e.note.is_empty() {
+            let waste = e.outcome == schedule::Outcome::SkippedWaste;
+            let label = if waste && !e.note.is_empty() {
+                // "Skipped: waste bottle full (≈ 92 %)"
+                format!("{} ({})", e.outcome.label(), e.note)
+            } else {
+                e.outcome.label().to_string()
+            };
+            let mut result = col()
+                .w(190.0)
+                .gap(2.0)
+                .child(text(label).font(CAPTION).color(color).w_full().wrap());
+            if !e.note.is_empty() && !waste {
                 result = result.child(
                     text(e.note.clone())
                         .font(CAPTION)

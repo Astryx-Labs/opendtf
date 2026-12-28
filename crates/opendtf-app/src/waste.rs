@@ -36,9 +36,20 @@ pub struct Waste {
     pub rate: Option<f64>,
     /// Emptyings it learned from.
     pub learned: u32,
-    /// Warn at this % full (70, 80 or 90).
+    /// Warn at this % full (70, 80 or 90): the status bar notice.
     pub warn_pct: u8,
+    /// Pause scheduled maintenance that would fill the bottle past
+    /// `pause_pct` (once learned). Preferences from before 1.12.8 get it on
+    /// at 90 %: the warning stays where it was, the pause is the default.
+    pub pause_on: bool,
+    /// 70–95, in steps of 5.
+    pub pause_pct: u8,
 }
+
+/// The pause level's choices.
+pub const PAUSE_MIN: u8 = 70;
+pub const PAUSE_MAX: u8 = 95;
+pub const PAUSE_STEP: u8 = 5;
 
 impl Default for Waste {
     fn default() -> Self {
@@ -51,6 +62,8 @@ impl Default for Waste {
             rate: None,
             learned: 0,
             warn_pct: 80,
+            pause_on: true,
+            pause_pct: 90,
         }
     }
 }
@@ -114,6 +127,32 @@ impl Waste {
         Some(left.floor().max(0.0) as u32)
     }
 
+    /// Pump seconds an operation sends into the bottle.
+    pub fn pump_of(op: MaintOp) -> f64 {
+        match op {
+            MaintOp::Clean => CLEAN_PUMP_S,
+            MaintOp::PowerFlush => FLUSH_PUMP_S,
+            MaintOp::LoadInk => LOAD_PUMP_S,
+            _ => 0.0,
+        }
+    }
+
+    /// The estimate in percent, once learned.
+    pub fn pct(&self) -> Option<f64> {
+        self.fraction().map(|f| f * 100.0)
+    }
+
+    /// Would `extra` more pump seconds fill it past the pause level? Only
+    /// once learned, with the pause on, and for work that adds waste.
+    pub fn would_overfill(&self, extra: f64) -> bool {
+        let Some(r) = self.rate else {
+            return false;
+        };
+        self.pause_on
+            && extra > 0.0
+            && (r * (self.pump_s + extra)) * 100.0 > f64::from(self.pause_pct)
+    }
+
     /// At or past the warning level.
     pub fn warn(&self) -> bool {
         self.fraction()
@@ -168,6 +207,31 @@ impl State {
         self.printer_tools() && self.prefs.prefs.waste.warn()
     }
 
+    /// Would this much more pumping overfill the bottle (pause on, learned)?
+    pub fn waste_overfills(&self, extra: f64) -> bool {
+        self.printer_tools() && self.prefs.prefs.waste.would_overfill(extra)
+    }
+
+    /// Schedule `idx`'s run would overfill the bottle: it's paused.
+    pub fn sched_paused(&self, idx: usize) -> bool {
+        self.prefs
+            .prefs
+            .maint_schedules
+            .get(idx)
+            .is_some_and(|s| self.waste_overfills(crate::schedule::run_pump_s(&s.steps)))
+    }
+
+    /// "about 92 %" for the messages.
+    pub fn waste_pct_words(&self) -> String {
+        format!("about {:.0} %", self.prefs.prefs.waste.pct().unwrap_or(0.0))
+    }
+
+    /// The pause level, from the card's − / +.
+    pub fn set_waste_pause_pct(&mut self, pct: u8) {
+        let pct = pct.clamp(PAUSE_MIN, PAUSE_MAX) / PAUSE_STEP * PAUSE_STEP;
+        self.set_prefs(|p| p.waste.pause_pct = pct);
+    }
+
     /// "I emptied it…": ask how full it was.
     pub fn waste_ask(&mut self) {
         self.waste_answer = Some(None);
@@ -175,6 +239,8 @@ impl State {
 
     pub fn waste_confirm(&mut self, full: Option<f64>) {
         self.waste_answer = None;
+        // Emptied: scheduled maintenance resumes by itself.
+        self.waste_paused = None;
         let now = crate::queue::now_ms() / 1000;
         self.set_prefs(|p| p.waste.emptied(full, now));
         crate::support::info(format!(

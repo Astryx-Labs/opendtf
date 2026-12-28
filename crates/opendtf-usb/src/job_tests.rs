@@ -1779,3 +1779,150 @@ fn passes_skip_the_reposition_when_the_run_up_suffices() {
         assert!(t_after < t_before, "{model:?}: {t_before} -> {t_after} ms");
     }
 }
+
+/// An original M1630 job whose first pass prints far out, home-ward (Ben's
+/// sheet, r6b: a small block on the far side of a 180°-turned sheet): pass
+/// 0's pre-roll at 8 077, reached by a positioning move from home.
+fn far_job() -> Job {
+    use opendtf_protocol::model::PrinterModel;
+    (0..4)
+        .map(|k| {
+            let mut p = Pass {
+                x0: 0,
+                x1: 400,
+                // The first pass prints home-ward (the 180°-turned sheet):
+                // the carriage has to go out to its pre-roll first.
+                direction: if k % 2 == 0 {
+                    Direction::Toward
+                } else {
+                    Direction::Away
+                },
+                origin: DEFAULT_ORIGIN,
+                speed: PrintSpeed::High,
+                home_adjust: 0,
+                model: PrinterModel::Original,
+            };
+            if k == 0 {
+                let shift = 8_077 - p.pre_roll();
+                p.x0 = (p.x0 as i32 + shift) as u32;
+                p.x1 = (p.x1 as i32 + shift) as u32;
+                assert_eq!(p.pre_roll(), 8_077);
+            }
+            let b = p.empty_buffer();
+            (p, b)
+        })
+        .collect()
+}
+
+/// Run [`far_job`] on a simulated original whose long pre-roll moves stop
+/// `short` of their length (as Ben's did); `hops`: 1.12.8's hops, else one
+/// move as 1.12.6.
+/// A run's result, its log lines and every write.
+type Ran = (Result<(), PassError>, Vec<String>, Vec<(u16, u8)>);
+
+fn run_far(short: f64, hops: bool) -> Ran {
+    run_original(far_job(), short, hops)
+}
+
+fn run_original(passes: Job, short: f64, hops: bool) -> Ran {
+    use opendtf_protocol::model::PrinterModel;
+    let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
+    let (mut p, sim) = sim_printer(13_600);
+    p.set_model(PrinterModel::Original);
+    p.no_preroll_hops = !hops;
+    {
+        let mut s = sim.lock().unwrap();
+        s.model = PrinterModel::Original;
+        // Wellprint's longest move on this profile was 3 055 steps.
+        s.short_long_moves = Some((13_649_728, 3_100.0, short));
+    }
+    let mut it = passes.into_iter();
+    let mut lines = Vec::new();
+    let r = p.print_stream_ctl(
+        &geometry,
+        &vec![202; geometry.len()],
+        &mut || it.next(),
+        &mut |l| lines.push(l.to_string()),
+        &JobControl::new(),
+    );
+    drop(p);
+    let s = sim.lock().unwrap();
+    assert!(s.violations.is_empty(), "{:#?}", s.violations);
+    (r, lines, s.writes.iter().map(|w| (w.addr, w.val)).collect())
+}
+
+/// A job like Ben's 100-pass one that printed (full-width passes from the
+/// home side, window 3157..11644, never repositioned) sends exactly the
+/// same writes with the hops as without.
+#[test]
+fn full_width_original_jobs_are_unchanged_by_the_hops() {
+    use opendtf_protocol::model::PrinterModel;
+    let job = || -> Job {
+        (0..6)
+            .map(|k| {
+                let mut p = Pass {
+                    x0: 0,
+                    x1: 7_900,
+                    direction: if k % 2 == 0 {
+                        Direction::Away
+                    } else {
+                        Direction::Toward
+                    },
+                    origin: DEFAULT_ORIGIN,
+                    speed: PrintSpeed::High,
+                    home_adjust: 0,
+                    model: PrinterModel::Original,
+                };
+                // The away pass's window starts at 3157 (Ben's); the home-ward
+                // ones cover the same columns.
+                let away = Pass {
+                    direction: Direction::Away,
+                    ..p
+                };
+                let shift = 3_157 - away.fire_start();
+                p.x0 = (p.x0 as i32 + shift) as u32;
+                p.x1 = (p.x1 as i32 + shift) as u32;
+                let b = p.empty_buffer();
+                (p, b)
+            })
+            .collect()
+    };
+    let (a, la, wa) = run_original(job(), 0.0, true);
+    let (b, _, wb) = run_original(job(), 0.0, false);
+    assert!(a.is_ok() && b.is_ok(), "{a:?} {b:?}\n{}", la.join("\n"));
+    assert!(la.iter().all(|l| !l.contains("hops")));
+    assert_eq!(wa, wb);
+}
+
+/// Ben's three runs (r6b, 2026-12-28 19:03–19:05Z): one ~8 000-count move to
+/// the first pre-roll stopped at 7 800, 7 773 and 7 760 instead of 8 077, and
+/// the next move's check stopped the job. With hops of at most 1 000 counts,
+/// each checked on arrival, the same printer prints the job.
+#[test]
+fn a_far_first_pre_roll_on_the_original_goes_in_checked_hops() {
+    for stop in [7_800.0, 7_773.0, 7_760.0] {
+        let short = (8_077.0 - stop) / 8_077.0;
+        let (r, lines, _) = run_far(short, false);
+        let e = format!("{r:?}");
+        assert!(
+            e.contains("but commanded 8077: stopping"),
+            "1.12.6 behavior should stop like Ben's: {e}\n{}",
+            lines.join("\n")
+        );
+        let at: f64 = e
+            .split("carriage at ")
+            .nth(1)
+            .and_then(|r| r.split(' ').next()?.parse().ok())
+            .unwrap();
+        assert!((at - stop).abs() <= 30.0, "stopped at {at}, Ben's {stop}");
+        let (r, lines, _) = run_far(short, true);
+        assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("pre-roll 8077 reached in")),
+            "{}",
+            lines.join("\n")
+        );
+    }
+}

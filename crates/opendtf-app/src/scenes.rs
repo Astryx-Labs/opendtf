@@ -2374,10 +2374,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.12.7");
+    s.scene_version = Some("1.12.8");
     let r = crate::update::Release {
-        tag: "v1.12.8".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.12.8".into(),
+        tag: "v1.12.9".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.12.9".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2398,13 +2398,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.12.8 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.12.9 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.12.8 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.12.9 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2455,6 +2455,7 @@ fn scene_waste_learned(s: &mut State) {
         rate: Some(0.84 / (14.0 * 18.3 + 2.0 * 23.3 + 5.0)),
         learned: 2,
         warn_pct: 80,
+        ..Default::default()
     };
 }
 
@@ -2551,18 +2552,18 @@ fn scene_whats_new_ahead(s: &mut State) {
     }
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.12.8".
+/// The first launch after an update: "What's new in OpenDTF 1.12.9".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.12.8".into(),
-        from: "1.12.7".into(),
+        version: "1.12.9".into(),
+        from: "1.12.8".into(),
         notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.12.7...v1.12.8"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.12.8...v1.12.9"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.12.8".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.12.9".into(),
         ahead: false,
     });
 }
@@ -3124,7 +3125,7 @@ fn add_low_res(s: &mut State) {
 /// zoomed in on the smooth enlarged edges.
 fn scene_upscale(s: &mut State) {
     add_low_res(s);
-    s.upscale_to_target();
+    s.upscale_to_target(360);
     s.message = None;
     render_all_now(s);
     s.set_tool(Tool::Select);

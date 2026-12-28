@@ -24,7 +24,7 @@ The built-in profiles:
 | Profile | Status |
 |---|---|
 | Lancelot M1630 Pro (`m1630-pro`) | Stable |
-| Lancelot M1630 (`m1630`) | Alpha. It has printed on a real M1630, but print position, Measure… and color still need work. |
+| Lancelot M1630 (`m1630`) | Alpha. Tested on a real M1630 by its owner; print quality is still being fine-tuned. |
 
 ### How a profile moves from alpha to stable
 

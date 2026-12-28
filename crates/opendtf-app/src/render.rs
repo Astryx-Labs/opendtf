@@ -53,6 +53,10 @@ pub struct Settings {
     /// Smooth outlines at print resolution (always on; off reproduces
     /// 1.12.4's raster for the locked tests).
     pub smooth_edges: bool,
+    /// The print step's filter (the design's method).
+    pub resample: opendtf_rip::resample::Kernel,
+    /// Pure colors: exact primaries as solid ink.
+    pub pure_colors: bool,
 }
 
 /// The built-in color model for a printer profile's `[color] builtin`.
@@ -85,6 +89,8 @@ impl Default for Settings {
             builtin_scale: 1.0,
             three_drops: false,
             smooth_edges: true,
+            resample: opendtf_rip::resample::Kernel::Triangle,
+            pure_colors: false,
         }
     }
 }
@@ -253,6 +259,8 @@ pub fn job_options(s: &Settings, dpi_x: u32, dpi_y: u32) -> JobOptions {
     }
     opt.white_screen = s.white_screen;
     opt.smooth_edges = s.smooth_edges;
+    opt.resample = s.resample;
+    opt.pure_colors = s.pure_colors;
     opt
 }
 

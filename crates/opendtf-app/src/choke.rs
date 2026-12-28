@@ -154,6 +154,8 @@ impl State {
             builtin_scale: self.builtin_scale(),
             three_drops: self.print_mode().drops == 3,
             smooth_edges: true,
+            resample: opendtf_rip::resample::Kernel::Triangle,
+            pure_colors: false,
         };
         if s.white_mode == opendtf_rip::underbase::WhiteMode::SpotChannel {
             s.white_mode = opendtf_rip::underbase::WhiteMode::UnderColor;
