@@ -43,8 +43,11 @@ pub struct Settings {
     /// Halftoned white underbase (`None` = solid white).
     pub white_screen: Option<opendtf_rip::underbase::WhiteScreen>,
     /// The built-in color model used without a printer profile: the
-    /// printer model's own.
+    /// printer model's own for the print mode.
     pub builtin_color: BuiltinColor,
+    /// The built-in's inks scaled for the print mode's rows (1.0 when the
+    /// model was made for it; 0.75 for a 720 × 1080 model at 1440).
+    pub builtin_scale: f32,
 }
 
 /// The built-in color model for a printer profile's `[color] builtin`.
@@ -52,6 +55,7 @@ pub fn builtin_color_for(c: opendtf_protocol::printers::ColorBuiltin) -> Builtin
     match c {
         opendtf_protocol::printers::ColorBuiltin::M1630Pro => BuiltinColor::M1630,
         opendtf_protocol::printers::ColorBuiltin::M1630Original => BuiltinColor::M1630Original,
+        opendtf_protocol::printers::ColorBuiltin::M1630Pro1080 => BuiltinColor::M1630Pro1080,
     }
 }
 
@@ -72,6 +76,7 @@ impl Default for Settings {
             color: None,
             white_screen: None,
             builtin_color: BuiltinColor::M1630,
+            builtin_scale: 1.0,
         }
     }
 }
@@ -194,7 +199,7 @@ pub(crate) fn drop_weight(v: u8) -> f32 {
 
 /// Job options for the app's settings at the given device grid. The preview
 /// and the printed sheet both go through this, so what you see is what prints.
-/// Never mirrored here: the sheet compositor mirrors the whole sheet.
+/// Never mirrored here: the sheet compositor mirrors each design in its box.
 pub fn job_options(s: &Settings, dpi_x: u32, dpi_y: u32) -> JobOptions {
     let mut opt = JobOptions {
         dpi_x,
@@ -233,6 +238,9 @@ pub fn job_options(s: &Settings, dpi_x: u32, dpi_y: u32) -> JobOptions {
     opt.color = s.color.clone();
     // Without a printer profile: OpenDTF's built-in profile for this model.
     opt.builtin_color = s.builtin_color;
+    if opt.color.is_none() && s.builtin_scale != 1.0 {
+        opt.ink_volume = opt.ink_volume.map(|v| v * s.builtin_scale);
+    }
     opt.white_screen = s.white_screen;
     opt
 }

@@ -1,8 +1,9 @@
 # The built-in M1630 color profiles
 
-Two models, one per printer, chosen by the printer profile's `[color] builtin`: the M1630 Pro's
-(sections 1–5) and the original M1630's (section 6). Both run the same code
-(`builtin_m1630::Model`).
+Three models, chosen by the printer profile's `[color] builtin(s)` and the print mode: the M1630
+Pro's for 720 × 1440 (sections 1–5), the original M1630's (section 6) and the Pro's for 720 × 1080
+(section 7). All run the same code (`builtin_m1630::Model`). A model printed at a mode it wasn't made
+for has its ink scaled to that mode's rows (the original's 1080 model at 1440: × 0.75).
 
 Question: can OpenDTF print accurate color with no printer profile package (`.pmm`) and no ISO Coated
 v2 file, so color works out of the box?
@@ -183,3 +184,20 @@ OPENDTF_EQUIPMENT=…/v720x1080-DTF-4C_mt.icm cargo run --release -p opendtf-rip
 OPENDTF_FIT_KNOTS=0,0.3,0.55,0.8,1 OPENDTF_FIT_LIMIT=2.5 OPENDTF_FIT_KMAX=0.9 … -- fit train.csv check.csv > lattice.txt
 … -- report
 ```
+
+### 2026-12-27: refitted with the Pro's 720 × 1080 calibration
+
+Owner decision: the route is now **sRGB → equipment profile (Perceptual) → the M1630 Pro's ML
+720×1080 calibration curves for K C M Y → its 200 % total ink limit**, made for 720 × 1080. The
+equipment profile describes this printer's inks; the Pro's curves are measured (Ben's Colorbox
+Adjust curves, digitized from screenshots, agree within about 0.05 and are kept only as a comment in
+the profile). The white layer has no curve (that package's White curve duplicates Black and isn't
+used). After the curves no color takes more than about 177 % ink or 0.6 K, so the model clips at
+200 % and K 0.6. Same knots. Check grid: mean ΔE2000 0.78, p95 1.8, max 4.0. Sample with
+`OPENDTF_EQUIPMENT` plus `OPENDTF_CAL_PMM` (the ML720x1080 package).
+
+## 7. The M1630 Pro at 720 × 1080
+
+`opendtf_rip::builtin_m1630_pro1080`, fitted exactly like section 3 to the Pro's ML 720×1080 package
+(sRGB → ISO Coated v2, Perceptual → its device link → its curves → its 200 % limit). Largest K 0.731.
+Pro knots. Check grid: mean ΔE2000 1.21, p95 2.57, max 4.84.

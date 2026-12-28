@@ -83,6 +83,7 @@ impl State {
             color: None,
             white_screen: None,
             builtin_color: self.builtin_color(),
+            builtin_scale: self.builtin_scale(),
         };
         if self.lpi.test.ink == Ink::CmykGray {
             // No white: as the sheet's White off does it.
@@ -121,7 +122,8 @@ impl State {
         let weave = self.print.weave();
         let mut pl = [0f64; 5];
         if let Ok(r) = crate::render::render(&img, self.lpi_settings()) {
-            let dev_px = (WIDTH_MM as f64 / 25.4 * 720.0) * (HEIGHT_MM as f64 / 25.4 * 1440.0);
+            let dev_px = (WIDTH_MM as f64 / 25.4 * 720.0)
+                * (HEIGHT_MM as f64 / 25.4 * self.print_mode().dpi_y as f64);
             for (c, v) in pl.iter_mut().enumerate() {
                 *v = r.ink.pl_per_px[c] as f64 * dev_px;
             }
@@ -216,6 +218,7 @@ pub fn lpi_job(
         w_mm: WIDTH_MM,
         h_mm: HEIGHT_MM,
         settings,
+        name: "LPI test".into(),
     };
     queue::JobInput {
         sheet: vec![(it, None)],

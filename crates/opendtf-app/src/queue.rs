@@ -2010,13 +2010,11 @@ impl State {
         let t = project::scratch_state(f)?;
         Ok(JobInput {
             sheet: t.sheet_jobs(),
-            roll_mm: t.roll_mm,
+            // This printer's printable width for that sheet's film and start.
+            roll_mm: self.usable_with(t.film_mm(), t.print.margin_mm, t.sheet_printer.is_some()),
             mirror: t.print.mirror,
             margin_mm: t.print.margin_mm,
-            weave: t
-                .print
-                .weave()
-                .with_home_adjust(self.prefs.prefs.bidi_adjust_for(t.print.speed)),
+            weave: self.weave_for(&t.print),
         })
     }
 

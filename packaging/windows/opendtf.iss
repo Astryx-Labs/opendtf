@@ -49,7 +49,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 ; and export only mode (no printer menus, never opens USB); see [Code].
 ; The two subtasks (radio buttons) say which printer: both use the same
 ; driver; the app starts with that printer model.
-Name: "usbdriver"; Description: "I print on a Lancelot M1630 or M1630 Pro from this PC: install its USB driver (WinUSB; Colorbox can't print until you switch back in OpenDTF Settings)"; GroupDescription: "Printer (leave this off if you only design and export files):"
+Name: "usbdriver"; Description: "I print on a Lancelot M1630 or M1630 Pro from this PC: install its USB driver (Colorbox can't print until you switch back)"; GroupDescription: "Printer (leave this off if you only design and export files):"
 Name: "usbdriver\pro"; Description: "M1630 Pro"; Flags: exclusive
 Name: "usbdriver\m1630"; Description: "M1630 (alpha)"; Flags: exclusive unchecked
 #endif
@@ -77,7 +77,7 @@ Name: "{autodesktop}\OpenDTF"; Filename: "{app}\OpenDTF.exe"; WorkingDir: "{%USE
 ; Colorbox first (its driver keeps the printer busy, and the switch then only
 ; stages the driver), removes old OpenDTF driver packages, and checks that the
 ; printer really switched, saying so in a message.
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\driver\install-driver.ps1"""; WorkingDir: "{app}\driver"; StatusMsg: "Installing the printer's USB driver (this can take a minute)..."; Flags: runhidden waituntilterminated; Tasks: usbdriver
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\driver\install-driver.ps1"""; WorkingDir: "{app}\driver"; StatusMsg: "Installing the printer's USB driver..."; Flags: runhidden waituntilterminated; Tasks: usbdriver
 #endif
 Filename: "{app}\OpenDTF.exe"; Description: "{cm:LaunchProgram,OpenDTF}"; Flags: nowait postinstall skipifsilent
 
@@ -155,8 +155,7 @@ begin
       Answer := IDYES
     else
       Answer := MsgBox('Switch the printer back to the Lancelot driver so Colorbox can use it?' + #13#10#13#10 +
-        'OpenDTF''s printer driver is installed. Yes removes it, and Windows gives the printer back to ' +
-        'the Lancelot driver. No leaves the printer on OpenDTF''s driver.',
+        'Yes removes OpenDTF''s printer driver. No keeps it, and Colorbox can''t print.',
         mbConfirmation, MB_YESNO or MB_DEFBUTTON1);
     if Answer = IDYES then
     begin
@@ -175,9 +174,8 @@ begin
     else
     begin
       DriverKept := True;
-      DriverNote := 'The printer still uses OpenDTF''s driver, so Colorbox can''t print. To give it ' +
-        'back to the Lancelot driver, reinstall OpenDTF and use Settings > Printer > Connection > ' +
-        'Switch back to Lancelot, or run driver\restore-vendor-driver.ps1 from the OpenDTF Windows zip.';
+      DriverNote := 'The printer still uses OpenDTF''s driver, so Colorbox can''t print. To switch back, ' +
+        'run driver\restore-vendor-driver.ps1 from the OpenDTF Windows zip.';
     end;
   end;
   // The last thing the uninstall says.

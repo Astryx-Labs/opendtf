@@ -77,10 +77,27 @@ settle_max_ms = 2000
 travel_default = 12000
 # Default print start from home, mm (50–150), as the vendor app sets it.
 print_start_mm = 105
+# Film between its home-side edge and the print start (0–40 mm): the part of
+# the film under the edge guard that can't be printed. 12.5 if absent.
+film_edge_to_print_start_mm = 12.5
 # Counts (0–1500) added to the print origin so a print start lands where the
 # vendor app's does: compare where its first column fires in a capture with
 # print_start_mm / 25.4 × 720. Leave 0 if unsure.
 origin_offset_counts = 0
+
+# Home-ward fire start past X1 + the origin (540–610): one value, or one per
+# speed (High, Medium, Low). Optional; the M1630 Pro's 574, 572, 570.
+# home_fire_bias = [574, 572, 570]
+
+[feed]
+# Film feed motor steps per head nozzle (1/180 in), as [numerator,
+# denominator], 38.4–42.5. The M1630 Pro: [728091, 18000] (286.65 steps/mm).
+steps_per_nozzle = [728091, 18000]
+
+[film]
+# 0, or 180 if this printer's frame is turned half a turn from the Pro's
+# (it prints the image bottom-first).
+image_rotation = 0
 
 [cutter]
 # Whether OpenDTF drives the film cutter. Leave false until it's tested.
@@ -88,8 +105,16 @@ present = false
 
 [color]
 # The built-in color used when no profile package is loaded:
-# "m1630-pro" (the default) or "m1630-original".
+# "m1630-pro" (the default), "m1630-pro-1080" or "m1630-original"; or
+# builtins = [...] with one per print mode (the first for any other mode,
+# its ink scaled to that mode's rows).
 builtin = "m1630-pro"
+
+[print]
+# The print modes, "720x1080" (6 passes) and/or "720x1440" (8 passes),
+# and the default; ["720x1440"] if absent.
+modes = ["720x1440"]
+default_mode = "720x1440"
 
 [text]
 # Short lines for Settings › Printer › Connection. Optional.

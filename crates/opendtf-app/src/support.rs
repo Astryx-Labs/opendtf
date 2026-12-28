@@ -338,6 +338,17 @@ pub fn timestamp(t: SystemTime) -> String {
     )
 }
 
+/// The support bundle's file name with the date and time (UTC), so two
+/// bundles from one day don't collide: "OpenDTF support 2026-12-27 14-05.zip".
+pub fn bundle_file_name(stamp: &str) -> String {
+    format!(
+        "OpenDTF support {} {}-{}.zip",
+        &stamp[..10],
+        &stamp[11..13],
+        &stamp[14..16]
+    )
+}
+
 /// Days since 1970-01-01 → (year, month, day).
 fn civil(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
@@ -523,7 +534,7 @@ impl State {
         let day = timestamp(SystemTime::now());
         let options = rune::FileDialogOptions {
             title: "Export support bundle".into(),
-            file_name: Some(format!("OpenDTF support {}.zip", &day[..10])),
+            file_name: Some(bundle_file_name(&day)),
             filters: vec![("ZIP archive".into(), vec!["zip".into()])],
             ..Default::default()
         };
@@ -950,6 +961,16 @@ mod tests {
         rotate(&d, 50, 3);
         assert_eq!(fs::read_to_string(log_path(&d, 0)).unwrap(), "short");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_bundle_name_has_the_date_and_time() {
+        let t = UNIX_EPOCH + std::time::Duration::from_secs(1_798_380_300);
+        assert_eq!(timestamp(t), "2026-12-27 14:05:00Z");
+        assert_eq!(
+            bundle_file_name(&timestamp(t)),
+            "OpenDTF support 2026-12-27 14-05.zip"
+        );
     }
 
     #[test]

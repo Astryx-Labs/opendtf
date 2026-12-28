@@ -1,4 +1,11 @@
-//! 8-pass weave (720 × 1440 dpi): layer-A job → printed passes.
+//! The weave: layer-A job → printed passes, 8 passes at 720 × 1440 dpi or
+//! 6 passes at 720 × 1080 ([`crate::mode::PrintMode`]).
+//!
+//! The geometry below is written for 1440 (P = 8 rows per nozzle pitch).
+//! At 1080 the same formulas hold with P = 6: `base(n) = STEP·n + D6[n % 6]`
+//! with `D6 = [0, 1, 2, 3, 4, 5]` and STEP 36 (Colorbox's and Wellprint's
+//! 216 rows per 6 passes: capture 019 on the Pro, ben-r4 on the original),
+//! nozzle q at `6q`, the head-row offsets × 3/4 and `LEAD = 1083 − STEP`.
 //!
 //! Port of the model in `tools/raster_model.py` (byte-exact against the vendor
 //! driver for the pass geometry and buffer layout), with two deliberate
@@ -40,6 +47,8 @@ pub const ROW_CHANNEL: [u32; 6] = [0, 1, 2, 4, 3, 4];
 pub const D: [i64; 8] = [0, 4, 7, 1, 3, 5, 2, 6];
 /// Inverse of [`D`]: `DINV[D[j]] = j`.
 const DINV: [i64; 8] = [0, 3, 6, 4, 1, 5, 7, 2];
+/// Per-pass row stagger of the 6-pass weave at 1080 (its own inverse).
+pub const D6: [i64; 6] = [0, 1, 2, 3, 4, 5];
 /// Normal-mode lead: image row of nozzle 0 of pass 0 (K) is `Y0 − LEAD`.
 /// See [`WhiteVolume::lead`] for the general value.
 pub const LEAD: i64 = 1404;
@@ -51,10 +60,25 @@ pub const MASK_PERIOD: u32 = 544;
 /// long as 0x4130/0x4134 derive from the same X1; the vendor used 5 and 15).
 pub const E: u32 = 15;
 /// Film feed scale: 286.65 steps/mm × 25.4 / 1440 = 728091 / 144000 steps/row.
-const FEED_NUM: i64 = 728_091;
-const FEED_DEN: i64 = 144_000;
-/// Most passes that can cover one image row (double: ceil(90/16) + 1).
-pub const MAX_COVERS: usize = 6;
+/// The M1630 Pro's feed: steps per 1/1440 in row as a fraction
+/// (= the profile's 728091/18000 steps per nozzle, over 8 rows).
+pub const FEED_NUM: i64 = 728_091;
+pub const FEED_DEN: i64 = 144_000;
+
+/// Feed motor steps per 1/1440 in row for `v`'s printer, with its feed
+/// calibration (hundredths of a percent): `(numerator, denominator)`. The
+/// M1630 Pro uncalibrated is exactly [`FEED_NUM`] / [`FEED_DEN`].
+pub fn feed_ratio(v: WeaveParams) -> (i64, i64) {
+    let (n, d) = v.model.feed();
+    let (n, d) = (n as i64, d as i64 * v.p());
+    match v.feed_adjust {
+        0 => (n, d),
+        a => (n * (10_000 + a as i64), d * 10_000),
+    }
+}
+/// Most passes that can cover one image row (the 1080 Fine step,
+/// ceil(90/12); 6 at 1440 double).
+pub const MAX_COVERS: usize = 8;
 
 const ROWS: [HeadRow; 6] = [
     HeadRow::K,
@@ -290,7 +314,15 @@ pub struct WeaveParams {
     pub home_adjust: i32,
     /// The printer model, carried into every [`Pass`] (its print move).
     pub model: crate::model::PrinterModel,
+    /// Feed calibration, hundredths of a percent (±[`FEED_ADJUST_MAX`]):
+    /// the user's correction to the profile's feed scale.
+    pub feed_adjust: i32,
+    /// The print mode: 720 × 1440 (8 passes) or 720 × 1080 (6 passes).
+    pub mode: crate::mode::PrintMode,
 }
+
+/// Feed calibration limit, hundredths of a percent (±1 %).
+pub const FEED_ADJUST_MAX: i32 = 100;
 
 impl From<WhiteVolume> for WeaveParams {
     fn from(white: WhiteVolume) -> Self {
@@ -307,7 +339,56 @@ impl WeaveParams {
             speed: crate::pass::PrintSpeed::High,
             home_adjust: 0,
             model: crate::model::PrinterModel::Pro,
+            feed_adjust: 0,
+            mode: crate::mode::ML_720X1440,
         }
+    }
+
+    /// The same weave in another print mode.
+    pub const fn with_mode(mut self, mode: crate::mode::PrintMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// Rows per nozzle pitch, and passes per weave cycle: 8 / 6.
+    pub const fn p(self) -> i64 {
+        self.mode.nozzle_rows()
+    }
+
+    /// Row stagger of pass `n` within its cycle.
+    pub const fn d(self, n: u32) -> i64 {
+        if self.p() == 6 {
+            D6[n as usize % 6]
+        } else {
+            D[n as usize % 8]
+        }
+    }
+
+    /// The cycle index whose stagger is `t mod P`.
+    const fn dinv(self, t: i64) -> i64 {
+        if self.p() == 6 {
+            t.rem_euclid(6)
+        } else {
+            DINV[t.rem_euclid(8) as usize]
+        }
+    }
+
+    /// Vertical offset of head row `r` in this mode's rows (× P / 8).
+    pub const fn voff(self, r: HeadRow) -> i64 {
+        VOFF[r as usize] * self.p() / 8
+    }
+
+    /// The same weave with a feed calibration, hundredths of a percent
+    /// (clamped to ±[`FEED_ADJUST_MAX`]).
+    pub const fn with_feed_adjust(mut self, hundredths: i32) -> Self {
+        self.feed_adjust = if hundredths > FEED_ADJUST_MAX {
+            FEED_ADJUST_MAX
+        } else if hundredths < -FEED_ADJUST_MAX {
+            -FEED_ADJUST_MAX
+        } else {
+            hundredths
+        };
+        self
     }
 
     /// The same weave for another printer model.
@@ -343,15 +424,25 @@ impl WeaveParams {
         }
     }
 
-    /// Rows the film advances per pass (in 1/1440 in): 40 / 16.
+    /// Rows the film advances per pass: 40 / 16 at 1440, 36 / 12 at 1080
+    /// (the same film per pass, ±10 %; always a multiple of P).
     pub const fn step_rows(self) -> i64 {
-        self.effective_step().rows()
+        let r = self.effective_step().rows();
+        if self.p() == 6 {
+            match r {
+                40 => 36,
+                _ => 12,
+            }
+        } else {
+            r
+        }
     }
 
-    /// `Y0 − lead()` is the row of nozzle 0 of pass 0 (K): `1444 − STEP`
-    /// (1404 / 1428; CAPTURE009 §1.1 for both steps).
+    /// `Y0 − lead()` is the row of nozzle 0 of pass 0 (K): `180·P + P/2 −
+    /// STEP` (1444 − STEP = 1404 / 1428 at 1440, CAPTURE009 §1.1 for both
+    /// steps; 1083 − STEP at 1080).
     pub const fn lead(self) -> i64 {
-        1444 - self.step_rows()
+        180 * self.p() + self.p() / 2 - self.step_rows()
     }
 
     /// Sum of the feather weights covering any image row: `91 − STEP`
@@ -372,22 +463,23 @@ impl WeaveParams {
 
     /// Passes per job relative to Standard/normal (for estimates): 1 / 2.5.
     pub fn pass_factor(self) -> f64 {
-        40.0 / self.step_rows() as f64
+        40.0 / self.effective_step().rows() as f64
     }
 }
 
 // The smallest step decides how many passes can cover one row.
-const _: () = assert!(MAX_COVERS as u32 >= 90u32.div_ceil(16));
+const _: () = assert!(MAX_COVERS as u32 >= 90u32.div_ceil(12));
 
 /// Relative row of pass n (Y0 and the lead cancel in differences).
 pub fn base(v: impl Into<WeaveParams>, n: u32) -> i64 {
-    v.into().step_rows() * n as i64 + D[n as usize % 8]
+    let v = v.into();
+    v.step_rows() * n as i64 + v.d(n)
 }
 
 /// Absolute image row printed by nozzle `q` of head row `r` in pass `n`.
 pub fn image_row(v: impl Into<WeaveParams>, n: u32, y0: u32, r: HeadRow, q: u32) -> i64 {
     let v = v.into();
-    y0 as i64 - v.lead() + base(v, n) + 8 * q as i64 + VOFF[r as usize]
+    y0 as i64 - v.lead() + base(v, n) + v.p() * q as i64 + v.voff(r)
 }
 
 /// Feather weight of nozzle q (ramps of STEP rows at both ends of the range).
@@ -415,11 +507,12 @@ pub fn covering(v: impl Into<WeaveParams>, r: HeadRow, yrel: i64) -> ([Cover; MA
     let mut out = [Cover::default(); MAX_COVERS];
     let mut len = 0;
     let step = v.step_rows();
-    let t = yrel + v.lead() - VOFF[r as usize];
-    let j = DINV[t.rem_euclid(8) as usize];
-    // t = 8·STEP·m + STEP·j + D[j] + 8q with n = 8m + j (STEP is a multiple
-    // of 8), so s = STEP·m + q.
-    let s = (t - step * j - D[j as usize]) / 8;
+    let p = v.p();
+    let t = yrel + v.lead() - v.voff(r);
+    let j = v.dinv(t);
+    // t = P·STEP·m + STEP·j + D[j] + P·q with n = P·m + j (STEP is a
+    // multiple of P), so s = STEP·m + q.
+    let s = (t - step * j - v.d(j as u32)) / p;
     let nz = r.nozzles();
     let (lo, hi) = (nz.start as i64, nz.end as i64 - 1);
     let m_lo = (s - hi).div_euclid(step) + i64::from((s - hi).rem_euclid(step) != 0);
@@ -427,7 +520,7 @@ pub fn covering(v: impl Into<WeaveParams>, r: HeadRow, yrel: i64) -> ([Cover; MA
     for m in m_lo.max(0)..=m_hi {
         let q = (s - step * m) as u32;
         out[len] = Cover {
-            n: (8 * m + j) as u32,
+            n: (p * m + j) as u32,
             q,
             w: weight(v, r, q),
         };
@@ -476,11 +569,17 @@ impl Feather {
 
     /// Row key of (head row, relative row): `tile row · 544 + x shift`.
     pub fn phase(r: HeadRow, yrel: i64) -> u32 {
-        let class = yrel.rem_euclid(8) as u64;
+        Self::phase_p(r, yrel, 8)
+    }
+
+    /// [`Self::phase`] for a mode with `p` rows per nozzle pitch (8 at 1440,
+    /// 6 at 1080): row classes are `yrel mod p`.
+    pub fn phase_p(r: HeadRow, yrel: i64, p: i64) -> u32 {
+        let class = yrel.rem_euclid(p) as u64;
         let key = ((r as u64) << 8) | class;
         let h = splitmix64(key ^ 0x0D7F_5EED_B1E5_0000);
         let rows = Self::TILE_ROWS as i64;
-        let row = (yrel.div_euclid(8) + (h % rows as u64) as i64).rem_euclid(rows) as u32;
+        let row = (yrel.div_euclid(p) + (h % rows as u64) as i64).rem_euclid(rows) as u32;
         let shift = ((h >> 32) % MASK_PERIOD as u64) as u32;
         row * MASK_PERIOD + shift
     }
@@ -533,7 +632,7 @@ impl Feather {
     pub fn rank(v: impl Into<WeaveParams>, r: HeadRow, yrel: i64, x: u32) -> usize {
         let v = v.into();
         let (cov, len) = covering(v, r, yrel);
-        Self::owner(v, &cov[..len], Self::u(x, Self::phase(r, yrel)))
+        Self::owner(v, &cov[..len], Self::u(x, Self::phase_p(r, yrel, v.p())))
     }
 
     /// Indices into `covering(v, r, yrel)` of every pass that prints pixel x
@@ -541,7 +640,7 @@ impl Feather {
     pub fn ranks(v: impl Into<WeaveParams>, r: HeadRow, yrel: i64, x: u32) -> ([usize; 2], usize) {
         let v = v.into();
         let (cov, len) = covering(v, r, yrel);
-        let u = Self::u(x, Self::phase(r, yrel));
+        let u = Self::u(x, Self::phase_p(r, yrel, v.p()));
         let a = Self::owner(v, &cov[..len], u);
         if prints(v, r) == 2 {
             ([a, Self::owner(v, &cov[..len], Self::u2(u))], 2)
@@ -824,9 +923,11 @@ impl<'j, 'a> Weaver<'j, 'a> {
         let y_last = (0..h.rows).rev().find(|&y| rows_inked(y));
         let (y0, y_last, n_end) = match (y0, y_last) {
             (Some(a), Some(b)) => {
-                // Lowest row any head row reaches in pass n: white q 0, VOFF −8.
+                // Lowest row any head row reaches in pass n: white q 0, VOFF −8
+                // (−6 at 1080).
                 let mut n = 0;
-                while a as i64 - volume.lead() + base(volume, n) - 8 <= b as i64 {
+                let low = volume.voff(HeadRow::WhiteA);
+                while a as i64 - volume.lead() + base(volume, n) + low <= b as i64 {
                     n += 1;
                 }
                 (a, b, n)
@@ -908,7 +1009,7 @@ impl<'j, 'a> Weaver<'j, 'a> {
                 lo,
                 hi,
                 twice: prints(v, r) == 2,
-                phase: Feather::phase(r, yrel),
+                phase: Feather::phase_p(r, yrel, v.p()),
             });
         }
     }
@@ -1085,18 +1186,87 @@ pub fn feed_steps_for(v: impl Into<WeaveParams>, ns: &[u32]) -> Vec<u32> {
     let Some(&first) = ns.first() else {
         return Vec::new();
     };
-    let half = |n: u32| (FEED_NUM * (base(v, n) - base(v, first))).div_euclid(2 * FEED_DEN);
-    let mut out: Vec<u32> = ns
+    let (num, den) = feed_ratio(v);
+    let bases: Vec<i64> = ns.iter().map(|&n| base(v, n) - base(v, first)).collect();
+    feeds_from_bases(num, den, &bases)
+}
+
+/// The feeds between rows at `bases` (from the first), at `num / den` feed
+/// steps per row: each the difference of the cumulative steps rounded down
+/// to an even count (the vendor's rounding), and 0 after the last.
+pub fn feeds_from_bases(num: i64, den: i64, bases: &[i64]) -> Vec<u32> {
+    let half = |b: i64| (num * b).div_euclid(2 * den);
+    let mut out: Vec<u32> = bases
         .windows(2)
         .map(|w| (2 * (half(w[1]) - half(w[0]))) as u32)
         .collect();
-    out.push(0);
+    if !bases.is_empty() {
+        out.push(0);
+    }
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The original M1630's feed scale, 6009 steps per 149 nozzles (its
+    /// profile's `steps_per_nozzle`, Wellprint's CaliInfo_Step), with this
+    /// rounding reproduces all 99 feeds of Ben's Wellprint job (720 × 1080,
+    /// 6 passes: 37, 37, 37, 37, 37, 31 rows of 1/1080 in per band; capture
+    /// ben-r4). The Pro's scale (728091/18000) does not.
+    #[test]
+    fn the_original_feed_reproduces_wellprints_captured_feeds() {
+        const WELLPRINT: [u32; 99] = [
+            248, 248, 250, 248, 248, 208, 250, 248, 248, 250, 248, 208, 250, 248, 248, 250, 248,
+            208, 250, 248, 248, 250, 248, 208, 250, 248, 248, 250, 248, 208, 248, 250, 248, 248,
+            250, 208, 248, 250, 248, 248, 250, 208, 248, 250, 248, 248, 250, 208, 248, 250, 248,
+            248, 250, 208, 248, 248, 250, 248, 250, 208, 248, 248, 250, 248, 248, 210, 248, 248,
+            250, 248, 248, 210, 248, 248, 250, 248, 248, 208, 250, 248, 248, 250, 248, 208, 250,
+            248, 248, 250, 248, 208, 250, 248, 248, 250, 248, 208, 250, 248, 248,
+        ];
+        let rows = [37, 37, 37, 37, 37, 31];
+        let bases: Vec<i64> = std::iter::once(0)
+            .chain((0..99).scan(0, |b, k| {
+                *b += rows[k % 6];
+                Some(*b)
+            }))
+            .collect();
+        // Steps per 1/1080 in row = steps per nozzle / 6.
+        let got = feeds_from_bases(6009, 149 * 6, &bases);
+        assert_eq!(&got[..99], &WELLPRINT[..]);
+        let pro = feeds_from_bases(728_091, 18_000 * 6, &bases);
+        assert_ne!(&pro[..99], &WELLPRINT[..]);
+        // The profile carries it; the weave's per-1/1440-row ratio follows.
+        let o = WeaveParams::white(WhiteVolume::Normal)
+            .with_model(crate::model::PrinterModel::Original);
+        assert_eq!(feed_ratio(o), (6009, 149 * 8));
+        let p = WeaveParams::white(WhiteVolume::Normal);
+        assert_eq!(feed_ratio(p), (FEED_NUM, FEED_DEN), "the Pro is unchanged");
+    }
+
+    /// The feed calibration scales the ratio (hundredths of a percent),
+    /// clamped to ±1 %; 0 leaves the profile's exact ratio.
+    #[test]
+    fn the_feed_calibration_is_clamped_and_exact_at_zero() {
+        let p = WeaveParams::white(WhiteVolume::Normal);
+        assert_eq!(p.with_feed_adjust(0), p);
+        assert_eq!(
+            feed_ratio(p.with_feed_adjust(25)),
+            (FEED_NUM * 10_025, FEED_DEN * 10_000)
+        );
+        assert_eq!(p.with_feed_adjust(500).feed_adjust, FEED_ADJUST_MAX);
+        assert_eq!(p.with_feed_adjust(-500).feed_adjust, -FEED_ADJUST_MAX);
+        // +1 % feeds 1 % more film over a long job.
+        let ns: Vec<u32> = (0..200).collect();
+        let base: u64 = feed_steps_for(p, &ns).iter().map(|&f| f as u64).sum();
+        let more: u64 = feed_steps_for(p.with_feed_adjust(100), &ns)
+            .iter()
+            .map(|&f| f as u64)
+            .sum();
+        let r = more as f64 / base as f64;
+        assert!((r - 1.01).abs() < 0.001, "{r}");
+    }
     use crate::job::{JOB_HEADER_LEN, JobHeader};
     use std::collections::HashMap;
 
@@ -1406,6 +1576,113 @@ mod tests {
     fn cmyk_white_and_diagonal_exactly_once() {
         check_exact_once(&cmyk_white());
         check_exact_once(&diagonal());
+    }
+
+    /// Every 720 × 1080 weave variant (both steps, both white volumes, both
+    /// directions), for the Pro and the original.
+    fn modes_1080() -> Vec<WeaveParams> {
+        let mut out = Vec::new();
+        for step in WeaveStep::ALL {
+            for white in WhiteVolume::ALL {
+                for dir in PrintDirection::ALL {
+                    for model in [
+                        crate::model::PrinterModel::Pro,
+                        crate::model::PrinterModel::Original,
+                    ] {
+                        out.push(
+                            WeaveParams::new(step, white, dir)
+                                .with_model(model)
+                                .with_mode(crate::mode::ML_720X1080),
+                        );
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The 6-pass 1080 weave's geometry: 36 / 12 rows a pass, lead
+    /// 1083 − STEP, the feather weights summing to 91 − STEP, and the
+    /// covering in closed form equal to a search.
+    #[test]
+    fn the_1080_weave_covers_every_row_with_its_weights() {
+        for v in modes_1080() {
+            let step = v.step_rows();
+            assert!(step == 36 || step == 12, "{v:?}");
+            assert_eq!(v.lead(), 1083 - step);
+            assert_eq!(v.weight_sum(), (91 - step) as u32);
+            let covers = if step == 36 { 2..=3 } else { 7..=8 };
+            for &r in &ROWS {
+                for yrel in 0..3_000 {
+                    let (cov, len) = covering(v, r, yrel);
+                    assert!(covers.contains(&len), "{v:?} {r:?} {yrel}: {len}");
+                    assert_eq!(cov[..len].iter().map(|c| c.w).sum::<u32>(), v.weight_sum());
+                    for c in &cov[..len] {
+                        assert_eq!(image_row(v, c.n, 0, r, c.q), yrel);
+                        assert!(r.nozzles().contains(&c.q) && c.w > 0);
+                    }
+                }
+                for yrel in [0i64, 1, 5, 77, 401, 1001] {
+                    let mut want = Vec::new();
+                    for n in 0..700 {
+                        for q in r.nozzles() {
+                            if image_row(v, n, 0, r, q) == yrel {
+                                want.push((n, q));
+                            }
+                        }
+                    }
+                    let (cov, len) = covering(v, r, yrel);
+                    let got: Vec<_> = cov[..len].iter().map(|c| (c.n, c.q)).collect();
+                    assert_eq!(got, want, "{v:?} {r:?} {yrel}");
+                }
+            }
+        }
+    }
+
+    /// At 1080 every inked pixel prints exactly as often as at 1440 (color
+    /// once, white once or twice), and the geometry pass matches the
+    /// encoder.
+    #[test]
+    fn the_1080_weave_prints_every_pixel_exactly_once() {
+        for v in modes_1080() {
+            for bytes in [cmyk_white(), diagonal()] {
+                check_counts(&bytes, v);
+                let job = Job::parse(&bytes).unwrap();
+                let geo = Weaver::with_volume(&job, v).geometry();
+                let enc: Vec<(u32, Pass)> =
+                    encode_with(&job, v).iter().map(|p| (p.n, p.pass)).collect();
+                assert_eq!(geo, enc, "{v:?}");
+            }
+        }
+    }
+
+    /// The 1080 feeds are the captured ones: the Pro's in Colorbox's
+    /// SML720x1080 job (capture 019: 248/250/250/248/250/210, repeating) and
+    /// the original's in Wellprint (ben-r4: 37,37,37,37,37,31 rows).
+    #[test]
+    fn the_1080_feeds_are_the_captured_ones() {
+        let ns: Vec<u32> = (0..13).collect();
+        let pro = WeaveParams::white(WhiteVolume::Normal).with_mode(crate::mode::ML_720X1080);
+        assert_eq!(
+            feed_steps_for(pro, &ns),
+            [
+                248, 250, 250, 248, 250, 210, 248, 250, 250, 248, 250, 210, 0
+            ]
+        );
+        let orig = pro.with_model(crate::model::PrinterModel::Original);
+        let rows: Vec<i64> = ns
+            .windows(2)
+            .map(|w| base(orig, w[1]) - base(orig, w[0]))
+            .collect();
+        assert_eq!(&rows[..6], &[37, 37, 37, 37, 37, 31]);
+        let got = feed_steps_for(orig, &ns);
+        assert_eq!(
+            &got[..6],
+            &feeds_from_bases(6009, 149 * 6, &[0, 37, 74, 111, 148, 185, 216])[..6]
+        );
+        // 1440 is unchanged.
+        assert_eq!(WeaveParams::default().mode, crate::mode::ML_720X1440);
+        assert_eq!(feed_ratio(WeaveParams::default()), (FEED_NUM, FEED_DEN));
     }
 
     #[test]

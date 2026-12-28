@@ -109,7 +109,11 @@ impl Printer {
     /// The circulation-on writes with the timing in use (the vendor's
     /// [`opendtf_protocol::startup_m1630::WHITE_LOOP_ON`] by default).
     pub(crate) fn idle_restore(&self) -> [(u16, u8); 5] {
-        self.white_ink.loop_on()
+        if self.model.white_circulation() {
+            self.white_ink.loop_on()
+        } else {
+            opendtf_protocol::startup_m1630::WHITE_LOOP_OFF
+        }
     }
 
     /// Open the M1630 Pro board (04b4:00f1) and drop any stale replies.

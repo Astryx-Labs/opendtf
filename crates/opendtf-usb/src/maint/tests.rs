@@ -54,7 +54,7 @@ fn assert_safe(sim: &Sim) {
         sim.pump_total()
     );
     assert!(
-        sim.x_min >= -40.0 && sim.x_max <= 3_450.0,
+        sim.x_min >= -40.0 && sim.x_max <= crate::maint::x_range(sim.model).1 as f64,
         "x {}..{}",
         sim.x_min,
         sim.x_max
@@ -1031,6 +1031,51 @@ fn the_original_cleans_with_its_own_pump_bit_and_wellprints_timings() {
     }
     assert!(sim.capped_now(), "ends capped");
     assert!(sim.writes.iter().all(|w| !is_flash(w.addr)));
+    // Wellprint's station moves (ben-r5): the 4270-step sweep ending near
+    // 3819, the slower return home, and the tray straight from 2000 to the
+    // cap with no drain after the head block.
+    let len = |i: usize| {
+        u32::from_le_bytes([0, 1, 2, 3].map(|k| {
+            sim.writes[..i]
+                .iter()
+                .rev()
+                .find(|w| w.addr == 0x4054 + k)
+                .map_or(0, |w| w.val)
+        }))
+    };
+    let div = |i: usize| {
+        u32::from_le_bytes([0, 1, 2, 3].map(|k| {
+            sim.writes[..i]
+                .iter()
+                .rev()
+                .find(|w| w.addr == 0x405C + k)
+                .map_or(0, |w| w.val)
+        }))
+    };
+    let starts: Vec<usize> = (0..sim.writes.len())
+        .filter(|&i| {
+            sim.writes[i].addr == 0x400B && matches!(sim.writes[i].val, 0x41 | 0x43 | 0xC1 | 0xC3)
+        })
+        .collect();
+    let moves: Vec<(u32, u32)> = starts.iter().map(|&i| (len(i), div(i))).collect();
+    assert!(moves.contains(&(4_270, 85_667_973)), "{moves:?}");
+    assert!(moves.iter().any(|m| m.1 == 161_333_284), "{moves:?}");
+    assert!(moves.contains(&(1_350, 85_667_973)), "{moves:?}");
+    assert!((3_800.0..=3_840.0).contains(&sim.x_max), "{}", sim.x_max);
+}
+
+/// The station range widens only to cover a profile's sweep, never past
+/// its hard ceiling; the Pro's stays as it was.
+#[test]
+fn the_station_range_follows_the_sweep_within_its_ceiling() {
+    use opendtf_protocol::model::PrinterModel;
+    assert_eq!(crate::maint::x_range(PrinterModel::Pro), X_RANGE);
+    assert_eq!(
+        crate::maint::sweep_end_range(PrinterModel::Pro),
+        (3_380, 3_430)
+    );
+    let o = crate::maint::x_range(PrinterModel::Original);
+    assert!(o.1 > 3_830 && o.1 <= crate::maint::X_RANGE_MAX, "{o:?}");
 }
 
 #[test]
@@ -1062,8 +1107,11 @@ fn a_pro_pump_write_on_an_original_is_a_violation() {
 }
 
 /// The original M1630's clean, flush and ink load, and the Pro's ink load,
-/// send exactly what 1.8.5 sent (main cb80d4d): the values moved into
-/// profiles, the writes didn't change.
+/// pinned. The Pro's is what 1.8.5 sent (main cb80d4d). The original's
+/// changed in 1.11.2 with its profile's Wellprint values: the white
+/// circulation kept off at the end (was 0x0ea3_432f_ac52_2752 and
+/// 0x961b_2f7c_296c_d568 twice), Load Ink 7.6 s, and the clean's Wellprint
+/// station moves (the longer sweep, the slower return, straight to the cap).
 #[test]
 fn maintenance_sends_exactly_what_1_8_5_sent() {
     use opendtf_protocol::model::PrinterModel;
@@ -1084,9 +1132,9 @@ fn maintenance_sends_exactly_what_1_8_5_sent() {
             digest_of(PrinterModel::Pro, &load),
         ),
         (
-            0x0ea3_432f_ac52_2752,
-            0x961b_2f7c_296c_d568,
-            0x961b_2f7c_296c_d568,
+            0x78aa_f110_0215_a38e,
+            0x6ca9_6ba5_656d_475d,
+            0x6ca9_6ba5_656d_475d,
             0x56fb_3611_98f0_64be,
         )
     );

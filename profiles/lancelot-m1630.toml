@@ -23,8 +23,14 @@ clean_drain_ms = 4100
 clean_mic_ms = 8000
 clean_final_drain_ms = 0
 flush = "capped-run"
+# Not captured yet (ben-r5: the 7.56 s run read as a flush was Load Ink);
+# kept as it was until a power flush is captured.
 flush_pump_ms = 7600
-load_ink_ms = 5000
+# Wellprint's Load Ink: 7.56 s (ben-r5).
+load_ink_ms = 7600
+# Wellprint keeps the white-ink circulation off on this printer (4A0F = 00,
+# 4078..7A = 00; ben-r5): OpenDTF doesn't turn it on either. Stirring stays.
+white_circulation = false
 
 [motion]
 speeds = ["one"]
@@ -33,21 +39,66 @@ print_divider = 22717570
 overrun = 1700
 fast_return = false
 settle_max_ms = 2000
+# Wellprint's moves to a pass's pre-roll and back home at the end (ben-r5).
+preroll_move = [1600, 13649728]
+return_move = [850, 24873481]
+# Wellprint sets bit 4 in its 0x4108 values; its function isn't known, so
+# it stays off until verified.
+reg_4108_bit4 = false
 
 [carriage]
 travel_default = 13600
 print_start_mm = 92
-# Wellprint fires image column 0 at encoder 3328 for its 92 mm (Ben's
-# capture, ben-r2); 92 mm alone is 2608. This puts OpenDTF's 92 mm there too.
-origin_offset_counts = 720
+# Film edge to print start, mm: the Pro's until measured on this printer.
+film_edge_to_print_start_mm = 12.5
+# Wellprint fires sheet column c at 2608 + c for its 92 mm (ben-r5: the
+# page is the full 13 in and is never cropped across the film). The 720
+# counts once read as an offset were that test design's left margin.
+origin_offset_counts = 0
+# Home-ward fire start past X1 + the origin: Wellprint's home-ward pass of
+# 8500 columns starts 8 counts past its last column + 563 (ben-r2), i.e. 571.
+home_fire_bias = [571]
+
+[maintenance]
+# Wellprint's clean (ben-r5): the sweep of 4270 steps ends near 3819, the
+# return home is the slower table-400 move, and after the head block the
+# tray goes straight up to the cap. A job holds the tray at 1000 and spits
+# 4.0 s.
+wipe_sweep_steps = 4270
+clean_return_divider = 161333284
+cap_from_clean = true
+job_tray_height = 1000
+spit_ms = 4000
+
+[feed]
+# Wellprint's CaliInfo_Step: 6009 steps per 149 nozzles (285.79 steps/mm);
+# reproduces Ben's 99 captured feeds exactly with OpenDTF's rounding.
+steps_per_nozzle = [6009, 149]
+
+[film]
+# Ben's F test: this printer's frame is turned half a turn from the Pro's
+# (Wellprint prints the image bottom-first).
+image_rotation = 180
 
 [cutter]
 present = false
 
+[print]
+# Wellprint prints this printer at 720 × 1080 in 6 passes (ben-r4).
+modes = ["720x1080", "720x1440"]
+default_mode = "720x1080"
+
 [color]
-# Fitted to an original M1630's Colorbox equipment profile
-# (v720x1080-DTF-4C); see tools/color/BUILTIN_PROFILE.md.
+# Fitted to this printer's Colorbox equipment profile (v720x1080-DTF-4C),
+# then the M1630 Pro's measured ML 720×1080 calibration curves and 200 %
+# ink limit; made for 720 × 1080 (printed at 1440 with 0.75 of the ink per
+# row). The white layer has no curve. See tools/color/BUILTIN_PROFILE.md.
 builtin = "m1630-original"
+# For reference only, never applied: Colorbox's Adjust curves on Ben's
+# printer, digitized from his screenshots (approximate, ±0.02), ink out at
+# ink in 0.2 / 0.5 / 0.8: K 0.124/0.334/0.624, C 0.071/0.252/0.618,
+# M 0.093/0.314/0.679, Y 0.094/0.334/0.669. They agree with the Pro's
+# ML 720×1080 curves within about 0.05.
 
 [text]
 status = "It has printed on a real M1630, but print position, Measure… and color still need work."

@@ -7,9 +7,7 @@
 
 use std::time::Duration;
 
-use opendtf_protocol::motion::{
-    Limits, PROFILE_SLOW, Profile, X_STEPS_PER_COUNT, XMove, YFeed, plan_x_with,
-};
+use opendtf_protocol::motion::{Limits, Profile, X_STEPS_PER_COUNT, XMove, YFeed, plan_x_with};
 use opendtf_protocol::pass::{HEAD_CONSTANTS, Pass, limit_writes};
 use opendtf_protocol::weave::PrintDirection;
 
@@ -714,7 +712,7 @@ impl Printer {
         self.wait_profile_done()?;
         let p = self.wait_settled(Duration::from_millis(200), Duration::from_secs(8))?;
         if p > RETURN_TO + 15 {
-            let m = self.move_to(RETURN_TO, PROFILE_SLOW, &[])?;
+            let m = self.move_to(RETURN_TO, self.model().maintenance().return_move, &[])?;
             self.expect_at(&m, TOLERANCE)?;
         }
         self.park()?;
@@ -789,7 +787,7 @@ impl Printer {
         let p = self.wait_settled(Duration::from_millis(200), Duration::from_secs(8))?;
         if p > RETURN_TO + 15 {
             log(&format!("returning from {p} to {RETURN_TO}"));
-            let m = self.move_to(RETURN_TO, PROFILE_SLOW, &[])?;
+            let m = self.move_to(RETURN_TO, self.model().maintenance().return_move, &[])?;
             self.expect_at(&m, TOLERANCE)?;
         }
         let home = self.park()?;
@@ -1091,7 +1089,7 @@ impl Printer {
                 self.disarm()?;
                 let p = self.wait_settled(Duration::from_millis(200), Duration::from_secs(8))?;
                 if p > RETURN_TO + 15 {
-                    let m = self.move_to(RETURN_TO, PROFILE_SLOW, &[])?;
+                    let m = self.move_to(RETURN_TO, self.model().maintenance().return_move, &[])?;
                     self.expect_at(&m, TOLERANCE)?;
                 }
                 self.park()?;
@@ -1210,7 +1208,7 @@ impl Printer {
         self.disarm()?;
         let p = self.wait_settled(Duration::from_millis(200), Duration::from_secs(8))?;
         if p > RETURN_TO + 15 {
-            let m = self.move_to(RETURN_TO, PROFILE_SLOW, &[])?;
+            let m = self.move_to(RETURN_TO, self.model().maintenance().return_move, &[])?;
             self.expect_at(&m, TOLERANCE)?;
         }
         self.park()?;
@@ -1330,8 +1328,10 @@ impl Printer {
         self.job_reset()?;
         self.flush_raster(log)?;
         if self.read(&[0x400F])?[0] & 0x02 == 0 {
-            // Capped (tray up, 3350): lower to 1900 like the vendor.
-            self.tray_lower_by(1450)?;
+            // Capped (tray up, 3350): lower to this printer's job height like
+            // the vendor (the Pro's 1900; Wellprint's 1000 on the original).
+            let h = self.model().maintenance().job_tray_height;
+            self.tray_lower_by(crate::maint::TRAY_CAP - h)?;
         }
 
         // The first passes (up to 4) are taken from the source now, before
@@ -1373,8 +1373,11 @@ impl Printer {
             passes.len(),
             (self.now() - t_up).as_millis()
         ));
+        // The spit: the pump runs this printer's time (the Pro's ≈ 5 s, the
+        // 900 ms set-up pause included; Wellprint's 4 s on the original).
+        let spit = self.model().maintenance().spit_ms.saturating_sub(900);
         self.idle_ctl(
-            4100u64.saturating_sub((self.now() - t_up).as_millis() as u64),
+            spit.saturating_sub((self.now() - t_up).as_millis() as u64),
             ctl,
         )?;
         self.pulse_fire_state()?;
@@ -1444,7 +1447,7 @@ impl Printer {
                 let profile = if ret && self.model().fast_return() {
                     PROFILE_RETURN
                 } else {
-                    PROFILE_SLOW
+                    self.model().maintenance().preroll_move
                 };
                 self.fast_move(&mut cmd, pass.pre_roll(), profile, &[])?;
                 if ret {
@@ -1625,7 +1628,7 @@ impl Printer {
         self.wait_reg(0x40A0, Duration::from_secs(3), |v| FEED_IDLE.contains(&v))?;
         self.disarm()?;
         log(&format!("returning to {RETURN_TO}"));
-        let m = self.move_to(RETURN_TO, PROFILE_SLOW, &[])?;
+        let m = self.move_to(RETURN_TO, self.model().maintenance().return_move, &[])?;
         self.expect_at(&m, TOLERANCE)?;
         self.job_reset()?;
         self.write(&self.idle_restore())?;

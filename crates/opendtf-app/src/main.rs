@@ -679,6 +679,7 @@ fn semi_px_of(img: &RgbaImage) -> u64 {
 }
 
 /// A working image made off-thread, with its display copies.
+#[derive(Clone)]
 pub struct Processed {
     source: Arc<RgbaImage>,
     /// The live request number when this was asked for (see `Item::art_seq`).
@@ -812,6 +813,9 @@ pub struct Print {
     /// the Image view, and the Print view as a soft proof); `None` = the film
     /// look. View only: prints don't change.
     pub garment: Option<[u8; 3]>,
+    /// Resolution along the film, dpi (1080 or 1440): `None` = the printer
+    /// profile's default mode. A value the printer doesn't offer is ignored.
+    pub resolution: Option<u32>,
 }
 
 impl Print {
@@ -846,6 +850,7 @@ impl Default for Print {
             white_off: false,
             white_screen: None,
             garment: None,
+            resolution: None,
         }
     }
 }
@@ -1139,7 +1144,9 @@ impl Align {
 }
 
 /// The print button's flow: plan in a confirmation dialog, then a job on a
-/// worker thread.
+/// worker thread. (One value per app; the Printing variant's size doesn't
+/// matter.)
+#[allow(clippy::large_enum_variant)]
 pub enum PrintFlow {
     Idle,
     /// Composing and weaving the sheet off-thread; the dialog is open.
@@ -1897,9 +1904,36 @@ impl Default for State {
             #[cfg(test)]
             sim_pause_at_start: false,
         };
+        // The canvas's printable width (the film less the guard and reach).
+        s.refresh_roll();
         s.settle_sheet();
         s.project.mark_saved(s.fingerprint());
         s
+    }
+}
+
+/// The printer's feed calibration from printer.toml (Settings ›
+/// Calibration): 0 in tests and headless renders, which never read the
+/// user's settings.
+/// The user's film edge adjustment for the chosen printer, tenths of a mm
+/// (printer.toml; 0 in tests and headless renders).
+fn film_edge_adjust() -> i32 {
+    if cfg!(test) || headless() {
+        0
+    } else {
+        opendtf_protocol::profile::PrinterProfile::load()
+            .0
+            .film_edge_adjust
+    }
+}
+
+fn feed_adjust() -> i32 {
+    if cfg!(test) || headless() {
+        0
+    } else {
+        opendtf_protocol::profile::PrinterProfile::load()
+            .0
+            .feed_adjust
     }
 }
 
@@ -1909,6 +1943,7 @@ pub const FULL: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 impl State {
     fn new() -> Self {
         let mut s = Self::default();
+        s.refresh_roll();
         // Tests never read or write the real settings folder.
         if !headless() && !cfg!(test) {
             s.color.load_saved();
@@ -2156,6 +2191,7 @@ impl State {
                             }
                             st
                         },
+                        name: it.name.clone(),
                     },
                     it.stale()
                         .then(|| (it.source.clone(), it.edits, it.halftone)),
@@ -2178,6 +2214,7 @@ impl State {
         // printers (the M1630 stays hidden).
         if self.desktop_print_only() && self.sheet_sys_printer().is_none() {
             self.sheet_printer = self.sys_printers().first().map(|p| p.name.clone());
+            self.refresh_roll();
         }
         // A sheet set to a printer on the computer's own driver.
         if self.sheet_sys_printer().is_some() {
@@ -2311,19 +2348,28 @@ impl State {
     /// The weave a print of this sheet uses: the sheet's settings plus the
     /// two-way alignment saved for its speed.
     pub fn job_weave(&self) -> WeaveParams {
+        self.weave_for(&self.print)
+    }
+
+    /// [`Self::job_weave`] for another sheet's print settings (a queued
+    /// job): this printer's model, speed rule, alignment, feed calibration
+    /// and modes, that sheet's weave and resolution.
+    pub fn weave_for(&self, print: &Print) -> WeaveParams {
         let model = self.printer_model();
         // The original M1630 prints at one speed for now (Wellprint's move,
         // closest to Medium: its head-row offsets and home-ward fire start).
         let speed = if model.has_speeds() {
-            self.print.speed
+            print.speed
         } else {
             opendtf_protocol::pass::PrintSpeed::Medium
         };
-        self.print
+        print
             .weave()
             .with_speed(speed)
             .with_home_adjust(self.prefs.prefs.bidi_adjust_for(speed))
             .with_model(model)
+            .with_feed_adjust(feed_adjust())
+            .with_mode(self.mode_for(print))
     }
 
     /// The sheet's automatic cutter, on a printer whose cutter OpenDTF
@@ -2562,6 +2608,35 @@ impl State {
         }
     }
 
+    /// The support log's one line per job: how it prints.
+    pub fn job_log_line(&self, plan: &print::Plan) -> String {
+        let model = self.printer_model();
+        let (n, d) = model.feed();
+        let adj = feed_adjust();
+        format!(
+            "job: {} passes, {} dpi, mirror {}, {}, feather {}, white {}, less white under \
+             darks {}, color {}, feed {n}/{d} steps per nozzle ({:.2} steps/mm){}",
+            plan.passes,
+            plan.mode.label(),
+            if self.print.mirror { "on" } else { "off" },
+            plan.direction.label().to_lowercase(),
+            plan.feather.label().to_lowercase(),
+            plan.white_volume.name(),
+            if self.print.dark_reduce > 0.0 {
+                format!("{:.0} %", self.print.dark_reduce * 100.0)
+            } else {
+                "off".into()
+            },
+            self.color.printer_name(self.color_builtin()),
+            model.y_steps_per_mm(),
+            if adj == 0 {
+                String::new()
+            } else {
+                format!(", calibrated {:+.2} %", adj as f64 / 100.0)
+            }
+        )
+    }
+
     /// Start a prepared job on the print worker (the Print dialog's and the
     /// queue's): the clean during long prints with the pass counter carried
     /// over from earlier jobs.
@@ -2571,6 +2646,9 @@ impl State {
         }
         let plan = prep.plan.clone();
         let nozzle_check = plan.nozzle_check;
+        if !nozzle_check && plan.align.is_none() {
+            support::info(self.job_log_line(&plan));
+        }
         let shared = self.spawn_print(prep)?;
         let progress = shared.lock().map(|p| p.clone()).unwrap_or_default();
         // Clean during long prints (Preferences → Printer → Maintenance): the
@@ -3567,7 +3645,7 @@ impl State {
         self.apply_print(|p| *p = sh.print);
         if self.media != sh.media {
             self.media = sh.media;
-            self.roll_mm = self.media.width_mm().max(10.0);
+            self.refresh_roll();
             self.sync_media_fields();
         }
         self.spacing_mm = sh.spacing_mm;
@@ -4651,8 +4729,8 @@ impl State {
         self.sheet_changed();
         let before = self.snapshot();
         f(&mut self.media);
-        let mm = self.media.width_mm().max(10.0);
-        self.roll_mm = mm;
+        self.refresh_roll();
+        let mm = self.roll_mm;
         for it in &mut self.items {
             it.w_mm = it.w_mm.min(mm);
             it.x_mm = it.x_mm.clamp(0.0, (mm - it.w_mm).max(0.0));
@@ -4703,15 +4781,75 @@ impl State {
         });
     }
 
+    /// Film between its home-side edge and the print start, mm: the film
+    /// guard (the printer profile's, with the user's adjustment). 0 without
+    /// printer tools or on a system printer.
+    pub fn film_guard_mm(&self) -> f32 {
+        if !self.printer_tools() || self.sheet_printer.is_some() {
+            return 0.0;
+        }
+        let (lo, hi) = opendtf_protocol::printers::FILM_EDGE_RANGE_MM;
+        (self.printer_model().film_edge_mm() + film_edge_adjust() as f32 / 10.0).clamp(lo, hi)
+    }
+
+    /// The film's (or sheet's) whole width, mm.
+    pub fn film_mm(&self) -> f32 {
+        self.media.width_mm().max(10.0)
+    }
+
+    /// The canvas's printable width, mm: from the print start to the film's
+    /// far edge, or to where the carriage stops if that comes first. What
+    /// placement, align and nest use ([`Self::roll_mm`]).
+    pub fn usable_mm(&self) -> f32 {
+        self.usable_with(
+            self.film_mm(),
+            self.print.margin_mm,
+            self.sheet_printer.is_some(),
+        )
+    }
+
+    /// [`Self::usable_mm`] for another sheet: its film width, print start
+    /// and whether it goes to a system printer, on this printer.
+    pub fn usable_with(&self, film_mm: f32, margin_mm: f32, system: bool) -> f32 {
+        if system || !self.printer_tools() {
+            return film_mm.max(10.0);
+        }
+        let (lo, hi) = opendtf_protocol::printers::FILM_EDGE_RANGE_MM;
+        let guard =
+            (self.printer_model().film_edge_mm() + film_edge_adjust() as f32 / 10.0).clamp(lo, hi);
+        (film_mm - guard)
+            .min(self.printable_at(margin_mm))
+            .max(10.0)
+    }
+
+    /// Film past the printable width the carriage can't reach, mm (the
+    /// canvas's "Out of reach" strip; 0 when it reaches the far edge).
+    pub fn out_of_reach_mm(&self) -> f32 {
+        (self.film_mm() - self.film_guard_mm() - self.roll_mm).max(0.0)
+    }
+
+    /// Recompute the printable width (after the media, the printer, the
+    /// print start, the travel or the film edge changed). Designs are never
+    /// moved here: ink outside the printable width is clipped and Preflight
+    /// names it.
+    pub fn refresh_roll(&mut self) {
+        self.roll_mm = self.usable_mm();
+    }
+
     /// How far from the carriage's home end ink may land today.
     pub fn printable_mm(&self) -> f32 {
+        self.printable_at(self.print.margin_mm)
+    }
+
+    /// [`Self::printable_mm`] at another print start.
+    pub fn printable_at(&self, margin_mm: f32) -> f32 {
         // Design only: no printer carriage limits the width (the roll or
         // sheet does).
         if !self.printer_tools() {
             return f32::MAX;
         }
         media::printable_width_mm(
-            self.print.margin_mm,
+            margin_mm,
             opendtf_protocol::profile::PrinterProfile::load()
                 .0
                 .max_travel,
@@ -4719,12 +4857,12 @@ impl State {
         )
     }
 
-    /// How wide the artwork is across the film: the widest extent of all
-    /// items (the job is cropped to it, so this is what has to fit the
-    /// printable width, not the roll).
+    /// How far the artwork reaches across the film from the sheet's left
+    /// edge (the home end): designs keep their place, so this is what has
+    /// to fit the printable width.
     pub fn artwork_span_mm(&self) -> f32 {
         self.bounds_of(&(0..self.items.len()).collect::<Vec<_>>())
-            .map_or(0.0, |b| b[2])
+            .map_or(0.0, |b| (b[0] + b[2]).max(0.0))
     }
 
     /// Change the sheet's print settings (one undo step, named after the
@@ -4739,6 +4877,9 @@ impl State {
         let before = self.print;
         f(&mut self.print);
         let p = self.print;
+        if p.margin_mm != before.margin_mm {
+            self.refresh_roll();
+        }
         if let Ok(mut d) = self.device.lock() {
             d.margin_mm = p.margin_mm;
         }
@@ -4907,7 +5048,15 @@ impl State {
     /// at the content) in the canvas, centered both ways. Before the canvas
     /// has been measured, fit the media width.
     pub fn zoom_fit(&mut self) {
-        let r = [0.0, 0.0, self.roll_mm, self.length_mm()];
+        // The whole film: the guard strip, the printable area and any
+        // out-of-reach strip.
+        let guard = self.film_guard_mm();
+        let r = [
+            -guard,
+            0.0,
+            self.film_mm().max(self.roll_mm + guard),
+            self.length_mm(),
+        ];
         self.fit_rect(r);
     }
 
@@ -4931,8 +5080,12 @@ impl State {
             (self.zoom, self.pan) = pan::fit_rect([w, h], r, self.ruler_w(), (ZOOM_MIN, ZOOM_MAX));
             self.clamp_pan();
         } else {
+            // Before the canvas is measured: fit `r`'s width (the whole film,
+            // strips included), starting at its left edge.
             let w = if w > 100.0 { w } else { 820.0 };
-            (self.zoom, self.pan) = pan::fit(w, self.roll_mm, self.ruler_w(), (ZOOM_MIN, ZOOM_MAX));
+            let width = if r[2] > 1.0 { r[2] } else { self.roll_mm };
+            (self.zoom, self.pan) = pan::fit(w, width, self.ruler_w(), (ZOOM_MIN, ZOOM_MAX));
+            self.pan[0] -= r[0] * self.zoom;
         }
     }
 
@@ -5638,13 +5791,23 @@ impl State {
     fn proc_done(&mut self, p: Processed) {
         self.processing = false;
         let want = (p.edits, p.halftone);
-        let hit = self
+        // Duplicates share their source: every one with these edits gets the
+        // result (installing on the first only left a copy stale, and the
+        // next job installed on the first again, forever).
+        let hits: Vec<usize> = self
             .items
             .iter()
-            .position(|it| Arc::ptr_eq(&it.source, &p.source) && (it.edits, it.halftone) == want);
-        if let Some(i) = hit {
-            self.items[i].install(p);
-            self.enqueue(i);
+            .enumerate()
+            .filter(|(_, it)| Arc::ptr_eq(&it.source, &p.source) && (it.edits, it.halftone) == want)
+            .map(|(i, _)| i)
+            .collect();
+        if let Some((&last, rest)) = hits.split_last() {
+            for &i in rest {
+                self.items[i].install(p.clone());
+                self.enqueue(i);
+            }
+            self.items[last].install(p);
+            self.enqueue(last);
         }
         self.pump_proc();
     }
@@ -5719,18 +5882,63 @@ impl State {
             color: self.color.options_for(&it.source),
             white_screen: self.print.white_screen,
             builtin_color: self.builtin_color(),
+            builtin_scale: self.builtin_scale(),
         }
     }
 
-    /// The built-in color model of the printer in use (the Pro's until a
-    /// model is chosen).
+    /// The built-in color model of the printer in use for the print mode
+    /// (the Pro's until a model is chosen).
     pub fn builtin_color(&self) -> opendtf_rip::job::BuiltinColor {
         render::builtin_color_for(self.color_builtin())
     }
 
     /// [`Self::builtin_color`] as the printer profile names it.
     pub fn color_builtin(&self) -> opendtf_protocol::printers::ColorBuiltin {
-        self.active_model().unwrap_or_default().color_builtin()
+        let m = self.active_model().unwrap_or_default();
+        m.printer().color_builtin_for(self.print_mode()).0
+    }
+
+    /// How much the built-in's inks are scaled for the print mode.
+    pub fn builtin_scale(&self) -> f32 {
+        let m = self.active_model().unwrap_or_default();
+        m.printer().color_builtin_for(self.print_mode()).1
+    }
+
+    /// The print mode jobs use: the chosen resolution if the printer offers
+    /// it, else its profile's default (the Pro's 720 × 1440, the original's
+    /// 720 × 1080).
+    pub fn print_mode(&self) -> opendtf_protocol::mode::PrintMode {
+        self.mode_for(&self.print)
+    }
+
+    /// [`Self::print_mode`] for another sheet's print settings.
+    pub fn mode_for(&self, print: &Print) -> opendtf_protocol::mode::PrintMode {
+        let p = self.active_model().unwrap_or_default().printer();
+        print
+            .resolution
+            .and_then(|y| p.modes.iter().copied().find(|m| m.dpi_y == y))
+            .unwrap_or(p.default_mode)
+    }
+
+    /// The print modes the printer in use offers.
+    pub fn print_modes(&self) -> Vec<opendtf_protocol::mode::PrintMode> {
+        self.active_model()
+            .unwrap_or_default()
+            .printer()
+            .modes
+            .clone()
+    }
+
+    /// Settings › Print › Resolution: choose a mode (the printer's default
+    /// is stored as `None`, so it follows the printer).
+    pub fn set_resolution(&mut self, dpi_y: u32) {
+        let p = self.active_model().unwrap_or_default().printer();
+        self.print.resolution = (dpi_y != p.default_mode.dpi_y).then_some(dpi_y);
+        // The built-in color and the ink per row follow the mode.
+        for i in 0..self.items.len() {
+            self.enqueue(i);
+        }
+        self.sheet_changed();
     }
 
     /// Change color management: save the choice and re-render every item.
@@ -6056,12 +6264,12 @@ impl State {
             .filter(|i| i.x_mm + i.w_mm > self.roll_mm + 0.5)
             .count();
         out.push(if off == 0 {
-            (true, "Everything fits the media width".into())
+            (true, "Everything fits the printable width".into())
         } else {
             (
                 false,
                 format!(
-                    "{off} {} past the media edge",
+                    "{off} {} past the printable edge",
                     if off == 1 { "item" } else { "items" }
                 ),
             )
@@ -6076,15 +6284,15 @@ impl State {
                 out.push((false, format!("{over} item(s) past the end of the media")));
             }
         }
-        // The job is cropped to the artwork across the film (like Colorbox),
-        // so what counts is the artwork's span, not where it sits on the canvas.
+        // Designs keep their place across the film: what counts is how far
+        // the artwork reaches from the sheet's left edge (the home end).
         let limit = self.printable_mm();
         let span = self.artwork_span_mm();
         if span > limit + 0.5 {
             out.push((
                 false,
                 format!(
-                    "Artwork {} wide; printable ≈ {}",
+                    "Artwork reaches {} from the left edge; printable ≈ {}",
                     self.fmt_len(span),
                     self.fmt_len(limit)
                 ),
@@ -7690,7 +7898,9 @@ mod tests {
             });
             settle(&mut rt);
             let (stage, sheet) = (rect(&rt, "stage"), rect(&rt, "sheet"));
-            let left = sheet[0] - stage[0] - view::RULER;
+            // The whole film is fitted: the guard strip and the sheet.
+            let guard = rect(&rt, "film-guard");
+            let left = guard[0] - stage[0] - view::RULER;
             let right = stage[0] + stage[2] - (sheet[0] + sheet[2]);
             assert!(close(left, right), "fit centers across: {left} vs {right}");
             let top = sheet[1] - stage[1] - view::RULER;
@@ -7818,7 +8028,9 @@ mod tests {
             let mut rt = app(1.0, [0.0, 0.0]);
             rt.update(|s, _| {
                 s.items[0].x_mm = 2.0;
-                s.items[1].x_mm = 8.0;
+                // The second photo ends 2 mm inside the printable edge (the
+                // film less its guard).
+                s.items[1].x_mm = s.roll_mm - s.items[1].w_mm - 2.0;
                 s.select_all();
             });
             rt.frame(1.0 / 60.0);
@@ -7826,12 +8038,12 @@ mod tests {
             let (cx, cy) = mid(rect(&rt, "placed-0"));
             drag(&mut rt, (cx, cy), (cx + 6.0, cy + 30.0));
             let after: Vec<(f32, f32)> = rt.state.items.iter().map(|i| (i.x_mm, i.y_mm)).collect();
-            // Both moved by the same amount; the group stops at the roll edge
-            // (8 + 317.5 + dx <= 330.2), so relative positions hold.
+            // Both moved by the same amount; the group stops at the printable
+            // edge (2 mm away), so relative positions hold.
             let d0 = (after[0].0 - before[0].0, after[0].1 - before[0].1);
             let d1 = (after[1].0 - before[1].0, after[1].1 - before[1].1);
             assert!((d0.0 - d1.0).abs() < 1e-3 && (d0.1 - d1.1).abs() < 1e-3);
-            assert!((d0.1 - 30.0).abs() < 0.6 && d0.0 > 0.0 && d0.0 <= 6.0);
+            assert!((d0.1 - 30.0).abs() < 0.6 && d0.0 > 0.0 && d0.0 <= 2.0 + 1e-3);
             assert_eq!(rt.state.selection.len(), 2, "still both selected");
             rt.update(|s, _| {
                 assert!(s.undo());
@@ -8060,7 +8272,10 @@ mod tests {
         s.zoom_fit();
         let r = s.ruler_w();
         let o = s.sheet_origin();
-        let (w, h) = (s.roll_mm * s.zoom, s.length_mm() * s.zoom);
+        // The whole film is fitted: the guard strip left of the sheet too.
+        let g = s.film_guard_mm() * s.zoom;
+        let o = [o[0] - g, o[1]];
+        let (w, h) = (s.film_mm() * s.zoom, s.length_mm() * s.zoom);
         assert!(o[1] - r >= pan::FIT_MARGIN - 0.5);
         assert!(
             ((o[1] - r) - (700.0 - o[1] - h)).abs() < 0.5,
@@ -8079,6 +8294,105 @@ mod tests {
 
     fn photo(s: &mut State) {
         scenes::add_photo(s);
+    }
+
+    /// The canvas is the film: the printable width is the film less the
+    /// film guard (the profile's 12.5 mm on both M1630s), and less what the
+    /// carriage can't reach; align right ends at the printable edge, a move
+    /// into a strip stops at the edge, and the print job's last drop is the
+    /// printable width's last column.
+    #[test]
+    fn the_canvas_is_the_printable_part_of_the_film() {
+        use opendtf_protocol::model::PrinterModel;
+        for model in [PrinterModel::Pro, PrinterModel::Original] {
+            let mut s = State::default();
+            s.set_printer_model(model);
+            assert_eq!(s.film_guard_mm(), 12.5, "{model:?}");
+            assert_eq!(s.film_mm(), 330.2);
+            let want = (330.2f32 - 12.5).min(s.printable_mm());
+            assert!(
+                (s.roll_mm - want).abs() < 1e-3,
+                "{model:?}: {} vs {want}",
+                s.roll_mm
+            );
+            assert!((s.out_of_reach_mm() - (330.2 - 12.5 - s.roll_mm)).abs() < 1e-3);
+            photo(&mut s);
+            s.select_all();
+            s.align(Align::Right);
+            let it = &s.items[0];
+            assert!(
+                (it.x_mm + it.w_mm - s.roll_mm).abs() < 0.01,
+                "align right ends at the printable edge"
+            );
+            s.move_selection(500.0, 0.0);
+            let it = &s.items[0];
+            assert!(
+                it.x_mm + it.w_mm <= s.roll_mm + 0.01,
+                "a drop into the strip slides back"
+            );
+            s.align(Align::Left);
+            assert_eq!(s.items[0].x_mm, 0.0, "align left starts at the print start");
+        }
+        // Without printer tools (design only) the canvas is the whole film.
+        let mut s = State::default();
+        s.prefs.prefs.printer_tools = false;
+        s.refresh_roll();
+        assert_eq!((s.film_guard_mm(), s.roll_mm), (0.0, 330.2));
+    }
+
+    /// Fit shows the whole film: the guard strip and an out-of-reach strip
+    /// too (a 150 mm print start leaves film the carriage can't reach),
+    /// with the canvas measured and before it is.
+    #[test]
+    fn fit_shows_both_film_strips() {
+        for view in [[1200.0f32, 800.0], [0.0, 0.0]] {
+            let mut s = State::default();
+            photo(&mut s);
+            s.set_print(|p| p.margin_mm = 150.0);
+            assert!(s.out_of_reach_mm() > 5.0, "{}", s.out_of_reach_mm());
+            s.view_size = view;
+            s.zoom_fit();
+            let o = s.sheet_origin();
+            let z = s.zoom;
+            let left = o[0] - s.film_guard_mm() * z;
+            let right = o[0] + (s.roll_mm + s.out_of_reach_mm()) * z;
+            let w = if view[0] > 100.0 { view[0] } else { 820.0 };
+            assert!(left >= s.ruler_w() - 0.5, "{view:?}: guard strip at {left}");
+            assert!(
+                right <= w + 0.5,
+                "{view:?}: far strip ends at {right} of {w}"
+            );
+            assert!(
+                ((left - s.ruler_w()) - (w - right)).abs() < 1.0,
+                "{view:?}: centered: {left} {right}"
+            );
+        }
+    }
+
+    /// A sheet made on the old 13 in canvas opens with every design where
+    /// it was on the film (never moved); what now lies past the printable
+    /// width is clipped when printed and Preflight names it.
+    #[test]
+    fn an_old_full_width_sheet_keeps_its_designs_and_warns() {
+        let mut s = State::default();
+        s.set_printer_model(opendtf_protocol::model::PrinterModel::Pro);
+        photo(&mut s);
+        let w = s.items[0].w_mm;
+        let mut f = s.project_file(None, project::Embed::All).unwrap();
+        f.items[0].x_mm = 330.2 - w;
+        s.load_project(f, None);
+        assert!((s.items[0].x_mm - (330.2 - w)).abs() < 1e-3, "not moved");
+        let items = s.sheet_items();
+        let prep =
+            print::prepare_with(&items, s.roll_mm, false, 105.0, s.job_weave(), 13_900).unwrap();
+        assert!(
+            prep.plan
+                .warnings
+                .iter()
+                .any(|m| m.contains("past the film edge")),
+            "{:?}",
+            prep.plan.warnings
+        );
     }
 
     #[test]
@@ -8176,6 +8490,41 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(until(s), "background work didn't finish");
+    }
+
+    /// The owner's 2026-12-27 case: one PNG with soft edges placed twice
+    /// (Duplicate). Remove ghost pixels clears both copies (it used to fix
+    /// the first one only and keep "Applying edits…" forever), and undo
+    /// brings both back.
+    #[test]
+    fn remove_ghost_pixels_clears_every_duplicate() {
+        let mut s = State::default();
+        let img =
+            image::RgbaImage::from_fn(120, 80, |x, _| image::Rgba([200, 40, 30, (x * 2) as u8]));
+        s.items.push(Item::new("soft.png", img, 40.0));
+        s.select(Some(0));
+        s.duplicate_selection();
+        assert_eq!(s.items.len(), 2);
+        assert!(
+            Arc::ptr_eq(&s.items[0].source, &s.items[1].source),
+            "a duplicate shares its source"
+        );
+        let ghosts = |s: &State| s.items.iter().map(|i| i.semi_px).collect::<Vec<_>>();
+        assert!(ghosts(&s).iter().all(|&g| g > 0), "{:?}", ghosts(&s));
+        s.make_edges_solid();
+        settle_jobs(&mut s, |s| {
+            !s.processing && s.items.iter().all(|i| !i.stale())
+        });
+        assert_eq!(ghosts(&s), [0, 0], "both copies cleared");
+        assert!(s.undo());
+        settle_jobs(&mut s, |s| {
+            !s.processing && s.items.iter().all(|i| !i.stale())
+        });
+        assert!(
+            ghosts(&s).iter().all(|&g| g > 0),
+            "undo brings both back: {:?}",
+            ghosts(&s)
+        );
     }
 
     /// The photo at roughly the user's size (12.6 × 7.1 in at 305 dpi).
@@ -8577,9 +8926,11 @@ mod tests {
             m.kind = MediaKind::Sheet;
             m.sheet_preset = 0;
         });
-        assert_eq!(s.roll_mm, 210.0);
+        // The canvas's printable width: the sheet less the film guard.
+        assert_eq!(s.film_mm(), 210.0);
+        assert_eq!(s.roll_mm, 210.0 - s.film_guard_mm());
         assert_eq!(s.length_mm(), 297.0);
-        assert!(s.items[0].x_mm + s.items[0].w_mm <= 210.0 + 1e-3);
+        assert!(s.items[0].x_mm + s.items[0].w_mm <= s.roll_mm + 1e-3);
         s.request_print();
         assert!(
             matches!(s.print_flow, PrintFlow::Refused(_)),

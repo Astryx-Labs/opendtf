@@ -22,13 +22,13 @@ generic USB driver. The installer sets it up ("I print on a Lancelot M1630 or
 M1630 Pro from this PC: install its USB driver", on by default, then M1630 Pro
 or M1630 (alpha)), whether or not the
 printer is plugged in. Untick it if you only design and export files: OpenDTF
-then starts with its printer tools off (Settings > Printer tools turns them on).
+then starts with its printer tools off (Settings > General > Printer tools turns them on).
 
 A printer has one driver at a time. If the Lancelot driver (installed with
 Colorbox) is on this PC, switching to OpenDTF's driver means Colorbox can't
 reach the printer until you switch back. You can switch either way at any time:
 
-  * OpenDTF Settings > Printer > Connection > "Use with OpenDTF" or "Switch back to
+  * OpenDTF Settings > Printers > M1630 > USB driver > "Use with OpenDTF" or "Switch back to
     Lancelot (for Colorbox)". It shows which driver the printer uses now.
   * Start menu > "Install OpenDTF printer driver" or "Switch printer back to
     Lancelot driver".

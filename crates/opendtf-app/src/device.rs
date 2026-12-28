@@ -966,12 +966,19 @@ impl Service {
         // The fast start-up replaces only the built-in one.
         let fast = builtin && self.shared.lock().is_ok_and(|s| s.fast_startup);
         let k = fast_bytes();
+        // The printer's profile decides whether the circulation goes on.
+        let model = self
+            .shared
+            .lock()
+            .ok()
+            .and_then(|s| s.model)
+            .unwrap_or_default();
         if fast {
-            script = opendtf_usb::startup::builtin_fast_with(k, white);
+            script = opendtf_usb::startup::builtin_fast_for(model, k, white);
         } else if builtin {
             // The user's white-ink timing in its register block (the
             // Lancelot defaults give exactly the golden start-up).
-            script = opendtf_usb::startup::builtin_with(white);
+            script = opendtf_usb::startup::builtin_for(model, white);
         }
         let opts = match (builtin, fast) {
             (true, true) => RunOptions::fast(),

@@ -1026,6 +1026,7 @@ impl State {
         self.project.relink.clear();
         self.project.relink_note = None;
         self.sheet_printer = None;
+        self.refresh_roll();
     }
 
     /// File → New: an empty, untitled sheet with the Preferences' media,
@@ -1055,12 +1056,13 @@ impl State {
     pub fn install_project(&mut self, o: Opened) {
         self.clear_sheet();
         self.media = o.sheet.media;
-        self.roll_mm = self.media.width_mm().max(10.0);
+        self.refresh_roll();
         self.spacing_mm = o.sheet.spacing_mm;
         self.set_print(|p| *p = o.sheet.print);
         // The project's color choices (not saved as the app default).
         o.sheet.color.apply(&mut self.color);
         self.sheet_printer = o.sheet.printer.clone();
+        self.refresh_roll();
         self.project.embed = o.embed;
         for r in o.items {
             match r {
@@ -1303,11 +1305,14 @@ pub fn scratch_state(f: ProjectFile) -> Result<State, String> {
 /// [`scratch_state`] for a project file in `dir` (its relative image paths
 /// resolve against it).
 pub fn scratch_state_in(f: ProjectFile, dir: Option<&Path>) -> Result<State, String> {
-    let mut t = State::default();
-    t.media = f.sheet.media;
-    t.roll_mm = t.media.width_mm().max(10.0);
-    t.spacing_mm = f.sheet.spacing_mm;
-    t.print = f.sheet.print;
+    let mut t = State {
+        media: f.sheet.media,
+        spacing_mm: f.sheet.spacing_mm,
+        print: f.sheet.print,
+        sheet_printer: f.sheet.printer.clone(),
+        ..State::default()
+    };
+    t.refresh_roll();
     f.sheet.color.apply(&mut t.color);
     for itf in &f.items {
         let Some((art, path)) = itf.source(dir) else {

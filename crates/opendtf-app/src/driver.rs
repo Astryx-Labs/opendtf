@@ -1523,7 +1523,7 @@ mod tests {
         assert!(graceful < force);
         assert!(close.contains("AddSeconds(10)"));
         // The interactive offer uses the same close (one implementation).
-        let offer = &ps[at("Close Colorbox for you now?")..];
+        let offer = &ps[at("Close Colorbox now?")..];
         assert!(offer.contains("Close-Colorbox"));
         // OpenDTF's modes and the -Quiet check run before the elevation.
         let elevate = at("-Verb RunAs");

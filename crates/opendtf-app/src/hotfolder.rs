@@ -329,11 +329,14 @@ fn name_for(files: &[PathBuf]) -> String {
 
 /// A scratch sheet with the config's defaults (never the user's sheet).
 fn scratch(cfg: &Config) -> State {
-    let mut t = State::default();
-    t.media = cfg.media;
-    t.roll_mm = t.media.width_mm().max(10.0);
-    t.spacing_mm = cfg.spacing_mm;
-    t.print = cfg.print;
+    let mut t = State {
+        media: cfg.media,
+        spacing_mm: cfg.spacing_mm,
+        print: cfg.print,
+        ..State::default()
+    };
+    // The printable width (film guard and reach), as the canvas has it.
+    t.refresh_roll();
     (t.gang.mode, t.gang.turns, t.gang.order) = cfg.gang;
     t
 }
@@ -558,13 +561,16 @@ impl State {
                 return;
             }
         };
-        let mut t = State::default();
-        t.media = sh.media;
-        t.roll_mm = t.media.width_mm().max(10.0);
-        t.spacing_mm = sh.spacing_mm;
-        t.print = sh.print;
+        let mut t = State {
+            media: sh.media,
+            spacing_mm: sh.spacing_mm,
+            print: sh.print,
+            ..State::default()
+        };
         t.prices = self.prices.clone();
         t.prefs.prefs = self.prefs.prefs.clone();
+        // This printer's printable width for the sheet.
+        t.refresh_roll();
         sh.color
             .clone()
             .unwrap_or_else(|| ColorFile::of(&self.color))

@@ -12,6 +12,9 @@
 //!   … -- report                   the built-in model against the route
 //!   … -- curves                   the package's curves (packages only)
 //!
+//! With `OPENDTF_CAL_PMM` the equipment route continues through that
+//! package's calibration curves, clips and total ink limit.
+//!
 //! Routes: with a package, sRGB → reference (`OPENDTF_REFERENCE`),
 //! Perceptual → its device link → calibration → its ink limit. With an
 //! equipment profile, sRGB → that profile, Perceptual, straight to K C M Y
@@ -48,8 +51,17 @@ const POWER: f64 = 0.8;
 fn printer() -> (Arc<PrinterProfile>, bool) {
     if let Ok(e) = std::env::var("OPENDTF_EQUIPMENT") {
         let icc = IccProfile::load(e.as_ref()).expect("equipment profile");
+        // `OPENDTF_CAL_PMM`: a package whose calibration (curves, clips,
+        // total ink limit) follows the equipment profile (the original
+        // M1630's route uses the Pro's ML720x1080 calibration).
+        let cal = std::env::var("OPENDTF_CAL_PMM").ok().map(|p| {
+            PrinterProfile::load(p.as_ref())
+                .expect("calibration package")
+                .calibration
+                .expect("a calibration in the package")
+        });
         (
-            Arc::new(PrinterProfile::from_parts(icc, None).expect("a CMYK printer profile")),
+            Arc::new(PrinterProfile::from_parts(icc, cal).expect("a CMYK printer profile")),
             true,
         )
     } else {

@@ -322,6 +322,18 @@ impl WhiteTiming {
     }
 }
 
+/// The circulation off, as Wellprint leaves it on the original M1630 (it
+/// writes 4A0F = 00 and 4078..7A = 00 and never turns it on; ben-r5), for a
+/// printer whose profile says `white_circulation = false`. Same shape as
+/// [`WHITE_LOOP_ON`].
+pub const WHITE_LOOP_OFF: [(u16, u8); 5] = [
+    (0x4A0F, 0x00),
+    (0x4078, 0x00),
+    (0x407B, 0x00),
+    (0x4079, 0x00),
+    (0x407A, 0x00),
+];
+
 /// [`WHITE_LOOP_ON`] with another timing, in the vendor's write order.
 pub const fn white_loop_on(interval_min: u16, work_s: u16) -> [(u16, u8); 5] {
     let [il, ih] = interval_min.to_le_bytes();
@@ -546,7 +558,22 @@ pub fn script() -> Script {
 /// bytes of the register block differ (an invalid timing falls back to the
 /// vendor's, [`WhiteTiming::or_default`]).
 pub fn script_with(white: WhiteTiming) -> Script {
-    build(None, white.or_default())
+    build(None, white.or_default(), true)
+}
+
+/// [`script_with`] for a printer that may not circulate its white ink
+/// (`circulation` false: [`WHITE_LOOP_OFF`] where the circulation goes on).
+pub fn script_for(white: WhiteTiming, circulation: bool) -> Script {
+    build(None, white.or_default(), circulation)
+}
+
+/// [`script_fast_with`] for a printer that may not circulate its white ink.
+pub fn script_fast_for(bytes_per_transfer: usize, white: WhiteTiming, circulation: bool) -> Script {
+    build(
+        Some(bytes_per_transfer.clamp(1, FAST_MAX_BYTES)),
+        white.or_default(),
+        circulation,
+    )
 }
 
 /// Largest [`script_fast`] packing: 16 bytes = 96 ops, a 384-byte transfer
@@ -568,6 +595,7 @@ pub fn script_fast_with(bytes_per_transfer: usize, white: WhiteTiming) -> Script
     build(
         Some(bytes_per_transfer.clamp(1, FAST_MAX_BYTES)),
         white.or_default(),
+        true,
     )
 }
 
@@ -582,7 +610,7 @@ fn byte_ops(a: u16, v: u8) -> ([[u8; 4]; 6], [u8; 4]) {
     )
 }
 
-fn build(pack: Option<usize>, white: WhiteTiming) -> Script {
+fn build(pack: Option<usize>, white: WhiteTiming, circulation: bool) -> Script {
     let mut steps = Vec::new();
     let out = |data: Vec<u8>, reply: Option<Vec<u8>>| Step::Out { data, reply };
     let mem = memory_writes();
@@ -602,8 +630,10 @@ fn build(pack: Option<usize>, white: WhiteTiming) -> Script {
             Op::WhiteStir | Op::WhiteLoopOn => {
                 let regs: Vec<(u16, u8)> = if matches!(o, Op::WhiteStir) {
                     white.stir().to_vec()
-                } else {
+                } else if circulation {
                     white.loop_on().to_vec()
+                } else {
+                    WHITE_LOOP_OFF.to_vec()
                 };
                 steps.push(out(
                     regs.iter().flat_map(|&(r, v)| op(r, v, 0x80)).collect(),
@@ -866,6 +896,34 @@ mod tests {
             validate(&with_dc),
             Err(crate::startup::Refusal::FlashWrite(n))
         );
+    }
+
+    #[test]
+    fn a_printer_without_circulation_gets_the_off_values() {
+        let writes = |sc: &Script| -> Vec<u8> {
+            sc.steps
+                .iter()
+                .filter_map(|st| match st {
+                    Step::Out { data, .. } => Some(data.clone()),
+                    _ => None,
+                })
+                .flatten()
+                .collect()
+        };
+        assert_eq!(script_for(WhiteTiming::default(), true), script());
+        let off = writes(&script_for(WhiteTiming::default(), false));
+        let on = writes(&script());
+        assert_eq!(off.len(), on.len(), "the same shape");
+        let pat: Vec<u8> = WHITE_LOOP_OFF
+            .iter()
+            .flat_map(|&(r, v)| op(r, v, 0x80))
+            .collect();
+        assert!(off.windows(pat.len()).any(|w| w == pat.as_slice()));
+        let loop_on: Vec<u8> = WHITE_LOOP_ON
+            .iter()
+            .flat_map(|&(r, v)| op(r, v, 0x80))
+            .collect();
+        assert!(!off.windows(loop_on.len()).any(|w| w == loop_on.as_slice()));
     }
 
     #[test]

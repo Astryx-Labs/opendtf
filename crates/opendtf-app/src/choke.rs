@@ -78,14 +78,16 @@ pub fn choke_job(
     };
     let mut sheet = Vec::new();
     let title = choke_sheet::title(current, PRINT_DPI, PRINT_DPI);
+    let x0 = 0.0;
     sheet.push((
         print::SheetItem {
             image: Arc::new(title),
-            x_mm: 0.0,
+            x_mm: x0,
             y_mm: 0.0,
             w_mm: WIDTH_MM,
             h_mm: mm(choke_sheet::LABEL_H_IN),
             settings: label_settings(WIDTH_MM),
+            name: "Choke test".into(),
         },
         None,
     ));
@@ -94,7 +96,7 @@ pub fn choke_job(
         sheet.push((
             print::SheetItem {
                 image: block.clone(),
-                x_mm: mm(choke_sheet::block_x(i)),
+                x_mm: x0 + mm(choke_sheet::block_x(i)),
                 y_mm: mm(choke_sheet::block_y()),
                 w_mm: mm(choke_sheet::BLOCK_W_IN),
                 h_mm: mm(choke_sheet::BLOCK_H_IN),
@@ -103,6 +105,7 @@ pub fn choke_job(
                     inflate_px: v,
                     ..base.clone()
                 },
+                name: "Choke test".into(),
             },
             None,
         ));
@@ -110,11 +113,12 @@ pub fn choke_job(
     sheet.push((
         print::SheetItem {
             image: Arc::new(choke_sheet::values(PRINT_DPI, PRINT_DPI)),
-            x_mm: 0.0,
+            x_mm: x0,
             y_mm: mm(choke_sheet::values_y()),
             w_mm: WIDTH_MM,
             h_mm: mm(choke_sheet::LABEL_H_IN),
             settings: label_settings(WIDTH_MM),
+            name: "Choke test".into(),
         },
         None,
     ));
@@ -147,6 +151,7 @@ impl State {
             color: None,
             white_screen: self.print.white_screen,
             builtin_color: self.builtin_color(),
+            builtin_scale: self.builtin_scale(),
         };
         if s.white_mode == opendtf_rip::underbase::WhiteMode::SpotChannel {
             s.white_mode = opendtf_rip::underbase::WhiteMode::UnderColor;

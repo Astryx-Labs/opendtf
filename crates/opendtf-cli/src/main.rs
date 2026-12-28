@@ -2121,9 +2121,12 @@ fn travel_test(to: i32, step: i32, from: Option<i32>, live: bool) -> Result<()> 
     use opendtf_usb::travel::{self, sim::SimCarriage};
     let path =
         PrinterProfile::default_path().context("no home directory for the printer profile")?;
-    let current = PrinterProfile::load_from(&path).map_err(anyhow::Error::msg)?;
+    let key = opendtf_protocol::profile::selected_key();
+    let current = opendtf_protocol::profile::PrinterFile::load_from(&path)
+        .map_err(anyhow::Error::msg)?
+        .get(&key);
     println!(
-        "printer profile {}: max_travel {} (effective {})",
+        "printer profile {} [{key}]: max_travel {} (effective {})",
         path.display(),
         current.max_travel,
         current.effective_max_travel()
@@ -2155,8 +2158,10 @@ fn travel_test(to: i32, step: i32, from: Option<i32>, live: bool) -> Result<()> 
     }
     match out.max_travel {
         Some(m) => {
-            let new = PrinterProfile { max_travel: m };
-            new.save_to(&path).map_err(anyhow::Error::msg)?;
+            // This printer's other values (the feed calibration) and every
+            // other printer's are kept.
+            let new = PrinterProfile::update_at(&path, &key, |p| p.max_travel = m)
+                .map_err(anyhow::Error::msg)?;
             println!(
                 "last clear position {}; saved max_travel = {m} (effective {}) to {}",
                 out.last_clear.unwrap_or_default(),
@@ -2622,6 +2627,7 @@ fn print_system(a: PrintSystemArgs) -> Result<()> {
         },
         title: stem,
         copies: a.copies,
+        driver: os::DriverSettings::default(),
     };
     let sent = os::send(&job, &setup, &canvas, &files, &how).map_err(anyhow::Error::msg)?;
     match how {

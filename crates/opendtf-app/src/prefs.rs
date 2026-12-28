@@ -1154,6 +1154,8 @@ impl State {
 
     pub fn set_prefs(&mut self, f: impl FnOnce(&mut Prefs)) {
         f(&mut self.prefs.prefs);
+        // The printer, its tools or its print start may have changed.
+        self.refresh_roll();
         self.push_keep_alive();
         self.sync_prefs_fields();
         if let Some(dir) = self.project.dir.clone()

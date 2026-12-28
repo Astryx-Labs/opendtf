@@ -1850,13 +1850,16 @@ mod tests {
         })
     }
 
+    /// A roll whose printable width is `mm` (the film is wider by the film
+    /// guard).
     fn set_roll(s: &mut State, mm: f32) {
+        let guard = s.film_guard_mm();
         s.set_media(|m| {
             m.kind = crate::media::MediaKind::Roll;
             m.roll_preset = crate::media::CUSTOM_ROLL;
-            m.roll_custom_mm = mm;
+            m.roll_custom_mm = mm + guard;
         });
-        assert_eq!(s.gang_width(), mm);
+        assert!((s.gang_width() - mm).abs() < 1e-3, "{}", s.gang_width());
     }
 
     fn state_with(items: Vec<Item>) -> State {

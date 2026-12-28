@@ -117,6 +117,7 @@ fn sheet(img: Arc<RgbaImage>) -> print::Prepared {
             width_mm: w_mm,
             ..Default::default()
         },
+        name: String::new(),
     };
     let margin = State::default().print.margin_mm;
     print::prepare_with(&[it], 330.2, true, margin, WhiteVolume::Normal, 13_000).unwrap()

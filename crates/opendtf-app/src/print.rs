@@ -42,9 +42,27 @@ pub use opendtf_usb::control::{JobControl, Phase};
 
 use crate::render::{Settings, job_options};
 
-/// Device grid: 720 dpi across the film, 1440 dpi along it.
+/// Device grid: 720 dpi across the film, 1440 dpi along it (the default
+/// mode's; a job's own rows follow its [`PrintMode`]).
 pub const DPI_X: u32 = 720;
+#[cfg(test)]
 pub const DPI_Y: u32 = 1440;
+
+use opendtf_protocol::mode::PrintMode;
+
+/// Rows the white layer is moved up in `mode`: the calibrated 12 rows at
+/// 1440 (0.21 mm), the same distance at 1080 (9 rows).
+pub fn white_shift_rows(mode: PrintMode) -> u32 {
+    DEFAULT_WHITE_SHIFT_ROWS * mode.dpi_y / 1440
+}
+
+/// The print mode a composed sheet was made for (from its header).
+fn mode_of(h: &JobHeader) -> PrintMode {
+    opendtf_protocol::mode::ALL
+        .into_iter()
+        .find(|m| m.dpi_y == h.dpi_y)
+        .unwrap_or_default()
+}
 /// Layer-A channels, wire order K C M Y W.
 pub const CHANNELS: u32 = 5;
 const W: u32 = 4;
@@ -136,14 +154,15 @@ fn rip_budget() -> u64 {
 
 /// Peak memory of `build_job` for an item (≈ 4 bytes per device pixel plus
 /// its bands), with the job it returns.
-fn rip_bytes(it: &SheetItem) -> u64 {
-    let px = (mm_px(it.w_mm, DPI_X).max(1) * mm_px(it.h_mm, DPI_Y).max(1)) as u64;
+fn rip_bytes(it: &SheetItem, mode: PrintMode) -> u64 {
+    let px = (mm_px(it.w_mm, DPI_X).max(1) * mm_px(it.h_mm, mode.dpi_y).max(1)) as u64;
     px * 4 + (64 << 20)
 }
 
 /// RIP one item at its size (resampled to its box first, see [`fit_image`]).
-fn rip_item(it: &SheetItem) -> Vec<u8> {
-    let mut opt = job_options(&it.settings, DPI_X, DPI_Y);
+fn rip_item(it: &SheetItem, mode: PrintMode) -> Vec<u8> {
+    let mut opt = job_options(&it.settings, DPI_X, mode.dpi_y);
+    opt.passes = mode.passes;
     opt.width_mm = it.w_mm;
     let img = fit_image(&it.image, it.w_mm, it.h_mm);
     build_job(&img, &opt)
@@ -161,6 +180,8 @@ pub struct SheetItem {
     /// [`fit_image`] stretches it for the job.
     pub h_mm: f32,
     pub settings: Settings,
+    /// Shown in a blocker that names the item ("" when it has no name).
+    pub name: String,
 }
 
 /// `img` with `w_mm × h_mm` proportions (resampled when they differ by
@@ -178,34 +199,17 @@ pub fn fit_image(img: &Arc<RgbaImage>, w_mm: f32, h_mm: f32) -> Arc<RgbaImage> {
     Arc::new(opendtf_rip::edit::stretch(img, want / have))
 }
 
-/// Sheet column (720 dpi; 0 = the sheet's left edge as the canvas shows it)
-/// → job column.
+/// The film's orientation, verified on the printer 2026-12-18: a job prints
+/// the right way round as seen from the print side, job column 0 at the
+/// carriage's home end. The sheet's left edge is at the home end and each
+/// item keeps its place across the sheet (as Colorbox lays it out). Mirror
+/// flips each design in its own box (see [`compose_sheet_with`]), so the
+/// transfer, pressed face-down, reads correctly on the garment.
 ///
-/// Verified on the printer 2026-12-18: a job prints the right way round as
-/// seen from the print side (an "F" in job coordinates reads as a normal F on
-/// the film; job column 0 is at the carriage's home end). So:
-/// * `mirror` off: identity, the film shows the canvas as-is (print side).
-/// * `mirror` on: flipped left-to-right, so the film reads mirrored and the
-///   transfer, pressed face-down, reads correctly on the garment.
-///
-/// This is the one place to change if orientation ever needs flipping.
-pub fn sheet_x_to_job_x(sheet_x: u32, sheet_w: u32, mirror: bool) -> u32 {
-    debug_assert!(sheet_x < sheet_w);
-    if mirror {
-        sheet_w - 1 - sheet_x
-    } else {
-        sheet_x
-    }
-}
-
-/// Which side of the canvas maps to job column 0 (the carriage's home end,
-/// where the reachable print width is measured from).
-pub fn home_side(mirror: bool) -> &'static str {
-    if sheet_x_to_job_x(0, 2, mirror) == 0 {
-        "left"
-    } else {
-        "right"
-    }
+/// Which side of the canvas is at the carriage's home end (where the
+/// reachable print width is measured from): always the left.
+pub fn home_side() -> &'static str {
+    "left"
 }
 
 fn mm_px(mm: f32, dpi: u32) -> i64 {
@@ -213,19 +217,28 @@ fn mm_px(mm: f32, dpi: u32) -> i64 {
 }
 
 /// Device-pixel size of an item, computed exactly as `build_job` does.
-fn item_px(img: &RgbaImage, w_mm: f32) -> (u32, u32) {
+fn item_px(img: &RgbaImage, w_mm: f32, mode: PrintMode) -> (u32, u32) {
     let w = ((w_mm / 25.4) * DPI_X as f32).round().max(1.0) as u32;
     let h_in = w_mm / 25.4 * img.height() as f32 / img.width() as f32;
-    (w, (h_in * DPI_Y as f32).round().max(1.0) as u32)
+    (w, (h_in * mode.dpi_y as f32).round().max(1.0) as u32)
 }
 
 /// The composited sheet: a layer-A job (no white shift yet).
 pub struct SheetJob {
     pub header: JobHeader,
     pub data: Vec<u8>,
-    /// Composed mirrored (see [`sheet_x_to_job_x`]).
+    /// Each design mirrored in its own box (see [`compose_sheet_with`]).
     #[allow(dead_code)]
     pub mirror: bool,
+    /// Job columns from the film's home end to the job's first column: the
+    /// art keeps its place across the sheet (added to the print origin).
+    pub left: u32,
+    /// Each item's name and its first and last job column (on the whole
+    /// sheet, after the mirror and any rotation), for the far-edge blocker.
+    pub extents: Vec<(String, u32, u32)>,
+    /// Designs whose ink runs past an edge of the film, with how far (in
+    /// 720-dpi columns): that ink is clipped, never printed.
+    pub overruns: Vec<(String, u32)>,
 }
 
 /// Composite every item at its sheet position into one job.
@@ -233,7 +246,26 @@ pub struct SheetJob {
 /// Leading and trailing empty rows are cropped and [`DEFAULT_WHITE_SHIFT_ROWS`]
 /// empty rows are put on top, so the white shift has room and nothing is lost.
 /// The job is as wide as the furthest job column any item covers.
+#[cfg(test)]
 pub fn compose_sheet(items: &[SheetItem], roll_mm: f32, mirror: bool) -> Result<SheetJob, String> {
+    compose_sheet_with(items, roll_mm, mirror, false, PrintMode::default())
+}
+
+/// [`compose_sheet`] for a printer whose frame is turned half a turn
+/// (`rotate`): each item is also turned in its own box (its columns
+/// reversed in place, on top of the Mirror, and the rows printed
+/// bottom-first), while the layout keeps the sheet's left edge at the film's
+/// home end.
+pub fn compose_sheet_with(
+    items: &[SheetItem],
+    roll_mm: f32,
+    mirror: bool,
+    rotate: bool,
+    mode: PrintMode,
+) -> Result<SheetJob, String> {
+    // Each design is mirrored in its own box (as Colorbox does): the layout
+    // stays as on screen, the sheet's left edge at the film's home end.
+    let flip = mirror ^ rotate;
     if items.is_empty() {
         return Err("The sheet is empty: add artwork first.".into());
     }
@@ -247,21 +279,24 @@ pub fn compose_sheet(items: &[SheetItem], roll_mm: f32, mirror: bool) -> Result<
     // only their spacing relative to each other is kept (2026-12-18: a
     // 12.5 in photo placed 0.24 in in from the edge needed 13 605 counts).
     let mut left = u32::MAX;
+    let mut extents = Vec::new();
     for it in items {
         if it.image.width() == 0 || it.image.height() == 0 {
             continue;
         }
         let img = fit_image(&it.image, it.w_mm, it.h_mm);
-        let (w, h) = item_px(&img, it.w_mm);
-        let (x0, y0) = (mm_px(it.x_mm, DPI_X).max(0), mm_px(it.y_mm, DPI_Y).max(0));
+        let (w, h) = item_px(&img, it.w_mm, mode);
+        // Never moved to fit: what hangs past an edge is clipped there.
+        let (x0, y0) = (mm_px(it.x_mm, DPI_X), mm_px(it.y_mm, mode.dpi_y).max(0));
         top = top.min(y0);
         bottom = bottom.max(y0 + h as i64);
         let x1 = (x0 + w as i64).min(sheet_w as i64);
+        let x0 = x0.max(0);
         if x0 < x1 {
-            let a = sheet_x_to_job_x(x0 as u32, sheet_w, mirror);
-            let b = sheet_x_to_job_x((x1 - 1) as u32, sheet_w, mirror);
+            let (a, b) = (x0 as u32, (x1 - 1) as u32);
             width = width.max(a.max(b) + 1);
             left = left.min(a.min(b));
+            extents.push((it.name.clone(), a.min(b), a.max(b)));
         }
     }
     let left = if left == u32::MAX { 0 } else { left };
@@ -284,11 +319,14 @@ pub fn compose_sheet(items: &[SheetItem], roll_mm: f32, mirror: bool) -> Result<
         ));
     }
     let mut data = vec![0u8; bytes as usize];
+    let mut overruns: Vec<(String, u32)> = Vec::new();
 
-    // Place one item's job on the sheet.
+    // Place one item's job on the sheet. Ink outside the film (columns < 0
+    // or ≥ the roll width) is clipped and counted, never printed.
     let mut place = |it: &SheetItem, bytes: &[u8]| -> Result<(), String> {
         let job = Job::parse(bytes).map_err(|e| e.to_string())?;
-        let (x0, y0) = (mm_px(it.x_mm, DPI_X).max(0), mm_px(it.y_mm, DPI_Y).max(0));
+        let (x0, y0) = (mm_px(it.x_mm, DPI_X), mm_px(it.y_mm, mode.dpi_y).max(0));
+        let mut over = 0i64;
         let dy = (y0 - top) as u32;
         for y in 0..job.header.rows {
             let sy = dy + y;
@@ -309,11 +347,17 @@ pub fn compose_sheet(items: &[SheetItem], roll_mm: f32, mirror: bool) -> Result<
                         if v == 0 || x >= job.header.width_px {
                             continue;
                         }
+                        let x = if flip { job.header.width_px - 1 - x } else { x };
                         let sx = x0 + x as i64;
                         if sx >= sheet_w as i64 {
+                            over = over.max(sx - sheet_w as i64 + 1);
                             continue;
                         }
-                        let jx = sheet_x_to_job_x(sx as u32, sheet_w, mirror);
+                        if sx < 0 {
+                            over = over.max(-sx);
+                            continue;
+                        }
+                        let jx = sx as u32;
                         if jx < left || jx - left >= width {
                             continue;
                         }
@@ -323,6 +367,14 @@ pub fn compose_sheet(items: &[SheetItem], roll_mm: f32, mirror: bool) -> Result<
                     }
                 }
             }
+        }
+        if over > 0 {
+            let name = if it.name.is_empty() {
+                "The artwork".to_string()
+            } else {
+                format!("“{}”", it.name)
+            };
+            overruns.push((name, over as u32));
         }
         Ok(())
     };
@@ -344,12 +396,12 @@ pub fn compose_sheet(items: &[SheetItem], roll_mm: f32, mirror: bool) -> Result<
         loop {
             while next < todo.len() && running.len() < jobs_max {
                 let it = todo[next];
-                let need = rip_bytes(it);
+                let need = rip_bytes(it, mode);
                 if !running.is_empty() && in_use + need > budget {
                     break;
                 }
                 in_use += need;
-                running.push_back((it, need, s.spawn(move || rip_item(it))));
+                running.push_back((it, need, s.spawn(move || rip_item(it, mode))));
                 next += 1;
             }
             let Some((it, need, rip)) = running.pop_front() else {
@@ -376,7 +428,7 @@ pub fn compose_sheet(items: &[SheetItem], roll_mm: f32, mirror: bool) -> Result<
         .rev()
         .find(|&y| inked(y))
         .unwrap_or(first);
-    let pad = DEFAULT_WHITE_SHIFT_ROWS as usize;
+    let pad = white_shift_rows(mode) as usize;
     let new_rows = last - first + 1 + pad;
     if new_rows * stride > data.len() {
         data.resize(new_rows * stride, 0);
@@ -388,21 +440,46 @@ pub fn compose_sheet(items: &[SheetItem], roll_mm: f32, mirror: bool) -> Result<
 
     let header = JobHeader {
         dpi_x: DPI_X,
-        dpi_y: DPI_Y,
+        dpi_y: mode.dpi_y,
         row_bytes,
         rows: new_rows as u32,
         width_px: width,
         width_m: (width as f64 / DPI_X as f64 * 0.0254) as f32,
         channels: CHANNELS,
         bits: 2,
-        passes: 8,
+        passes: mode.passes,
         vsd: 2,
     };
     Ok(SheetJob {
         header,
         data,
         mirror,
+        left,
+        extents,
+        overruns,
     })
+}
+
+/// For a printer whose frame is turned half a turn (`[film] image_rotation
+/// = 180`): the inked rows in reverse order, so the sheet prints
+/// bottom-first. With [`compose_sheet_with`]'s `rotate` (each item's columns
+/// reversed in its own box) every design comes out turned half a turn in
+/// place, the layout's left edge still at the home end. The white-shift
+/// padding stays at the top (it's the printer's, not the art's).
+pub fn rows_bottom_first(sheet: &mut SheetJob) {
+    let h = sheet.header;
+    let pad = white_shift_rows(mode_of(&h)) as usize;
+    let stride = h.row_bytes as usize * h.channels as usize;
+    let rows = h.rows as usize;
+    if rows <= pad || stride == 0 {
+        return;
+    }
+    let art = &mut sheet.data[pad * stride..rows * stride];
+    let n = rows - pad;
+    for y in 0..n / 2 {
+        let (a, b) = art.split_at_mut((n - 1 - y) * stride);
+        a[y * stride..(y + 1) * stride].swap_with_slice(&mut b[..stride]);
+    }
 }
 
 /// What a print will do, shown before anything moves.
@@ -453,6 +530,8 @@ pub struct Plan {
     pub gap_mm: f64,
     /// Drops in the composed job, by channel and size (ink estimate).
     pub drops: crate::cost::Drops,
+    /// The print mode (resolution and passes).
+    pub mode: PrintMode,
 }
 
 impl Plan {
@@ -485,12 +564,14 @@ impl Plan {
             auto_cut: false,
             gap_mm: 0.0,
             drops: Default::default(),
+            mode: PrintMode::default(),
         }
     }
 
     /// The weave these passes were made with.
     pub fn weave(&self) -> WeaveParams {
         WeaveParams::new(self.feather, self.white_volume, self.direction)
+            .with_mode(self.mode)
             .with_speed(self.speed)
             .with_home_adjust(self.home_adjust)
     }
@@ -531,6 +612,7 @@ pub fn nozzle_check_job() -> Prepared {
         auto_cut: false,
         gap_mm: 0.0,
         drops: Default::default(),
+        mode: PrintMode::default(),
     };
     Prepared {
         source: Source::Ready { bufs: vec![buf] },
@@ -573,6 +655,7 @@ pub fn align_test_job(speed: PrintSpeed, current: i32) -> Prepared {
         auto_cut: false,
         gap_mm: 0.0,
         drops: Default::default(),
+        mode: PrintMode::default(),
     };
     Prepared {
         source: Source::Ready {
@@ -674,8 +757,11 @@ pub fn weave_sheet(
     let weave: WeaveParams = weave.into();
     let white_volume = weave.white;
     let limits = print_limits(max_travel);
+    // The art keeps its place across the sheet: its first column fires
+    // `left` columns (= counts) past the print start.
+    let origin = origin + sheet.left as i32;
     let header = sheet.header;
-    shift_channel_up(&header, &mut sheet.data, W, DEFAULT_WHITE_SHIFT_ROWS);
+    shift_channel_up(&header, &mut sheet.data, W, white_shift_rows(weave.mode));
     let job = Job {
         header,
         data: &sheet.data,
@@ -722,7 +808,7 @@ pub fn weave_sheet(
         est_secs: geometry.len() as f64 * secs_per_pass_at(weave.direction, weave.speed)
             + SETUP_SECS,
         film_mm: feeds.iter().map(|&f| f as f64).sum::<f64>() / Y_STEPS_PER_MM,
-        print_mm: mm(header.rows, DPI_Y),
+        print_mm: mm(header.rows, header.dpi_y),
         ink_width_mm: mm(xmax + 1, DPI_X),
         min_target: if geometry.is_empty() { 0 } else { lo },
         max_target: if geometry.is_empty() { 0 } else { hi },
@@ -742,15 +828,48 @@ pub fn weave_sheet(
         auto_cut: false,
         gap_mm: 0.0,
         drops: crate::cost::Drops::count(&header, &sheet.data),
+        mode: weave.mode,
     };
     let limit = limits.max_target;
+    // Ink past the film's edges was clipped when the sheet was composed:
+    // say so, per design.
+    for (name, cols) in &sheet.overruns {
+        plan.warnings.push(format!(
+            "{name} runs {:.2} in past the film edge; that part won't print.",
+            *cols as f64 / DPI_X as f64
+        ));
+    }
     if geometry.is_empty() {
         plan.blocker = Some("Nothing to print: the weave produced no passes.".into());
+    } else if hi > limit && sheet.left > 0 && hi - sheet.left as i32 <= limit {
+        // It would fit nearer the home end: say how far to move it.
+        let over = hi - limit;
+        let name = sheet
+            .extents
+            .iter()
+            .max_by_key(|e| e.2)
+            .map(|e| e.0.clone())
+            .filter(|n| !n.is_empty())
+            .map_or("The artwork".to_string(), |n| format!("“{n}”"));
+        // Measuring may allow more (the default travel is a safe guess).
+        let measure = if limit < opendtf_protocol::motion::TRAVEL_CEILING {
+            ", or measure your carriage travel (Settings › Printers › Calibration › Measure…)"
+        } else {
+            ""
+        };
+        crate::support::info(format!(
+            "far edge: {name} needs carriage target {hi}, limit {limit}"
+        ));
+        plan.blocker = Some(format!(
+            "Too close to the far edge for this printer: move {name} {:.2} in toward the \
+             home side{measure}.",
+            over as f64 / 720.0
+        ));
     } else if hi > limit || lo < limits.min_target {
         // Toward-home pre-roll = X1 + origin + 574 + 850, so X1 ≤ limit − that.
         let max_mm = mm((limit - origin - 574 - 850).max(0) as u32, DPI_X);
         let calibrate = if limit < opendtf_protocol::motion::TRAVEL_CEILING {
-            " (this printer's carriage travel: Settings › Calibration › Measure…)"
+            " (this printer's carriage travel: Settings › Printers › Calibration › Measure…)"
         } else {
             ""
         };
@@ -758,7 +877,7 @@ pub fn weave_sheet(
             "Too wide to print: the artwork spans {:.0} mm across the film, which needs \
              carriage target {hi} (limit {limit}{calibrate}). At this margin about \
              {max_mm:.0} mm can print: narrow the artwork, lower the print start, or \
-             measure the travel in Settings › Calibration.",
+             measure the travel in Settings › Printers › Calibration.",
             plan.ink_width_mm,
         ));
     } else if let Some(k) = feeds
@@ -827,12 +946,13 @@ pub fn prepare_with(
     max_travel: i32,
 ) -> Result<Prepared, String> {
     let origin = opendtf_protocol::pass::margin_mm_to_origin(margin_mm as f64);
-    Ok(weave_sheet(
-        compose_sheet(items, roll_mm, mirror)?,
-        origin,
-        weave,
-        max_travel,
-    ))
+    let weave = weave.into();
+    let rotate = weave.model.image_rotation() == 180;
+    let mut sheet = compose_sheet_with(items, roll_mm, mirror, rotate, weave.mode)?;
+    if rotate {
+        rows_bottom_first(&mut sheet);
+    }
+    Ok(weave_sheet(sheet, origin, weave, max_travel))
 }
 
 // ── the print job ──────────────────────────────────────────────────────
@@ -922,6 +1042,23 @@ fn with_model<T>(f: impl FnOnce(&Mutex<Option<opendtf_protocol::model::PrinterMo
 }
 
 pub fn set_model(m: Option<opendtf_protocol::model::PrinterModel>) {
+    // The chosen printer's travel and feed calibration (printer.toml); a
+    // pre-1.12 file's computer-wide values become this printer's. Never in
+    // tests (they'd write the real file).
+    #[cfg(not(test))]
+    if let Some(m) = m {
+        opendtf_protocol::profile::select(m.key());
+        if let Some(path) = PrinterProfile::default_path() {
+            match opendtf_protocol::profile::migrate_to(&path, m.key()) {
+                Ok(true) => crate::support::info(format!(
+                    "printer.toml: the saved travel and feed calibration are now the {}'s",
+                    m.label()
+                )),
+                Ok(false) => {}
+                Err(e) => crate::support::info(format!("printer.toml not migrated: {e}")),
+            }
+        }
+    }
     with_model(|w| {
         if let Ok(mut w) = w.lock() {
             *w = m;
@@ -979,6 +1116,8 @@ pub fn start(prep: Prepared, wake: Option<rune::Waker>) -> Result<Arc<Mutex<Prog
         |p, line| {
             if let Some(k) = pass_done(line) {
                 p.done = k;
+                // Each pass's line (its timing) goes to the support log.
+                crate::support::info(line.trim());
             }
         },
         move |log, ctl| {
@@ -2048,6 +2187,7 @@ mod tests {
                 width_mm: w_mm,
                 ..Default::default()
             },
+            name: String::new(),
         }
     }
 
@@ -2084,10 +2224,11 @@ mod tests {
         let h = sheet.header;
         let px = |mm: f32| mm_px(mm, DPI_X) as u32;
         let py = |mm: f32| mm_px(mm, DPI_Y) as u32;
-        // Cropped across the film like Colorbox: x = 0 is A's left edge (5 mm
-        // in on the sheet); width reaches B's right edge. Rows = A's top ..
-        // B's bottom + 12 pad.
+        // The job starts at A's left edge (5 mm in on the sheet: `left`, added
+        // to the print origin, so A prints 5 mm past the print start); width
+        // reaches B's right edge. Rows = A's top .. B's bottom + 12 pad.
         let l = px(5.0);
+        assert_eq!(sheet.left, l);
         assert_eq!(h.width_px, px(30.0) + px(10.0) - l);
         let pad = DEFAULT_WHITE_SHIFT_ROWS;
         assert_eq!(h.rows, py(15.0) + py(10.0) - py(8.0) + pad);
@@ -2101,26 +2242,18 @@ mod tests {
         let w_b = cols(&h, &sheet.data, W, b_rows.clone()).unwrap();
         assert_eq!(w_b, (px(30.0) - l, px(30.0) - l + px(10.0) - 1));
         // Black ink sits inside each rect, close to its edges.
-        let k_b = cols(&h, &sheet.data, 0, b_rows).unwrap();
+        let k_b = cols(&h, &sheet.data, 0, b_rows.clone()).unwrap();
         assert!(k_b.0 >= px(30.0) - l && k_b.0 < px(30.0) - l + 8, "{k_b:?}");
         assert!(k_b.1 < px(40.0) - l && k_b.1 + 8 > px(40.0) - l, "{k_b:?}");
         let (k0, _) = inked_rows(&h, &sheet.data, 0);
         assert!(k0 >= pad && k0 < pad + 8);
 
-        // Mirrored: the same rects, reflected about the roll.
+        // Mirrored: each design flipped in its own box, the layout kept:
+        // the same rects at the same place, the same left offset.
         let m = compose_sheet(&items, 100.0, true).unwrap();
-        // Mirrored: B (furthest right on the sheet) now starts the job.
-        // (±1 column from mm→px rounding of the reflected edges.)
-        assert!(
-            m.header.width_px.abs_diff(px(40.0) - px(5.0)) <= 1,
-            "{}",
-            m.header.width_px
-        );
-        let w_bm = cols(&m.header, &m.data, W, h.rows - 50..h.rows).unwrap();
-        assert!(
-            w_bm.0 <= 1 && (w_bm.1 - w_bm.0 + 1).abs_diff(px(10.0)) <= 1,
-            "{w_bm:?}"
-        );
+        assert_eq!((m.header.width_px, m.left), (h.width_px, l));
+        let w_bm = cols(&m.header, &m.data, W, b_rows.clone()).unwrap();
+        assert_eq!(w_bm, w_b, "B's white stays in its box");
 
         // Shift + weave: W moves up by 12 rows, color stays; passes exist.
         let mut shifted = sheet.data.clone();
@@ -2160,7 +2293,9 @@ mod tests {
         let enc: Vec<(u32, Pass)> = weave::encode_with(&job, WhiteVolume::Normal)
             .into_iter()
             .map(|mut p| {
-                p.pass.origin = opendtf_protocol::pass::DEFAULT_ORIGIN;
+                // The art keeps its place: item A's left edge, 5 mm in from
+                // the sheet's home edge, fires 5 mm past the print start.
+                p.pass.origin = opendtf_protocol::pass::DEFAULT_ORIGIN + mm_px(5.0, DPI_X) as i32;
                 (p.n, p.pass)
             })
             .collect();
@@ -2292,12 +2427,164 @@ mod tests {
     }
 
     #[test]
-    fn mapping_flips_only_when_mirrored() {
-        assert_eq!(sheet_x_to_job_x(0, 100, false), 0);
-        assert_eq!(sheet_x_to_job_x(0, 100, true), 99);
-        assert_eq!(sheet_x_to_job_x(99, 100, true), 0);
-        assert_eq!(home_side(false), "left");
-        assert_eq!(home_side(true), "right");
+    fn the_home_end_is_the_sheets_left_edge() {
+        assert_eq!(home_side(), "left");
+    }
+
+    /// Art with black in its top-left quarter only, and a thin cyan line
+    /// down its right edge (so the job's rows span the whole box).
+    fn corner_art() -> Arc<RgbaImage> {
+        Arc::new(RgbaImage::from_fn(80, 80, |x, y| {
+            if x < 40 && y < 40 {
+                Rgba([0, 0, 0, 255])
+            } else if x >= 78 {
+                Rgba([0, 255, 255, 255])
+            } else {
+                Rgba([0, 0, 0, 0])
+            }
+        }))
+    }
+
+    /// Where most of the K ink of a composed sheet sits in the job's box:
+    /// ("left" | "right", "top" | "bottom"), from the mean of its dots.
+    fn ink_corner(sheet: &SheetJob) -> (&'static str, &'static str) {
+        let h = sheet.header;
+        let pad = DEFAULT_WHITE_SHIFT_ROWS;
+        let job = Job {
+            header: h,
+            data: &sheet.data,
+        };
+        let (mut n, mut sx, mut sy) = (0u64, 0u64, 0u64);
+        for y in pad..h.rows {
+            for (bi, &byte) in job.row(0, y).iter().enumerate() {
+                for k in 0..4u32 {
+                    if (byte >> (6 - 2 * k)) & 3 != 0 {
+                        n += 1;
+                        sx += bi as u64 * 4 + k as u64;
+                        sy += (y - pad) as u64;
+                    }
+                }
+            }
+        }
+        assert!(n > 0, "no K ink");
+        let (mx, my) = (sx / n, sy / n);
+        let x = if mx < h.width_px as u64 / 2 {
+            "left"
+        } else {
+            "right"
+        };
+        let y = if my < (h.rows - pad) as u64 / 2 {
+            "top"
+        } else {
+            "bottom"
+        };
+        (x, y)
+    }
+
+    /// Mirror flips each design in its own box (Colorbox): the layout
+    /// stays, the corner moves to the other side. The original M1630's
+    /// half-turned frame also turns each design in place and prints the
+    /// sheet bottom-first (Ben's F test: unmirrored, an F came out turned
+    /// half a turn; mirrored, flipped top to bottom).
+    #[test]
+    fn each_design_is_mirrored_and_turned_in_its_own_box() {
+        let it = item(corner_art(), 60.0, 0.0, 40.0);
+        let at = |mirror, rotate| {
+            let mut sheet = compose_sheet_with(
+                std::slice::from_ref(&it),
+                330.2,
+                mirror,
+                rotate,
+                PrintMode::default(),
+            )
+            .unwrap();
+            if rotate {
+                rows_bottom_first(&mut sheet);
+            }
+            (sheet.left, ink_corner(&sheet))
+        };
+        let left = mm_px(60.0, DPI_X) as u32;
+        // The Pro.
+        assert_eq!(at(false, false), (left, ("left", "top")), "as on screen");
+        assert_eq!(
+            at(true, false),
+            (left, ("right", "top")),
+            "mirrored in place"
+        );
+        // The original M1630: turned half a turn on top of the mirror.
+        assert_eq!(at(false, true), (left, ("right", "bottom")), "turned");
+        assert_eq!(
+            at(true, true),
+            (left, ("left", "bottom")),
+            "flipped top to bottom"
+        );
+    }
+
+    /// A design centered on the 13 in roll prints centered on the film:
+    /// its middle column fires at the print start + half the roll, on the
+    /// Pro and the original, mirrored or not.
+    #[test]
+    fn a_centered_design_prints_centered() {
+        use opendtf_protocol::model::PrinterModel::{Original, Pro};
+        let roll = 330.2;
+        let w = 50.8;
+        let it = item(corner_art(), (roll - w) / 2.0, 5.0, w);
+        for model in [Pro, Original] {
+            for mirror in [false, true] {
+                let weave = WeaveParams::white(WhiteVolume::Normal).with_model(model);
+                let prep = prepare_with(
+                    std::slice::from_ref(&it),
+                    roll,
+                    mirror,
+                    105.0,
+                    weave,
+                    13_900,
+                )
+                .unwrap();
+                assert!(prep.plan.printable(), "{:?}", prep.plan.blocker);
+                let origin =
+                    opendtf_protocol::pass::margin_mm_to_origin(105.0) + model.origin_offset();
+                let p = prep.passes.iter().find(|g| g.1.columns() > 0).unwrap().1;
+                let mid = p.print_origin() as f64 + mm_px(w, DPI_X) as f64 / 2.0;
+                let want = origin as f64 + mm_px(roll, DPI_X) as f64 / 2.0;
+                assert!(
+                    (mid - want).abs() <= 1.0,
+                    "{model:?} mirror {mirror}: {mid} vs {want}"
+                );
+            }
+        }
+    }
+
+    /// Past the reachable travel, the print is refused with a message that
+    /// names the item and says how far to move it: never shifted or clamped.
+    /// (The 2026-12-18 case: a 12.5 in photo that needed 13 605 counts.)
+    #[test]
+    fn a_design_past_the_far_edge_is_refused_with_how_far_to_move_it() {
+        // Its home-ward pre-roll: left + 13 621 counts (the pass's own math).
+        let left = 13_605 - 13_621 + 207;
+        let mut it = item(corner_art(), left as f32 / 720.0 * 25.4, 0.0, 12.5 * 25.4);
+        it.image = Arc::new(RgbaImage::from_pixel(250, 50, Rgba([0, 0, 0, 255])));
+        it.h_mm = it.w_mm / 5.0;
+        it.name = "photo.jpg".into();
+        let prep = prepare_with(&[it], 330.2, false, 105.0, WhiteVolume::Normal, 13_600).unwrap();
+        assert!(
+            (13_605..=13_606).contains(&prep.plan.max_target),
+            "{}",
+            prep.plan.max_target
+        );
+        assert!(!prep.plan.printable());
+        let b = prep.plan.blocker.expect("refused");
+        assert!(
+            b.starts_with("Too close to the far edge for this printer: move “photo.jpg”"),
+            "{b}"
+        );
+        assert!(
+            b.contains(
+                "move “photo.jpg” 0.01 in toward the home side, or measure your \
+                 carriage travel (Settings › Printers › Calibration › Measure…)."
+            ),
+            "{b}"
+        );
     }
 
     #[test]
@@ -2601,11 +2888,254 @@ mod tests {
     /// Hashes of [`sheet_output_is_locked`]: the composed sheet (header +
     /// data) and the woven passes at normal and double white. Locked before
     /// the RIP was parallelized: print output must stay byte-identical.
+    ///
+    /// 1.11.2: mirror flips each design in its own box (as Colorbox does)
+    /// instead of the whole sheet, so this mirrored sheet's hashes are new
+    /// (they were 0xfe98_17cd_b7b2_083a, 0xa817_8313_436f_7343,
+    /// 0xdb60_6d80_2c46_0631). [`SHEET_UNMIRRORED`] pins mirror off, which
+    /// didn't change.
     const SHEET_LOCKED: [u64; 3] = [
-        0xfe98_17cd_b7b2_083a,
-        0xa817_8313_436f_7343,
-        0xdb60_6d80_2c46_0631,
+        0xdca2_e44b_9400_7843,
+        0x0213_0af7_2610_c63a,
+        0x8af6_c31e_a9fa_500a,
     ];
+
+    /// The same sheet composed with mirror off, from before 1.11.2.
+    const SHEET_UNMIRRORED: u64 = 0x3466_c8ee_87ea_e408;
+
+    /// Encoder count of the last drop the K row fires in a prepared job
+    /// (away passes; K fires job column c at the pass's print origin + c,
+    /// the other rows `ROW_OFFSET[r]` later, so a logged fire window ends
+    /// at that drop + 1 + SPAN (562) plus the pass's padding E).
+    fn last_k_drop(prep: &Prepared) -> i32 {
+        prep.passes
+            .iter()
+            .map(|(_, p)| p)
+            .filter(|p| p.direction == opendtf_protocol::motion::Direction::Away)
+            .map(|p| p.print_origin() + p.x1 as i32 - weave::E as i32 - 1)
+            .max()
+            .unwrap()
+    }
+
+    /// The owner's 2026-12-27 test (log 23:06:06Z / 23:06:52Z): a 13 in
+    /// roll, print start 105 mm, the same 70.6 mm design (2.5 mm of
+    /// transparent margin at the far side, 1.1 mm at the near side) aligned
+    /// left, then right. The job keeps every drop on the sheet: the
+    /// right-aligned design's last column is origin + 9 360 − 66 − 1 (its
+    /// own margin), and its window ends SPAN + 2 + E past that, which is where
+    /// the logged 12 850 came from. The ink past the film edge on the
+    /// printer was an offset between the print start and the film edge,
+    /// not ink past the sheet.
+    #[test]
+    fn the_owners_right_aligned_design_stays_on_the_sheet() {
+        let mut img = RgbaImage::new(2001, 300);
+        for (x, _, p) in img.enumerate_pixels_mut() {
+            if (32..2001 - 66).contains(&x) {
+                *p = Rgba([20, 120, 220, 255]);
+            }
+        }
+        let img = Arc::new(img);
+        let w_mm = 2001.0 / 720.0 * 25.4;
+        let roll = 330.2;
+        let run = |x_mm: f32| {
+            let mut it = item(img.clone(), x_mm, 0.0, w_mm);
+            it.name = "design.png".into();
+            prepare_with(&[it], roll, false, 105.0, WhiteVolume::Normal, 13_900).unwrap()
+        };
+        let left = run(0.0);
+        let first = left
+            .passes
+            .iter()
+            .map(|(_, p)| p.fire_start())
+            .min()
+            .unwrap();
+        assert_eq!(first, 2976 + 32 / 16 * 16, "job 1 starts at its ink");
+        let right = run(roll - w_mm);
+        assert!(
+            right
+                .plan
+                .warnings
+                .iter()
+                .all(|w| !w.contains("past the film edge"))
+        );
+        // Its window's last column (rounded up to 16 columns at most): on
+        // the sheet, never past origin + 9 360 − 1.
+        let last = last_k_drop(&right);
+        assert!(
+            (2976 + 9360 - 66 - 1..2976 + 9360 - 66 - 1 + 16).contains(&last),
+            "{last}"
+        );
+        assert!(last <= 2976 + 9359);
+        let end = right
+            .passes
+            .iter()
+            .filter(|(_, p)| p.direction == opendtf_protocol::motion::Direction::Away)
+            .map(|(_, p)| p.fire_end())
+            .max()
+            .unwrap();
+        assert_eq!(
+            end - last_k_drop(&right),
+            1 + opendtf_protocol::pass::SPAN as i32 + weave::E as i32 + 1
+        );
+    }
+
+    /// A right-aligned design whose ink reaches its box edge: its last drop
+    /// is the sheet's last column, origin + sheet width − 1, mirrored or not.
+    #[test]
+    fn a_right_aligned_designs_last_drop_is_the_sheets_last_column() {
+        let img = Arc::new(RgbaImage::from_pixel(300, 100, Rgba([0, 0, 0, 255])));
+        let w_mm = 300.0 / 720.0 * 25.4;
+        for mirror in [false, true] {
+            for roll in [330.2f32, 300.0] {
+                let it = item(img.clone(), roll - w_mm, 0.0, w_mm);
+                let prep =
+                    prepare_with(&[it], roll, mirror, 105.0, WhiteVolume::Normal, 13_900).unwrap();
+                let sheet_w = mm_px(roll, DPI_X) as i32;
+                assert_eq!(
+                    last_k_drop(&prep),
+                    2976 + sheet_w - 1,
+                    "roll {roll} mirror {mirror}"
+                );
+            }
+        }
+    }
+
+    /// At 1080 the designs keep their places along the film: the second
+    /// one's ink starts at its own y, in 1080 rows.
+    #[test]
+    fn designs_keep_their_places_along_the_film_at_1080() {
+        use opendtf_protocol::mode::ML_720X1080;
+        let img = Arc::new(RgbaImage::from_pixel(72, 72, Rgba([0, 0, 0, 255])));
+        let items = [
+            item(img.clone(), 0.0, 0.0, 2.54),
+            item(img, 0.0, 25.4, 2.54),
+        ];
+        let sheet = compose_sheet_with(&items, 100.0, false, false, ML_720X1080).unwrap();
+        let h = sheet.header;
+        let pad = white_shift_rows(ML_720X1080) as usize;
+        let stride = (h.row_bytes * h.channels) as usize;
+        let inked = |y: usize| {
+            sheet.data[y * stride..(y + 1) * stride]
+                .iter()
+                .any(|&b| b != 0)
+        };
+        let rows: Vec<usize> = (0..h.rows as usize).filter(|&y| inked(y)).collect();
+        // 0.1 in tall (108 rows) at 0 and at 1 in (row 1080), after the pad.
+        assert_eq!(rows.first(), Some(&pad));
+        assert!(
+            rows.contains(&(pad + 1080)) && !rows.contains(&(pad + 1079)),
+            "{:?}",
+            &rows[100..112]
+        );
+        assert_eq!(h.rows as usize, pad + 1080 + 108);
+    }
+
+    /// Art past either film edge is clipped there (never moved to fit, never
+    /// printed past the film), and Preflight says how far it runs over.
+    #[test]
+    fn art_past_the_film_edge_is_clipped_and_named() {
+        let img = Arc::new(RgbaImage::from_pixel(720, 100, Rgba([0, 0, 0, 255])));
+        let w_mm = 25.4;
+        let roll = 100.0;
+        let sheet_w = mm_px(roll, DPI_X) as i32;
+        // 0.55 in past the far edge.
+        let mut it = item(img.clone(), roll - w_mm + 0.55 * 25.4, 0.0, w_mm);
+        it.name = "logo.png".into();
+        let prep = prepare_with(&[it], roll, true, 105.0, WhiteVolume::Normal, 13_900).unwrap();
+        assert_eq!(last_k_drop(&prep), 2976 + sheet_w - 1);
+        assert!(
+            prep.plan
+                .warnings
+                .iter()
+                .any(|w| w == "“logo.png” runs 0.55 in past the film edge; that part won't print."),
+            "{:?}",
+            prep.plan.warnings
+        );
+        // Hanging off the home-side edge: clipped at column 0, not shifted.
+        let mut it = item(img.clone(), -0.25 * 25.4, 0.0, w_mm);
+        it.name = "left.png".into();
+        let prep = prepare_with(&[it], roll, false, 105.0, WhiteVolume::Normal, 13_900).unwrap();
+        let first = prep
+            .passes
+            .iter()
+            .map(|(_, p)| p.fire_start())
+            .filter(|_| true)
+            .min()
+            .unwrap();
+        assert_eq!(first, 2976);
+        assert_eq!(last_k_drop(&prep), 2976 + 540 - 1, "0.75 in of it prints");
+        assert!(
+            prep.plan
+                .warnings
+                .iter()
+                .any(|w| w.contains("“left.png” runs 0.25 in past the film edge"))
+        );
+    }
+
+    /// A 720 × 1080 sheet prints end to end on the simulated printer, for
+    /// the Pro and the original: a 6-pass job, the white shift the same
+    /// distance (9 rows), the captured feeds, nothing outside the limits,
+    /// pump off at the end.
+    #[test]
+    fn a_1080_sheet_prints_safely_with_the_captured_feeds() {
+        use opendtf_protocol::mode::{ML_720X1080, ML_720X1440};
+        use opendtf_protocol::model::PrinterModel;
+        use opendtf_usb::sim_wire::sim_printer;
+        assert_eq!(white_shift_rows(ML_720X1080), 9);
+        assert_eq!(white_shift_rows(ML_720X1440), 12);
+        for model in [PrinterModel::Pro, PrinterModel::Original] {
+            let weave = WeaveParams::white(WhiteVolume::Normal)
+                .with_model(model)
+                .with_mode(ML_720X1080);
+            let items = golden_items();
+            let prep = prepare_with(&items, 100.0, true, 105.0, weave, 13_000).unwrap();
+            assert!(prep.plan.printable(), "{:?}", prep.plan.blocker);
+            assert_eq!(prep.plan.mode, ML_720X1080);
+            if let Source::Sheet { header, .. } = &prep.source {
+                assert_eq!((header.dpi_y, header.passes), (1080, 6));
+            } else {
+                panic!("a sheet");
+            }
+            // The same items at 1440 make about 4/3 the rows: more passes.
+            let p1440 = prepare_with(
+                &items,
+                100.0,
+                true,
+                105.0,
+                weave.with_mode(ML_720X1440),
+                13_000,
+            )
+            .unwrap();
+            assert!(
+                p1440.plan.passes > prep.plan.passes,
+                "{} vs {}",
+                p1440.plan.passes,
+                prep.plan.passes
+            );
+            let (mut p, sim) = sim_printer(13_000);
+            p.set_model(model);
+            sim.lock().unwrap().model = model;
+            let mut log = |_: &str| {};
+            run_on(&mut p, &prep, &mut log, &JobControl::new()).unwrap();
+            drop(p);
+            let s = sim.lock().unwrap();
+            assert!(s.violations.is_empty(), "{model:?}: {:?}", s.violations);
+            assert!(!s.pump_on(), "pump off");
+            assert_eq!(s.passes_done.len(), prep.plan.passes);
+            let feeds: Vec<u32> = s.feeds.iter().copied().filter(|&f| f > 0).collect();
+            if model == PrinterModel::Pro {
+                // Colorbox's SML720x1080 job (capture 019).
+                let cycle = [248u32, 250, 250, 248, 250, 210];
+                assert!(
+                    feeds
+                        .windows(6)
+                        .any(|w| { (0..6).any(|k| (0..6).all(|i| w[i] == cycle[(i + k) % 6])) }),
+                    "{feeds:?}"
+                );
+            }
+            assert!(feeds.iter().all(|&f| f <= 260), "{model:?}: {feeds:?}");
+        }
+    }
 
     /// The composed sheet and its woven passes stay byte-identical.
     #[test]
@@ -2636,5 +3166,8 @@ mod tests {
             woven(WhiteVolume::Double),
         ];
         assert_eq!(got, SHEET_LOCKED, "print output changed: {got:#018x?}");
+        let plain = compose_sheet(&items, 100.0, false).unwrap();
+        let plain_hash = fnv(fnv(seed, &plain.header.encode()), &plain.data);
+        assert_eq!(plain_hash, SHEET_UNMIRRORED, "{plain_hash:#018x}");
     }
 }

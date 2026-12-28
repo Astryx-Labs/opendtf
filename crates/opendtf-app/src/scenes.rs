@@ -36,6 +36,23 @@ fn scene_sheet(s: &mut State) {
     s.select(Some(0));
 }
 
+/// The canvas as the film: Ride Local (8.5 in) aligned left at the print
+/// start, the shaded film guard on the left, the whole film fitted.
+/// `short`: a 150 mm print start, so the carriage can't reach the film's far
+/// edge (the Out of reach strip).
+fn scene_film_edge(s: &mut State, short: bool) {
+    s.set_printer_model(opendtf_protocol::model::PrinterModel::Pro);
+    one_design_sheet(s, "ride-local", 8.5);
+    if short {
+        s.set_print(|p| p.margin_mm = 150.0);
+    }
+    s.select_all();
+    s.align(crate::Align::Left);
+    s.align(crate::Align::Top);
+    s.select(None);
+    s.zoom_fit();
+}
+
 /// Headless: render every item's preview synchronously.
 pub fn render_all_now(s: &mut State) {
     for it in &mut s.items {
@@ -680,7 +697,7 @@ fn scene_small_sheet(s: &mut State) {
         root.join("gradient-circle.png"),
         root.join("patches-kcmyrgw-1cm.png"),
     ]);
-    let home_right = print::home_side(s.print.mirror) == "right";
+    let home_right = print::home_side() == "right";
     let roll = s.roll_mm;
     let (w0, w1) = (30.0, 32.0);
     s.items[0].w_mm = w0;
@@ -797,6 +814,35 @@ fn scene_prefs_profile_details(s: &mut State) {
 /// Headless: Settings › Printers, the Epson's Details… sheet.
 fn scene_prefs_system_printer_edit(s: &mut State) {
     scene_prefs_system_printer(s);
+    s.prefs.sys_edit = Some(0);
+}
+
+/// Headless: the Epson's Details… sheet with its driver's settings read
+/// (made up from the ET-2800's Epson driver: paper type, quality, color
+/// adjustment, Show all…).
+fn scene_prefs_system_printer_driver(s: &mut State) {
+    scene_prefs_system_printer(s);
+    s.sys.drivers.insert(
+        "EPSON_ET_2800_Series".into(),
+        Ok(crate::sysprint::fake_epson_driver()),
+    );
+    s.prefs.sys_edit = Some(0);
+}
+
+/// Headless: the Epson's Show all… list.
+fn scene_prefs_system_printer_driver_all(s: &mut State) {
+    scene_prefs_system_printer_driver(s);
+    s.sys.driver_all = true;
+}
+
+/// Headless: the Details… sheet as Windows shows it (paper type and
+/// quality from the DEVMODE, the driver's own window).
+fn scene_prefs_system_printer_driver_windows(s: &mut State) {
+    scene_prefs_system_printer(s);
+    s.sys.drivers.insert(
+        "EPSON_ET_2800_Series".into(),
+        Ok(crate::sysprint::fake_windows_driver()),
+    );
     s.prefs.sys_edit = Some(0);
 }
 
@@ -1754,6 +1800,18 @@ pub const SCENES: &[Scene] = &[
     ("prefs-profile-details", scene_prefs_profile_details),
     ("prefs-system-printer-edit", scene_prefs_system_printer_edit),
     ("prefs-printers-empty", scene_prefs_printers_empty),
+    (
+        "prefs-system-printer-driver",
+        scene_prefs_system_printer_driver,
+    ),
+    (
+        "prefs-system-printer-driver-all",
+        scene_prefs_system_printer_driver_all,
+    ),
+    (
+        "prefs-system-printer-driver-windows",
+        scene_prefs_system_printer_driver_windows,
+    ),
     ("prefs-profile-change", scene_prefs_profile_change),
     ("print-confirm-double", scene_print_confirm_double),
     ("print-confirm-fine", scene_print_confirm_fine),
@@ -1912,6 +1970,8 @@ pub const SCENES: &[Scene] = &[
     ("prefs-calibration", |s| {
         prefs_page(s, crate::prefs::Page::Calibration)
     }),
+    ("film-guard", |s| scene_film_edge(s, false)),
+    ("out-of-reach", |s| scene_film_edge(s, true)),
     ("prefs-maintenance", |s| {
         prefs_page(s, crate::prefs::Page::Maintenance)
     }),
@@ -2314,10 +2374,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.11.1");
+    s.scene_version = Some("1.12.0");
     let r = crate::update::Release {
-        tag: "v1.11.2".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.11.2".into(),
+        tag: "v1.13.0".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.13.0".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2338,13 +2398,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.11.2 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.13.0 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.11.2 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.13.0 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2491,18 +2551,18 @@ fn scene_whats_new_ahead(s: &mut State) {
     }
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.11.2".
+/// The first launch after an update: "What's new in OpenDTF 1.13.0".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.11.2".into(),
-        from: "1.11.1".into(),
+        version: "1.13.0".into(),
+        from: "1.12.0".into(),
         notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.11.1...v1.11.2"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.12.0...v1.13.0"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.11.2".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.13.0".into(),
         ahead: false,
     });
 }

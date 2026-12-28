@@ -111,6 +111,28 @@ pub fn builtin_with(white: crate::maint::WhiteTiming) -> Script {
     opendtf_protocol::startup_m1630::script_with(white)
 }
 
+/// [`builtin_with`] for `model`: its white-ink circulation kept off when its
+/// profile says so ([`opendtf_protocol::model::PrinterModel::white_circulation`]).
+pub fn builtin_for(
+    model: opendtf_protocol::model::PrinterModel,
+    white: crate::maint::WhiteTiming,
+) -> Script {
+    opendtf_protocol::startup_m1630::script_for(white, model.white_circulation())
+}
+
+/// [`builtin_fast_with`] for `model` (see [`builtin_for`]).
+pub fn builtin_fast_for(
+    model: opendtf_protocol::model::PrinterModel,
+    bytes_per_transfer: usize,
+    white: crate::maint::WhiteTiming,
+) -> Script {
+    opendtf_protocol::startup_m1630::script_fast_for(
+        bytes_per_transfer,
+        white,
+        model.white_circulation(),
+    )
+}
+
 /// The fast built-in start-up: the waveform bytes packed
 /// `bytes_per_transfer` to a transfer (write, address and read-back of each
 /// byte together), everything else as [`builtin`]. Run it with

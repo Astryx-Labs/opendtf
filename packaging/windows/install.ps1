@@ -194,7 +194,7 @@ if (Test-Path $restore) {
                 $driverNote = "The printer couldn't be switched back to the Lancelot driver (code $code). $said".Trim()
             }
         } else {
-            $driverNote = "The printer still uses OpenDTF's driver, so Colorbox can't print. To give it back to the Lancelot driver, reinstall OpenDTF and use Settings > Printer > Connection > Switch back to Lancelot, or run driver\restore-vendor-driver.ps1 from the OpenDTF Windows zip."
+            $driverNote = "The printer still uses OpenDTF's driver, so Colorbox can't print. To switch back, run driver\restore-vendor-driver.ps1 from the OpenDTF Windows zip."
         }
     }
 }
@@ -272,10 +272,8 @@ if ($DesignOnly) {
     Write-FirstRun $false $null
 } elseif (-not $NoDriver -and (Test-Path $drvScript)) {
     Say ''
-    Say 'OpenDTF can drive the Lancelot M1630 Pro and the original M1630 (alpha) directly.'
-    Say 'If you only design and export files for another printer or a transfer vendor,'
-    Say 'choose 3: no printer driver is installed and OpenDTF hides its printer tools'
-    Say '(turn them on later in Settings > Printer tools).'
+    Say 'Only design and export files? Choose 3: no driver is installed and the printer'
+    Say 'tools are hidden (turn them on later in Settings > General > Printer tools).'
     $model = AskPrinter
     $prints = [bool]$model
     Write-FirstRun $prints $model
@@ -284,35 +282,33 @@ if ($DesignOnly) {
     } elseif ($model -eq 'm1630') {
         Say 'OpenDTF is set up for the original M1630 (alpha). It has printed on a real'
         Say 'M1630, but print position, Measure... and color still need work.'
-        Say 'Measure its carriage travel first: Settings > Printer > Calibration > Measure...'
+        Say 'Run Settings > Printers > Calibration > Measure... first.'
     }
 }
 if ($prints) {
     Say ''
-    Say 'OpenDTF needs the printer''s USB driver (WinUSB, part of Windows). Installing it'
-    Say 'switches the printer from the Lancelot driver to OpenDTF''s, and asks for'
-    Say 'administrator rights once (close Colorbox first, or Windows asks for a restart).'
-    Say 'Colorbox can''t print until you switch back: OpenDTF'
-    Say 'Settings > Printer > Connection, or Start menu > Switch printer back to Lancelot driver.'
+    Say 'Installing OpenDTF''s USB driver switches the printer away from the Lancelot'
+    Say 'driver and asks for administrator rights once. Close Colorbox first.'
+    Say 'Colorbox can''t print until you switch back: Settings > Printers > M1630 > USB driver,'
+    Say 'or Start menu > Switch printer back to Lancelot driver.'
     & $ps -NoProfile -ExecutionPolicy Bypass -File $drvScript
     $drv = $LASTEXITCODE
     Say ''
     if ($drv -eq 0) {
         Say 'The printer now uses OpenDTF''s driver.'
     } elseif ($drv -eq 2) {
-        Say 'OpenDTF''s driver is installed, but the printer didn''t switch yet. Close Colorbox,'
-        Say 'then in OpenDTF use Settings > Printer > Connection > Use with OpenDTF.'
+        Say 'Driver installed, but the printer didn''t switch. Close Colorbox, then use'
+        Say 'Settings > Printers > M1630 > USB driver > Use with OpenDTF.'
     } elseif ($drv -eq 3) {
-        Say 'The printer driver wasn''t changed: Colorbox is still running. Close it, then in'
-        Say 'OpenDTF use Settings > Printer > Connection > Use with OpenDTF.'
+        Say 'Driver not changed: Colorbox is running. Close it, then use'
+        Say 'Settings > Printers > M1630 > USB driver > Use with OpenDTF.'
     } elseif ($drv -eq 4) {
-        Say 'OpenDTF''s driver is installed; it will be used when you plug in the printer. If'
-        Say 'OpenDTF can''t reach the printer, use Settings > Printer > Connection > Use with OpenDTF.'
+        Say 'Driver installed. It''s used when you plug in the printer.'
     } elseif ($drv -eq 1223) {
-        Say 'Windows didn''t get permission, so the printer driver wasn''t changed. Install it'
-        Say 'later with Start menu > Install OpenDTF printer driver.'
+        Say 'Windows didn''t get permission; the driver wasn''t changed. Install it later'
+        Say 'with Start menu > Install OpenDTF printer driver.'
     } else {
-        Say "The printer driver could not be installed (code $drv). Close Colorbox, plug in the"
+        Say "The driver couldn't be installed (code $drv). Close Colorbox, plug in the"
         Say 'printer, then try Start menu > Install OpenDTF printer driver.'
     }
 }

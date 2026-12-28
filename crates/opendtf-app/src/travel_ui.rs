@@ -142,10 +142,12 @@ impl State {
             self.travel_ui = None;
             return;
         };
-        let saved = PrinterProfile::default_path()
-            .ok_or_else(|| "no settings folder".to_string())
-            .and_then(|p| PrinterProfile { max_travel: m }.save_to(&p));
+        // This printer's (its feed calibration and other printers' values
+        // are kept).
+        let saved = PrinterProfile::update(|p| p.max_travel = m).map(|_| ());
         self.travel_ui = None;
+        // The printable width follows the travel.
+        self.refresh_roll();
         self.message = Some(match saved {
             Ok(()) => {
                 crate::support::info(format!("carriage travel: saved {m}"));
@@ -161,6 +163,44 @@ impl State {
     pub fn travel_close(&mut self) {
         if !matches!(self.travel_ui, Some(TravelUi::Running { .. })) {
             self.travel_ui = None;
+        }
+    }
+}
+
+impl State {
+    /// Settings › Printers › Calibration › Film edge to print start: tenths
+    /// of a mm on the printer profile's, saved in printer.toml for the
+    /// chosen printer. The canvas's guard strip and printable width follow.
+    pub fn set_film_edge_adjust(&mut self, tenths: i32) {
+        let m = opendtf_protocol::profile::FILM_EDGE_ADJUST_MAX;
+        let v = tenths.clamp(-m, m);
+        match PrinterProfile::update(|p| p.film_edge_adjust = v) {
+            Ok(_) => {
+                crate::support::info(format!(
+                    "film edge to print start: {:+.1} mm",
+                    v as f64 / 10.0
+                ));
+                self.refresh_roll();
+                self.sheet_changed();
+            }
+            Err(e) => self.message = Some(format!("Couldn't save the film edge: {e}")),
+        }
+    }
+
+    /// Settings › Calibration › Feed calibration: hundredths of a percent on
+    /// the printer profile's feed scale (clamped to ±1 %), saved in
+    /// printer.toml for the chosen printer, with its carriage travel. Prints
+    /// from now on use it.
+    pub fn set_feed_adjust(&mut self, hundredths: i32) {
+        let m = opendtf_protocol::weave::FEED_ADJUST_MAX;
+        let v = hundredths.clamp(-m, m);
+        let saved = PrinterProfile::update(|p| p.feed_adjust = v).map(|_| ());
+        match saved {
+            Ok(()) => {
+                crate::support::info(format!("feed calibration: {:+.2} %", v as f64 / 100.0));
+                self.sheet_changed();
+            }
+            Err(e) => self.message = Some(format!("Couldn't save the feed calibration: {e}")),
         }
     }
 }

@@ -9,14 +9,17 @@
 //! The M1630's print flow is untouched: a sheet set to the M1630 prints
 //! exactly as before.
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use opendtf_protocol::paper::Paper;
 use opendtf_protocol::printers;
 use opendtf_rip::color::{IccProfile, Intent};
+use opendtf_rip::sysprint::driver::{self as drv, DriverOptions};
 use opendtf_rip::sysprint::os::{self, PrinterState, SystemPrinter};
 use opendtf_rip::sysprint::{self as engine, LayoutError, PageSetup};
+use opendtf_win::driver::DevMode;
 use rune::{Latest, Pixels};
 use serde::{Deserialize, Serialize};
 
@@ -58,6 +61,14 @@ pub struct SysPrinter {
     pub icc: Option<PathBuf>,
     /// Split a sheet bigger than the paper across pages.
     pub tile: bool,
+    /// The driver's own settings chosen in Details… (only those changed
+    /// from the printer's defaults), sent with every job: a CUPS option →
+    /// its choice; on Windows `dmMediaType` and `dmPrintQuality`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub driver: BTreeMap<String, String>,
+    /// Windows: the DEVMODE from the driver's own window (base64).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub devmode: String,
 }
 
 impl Default for SysPrinter {
@@ -83,6 +94,35 @@ impl SysPrinter {
             mirror: p.mirror,
             icc: None,
             tile: false,
+            driver: BTreeMap::new(),
+            devmode: String::new(),
+        }
+    }
+
+    /// The DEVMODE saved from the Windows driver's window, if it reads.
+    pub fn devmode(&self) -> Option<DevMode> {
+        use base64::Engine;
+        if self.devmode.is_empty() {
+            return None;
+        }
+        base64::engine::general_purpose::STANDARD
+            .decode(&self.devmode)
+            .ok()
+            .and_then(DevMode::from_bytes)
+    }
+
+    pub fn set_devmode(&mut self, d: Option<&DevMode>) {
+        use base64::Engine;
+        self.devmode = d
+            .map(|d| base64::engine::general_purpose::STANDARD.encode(d.bytes()))
+            .unwrap_or_default();
+    }
+
+    /// What a job sends to the driver.
+    pub fn driver_settings(&self) -> os::DriverSettings {
+        os::DriverSettings {
+            options: self.driver.clone(),
+            devmode: self.devmode(),
         }
     }
 
@@ -172,6 +212,16 @@ pub struct SysUi {
     watcher: Option<Watcher>,
     /// Tests: what the last dry-run send said.
     pub last_dry_run: Option<Result<String, String>>,
+    /// Each added printer's driver settings, as last read (by name).
+    pub drivers: HashMap<String, Result<DriverOptions, String>>,
+    driver_job: Latest<(String, Result<DriverOptions, String>)>,
+    /// Windows: the driver's own window is open for this printer.
+    pub driver_window: Option<String>,
+    window_job: Latest<(String, Result<Option<DevMode>, String>)>,
+    /// Details…: every driver setting is shown ("Show all…").
+    pub driver_all: bool,
+    /// A driver setting's select that's open (its option key).
+    pub driver_select: Option<String>,
 }
 
 /// A sent job: the message, and the CUPS request id to watch.
@@ -262,6 +312,8 @@ impl SysUi {
     pub fn set_waker(&mut self, w: rune::Waker) {
         self.list_job.set_waker(w.clone());
         self.plan_job.set_waker(w.clone());
+        self.driver_job.set_waker(w.clone());
+        self.window_job.set_waker(w.clone());
         self.send_job.set_waker(w);
     }
 }
@@ -501,6 +553,7 @@ impl State {
             planned: None,
         });
         self.refresh_sys_printers();
+        self.read_sys_driver(&p.name);
         self.refresh_sys_plan();
     }
 
@@ -521,6 +574,7 @@ impl State {
             return;
         }
         self.sheet_printer = want;
+        self.refresh_roll();
         if self.sheet_printer.is_some() {
             // Leave the M1630's preparation, if it was running.
             self.cancel_print();
@@ -618,6 +672,7 @@ impl State {
                 printer: p.name.clone(),
                 title: self.system_print_title(),
                 copies: 1,
+                driver: p.driver_settings(),
             },
             how: os::Send::Print,
         };
@@ -643,6 +698,7 @@ impl State {
                 printer: p.name.clone(),
                 title: "OpenDTF size test".into(),
                 copies: 1,
+                driver: p.driver_settings(),
             },
             how: os::Send::Print,
         };
@@ -730,6 +786,14 @@ impl State {
         }
         if let Some(r) = self.sys.send_job.take() {
             self.sys_sent(r);
+            changed = true;
+        }
+        if let Some((name, d)) = self.sys.driver_job.take() {
+            self.sys.drivers.insert(name, d);
+            changed = true;
+        }
+        if let Some((name, r)) = self.sys.window_job.take() {
+            self.sys_driver_window_closed(&name, r);
             changed = true;
         }
         if self.sys.dialog.is_some() && self.sys_plan_key() != self.sys_dialog_asked() {
@@ -836,8 +900,10 @@ impl State {
         self.set_prefs(|pr| {
             pr.sys_printers.remove(i);
         });
+        self.sys.drivers.remove(&name);
         if self.sheet_printer.as_deref() == Some(name.as_str()) {
             self.sheet_printer = None;
+            self.refresh_roll();
         }
     }
 
@@ -848,6 +914,116 @@ impl State {
                 f(p);
             }
         });
+    }
+
+    /// Details… on added printer `i`: the sheet, and its driver's settings
+    /// read again.
+    pub fn open_sys_details(&mut self, i: usize) {
+        self.sys.select = None;
+        self.sys.driver_select = None;
+        self.sys.driver_all = false;
+        self.prefs.sys_edit = Some(i);
+        if let Some(name) = self.sys_printers().get(i).map(|p| p.name.clone()) {
+            self.sys.drivers.remove(&name);
+            self.read_sys_driver(&name);
+        }
+    }
+
+    pub fn close_sys_details(&mut self) {
+        self.sys.select = None;
+        self.sys.driver_select = None;
+        self.sys.driver_all = false;
+        self.prefs.sys_edit = None;
+    }
+
+    /// Read a printer's driver settings off the UI thread, unless they're
+    /// read already. Tests and scenes never ask the computer.
+    pub fn read_sys_driver(&mut self, name: &str) {
+        if self.sys.drivers.contains_key(name) || sync() || self.sys.fake.is_some() {
+            return;
+        }
+        let saved = self
+            .sys_printers()
+            .iter()
+            .find(|p| p.name == name)
+            .and_then(SysPrinter::devmode);
+        self.sys.driver_job.request(name.to_string(), move |n| {
+            let r = drv::read(&n, saved.as_ref());
+            (n, r)
+        });
+    }
+
+    /// A printer's driver settings, if read.
+    pub fn sys_driver(&self, name: &str) -> Option<&Result<DriverOptions, String>> {
+        self.sys.drivers.get(name)
+    }
+
+    /// Details…: a driver setting chosen (and its twins); only changes
+    /// from the printer's defaults are kept.
+    pub fn set_sys_driver(&mut self, i: usize, key: &str, value: &str) {
+        self.sys.driver_select = None;
+        let Some(name) = self.sys_printers().get(i).map(|p| p.name.clone()) else {
+            return;
+        };
+        let Some(Ok(d)) = self.sys.drivers.get(&name).cloned() else {
+            return;
+        };
+        self.edit_sys_printer(i, |p| d.set(&mut p.driver, key, value));
+    }
+
+    /// The print dialog's warning: a color profile is loaded and the
+    /// driver's own color adjustment is known to be on.
+    pub fn sys_driver_adjusts_color(&self, name: &str) -> bool {
+        let Some(p) = self.sys_printers().iter().find(|p| p.name == name) else {
+            return false;
+        };
+        p.icc.is_some()
+            && matches!(self.sys.drivers.get(name), Some(Ok(d)) if d.color_adjust_on(&p.driver) == Some(true))
+    }
+
+    /// Windows: the driver's own window for printer `i` (modal, so off the
+    /// UI thread), starting from what's saved.
+    pub fn open_sys_driver_window(&mut self, i: usize) {
+        if self.sys.driver_window.is_some() {
+            return;
+        }
+        let Some(p) = self.sys_printers().get(i).cloned() else {
+            return;
+        };
+        if sync() || self.sys.fake.is_some() {
+            return;
+        }
+        let name = p.name.clone();
+        let start = drv::win_devmode(&p.driver, p.devmode(), || {
+            opendtf_win::driver::default_devmode(&name).ok()
+        });
+        self.sys.driver_window = Some(p.name.clone());
+        self.sys.window_job.request(p.name, move |n| {
+            let r =
+                opendtf_win::driver::driver_window(&n, start.as_ref()).map_err(|e| e.to_string());
+            (n, r)
+        });
+    }
+
+    /// The driver's window closed: OK saves its settings (they now hold
+    /// paper type and quality too), Cancel keeps what was saved.
+    fn sys_driver_window_closed(&mut self, name: &str, r: Result<Option<DevMode>, String>) {
+        self.sys.driver_window = None;
+        match r {
+            Ok(Some(d)) => {
+                if let Some(i) = self.sys_printers().iter().position(|p| p.name == name) {
+                    self.edit_sys_printer(i, |p| {
+                        p.set_devmode(Some(&d));
+                        p.driver.remove(drv::WIN_MEDIA);
+                        p.driver.remove(drv::WIN_QUALITY);
+                    });
+                }
+                self.sys.drivers.remove(name);
+                self.read_sys_driver(name);
+            }
+            Ok(None) => {}
+            Err(e) => self.message = Some(format!("The driver's settings didn't open: {e}")),
+        }
     }
 
     /// The card's color profile: pick an ICC file.
@@ -872,6 +1048,112 @@ impl State {
             Err(e) => s.message = Some(format!("File dialog failed: {e}")),
         });
     }
+}
+
+/// The ET-2800's Epson driver settings, as read on a Mac (for scenes and
+/// tests; display names only).
+pub fn fake_epson_driver() -> DriverOptions {
+    let lpoptions = "\
+EPIJ_Hori/Mirror Image: *0 1
+EPIJ_Medi/Media Type: 0 13 15 2 *12
+EPIJ_Qual/Print Quality: 308 303 304 *306 307
+EPIJ_CMat/Color Settings: 0 1 *3
+EPIJ_Ink_/Grayscale: *1 0
+EPIJ_Gamm/Gamma: *0 1
+EPIJ_Brit/Brightness: -1 *0 1
+EPIJ_Cont/Contrast: -1 *0 1
+EPIJ_Satu/Saturation: -1 *0 1
+EPIJ_ATon/Scene Correction: *7 11
+EPIJ_AFil/Sharpen: *0 1
+EPIJ_OSColMat/ColorMatching: *1 2
+EPIJ_PGEx/Thick paper and envelopes: *0 1
+EPIJ_BSSv/Skip Blank Page: *0 1
+EPIJ_Silt/Quiet Mode: *0 1 2
+EPIJ_OPT_Bi_D/Bidirectional printing: 0 *1
+MediaType/MediaType: 0 13 15 2 *12
+Resolution/Resolution: 180x180dpi *360x360dpi 720x720dpi
+";
+    let ppd = "\
+*Manufacturer: \"EPSON\"
+*OpenUI *EPIJ_Medi/Media Type: PickOne
+*EPIJ_Medi 0/Plain Paper <2F> Bright White Paper: \"\"
+*EPIJ_Medi 13/Premium Photo Paper Glossy: \"\"
+*EPIJ_Medi 15/Premium Photo Paper Semi-Gloss: \"\"
+*EPIJ_Medi 2/Presentation Paper Matte: \"\"
+*EPIJ_Medi 12/Premium Presentation Paper Matte: \"\"
+*CloseUI: *EPIJ_Medi
+*OpenUI *EPIJ_Qual/Print Quality: PickOne
+*EPIJ_Qual 308/Draft: \"\"
+*EPIJ_Qual 303/Normal: \"\"
+*EPIJ_Qual 304/Fine: \"\"
+*EPIJ_Qual 306/High Quality: \"\"
+*EPIJ_Qual 307/Best Quality: \"\"
+*CloseUI: *EPIJ_Qual
+*OpenUI *EPIJ_CMat/Color Settings: PickOne
+*EPIJ_CMat 0/Manual Settings: \"\"
+*EPIJ_CMat 1/Fix Photo: \"\"
+*EPIJ_CMat 3/Off (No Color Adjustment): \"\"
+*CloseUI: *EPIJ_CMat
+*OpenUI *EPIJ_Ink_/Grayscale: PickOne
+*EPIJ_Ink_ 1/Off: \"\"
+*EPIJ_Ink_ 0/On: \"\"
+*CloseUI: *EPIJ_Ink_
+*OpenUI *EPIJ_Gamm/Gamma: PickOne
+*EPIJ_Gamm 0/1.8: \"\"
+*EPIJ_Gamm 1/2.2: \"\"
+*CloseUI: *EPIJ_Gamm
+*OpenUI *EPIJ_ATon/Scene Correction: PickOne
+*EPIJ_ATon 7/Standard: \"\"
+*EPIJ_ATon 11/Vivid: \"\"
+*CloseUI: *EPIJ_ATon
+*OpenUI *EPIJ_AFil/Sharpen: PickOne
+*EPIJ_AFil 0/Off: \"\"
+*EPIJ_AFil 1/On: \"\"
+*CloseUI: *EPIJ_AFil
+*OpenUI *EPIJ_OSColMat/ColorMatching: PickOne
+*EPIJ_OSColMat 1/Vendor Color Matching: \"\"
+*EPIJ_OSColMat 2/ColorSync Matching: \"\"
+*CloseUI: *EPIJ_OSColMat
+*OpenUI *EPIJ_PGEx/Thick paper and envelopes: PickOne
+*EPIJ_PGEx 0/Off: \"\"
+*EPIJ_PGEx 1/On: \"\"
+*CloseUI: *EPIJ_PGEx
+*OpenUI *EPIJ_BSSv/Skip Blank Page: PickOne
+*EPIJ_BSSv 0/Off: \"\"
+*EPIJ_BSSv 1/On: \"\"
+*CloseUI: *EPIJ_BSSv
+*OpenUI *EPIJ_Silt/Quiet Mode: PickOne
+*EPIJ_Silt 0/Off: \"\"
+*EPIJ_Silt 1/On: \"\"
+*EPIJ_Silt 2/Auto: \"\"
+*CloseUI: *EPIJ_Silt
+*OpenUI *EPIJ_OPT_Bi_D/Bidirectional printing: PickOne
+*EPIJ_OPT_Bi_D 0/Off: \"\"
+*EPIJ_OPT_Bi_D 1/On: \"\"
+*CloseUI: *EPIJ_OPT_Bi_D
+";
+    drv::build_cups(
+        &drv::parse_lpoptions_l(lpoptions),
+        Some(&drv::parse_ppd(ppd)),
+    )
+}
+
+/// A Windows Epson driver's paper types and resolutions (scenes, tests).
+pub fn fake_windows_driver() -> DriverOptions {
+    let caps = opendtf_win::driver::Caps {
+        media: vec![
+            (1, "Plain paper".into()),
+            (259, "Epson Premium Presentation Matte".into()),
+            (260, "Epson Premium Photo Paper Glossy".into()),
+        ],
+        resolutions: vec![(360, 360), (720, 720), (1440, 720)],
+        current: None,
+    };
+    let mut d = drv::build_windows(&caps, None);
+    for o in &mut d.options {
+        o.default = o.choices.get(1).map(|c| c.value.clone());
+    }
+    d
 }
 
 /// A made-up list of the computer's printers for scenes and tests.
@@ -1154,6 +1436,51 @@ mod tests {
         let back = crate::prefs::Prefs::load(&dir);
         assert_eq!(back.sys_printers, vec![e]);
         assert_eq!(back.sys_printers[0].paper(), Paper::Super13x19);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn driver_settings_round_trip_and_go_with_every_print() {
+        let dir = std::env::temp_dir().join(format!("opendtf-sysdriver-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = with_epson();
+        s.project.dir = Some(dir.clone());
+        s.sys
+            .drivers
+            .insert("EPSON_ET_2800_Series".into(), Ok(fake_epson_driver()));
+        s.set_sys_driver(0, "EPIJ_CMat", "0");
+        s.set_sys_driver(0, "EPIJ_Qual", "307");
+        // The printer's own default: nothing to keep.
+        s.set_sys_driver(0, "EPIJ_Medi", "12");
+        let p = &s.sys_printers()[0];
+        assert_eq!(p.driver.len(), 2, "{:?}", p.driver);
+        let back = crate::prefs::Prefs::load(&dir);
+        assert_eq!(back.sys_printers[0].driver, p.driver);
+        s.sys_size_test(0);
+        let said = s.sys.last_dry_run.clone().unwrap().unwrap();
+        if !cfg!(windows) {
+            assert!(
+                said.contains("-o EPIJ_CMat=0 -o EPIJ_Qual=307 --"),
+                "{said}"
+            );
+        }
+        // Windows: a DEVMODE from the driver's window, kept in base64.
+        let mut b = vec![0u8; opendtf_win::driver::DEVMODEW_SIZE + 8];
+        b[68..70].copy_from_slice(&(opendtf_win::driver::DEVMODEW_SIZE as u16).to_le_bytes());
+        b[70..72].copy_from_slice(&8u16.to_le_bytes());
+        let d = DevMode::from_bytes(b).unwrap();
+        let mut q = SysPrinter::new("EPSON ET-2800 Series");
+        assert!(q.devmode().is_none());
+        q.set_devmode(Some(&d));
+        assert_eq!(q.devmode(), Some(d.clone()));
+        assert_eq!(q.driver_settings().devmode, Some(d));
+        let mut pr = crate::prefs::Prefs::default();
+        pr.sys_printers.push(q.clone());
+        pr.save(&dir).unwrap();
+        assert_eq!(crate::prefs::Prefs::load(&dir).sys_printers[0], q);
+        // Old prefs without driver settings still load.
+        let old: SysPrinter = serde_json::from_str("{\"name\":\"Office\"}").unwrap();
+        assert!(old.driver.is_empty() && old.devmode.is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 

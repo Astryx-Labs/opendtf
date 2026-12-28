@@ -89,9 +89,50 @@ impl PrinterModel {
         self.printer().cutter
     }
 
+    /// Film between its home-side edge and the print start, mm (the
+    /// profile's film guard).
+    pub fn film_edge_mm(self) -> f32 {
+        self.printer().film_edge_mm
+    }
+
     /// Default print start from home, mm.
     pub fn default_margin_mm(self) -> f32 {
         self.printer().print_start_mm
+    }
+
+    /// Where a home-ward pass starts firing at `speed`, counts past X1 +
+    /// the origin (the profile's `[carriage] home_fire_bias`).
+    pub fn home_fire_bias(self, speed: crate::pass::PrintSpeed) -> i32 {
+        self.printer().home_fire_bias[speed as usize]
+    }
+
+    /// Feed motor steps per nozzle (1/180 in) as `(numerator, denominator)`
+    /// (the profile's `[feed] steps_per_nozzle`).
+    pub fn feed(self) -> (u32, u32) {
+        self.printer().feed
+    }
+
+    /// Feed motor steps per millimetre of film.
+    pub fn y_steps_per_mm(self) -> f64 {
+        let (n, d) = self.feed();
+        n as f64 / d as f64 * 180.0 / 25.4
+    }
+
+    /// Whether OpenDTF turns the white-ink circulation on for this printer
+    /// (the profile's `[pump] white_circulation`).
+    pub fn white_circulation(self) -> bool {
+        self.printer().pump.white_circulation
+    }
+
+    /// The station's moves and the job-start spit (the profile's
+    /// `[maintenance]` and its motion moves).
+    pub fn maintenance(self) -> crate::printers::Maintenance {
+        self.printer().maintenance
+    }
+
+    /// 0 or 180: the job turned half a turn for this printer's frame.
+    pub fn image_rotation(self) -> u32 {
+        self.printer().image_rotation
     }
 
     /// The built-in color model used without a profile package.

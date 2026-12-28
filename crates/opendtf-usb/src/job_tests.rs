@@ -142,6 +142,92 @@ fn a_plain_job_prints_every_pass_once_and_ends_capped() {
     assert!(s.panel.iter().any(|l| l.starts_with("Print 100.00%")));
 }
 
+/// The original M1630's job moves as Wellprint's (ben-r5): the tray lowered
+/// 2350 from the cap (to 1000), its pre-roll move (1600, 13 649 728) and its
+/// end-of-job return (850, 24 873 481); the spit is shorter than the Pro's.
+#[test]
+fn an_original_job_uses_wellprints_tray_spit_and_moves() {
+    use opendtf_protocol::model::PrinterModel;
+    let run = |model: PrinterModel| {
+        let passes = job(4);
+        let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
+        let (mut p, sim) = sim_printer(13_600);
+        p.set_model(model);
+        // Repositions happen (a pass whose run-up doesn't suffice).
+        p.always_reposition = true;
+        sim.lock().unwrap().model = model;
+        let mut it = passes.into_iter();
+        let mut lines = Vec::new();
+        let r = p.print_stream_ctl(
+            &geometry,
+            &[202; 4],
+            &mut || it.next(),
+            &mut |l| lines.push(l.to_string()),
+            &JobControl::new(),
+        );
+        drop(p);
+        assert!(r.is_ok(), "{r:?}");
+        let s = sim.lock().unwrap();
+        let w: Vec<(u16, u8)> = s.writes.iter().map(|w| (w.addr, w.val)).collect();
+        let pumped: f64 = lines
+            .iter()
+            .find_map(|l| {
+                l.strip_prefix("pump ran ")
+                    .and_then(|x| x.trim_end_matches(" s").parse().ok())
+            })
+            .unwrap();
+        (w, pumped)
+    };
+    let has = |w: &[(u16, u8)], base: u16, v: u32| {
+        let b = v.to_le_bytes();
+        w.windows(4)
+            .any(|x| (0..4).all(|k| x[k] == (base + k as u16, b[k])))
+    };
+    let (o, o_pump) = run(PrinterModel::Original);
+    assert!(has(&o, 0x4054, 2_350), "tray lowered to 1000");
+    assert!(has(&o, 0x405C, 13_649_728), "Wellprint's pre-roll move");
+    assert!(has(&o, 0x405C, 24_873_481), "Wellprint's end-of-job return");
+    let (p, p_pump) = run(PrinterModel::Pro);
+    assert!(
+        has(&p, 0x4054, 1_450) && !has(&p, 0x405C, 24_873_481),
+        "the Pro unchanged"
+    );
+    assert!(
+        o_pump < p_pump && o_pump < 4.6,
+        "spit {o_pump} s vs the Pro's {p_pump} s"
+    );
+}
+
+/// The original M1630's profile keeps the white circulation off (as
+/// Wellprint does): a job never turns it on, it writes the off values.
+#[test]
+fn an_original_job_keeps_the_white_circulation_off() {
+    use opendtf_protocol::model::PrinterModel;
+    let passes = job(2);
+    let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
+    let (mut p, sim) = sim_printer(13_600);
+    p.set_model(PrinterModel::Original);
+    sim.lock().unwrap().model = PrinterModel::Original;
+    let mut it = passes.into_iter();
+    let r = p.print_stream_ctl(
+        &geometry,
+        &[202, 202],
+        &mut || it.next(),
+        &mut |_| {},
+        &JobControl::new(),
+    );
+    drop(p);
+    assert!(r.is_ok(), "{r:?}");
+    let s = sim.lock().unwrap();
+    let w: Vec<(u16, u8)> = s.writes.iter().map(|w| (w.addr, w.val)).collect();
+    assert!(!w.contains(&(0x4A0F, 0x20)), "never on");
+    let off = w.iter().rposition(|x| *x == (0x4A0F, 0x00)).unwrap();
+    assert_eq!(
+        w[off..off + 5],
+        opendtf_protocol::startup_m1630::WHITE_LOOP_OFF
+    );
+}
+
 #[test]
 fn a_job_turns_the_white_circulation_back_on_with_the_users_timing() {
     let t = crate::maint::WhiteTiming {
@@ -1487,8 +1573,13 @@ fn a_pro_job_sends_exactly_what_1_8_3_sent() {
     );
 }
 
-/// The original M1630 job's digest in 1.11.
-const ORIGINAL_DIGEST_1_11: u64 = 0xa88f_c207_7cee_8273;
+/// The original M1630 job's digest: 1.11 was 0xa88f_c207_7cee_8273; its
+/// profile's own home-ward fire bias (571, Wellprint's, was the Pro's 574 /
+/// 572 / 570) moves every home-ward fire start 1 count in, and the white
+/// circulation stays off at the end (its profile, as Wellprint), and
+/// Wellprint's job moves: the tray held at 1000, a 4 s spit, its pre-roll and
+/// end-of-job return moves (ben-r5).
+const ORIGINAL_DIGEST_1_11: u64 = 0x0b4e_495c_cf37_c5c6;
 
 /// The same jobs' digests with 1.11's skipped repositions.
 const PRO_DIGESTS_1_11: (u64, u64) = (0x9433_31fa_1c64_5edb, 0x190f_e2ad_1c94_0d90);

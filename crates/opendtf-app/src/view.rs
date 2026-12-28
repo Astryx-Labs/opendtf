@@ -767,10 +767,16 @@ fn plan_rows(s: &State, p: &Plan) -> El {
         }))
         .children((!p.nozzle_check).then(|| {
             kv(
+                "Resolution",
+                format!("{} dpi · {} passes", p.mode.label(), p.mode.passes),
+            )
+        }))
+        .children((!p.nozzle_check).then(|| {
+            kv(
                 "Feather",
                 format!(
                     "{} · {}-row step",
-                    if p.step_rows() == 16 {
+                    if p.weave().effective_step() == WeaveStep::Fine {
                         "Fine"
                     } else {
                         "Standard"
@@ -780,7 +786,7 @@ fn plan_rows(s: &State, p: &Plan) -> El {
             )
         }))
         .children((!p.nozzle_check).then(|| kv("Direction", p.direction.label())))
-        .children((!p.nozzle_check).then(|| kv("Speed", p.speed.label())))
+        .children((!p.nozzle_check).then(|| kv("Speed", speed_text(s.printer_model(), p.speed))))
         .children(
             (!p.nozzle_check
                 && p.home_adjust != 0
@@ -1084,6 +1090,14 @@ fn sys_print_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                     .color(muted())
             }))
     });
+    let driver_color = s.sys_driver_adjusts_color(&d.printer).then(|| {
+        text("The driver also adjusts color. Turn Color adjustment off in Details… for accurate color.")
+            .key("print-driver-color")
+            .font(view_kit::CAPTION)
+            .color(c(0xe5b94e))
+            .w_full()
+            .wrap()
+    });
     let red = blocker.map(|b| {
         text(b)
             .key("print-blocker")
@@ -1130,6 +1144,7 @@ fn sys_print_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .child(paper_row)
                 .child(previews)
                 .children(summary)
+                .children(driver_color)
                 .children(red),
         )
         .footer(actions)
@@ -2672,6 +2687,7 @@ fn canvas(s: &State, k: &Kit) -> El {
                     tx.instant();
                 }
             })
+            .children(film_strips(s, o))
             .child(sheet);
         if s.rulers {
             stage.children(view_edit::rulers(s, o))
@@ -3322,6 +3338,19 @@ fn reference_profile_dialog(tx: &mut Tx) {
     });
 }
 
+/// The Print dialog's Speed row: one of the three, or for a one-speed
+/// printer the move it actually uses (its profile names it).
+pub fn speed_text(
+    model: opendtf_protocol::model::PrinterModel,
+    speed: opendtf_protocol::pass::PrintSpeed,
+) -> String {
+    if model.has_speeds() {
+        speed.label().to_string()
+    } else {
+        model.printer().motion_text.clone()
+    }
+}
+
 fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let cm = &s.color;
     let managed = cm.printer.is_some();
@@ -3353,8 +3382,14 @@ fn color(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                         }
                         opendtf_protocol::printers::ColorBuiltin::M1630Original => {
                             "OpenDTF's built-in M1630 profile, fitted to the M1630's Colorbox \
-                             equipment profile (about 0.9 ΔE from it on average), ink limits \
-                             included. Load a profile to use your own."
+                             equipment profile and the M1630 Pro's measured 720 × 1080 \
+                             calibration, ink limits included. Load a profile to use your own."
+                        }
+                        opendtf_protocol::printers::ColorBuiltin::M1630Pro1080 => {
+                            "OpenDTF's built-in M1630 Pro profile for 720 × 1080, fitted to the \
+                             printer's own 720 × 1080 profile package (about 1 ΔE from it on \
+                             average), ink limits included. Load the package (.pmm) to use it \
+                             exactly."
                         }
                     }
                     .to_string()
@@ -3629,6 +3664,7 @@ fn output(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         )
         // ── Quality
         .child(view_kit::group_label("Quality"))
+        .children(resolution_row(s))
         .child(view_kit::segmented_row(
             "Feather",
             view_kit::Segmented::new(
@@ -3650,12 +3686,12 @@ fn output(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 if dbl {
                     "Double white always prints Fine"
                 } else {
-                    "Faster: 40-row film step, 2–3 passes per row (Colorbox feather 70)"
+                    "Faster: 2–3 passes per row (Colorbox feather 70)"
                 },
             )
             .help(
                 1,
-                "Smoother: 16-row film step, 5–6 passes per row, ≈ 2.5× the passes (Colorbox feather 100)",
+                "Smoother: more passes per row, ≈ 2.5× the passes (Colorbox feather 100)",
             ),
         ))
         .child(view_kit::segmented_row(
@@ -4403,4 +4439,152 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 s.text_key(crate::textedit::Edit::Insert(t.to_string()));
             }
         })
+}
+
+/// Output › Quality › Resolution: one choice per print mode the printer
+/// offers (none with a single mode).
+fn resolution_row(s: &State) -> Option<El> {
+    let modes = s.print_modes();
+    if modes.len() < 2 {
+        return None;
+    }
+    let labels: Vec<&'static str> = modes.iter().map(|m| m.label()).collect();
+    let at = modes.iter().position(|m| *m == s.print_mode());
+    let mut seg = view_kit::Segmented::new("resolution", &labels, at, move |s: &mut State, i| {
+        let modes = s.print_modes();
+        if let Some(m) = modes.get(i) {
+            s.set_resolution(m.dpi_y);
+        }
+    });
+    for (i, m) in modes.iter().enumerate() {
+        seg = seg.help(
+            i,
+            if m.dpi_y == 1080 {
+                "720 × 1080 dpi, 6 passes: faster, less ink per area"
+            } else {
+                "720 × 1440 dpi, 8 passes: finer rows, more ink per area"
+            },
+        );
+    }
+    Some(view_kit::segmented_row("Resolution", seg))
+}
+
+/// The film the head can't print on, beside the sheet (the printable area):
+/// the film guard on the home side (film edge → print start) and, when the
+/// carriage can't reach the film's far edge, the rest of the film on the far
+/// side. Dark and hatched (the film stays dark in both themes), with a line
+/// at the printable edge, a vertical label where it fits and a tooltip;
+/// nothing can be placed there.
+fn film_strips(s: &State, o: [f32; 2]) -> Vec<El> {
+    let z = s.zoom;
+    let h = s.length_mm() * z;
+    let mut out = Vec::new();
+    // Only the part in view gets hatch tiles (the stage clips the rest).
+    let vh = if s.view_size[1] > 0.0 {
+        s.view_size[1]
+    } else {
+        h + o[1]
+    };
+    let strip = |key: &'static str, x: f32, w: f32, label: &str, edge_x: f32, tip: String| {
+        let mut e = el()
+            .key(key)
+            .absolute(x, o[1])
+            .size(w, h)
+            .fill(c(0x1a1a1e))
+            .clip_rounded(0.0)
+            .help(tip)
+            .help_delay(QUICK_TIP);
+        let y0 = ((-o[1]) / HATCH_PT).floor().max(0.0) as usize;
+        let y1 =
+            (((vh - o[1]) / HATCH_PT).ceil().max(0.0) as usize).min((h / HATCH_PT).ceil() as usize);
+        let cols = (w / HATCH_PT).ceil() as usize;
+        for row in y0..y1 {
+            for col in 0..cols {
+                e = e.child(
+                    el().absolute(col as f32 * HATCH_PT, row as f32 * HATCH_PT)
+                        .size(HATCH_PT, HATCH_PT)
+                        .pixels_fit(hatch(), rune::SurfaceFit::Stretch)
+                        .inert(),
+                );
+            }
+        }
+        // The label, letter by letter down the strip, where it fits.
+        if w >= 14.0 && !label.is_empty() && h > 16.0 * label.len() as f32 + 16.0 {
+            let mut letters = col()
+                .absolute((w - 10.0) / 2.0, 10.0 - o[1].min(0.0))
+                .gap(0.0)
+                .inert();
+            for ch in label.chars() {
+                letters = letters.child(
+                    text(ch.to_string())
+                        .font(crate::view_kit::CAPTION)
+                        .color(Color::srgb(0xdadde2))
+                        .w(10.0)
+                        .center(),
+                );
+            }
+            e = e.child(letters);
+        }
+        // The printable edge: a thin line on the sheet's side.
+        e.child(
+            el().absolute(edge_x, 0.0)
+                .size(2.0, h)
+                .fill(c(0xe5b94e))
+                .inert(),
+        )
+    };
+    let guard = s.film_guard_mm();
+    if guard > 0.05 {
+        let w = guard * z;
+        out.push(strip(
+            "film-guard",
+            o[0] - w,
+            w,
+            "FILM GUARD",
+            (w - 2.0).max(0.0),
+            format!(
+                "Film guard: {} of film the head can't print (the film's edge runs under the \
+                 guard; printing starts at the line). Settings › Printers › Calibration › Film \
+                 edge to print start.",
+                s.fmt_len(guard)
+            ),
+        ));
+    }
+    let far = s.out_of_reach_mm();
+    if far > 0.05 {
+        out.push(strip(
+            "out-of-reach",
+            o[0] + s.roll_mm * z,
+            far * z,
+            "OUT OF REACH",
+            0.0,
+            format!(
+                "Out of reach: {} of film the carriage can't print. Measure your carriage travel \
+                 to use it (Settings › Printers › Calibration › Measure…).",
+                s.fmt_len(far)
+            ),
+        ));
+    }
+    out
+}
+
+/// Size of one hatch tile on screen, points.
+const HATCH_PT: f32 = 32.0;
+
+/// The hatch tile: 45° lines, seamless in both directions.
+fn hatch() -> &'static rune::Pixels {
+    thread_local! {
+        static HATCH: &'static rune::Pixels = {
+            let n = 64u32;
+            let mut px = Vec::with_capacity((n * n * 4) as usize);
+            for y in 0..n {
+                for x in 0..n {
+                    let on = (x + y) % 16 < 3;
+                    px.extend_from_slice(if on { &[150, 156, 170, 170] } else { &[0, 0, 0, 0] });
+                }
+            }
+            Box::leak(Box::new(rune::Pixels::from_rgba(n, n, px)))
+        };
+    }
+    HATCH.with(|h| *h)
 }

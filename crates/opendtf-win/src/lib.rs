@@ -7,6 +7,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod device;
+pub mod driver;
 pub mod print;
 pub mod process;
 

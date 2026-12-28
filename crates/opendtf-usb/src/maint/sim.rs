@@ -742,7 +742,12 @@ impl Sim {
             // Tray.
             let up = self.reg(0x40C0) == 0x3A;
             let (to, code) = if up {
-                if self.tray.abs() > 1.0 {
+                // From the sensor, or (a printer that caps straight from the
+                // head block) from 2000 by 1350 to the cap.
+                let to_cap = self.model.maintenance().cap_from_clean
+                    && (self.tray - 2000.0).abs() < 0.5
+                    && (len - 1350.0).abs() < 0.5;
+                if self.tray.abs() > 1.0 && !to_cap {
                     self.violate(format!("tray up from {} (not the sensor)", self.tray));
                 }
                 let wipe = (len - 1550.0).abs() < 0.5 && (1540.0..=1590.0).contains(&self.x);
@@ -797,7 +802,16 @@ impl Sim {
                     self.tray, self.x
                 ));
             }
-            if !(self.x_range.0..=self.x_range.1).contains(&to) {
+            // The station range follows the model's wipe sweep (maintenance
+            // only; a print simulator's range is its travel).
+            let hi = if self.x_range.1 <= 3_500.0 {
+                self.x_range
+                    .1
+                    .max(crate::maint::x_range(self.model).1 as f64 + 50.0)
+            } else {
+                self.x_range.1
+            };
+            if !(self.x_range.0..=hi).contains(&to) {
                 self.violate(format!("carriage target {to} out of range"));
             }
             if self.cutter_on() && to > self.cut_limit {
@@ -966,7 +980,8 @@ impl Sim {
                 }
             }
             0x410B if v == 0xDE => {
-                let job_height = self.print_mode && (self.tray - 1900.0).abs() <= 0.5;
+                let h = self.model.maintenance().job_tray_height as f64;
+                let job_height = self.print_mode && (self.tray - h).abs() <= 0.5;
                 if !self.pump_on() || ((self.tray - 2000.0).abs() > 0.5 && !job_height) {
                     self.violate(format!(
                         "410B=DE with pump {} and tray at {}",
@@ -985,7 +1000,11 @@ impl Sim {
 
 impl MaintIo for Sim {
     fn loop_on_writes(&self) -> [(u16, u8); 5] {
-        self.white_ink.loop_on()
+        if self.model.white_circulation() {
+            self.white_ink.loop_on()
+        } else {
+            opendtf_protocol::startup_m1630::WHITE_LOOP_OFF
+        }
     }
     fn model(&self) -> opendtf_protocol::model::PrinterModel {
         self.model

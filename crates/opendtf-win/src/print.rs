@@ -4,7 +4,8 @@
 //! - `EnumPrintersW` (level 2, for each printer's status) and
 //!   `GetDefaultPrinterW` list printers;
 //! - `OpenPrinterW` and `DocumentPropertiesW` read the printer's default
-//!   `DEVMODEW` and set the paper (a standard `dmPaperSize`, or a custom
+//!   `DEVMODEW` (or merge the one saved from the driver's own window,
+//!   [`crate::driver`]) and set the paper (a standard `dmPaperSize`, or a custom
 //!   `dmPaperWidth`/`dmPaperLength` in 0.1 mm), portrait, `dmScale` 100;
 //! - `CreateDCW` makes a device context with that `DEVMODEW`;
 //! - `GetDeviceCaps` (`LOGPIXELSX/Y`, `PHYSICALOFFSETX/Y`, `PHYSICALWIDTH/
@@ -168,6 +169,15 @@ impl Doc {
     ) -> io::Result<Doc> {
         Err(not_here())
     }
+    pub fn start_with(
+        _printer: &str,
+        _doc_name: &str,
+        _paper: PaperRequest,
+        _output: Option<&std::path::Path>,
+        _base: Option<&crate::driver::DevMode>,
+    ) -> io::Result<Doc> {
+        Err(not_here())
+    }
     pub fn device(&self) -> Device {
         unreachable!("a Doc can't exist here")
     }
@@ -222,6 +232,7 @@ mod imp {
     };
 
     use super::{Device, PageImage, PaperRequest, Printer, dib_rows, paper_matches, placement};
+    use crate::driver::DevMode;
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -306,10 +317,11 @@ mod imp {
             .collect())
     }
 
-    /// The printer's default DEVMODEW with the paper, portrait and 100%
-    /// set, merged by the driver. `None` if the driver gives none (then the
-    /// job uses the printer's own setting and the paper is checked).
-    fn devmode(printer: &[u16], paper: PaperRequest) -> Option<Vec<u64>> {
+    /// The printer's default DEVMODEW (or `base`, merged by the driver)
+    /// with the paper, portrait and 100% set, merged by the driver. `None`
+    /// if the driver gives none (then the job uses the printer's own
+    /// setting and the paper is checked).
+    fn devmode(printer: &[u16], paper: PaperRequest, base: Option<&DevMode>) -> Option<Vec<u64>> {
         let mut h = PRINTER_HANDLE { Value: null_mut() };
         // SAFETY: `printer` is NUL-terminated; `h` receives the handle.
         if unsafe { OpenPrinterW(printer.as_ptr(), &mut h, null()) } == 0 {
@@ -325,12 +337,33 @@ mod imp {
             }
             let mut buf = vec![0u64; (size as usize).div_ceil(8)];
             let dm = buf.as_mut_ptr().cast::<DEVMODEW>();
-            // SAFETY: `buf` holds `size` bytes, aligned for DEVMODEW.
-            let r = unsafe {
-                DocumentPropertiesW(null_mut(), h, printer.as_ptr(), dm, null(), DM_OUT_BUFFER)
-            };
-            if r < 0 {
-                return None;
+            // The saved settings, in aligned storage at least the driver's
+            // size (DocumentPropertiesW reads the sizes the record states).
+            let saved = base.map(|b| crate::driver::aligned(b.bytes(), size as usize));
+            let merged = saved.as_ref().is_some_and(|v| {
+                // SAFETY: `buf` holds `size` bytes, aligned for DEVMODEW;
+                // `v` holds a whole DEVMODEW whose stated sizes were checked
+                // (DevMode::from_bytes), aligned too.
+                let r = unsafe {
+                    DocumentPropertiesW(
+                        null_mut(),
+                        h,
+                        printer.as_ptr(),
+                        dm,
+                        v.as_ptr().cast::<DEVMODEW>(),
+                        DM_IN_BUFFER | DM_OUT_BUFFER,
+                    )
+                };
+                r >= 0
+            });
+            if !merged {
+                // SAFETY: `buf` holds `size` bytes, aligned for DEVMODEW.
+                let r = unsafe {
+                    DocumentPropertiesW(null_mut(), h, printer.as_ptr(), dm, null(), DM_OUT_BUFFER)
+                };
+                if r < 0 {
+                    return None;
+                }
             }
             let (code, w, l) = match paper {
                 PaperRequest::Letter => (DMPAPER_LETTER, 0, 0),
@@ -395,8 +428,20 @@ mod imp {
             paper: PaperRequest,
             output: Option<&Path>,
         ) -> io::Result<Doc> {
+            Self::start_with(printer, doc_name, paper, output, None)
+        }
+
+        /// [`Doc::start`] with the driver settings saved from its own
+        /// window (`base`); the paper, portrait and 100% still win.
+        pub fn start_with(
+            printer: &str,
+            doc_name: &str,
+            paper: PaperRequest,
+            output: Option<&Path>,
+            base: Option<&DevMode>,
+        ) -> io::Result<Doc> {
             let name = wide(printer);
-            let dm = devmode(&name, paper);
+            let dm = devmode(&name, paper, base);
             let dmp = dm
                 .as_ref()
                 .map_or(null(), |b| b.as_ptr().cast::<DEVMODEW>());

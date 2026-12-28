@@ -12,7 +12,7 @@
   <h1>User Guide</h1>
   <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
-  <div class="meta"><span>Version 1.11.1</span><span>December 2026</span><span>opendtf.dev</span></div>
+  <div class="meta"><span>Version 1.12.0</span><span>December 2026</span><span>opendtf.dev</span></div>
 </section>
 
 <nav class="toc">
@@ -52,110 +52,94 @@
 <ul>
   <li><b>Stay at the printer while it runs,</b> especially the first time. Keep the cover closed and a hand near the power switch.</li>
   <li><b>If anything sounds, moves or looks wrong, switch the printer off.</b> The power switch is always the final stop.</li>
-  <li><b>What OpenDTF does to keep motion safe:</b>
-    <ul>
-      <li>It computes every move from the printer's live position.</li>
-      <li>It keeps the carriage inside its calibrated travel.</li>
-      <li>It switches the ink pump off on every exit path.</li>
-      <li>It never writes to the printer's flash memory.</li>
-    </ul></li>
-  <li><b>If OpenDTF itself crashes during a print,</b> it cancels the job before it closes: the carriage goes home, the head is capped and the ink pump is switched off.</li>
-  <li><b>The job queue never prints on its own.</b> It stops on any error or cancel, and after OpenDTF restarts, you start it again yourself (see <a href="#printing">Printing</a>).</li>
-  <li><b>Your settings are protected.</b> OpenDTF keeps a copy of the last good settings file, including your two-way alignment and the head-cleaning pass count. If a settings file is ever damaged, it keeps what still reads, fills in the rest from that copy, sets the damaged file aside, and shows a <span class="ui">Settings recovered</span> message once.</li>
+  <li><b>OpenDTF keeps motion safe:</b> it computes every move from the printer's live position, keeps the carriage inside its travel, switches the ink pump off on every exit, and never writes to the printer's flash memory.</li>
+  <li><b>If OpenDTF crashes during a print,</b> it cancels the job first: the carriage goes home, the head is capped and the pump is switched off.</li>
+  <li><b>The job queue never prints on its own.</b> It stops on any error or cancel. After a restart, you start it again yourself.</li>
   <li><b>OpenDTF is not made, endorsed or supported by Lancelot</b> or any other printer maker, dealer or RIP vendor.</li>
 </ul>
 
 <!-- ───────────────────────────────── 2 ───────────────────────────────── -->
 <h1 class="chapter" id="start"><span class="num">2</span>Getting started</h1>
-<p class="lede">OpenDTF is DTF artwork prep for any printer, and a complete RIP for the <b>Lancelot M1630 Pro</b> (a 13-inch roll printer with one Epson XP600 head). It is free and open source, and runs natively on macOS, Windows and Linux. Knock out, halftone and nest your designs, then export print-ready files and gang sheets for any DTF printer or transfer vendor (<a href="#export">Export for other printers and vendors</a>), or print directly to a Lancelot M1630 Pro over USB.</p>
-<p>Editing and export work with no printer connected or set up. OpenDTF drives the Lancelot M1630 Pro directly, and the original M1630 as an alpha profile. Any printer on this computer can print sheets through the computer's own printer driver (see <a href="#system-printing">Printers on this computer</a>). Other DTF printers get a file.</p>
+<p class="lede">OpenDTF is DTF artwork prep for any printer, and a complete RIP for the <b>Lancelot M1630 Pro</b>. It is free and open source, and runs on macOS, Windows and Linux.</p>
+<p>Editing and export work with no printer. OpenDTF prints directly to the M1630 Pro over USB, and to the original M1630 as an alpha profile. Any printer on this computer can print through its own driver (see <a href="#system-printing">Printers on this computer</a>). Other DTF printers get a file (<a href="#export">Export</a>).</p>
 
 <h2 id="install">Install</h2>
 <p>Every release is on the <a href="https://github.com/Astryx-Labs/opendtf/releases/latest">Releases page</a>.</p>
 
 <h3>macOS</h3>
-<p>Open the <code>.dmg</code> and drag OpenDTF to Applications. The app is signed and notarized by Apple, and runs on Apple silicon and Intel Macs.</p>
+<p>Open the <code>.dmg</code> and drag OpenDTF to Applications.</p>
 
 <h3>Windows 10 and 11</h3>
 <p>The easiest way: open the Start menu, type <b>PowerShell</b>, open <b>Windows PowerShell</b>, paste this line and press Enter.</p>
 <pre>irm https://github.com/Astryx-Labs/opendtf/releases/latest/download/install.ps1 | iex</pre>
-<p>It downloads OpenDTF, checks it against the release's checksums, and installs it for your user account (no administrator rights needed). It adds Start menu entries and an entry in Settings → Apps, and asks <span class="ui">Which printer do you use from this PC?</span> Press Enter (or type <code>1</code>) for the M1630 Pro, or <code>2</code> for the original M1630 (alpha): either installs the printer's USB driver (the same one) and starts OpenDTF set to that printer. Type <code>3</code> to install without it and start OpenDTF with the <a href="#design-only">printer tools</a> off. Because PowerShell downloads the files itself, Windows doesn't show its download warnings.</p>
-<p>There is also a regular installer (<code>OpenDTF-…-windows-x86_64-setup.exe</code>) and a portable <code>.zip</code>. The installer's checkbox <span class="ui">I print on a Lancelot M1630 or M1630 Pro from this PC: install its USB driver</span> is on by default, with <span class="ui">M1630 Pro</span> or <span class="ui">M1630 (alpha)</span> under it. If you only design and export files, untick it: no driver is installed and OpenDTF starts with the <a href="#design-only">printer tools</a> off, without asking. Updating an installed OpenDTF never changes that setting.</p>
-<p>The regular installer and the <code>.zip</code> aren't code-signed, so Edge and Windows SmartScreen warn the first time. Choose <b>Keep</b> and <b>Keep anyway</b> for the download, then <b>More info → Run anyway</b> for the installer. The <a href="https://opendtf.dev/docs/windows">Windows guide</a> walks through each warning with screenshots.</p>
+<p>It installs OpenDTF for your user account (no administrator rights needed) and asks <span class="ui">Which printer do you use from this PC?</span> Press Enter (or <code>1</code>) for the M1630 Pro, <code>2</code> for the original M1630 (alpha), or <code>3</code> for no printer (the <a href="#design-only">printer tools</a> start off). A printer choice also installs its USB driver.</p>
+<p>There is also a regular installer (<code>…-setup.exe</code>) and a portable <code>.zip</code>. In the installer, untick <span class="ui">I print on a Lancelot M1630 or M1630 Pro from this PC: install its USB driver</span> if you only design and export. These two aren't code-signed, so Windows warns the first time: choose <b>Keep</b>, <b>Keep anyway</b>, then <b>More info → Run anyway</b>. The <a href="https://opendtf.dev/docs/windows">Windows guide</a> shows each step.</p>
 
 <h3>Linux</h3>
-<p>Use the <code>.AppImage</code>, the <code>.deb</code> (Debian, Ubuntu) or the tarball. The <code>.deb</code> and the tarball's <code>install.sh</code> set up USB access for the printer.</p>
+<p>Use the <code>.AppImage</code>, the <code>.deb</code> or the tarball. The <code>.deb</code> and the tarball's <code>install.sh</code> set up USB access for the printer.</p>
 
 <h2 id="first">First launch and printer start-up</h2>
-<p>The first time you open a new install, OpenDTF asks <span class="ui">Which printer do you use?</span> Choose <span class="ui">M1630 Pro</span> (the default), <span class="ui">M1630</span> (the original, alpha) or <span class="ui">No printer</span> to use OpenDTF without a printer (see <a href="#design-only">Printer tools</a>), then <span class="ui">Continue</span>. A printer turns the printer tools on and sets the <a href="#printer-model">printer profile</a> in one step. Below the three choices, <span class="ui">Keep OpenDTF up to date automatically</span> is checked; uncheck it if you'd rather update by hand (see <a href="#updates">Updates</a>). It asks only once; the Windows installer answers it for you, and if you used OpenDTF before, it never asks.</p>
+<p>The first time, OpenDTF asks <span class="ui">Which printer do you use?</span> Choose <span class="ui">M1630 Pro</span>, <span class="ui">M1630</span> (alpha) or <span class="ui">No printer</span> (see <a href="#design-only">Printer tools</a>), then <span class="ui">Continue</span>. Leave <span class="ui">Keep OpenDTF up to date automatically</span> checked unless you'd rather update by hand (see <a href="#updates">Updates</a>).</p>
 <figure><img src="img/annotated-welcome.jpg" alt="Welcome to OpenDTF, with the choices numbered"><figcaption>The first launch: (1) M1630 Pro (stable), (2) M1630 (alpha), or (3) no printer, (4) automatic updates, then (5) Continue.</figcaption></figure>
 <p>With the printer tools on:</p>
 <ol class="steps">
   <li>Plug the printer into USB and switch it on.</li>
-  <li>Open OpenDTF. If no printer profile is chosen yet (the first-launch question or the Windows installer usually sets it), OpenDTF asks <span class="ui">Which printer is this?</span> when the printer connects (see <a href="#printer-model">Printer profile</a>). Then it starts the printer with its <b>built-in start-up</b>; there are no capture files or setup scripts to provide. The printer button at the top right shows the progress, then <span class="ui">M1630 Pro ready</span> (or <span class="ui">M1630 ready</span>).</li>
-  <li>OpenDTF waits until the printer reports that it has <b>finished its own start-up</b>. After you switch it on, the printer runs its own routine first (about a minute: the board starts, then the printer "clears", moving and running its pump); OpenDTF only watches and never interrupts it. A printer that was already on is started within a few seconds. While it waits, the printer button shows <span class="ui">busy (its own routine), waiting…</span>. If the printer hasn't reported that it's done after <b>2 minutes</b>, OpenDTF stops waiting and shows <span class="ui">Not started</span> with a <b>Start printer</b> button; press it once the printer is idle. To start right away at any time, choose <b>Printer → Start printer</b>.</li>
-  <li>At the end of its start-up OpenDTF turns on the printer's <b>white ink circulation</b>, as the vendor software does, and caps the head.</li>
-  <li><b>Help → Getting started</b> sums up the whole flow, from a blank sheet to a print, in six steps.</li>
+  <li>Open OpenDTF. It starts the printer with its built-in start-up. The printer button at the top right shows the progress, then <span class="ui">M1630 Pro ready</span> (or <span class="ui">M1630 ready</span>).</li>
+  <li>After you switch the printer on, it runs its own routine first (about a minute); OpenDTF waits and doesn't interrupt it. If the printer isn't done after 2 minutes, press <b>Start printer</b> once it's idle. <b>Printer → Start printer</b> starts it at any time.</li>
+  <li><b>Help → Getting started</b> sums up the steps from a blank sheet to a print.</li>
 </ol>
 <figure class="half"><img src="img/getting-started.jpg" alt="Getting started"><figcaption>Help → Getting started: the six steps from a blank sheet to a print.</figcaption></figure>
-<p><b>The window</b> opens inside the screen's usable area: never under the Windows taskbar (on any edge), the macOS menu bar or Dock, or a Linux panel. A window that wouldn't fit, or that was left on a monitor that's no longer connected, is moved and shrunk onto a screen with its title bar in reach; on a screen smaller than 1024 × 640 points it opens maximized.</p>
-<p><b>Settings → Printers → M1630</b> shows how the last start-up went, with its time (<span class="ui">Last start-up</span>; also written to <code>startup.log</code> in the settings folder).</p>
-<p><b>Start-up</b> on the same page says <span class="ui">Built in</span> (OpenDTF generates the start-up itself) or <span class="ui">Recorded</span>: a <code>startup-script.bin</code> in the settings folder overrides the built-in start-up; delete the file to go back to it. <span class="ui">Show in Finder</span> (Windows: <span class="ui">Show in Explorer</span>, Linux: <span class="ui">Open folder</span>) opens the settings folder.</p>
-<p><b>Fast head start-up</b>, on the same page, makes the built-in start-up quicker by sending the head settings in fewer transfers. It's on by default. Every value is still read back and checked; if anything differs, the start-up stops, the head is capped, and OpenDTF turns the option off and uses the standard start-up from then on.</p>
-<p>Color works out of the box: OpenDTF has a <b>built-in profile</b> for the M1630 Pro and one for the original M1630. OpenDTF never loads a profile on its own. If you have the printer's profile package (<code>.pmm</code>) or another printer profile (<code>.icc</code>), you can load it with <span class="ui">Color → Printer → Load…</span>.</p>
+<p><b>Settings → Printers → M1630</b> shows the last start-up, and <span class="ui">Fast head start-up</span> (on by default; OpenDTF turns it off by itself if it ever fails).</p>
+<p>Color works out of the box: OpenDTF has a <b>built-in profile</b> for each printer. It never loads a profile on its own. To use the printer's profile package (<code>.pmm</code>) or another <code>.icc</code>, choose <span class="ui">Color → Printer → Load…</span>.</p>
 
 <h2 id="printer-model">Printer profile</h2>
-<p>The M1630 Pro and the original (non-Pro) M1630 use the same controller board and look identical over USB, so OpenDTF asks which one you have. Each printer has a <b>printer profile</b>: the values that set how the carriage moves, which signal runs the ink pump, and whether OpenDTF drives the cutter. OpenDTF does the driving and checks every value against safety limits.</p>
+<p>The M1630 Pro and the original M1630 look the same over USB, so OpenDTF asks which one you have. The <b>printer profile</b> sets how the carriage moves, how the ink pump runs and whether OpenDTF drives the cutter. OpenDTF checks every value against safety limits.</p>
 <ol class="steps">
-  <li>The first-launch question (<span class="ui">Which printer do you use?</span>) and the Windows installer choose the printer profile, so most people are never asked again. If the printer tools are on and no profile is chosen (for example, you turned the printer tools on later in Settings), <span class="ui">Which printer is this?</span> opens when a printer connects. Nothing moves and the printer isn't started until you choose.</li>
-  <li>Pick <span class="ui">M1630 Pro</span> (stable), <span class="ui">M1630</span> (alpha), or <span class="ui">My printer isn't listed</span> (OpenDTF then leaves the printer alone; support for adding new printers opens soon). Then <span class="ui">Use …</span>.</li>
-  <li><span class="ui">Not now</span> keeps the printer connected, but printing, maintenance and moves wait until a profile is chosen.</li>
+  <li>The first-launch question or the Windows installer usually chooses it. Otherwise <span class="ui">Which printer is this?</span> opens when a printer connects. Nothing moves until you choose.</li>
+  <li>Pick <span class="ui">M1630 Pro</span> (stable), <span class="ui">M1630</span> (alpha), or <span class="ui">My printer isn't listed</span> (OpenDTF then leaves the printer alone), then <span class="ui">Use …</span>.</li>
+  <li><span class="ui">Not now</span> keeps the printer connected, but printing, maintenance and moves wait.</li>
 </ol>
-<p>Change it any time in <b>Settings → Printers → M1630 → Printer profile</b> (not while the printer is busy): <span class="ui">Change…</span> lists the profiles; click one. Each one shows its status, where it comes from and its version. The card shows the chosen profile in one line (carriage travel, pump timing, built in or loaded from a file), and <span class="ui">Details…</span> shows every value, including motion and the cutter. If you used OpenDTF before 1.8.4, it's already set to M1630 Pro and you're never asked.</p>
+<p>Change it in <b>Settings → Printers → M1630 → Printer profile</b> with <span class="ui">Change…</span> (not while the printer is busy). <span class="ui">Details…</span> shows every value.</p>
 <table>
   <tr><th>Status</th><th>Meaning</th></tr>
   <tr><td><b>Stable</b></td><td>Tested by the OpenDTF team on the real printer.</td></tr>
-  <tr><td><b>Beta</b></td><td>Tried by the printer's owner (start-up, Measure…, a head clean and prints), with support bundles reviewed by the OpenDTF team; not tested by the team.</td></tr>
-  <tr><td><b>Alpha</b></td><td>Values from a capture or a draft, not yet tried on the real printer. Watch the first moves, the first head clean and the first print.</td></tr>
+  <tr><td><b>Beta</b></td><td>Tried by the printer's owner; not tested by the team.</td></tr>
+  <tr><td><b>Alpha</b></td><td>Not fully tested. Watch the first moves, the first head clean and the first print.</td></tr>
 </table>
-<p><b>Trying a new printer:</b> <span class="ui">Load a profile file…</span> loads a printer profile someone made for a printer on the same board (see <code>docs/PRINTER-PROFILES.md</code> in the OpenDTF repository for the format; submitting new printers opens soon). OpenDTF checks it first and refuses it if any value is outside its limits. A loaded profile is always <b>Alpha</b>; OpenDTF keeps a copy in its settings folder, and the first time it would move the printer it asks <span class="ui">Try this profile on the printer?</span>. Stay at the printer with a hand near the power switch for the first moves, the first head clean and the first print.</p>
+<p><b>Trying a new printer:</b> <span class="ui">Load a profile file…</span> loads a profile made for a printer on the same board (format: <code>docs/PRINTER-PROFILES.md</code>). OpenDTF refuses it if any value is out of limits. A loaded profile is always <b>Alpha</b>, and OpenDTF asks <span class="ui">Try this profile on the printer?</span> before its first move. Stay at the printer for the first moves, head clean and print.</p>
 <p>Under the list in <span class="ui">Change…</span>: <span class="ui">No warranty (AGPL v3). Alpha and beta profiles haven't been tested by the OpenDTF team.</span> <span class="ui">Disclaimer</span> opens the full terms (see also <a href="#safety">Safety first</a>).</p>
 <figure><img src="img/prefs-connection.jpg" alt="Connection, with the printer profile"><figcaption>Settings → Printers → M1630: the printer, its profile and what the profile sets, and the start-up.</figcaption></figure>
 <table>
   <tr><th></th><th>M1630 Pro</th><th>M1630 (alpha)</th></tr>
-  <tr><td>Carriage motion</td><td>High, Medium and Low speeds</td><td>One speed, as the vendor's Wellprint software moves it</td></tr>
-  <tr><td>Carriage travel</td><td>13,600 counts until measured</td><td>Measure it before printing wide (<a href="#travel">Carriage travel</a>)</td></tr>
-  <tr><td>Ink pump</td><td>The Pro's pump signal</td><td>The pump signal this printer expects, with Wellprint's cleaning and flushing times</td></tr>
-  <tr><td>Automatic and manual cutter</td><td>On</td><td>Off until tested: cut the film by hand</td></tr>
-  <tr><td>Print start from home</td><td>105 mm</td><td>92 mm (as Wellprint)</td></tr>
-  <tr><td>Two-way alignment</td><td>One value per speed</td><td>One value; use Print test…</td></tr>
+  <tr><td>Carriage motion</td><td>High, Medium and Low speeds</td><td>One speed</td></tr>
+  <tr><td>Carriage travel</td><td>Measure once (<a href="#travel">Carriage travel</a>)</td><td>Measure it before printing wide</td></tr>
+  <tr><td>Cutter</td><td>On</td><td>Off: cut the film by hand</td></tr>
+  <tr><td>Print start from home</td><td>105 mm</td><td>92 mm</td></tr>
 </table>
-<div class="callout warn"><b>The M1630 profile is alpha</b>It has printed on a real M1630, but print position, Measure… and color still need work. Its settings come from a user's USB capture of Wellprint on an original M1630. Measure the carriage travel first, and keep an eye on the first prints and the first head clean (ink should reach the waste bottle).</div>
+<div class="callout warn"><b>The M1630 profile is alpha</b>It has printed on a real M1630, but print position, Measure… and color still need work. Measure the carriage travel first, and watch the first prints and the first head clean (ink should reach the waste bottle).</div>
 
 <h2 id="design-only">Printer tools (design only)</h2>
-<p>If you don't print on a Lancelot M1630 or M1630 Pro, turn the printer tools off: <b>Settings → General → Printer tools</b>, switch <span class="ui">I print on a Lancelot M1630 or M1630 Pro</span> off, or untick <b>View → Show printer tools</b>. OpenDTF is then for design and export only:</p>
+<p>If you don't print on a Lancelot M1630 or M1630 Pro, turn the printer tools off: <b>Settings → General → Printer tools</b>, or untick <b>View → Show printer tools</b>. OpenDTF is then for design and export only:</p>
 <ul>
-  <li>The <span class="ui">Printer</span> menu, the printer status (top right and in the status bar), <span class="ui">Print sheet</span>, the job queue and history, the LPI test print and the Settings pages for the printer, print defaults and the hot folder are hidden. <span class="ui">Export…</span> takes Print sheet's place.</li>
-  <li>So are the settings that only change how the M1630 Pro prints: the <span class="ui">Ink volume</span>, <span class="ui">White</span>, <span class="ui">Color</span> and <span class="ui">Output</span> sections on the right (export and proofs take your designs as edited, and the receiving RIP makes the white underbase), the start margin and the printable width. Halftones and knockouts stay in the Halftone tool.</li>
-  <li>OpenDTF never connects to a printer: it doesn't look for one on USB, and a printer you plug in is ignored. You don't need the printer driver.</li>
-  <li>Everything else stays: editing, halftones and knockouts, nesting, <a href="#export">Export</a>, <a href="#proof">Customer proofs</a>, <a href="#pricing">Pricing</a> and the cost estimate.</li>
+  <li>The Printer menu, printer status, <span class="ui">Print sheet</span>, the queue and the printer settings are hidden. <span class="ui">Export…</span> takes Print sheet's place.</li>
+  <li>OpenDTF never connects to a printer, and you don't need the printer driver.</li>
+  <li>Editing, halftones and knockouts, nesting, <a href="#export">Export</a>, <a href="#proof">Customer proofs</a>, <a href="#pricing">Pricing</a> and the cost estimate stay.</li>
 </ul>
-<p>Turn it back on the same way. The printer menus come back right away and OpenDTF starts looking for the printer; your earlier printer settings (alignment, white ink, maintenance) are still there. You can turn the printer tools off only while the printer is idle: not during a print, a cleaning, a move or the start-up. A queue that was started waits to be started again.</p>
-<p>On Windows, if the printer driver isn't installed when you turn the tools on, the page says so and offers <span class="ui">Install driver…</span>. With the printer unplugged, that installs the driver for later, and the page then reads <span class="ui">the printer driver is installed. It's used when you plug in and switch on the printer.</span> If Colorbox is open, OpenDTF doesn't ask Windows for permission: it says <span class="ui">Colorbox is open and holding the printer</span> and offers <span class="ui">Close Colorbox and install driver…</span> (see <a href="#windows-driver">the Windows printer driver</a>). On Linux, if the printer's USB permission rule isn't installed, it shows the command to run.</p>
+<p>Turn it back on the same way (only while the printer is idle). Your printer settings are kept. On Windows, if the driver isn't installed, the page offers <span class="ui">Install driver…</span>; on Linux it shows the command to run.</p>
 
 <h2 id="windows-driver">The Windows printer driver</h2>
-<p>On Windows, a program needs a USB driver to reach the printer, and <b>a printer has one driver at a time</b>:</p>
+<p>On Windows, <b>a printer has one USB driver at a time</b>:</p>
 <table>
   <tr><th>Driver</th><th>Who can print</th></tr>
   <tr><td>OpenDTF (WinUSB, Microsoft's own USB driver)</td><td>OpenDTF</td></tr>
   <tr><td>Lancelot (CyUSB3, installed with Colorbox)</td><td>Colorbox</td></tr>
 </table>
-<p><b>Do you need this?</b> Only on a Windows PC that also runs Colorbox, which is usually the Lancelot laptop that ships with the printer. On a Windows PC without Colorbox, on a Mac and on Linux, OpenDTF sets up the printer once and you never switch.</p>
-<p>You can keep Colorbox installed and switch either way at any time, in <b>Settings → Printers → M1630 → USB driver</b>: <span class="ui">Use with OpenDTF</span> or <span class="ui">Switch back to Lancelot (Colorbox)</span>. Windows asks for administrator rights for each switch.</p>
-<div class="callout warn"><b>Close Colorbox before you switch</b>Colorbox's background driver keeps the printer busy. If it's still running, Windows can't switch the printer right away and may ask for a restart. OpenDTF checks for Colorbox and its <code>C_M1630 Pro_Driver</code> helper before Windows asks for permission. If they're running, it offers <span class="ui">Close Colorbox and install driver…</span>: after you confirm, it closes Colorbox the way clicking X does (save your work in Colorbox first), stops the helper, and only then switches the driver. If Colorbox doesn't close, nothing is changed; close it yourself and try again. Every switch ends with a message: done, installed for when you plug in the printer, Windows didn't get permission, or a code to send us with <b>Help → Export support bundle…</b>.</div>
+<p><b>Do you need this?</b> Only on a Windows PC that also runs Colorbox. Elsewhere OpenDTF sets up the printer once.</p>
+<p>Switch either way in <b>Settings → Printers → M1630 → USB driver</b>: <span class="ui">Use with OpenDTF</span> or <span class="ui">Switch back to Lancelot (Colorbox)</span>. Windows asks for administrator rights each time.</p>
+<div class="callout warn"><b>Close Colorbox before you switch</b>Colorbox's background driver keeps the printer busy. If Colorbox is running, OpenDTF offers <span class="ui">Close Colorbox and install driver…</span>: save your work in Colorbox first. If Colorbox doesn't close, nothing is changed; close it yourself and try again. Every switch ends with a message; if it shows a code, send us <b>Help → Export support bundle…</b>.</div>
 <figure><img src="../screenshots/windows-driver.png" alt="Settings, Printer, Connection"><figcaption>Settings → Printers → M1630: which driver the printer uses, and the switch buttons (Windows only).</figcaption></figure>
 <h3 id="usb-ports">One USB port for OpenDTF, another for Colorbox</h3>
-<p>The M1630 Pro has no USB serial number, so Windows keeps a <b>separate driver for each USB port</b> it has been plugged into. Open <b>Settings → Printers → M1630 → USB driver → Ports…</b> (advanced) and turn on <span class="ui">Assign USB ports to OpenDTF and Colorbox</span> (off by default), give one port OpenDTF's driver and another Lancelot's, and then choose the software by moving the cable. It survives unplugging and restarting the PC.</p>
+<p>Windows keeps a <b>separate driver for each USB port</b> the printer has used. In <b>Settings → Printers → M1630 → USB driver → Ports…</b> (advanced), turn on <span class="ui">Assign USB ports to OpenDTF and Colorbox</span>, give one port OpenDTF's driver and another Lancelot's, then choose the software by moving the cable.</p>
 <figure><img src="img/annotated-usb-ports.jpg" alt="Settings, M1630, USB ports, with its parts numbered"><figcaption>USB ports: port 7 for OpenDTF (the printer is in it now) and port 3 for Colorbox.</figcaption></figure>
 <ol class="legend">
   <li><b>The port the printer is in now</b> (<span class="ui">printer here now</span>): the USB driver card's switch acts on this port.</li>
@@ -164,40 +148,31 @@
   <li><b>Use for:</b> OpenDTF or Colorbox, per port.</li>
   <li><b>New ports:</b> ask, or use OpenDTF or Colorbox without asking.</li>
 </ol>
-<ul>
-  <li><b>Every port the printer has used is listed</b> with its driver now and a status: <span class="ui">Ready for OpenDTF</span> or <span class="ui">Ready for Colorbox</span>, <span class="ui">Driver doesn't match</span> with <span class="ui">Fix…</span>, or <span class="ui">Set when plugged in here</span>.</li>
-  <li><b>Use for</b> sets a port. With the printer in that port, OpenDTF switches <b>that port only</b> (Windows asks for permission); the other ports keep their drivers. A port the printer isn't in is set the next time it's plugged in there.</li>
-  <li><b>A new port</b>, including any port on a USB hub: OpenDTF asks <span class="ui">The printer is on a new USB port</span> (OpenDTF, Colorbox or <span class="ui">Decide later</span>), or uses your choice under <span class="ui">When the printer is on a new port</span>.</li>
-  <li><b>If Windows changes a port's driver</b>, OpenDTF says so in the status bar, and the port shows <span class="ui">Fix…</span>.</li>
-</ul>
-<p>The USB driver card above names the port it acts on, for example <span class="ui">Current driver (Port 7)</span>. With the setting off, the switch works as before: one driver for the printer, whichever port it's in. A Colorbox port needs Lancelot's driver installed on the PC (Colorbox installs it); OpenDTF doesn't include it.</p>
+<p>Setting a port switches <b>that port only</b> (Windows asks for permission). If Windows changes a port's driver, the port shows <span class="ui">Fix…</span>. A Colorbox port needs Lancelot's driver installed (Colorbox installs it).</p>
 <h3 id="windows-uninstall">Uninstalling on Windows</h3>
-<p>If OpenDTF's printer driver is installed, uninstalling OpenDTF asks <b>Switch the printer back to the Lancelot driver so Colorbox can use it?</b> Yes is the default (and what a silent uninstall does): OpenDTF's driver is removed and Windows gives the printer back to the Lancelot driver, so Colorbox can print again. Colorbox can stay open. With the printer unplugged, Windows sets it up on the Lancelot driver the next time you plug it in, if that driver is installed. Only OpenDTF's own driver is ever removed. Answer No and the printer keeps OpenDTF's driver; Colorbox can't print until you switch back (reinstall OpenDTF and use <span class="ui">Switch back to Lancelot (Colorbox)</span>, or run <code>driver\restore-vendor-driver.ps1</code> from the Windows zip). Updates never ask this and never change the driver.</p>
-
+<p>Uninstalling asks <b>Switch the printer back to the Lancelot driver so Colorbox can use it?</b> Yes (the default) gives the printer back to Colorbox. No keeps OpenDTF's driver; to switch back later, reinstall OpenDTF and use <span class="ui">Switch back to Lancelot (Colorbox)</span>, or run <code>driver\restore-vendor-driver.ps1</code> from the Windows zip. Updates never change the driver.</p>
 <!-- ───────────────────────────────── 3 ───────────────────────────────── -->
 <h1 class="chapter" id="tour"><span class="num">3</span>A tour of the workspace</h1>
 <p class="lede">The sheet sits in the middle. Your artwork list is on the left, tools on the far left, settings for the selected item on the right, and the printer controls at the top right.</p>
 <figure><img src="img/annotated-overview.jpg" alt="The workspace with its nine areas numbered"><figcaption>The workspace. The numbers match the list below.</figcaption></figure>
 <ol class="legend">
-  <li><b>Menus:</b> File, Edit, View, Printer and Help. Every command is here, with its keyboard shortcut.</li>
+  <li><b>Menus:</b> File, Edit, View, Printer and Help, with keyboard shortcuts.</li>
   <li><b>Toolbar:</b> duplicate, delete, auto-nest, undo and redo.</li>
-  <li><b>Control bar:</b> the printer button (its state; click for film and carriage moves and maintenance), the quick moves (film forward, carriage ◀ ▶, Home &amp; cap), preflight warnings and <span class="ui">Print sheet</span>.</li>
-  <li><b>Options bar:</b> position and size of the selection, <span class="ui">Shirt size</span>, alignment, Selection or Media, rotate and flip.</li>
-  <li><b>Tool rail:</b> select, pan, crop, edit, background removal, adjust, halftone, text and color picker (<a href="#tools">Tools</a>).</li>
-  <li><b>On this sheet:</b> every design on the sheet with its print size. Click one to select it; <b>+</b> adds artwork.</li>
-  <li><b>The sheet,</b> with rulers and the grid: drag designs to place them, and drag a corner to resize.</li>
-  <li><b>Panels</b> for the selected design: preview on the garment, layout and copies, ink, white, color, output and media.</li>
-  <li><b>Status bar:</b> the project and the printer, then one thing at a time (progress, a scheduled run or a new message), the recent messages, notices, the ink, film, time and cost estimate, and the zoom (<a href="#status">Status bar</a>).</li>
+  <li><b>Control bar:</b> the printer button, the quick moves, preflight warnings and <span class="ui">Print sheet</span>.</li>
+  <li><b>Options bar:</b> position and size of the selection, <span class="ui">Shirt size</span>, alignment, rotate and flip.</li>
+  <li><b>Tool rail:</b> the editing tools (<a href="#tools">Tools</a>).</li>
+  <li><b>On this sheet:</b> every design with its print size. <b>+</b> adds artwork.</li>
+  <li><b>The sheet:</b> drag designs to place them, drag a corner to resize.</li>
+  <li><b>Panels</b> for the selected design: preview, layout, ink, white, color, output and media.</li>
+  <li><b>Status bar:</b> the project, the printer, progress and messages, and the ink, film, time and cost estimate (<a href="#status">Status bar</a>).</li>
 </ol>
 
 <h2 id="control-bar">Toolbar and control bar</h2>
-<p>On the left of the toolbar: <b>Duplicate</b>, <b>Delete</b>, <b>Auto-nest</b>, <b>Undo</b> and <b>Redo</b>. On the right, the <b>control bar</b>:</p>
 <ul>
-  <li><b>The printer button</b> shows the printer's state (for example <span class="ui">M1630 Pro ready</span>). Click it for the <b>printer menu</b>: film and carriage moves, and the maintenance steps (see <a href="#maintenance">Maintenance</a>).</li>
-  <li><b>Quick moves</b> beside it: <span class="ui">Film ↓</span> (forward), <span class="ui">carriage ◀ ▶</span> and <span class="ui">Home &amp; cap</span>. Click for one step, hold to keep moving, with the printer menu's step sizes (see <a href="#moving">Moving the film and carriage</a>). They're grayed out until the printer is ready.</li>
-  <li><b>While printing:</b> the quick moves make way for <span class="ui">Pause</span>, the <span class="ui">droplet</span> (clean the head at the next safe point) and <span class="ui">Stop</span>.</li>
-  <li><b>Preflight</b>: a green check when everything is ready, or an amber warning with a count. Click it for the list (see <a href="#artwork">Adding artwork</a>).</li>
-  <li><b>Print sheet</b> opens the Print dialog (see <a href="#printing">Printing</a>). Its <b>▾</b> menu has <span class="ui">Add to queue</span>, <span class="ui">Print now</span> and <span class="ui">Add copies of this sheet to the queue…</span>.</li>
+  <li><b>The printer button</b> shows the printer's state. Click it for the <b>printer menu</b>: film and carriage moves and maintenance (see <a href="#maintenance">Maintenance</a>).</li>
+  <li><b>Quick moves:</b> <span class="ui">Film ↓</span>, <span class="ui">carriage ◀ ▶</span> and <span class="ui">Home &amp; cap</span>. Click for one step, hold to keep moving. While printing they become <span class="ui">Pause</span>, the <span class="ui">droplet</span> (clean the head at the next safe point) and <span class="ui">Stop</span>.</li>
+  <li><b>Preflight</b>: a green check, or an amber warning with a count. Click it for the list.</li>
+  <li><b>Print sheet</b> opens the Print dialog. Its <b>▾</b> menu has <span class="ui">Add to queue</span>, <span class="ui">Print now</span> and <span class="ui">Add copies of this sheet to the queue…</span>.</li>
 </ul>
 <figure><img src="img/annotated-jog-menu.jpg" alt="The printer menu with its parts numbered"><figcaption>The printer menu. The numbers match the list below.</figcaption></figure>
 <ol class="legend">
@@ -207,19 +182,15 @@
   <li><b>Carriage</b> away from home or back toward it.</li>
   <li><b>Home &amp; cap:</b> parks the carriage and caps the head. Use it after moving the carriage.</li>
   <li><b>Full maintenance:</b> two head cleanings, a nozzle check and 50 mm of film in one go (<a href="#full-maintenance">Maintenance</a>).</li>
-  <li><b>Maintenance:</b> nozzle check, head cleaning, power flush, load ink and cut film, each with its time (<a href="#maintenance">Maintenance</a>).</li>
+  <li><b>Maintenance:</b> nozzle check, head cleaning, power flush, load ink and cut film (<a href="#maintenance">Maintenance</a>).</li>
 </ol>
-<p>Under the toolbar, the <b>options bar</b> changes with the tool. With Select it shows X, Y, W and H (with a link to keep proportions), <span class="ui">Shirt size ▾</span> (fit the selection to a shirt size; see <a href="#shirt-sizes">Shirt sizes</a>), align and distribute, <span class="ui">Selection / Media</span> (align to each other or to the media), bring forward / send backward, and rotate and flip. In a window narrower than about 1240 points the six align buttons, distribute and Selection / Media fold into one <span class="ui">Align ▾</span> menu, and below about 900 points the fields get narrower, so rotate and flip always stay in view.</p>
-<p>With an editing tool (Crop, Remove background, Magic wand, Adjust colors, Halftone, Text, Eyedropper) it becomes the <b>editing tool bar</b>, from left to right:</p>
+<p>The <b>options bar</b> under the toolbar changes with the tool. With Select it shows X, Y, W and H, <span class="ui">Shirt size ▾</span>, align and distribute (to the <span class="ui">Selection</span> or the <span class="ui">Media</span>), and rotate and flip.</p>
+<p>With an editing tool it shows the tool's controls and:</p>
 <ul>
-  <li>The <b>tool</b> and the <b>design</b> you're editing, and how many changes this tool made to it (for example <span class="ui">2 changes</span> or <span class="ui">Knockout on</span>).</li>
-  <li>The tool's own controls: the crop ratio and <span class="ui">Apply</span> for Crop; the font, size, alignment and color for Text.</li>
-  <li>The <b>status</b>: <span class="ui">Up to date</span>, <span class="ui">Applying…</span> while your edits are applied, or <span class="ui">Rendering the print preview…</span>.</li>
-  <li><b>Before | Split | After</b> (Adjust colors, Halftone, Remove background, Magic wand): compare the design with and without this tool's changes. <span class="ui">Before</span> shows it without them, outlined in amber; <span class="ui">Split</span> shows Before on the left and After on the right of a divider you drag. Press <kbd>\</kbd> to flip between Before and After. The other tools' changes always show, and the compare never prints or saves: it goes back to After when you change tools or designs.</li>
-  <li>The tool's <b>Reset</b>: <span class="ui">Clear crop</span>, <span class="ui">Reset adjustments</span>, <span class="ui">Reset halftone</span>, <span class="ui">Restore background</span> or <span class="ui">Restore</span> (Magic wand). It undoes only this tool's changes on the design (the other tools' stay), as one step you can undo. With Crop, <span class="ui">Clear crop</span> first clears a box you haven't applied yet; with no box, it takes off the applied crop.</li>
-  <li><span class="ui">Done</span> (or <kbd>Esc</kbd>) goes back to the Select tool and the print settings.</li>
+  <li><b>Before | Split | After</b>: compare the design with and without this tool's changes. Press <kbd>\</kbd> to flip. The compare never prints.</li>
+  <li><b>Reset</b> (for example <span class="ui">Reset adjustments</span>): undoes this tool's changes only.</li>
+  <li><span class="ui">Done</span> (or <kbd>Esc</kbd>) goes back to Select.</li>
 </ul>
-<p>The tool's settings are in the panel on the right.</p>
 
 <h2 id="tools">Tools</h2>
 <table>
@@ -227,9 +198,9 @@
   <tr><td>Select</td><td><kbd>V</kbd></td><td>Select, move and resize items; drag across the sheet to select several.</td></tr>
   <tr><td>Hand</td><td><kbd>H</kbd></td><td>Pan the sheet. Hold <kbd>Space</kbd> with any tool to pan.</td></tr>
   <tr><td>Crop</td><td><kbd>C</kbd></td><td>Crop the selected item, free or to a ratio; <kbd>Enter</kbd> applies.</td></tr>
-  <tr><td>Remove background</td><td><kbd>B</kbd></td><td>Clear background colors (connected area or everywhere, several areas per design) and clean the edges.</td></tr>
+  <tr><td>Remove background</td><td><kbd>B</kbd></td><td>Clear background colors and clean the edges.</td></tr>
   <tr><td>Magic wand</td><td><kbd>W</kbd></td><td>Click an area to remove it; Shift-click adds another.</td></tr>
-  <tr><td>Adjust colors</td><td><kbd>A</kbd></td><td>Curves, levels, color, replace color, detail and upscaling, non-destructive.</td></tr>
+  <tr><td>Adjust colors</td><td><kbd>A</kbd></td><td>Curves, levels, color, replace color, detail and upscaling.</td></tr>
   <tr><td>Halftone</td><td><kbd>⌘K</kbd></td><td>Halftone screens and knockouts to the garment.</td></tr>
   <tr><td>Text</td><td><kbd>T</kbd></td><td>Click on the sheet to type, or drag to draw a text box.</td></tr>
   <tr><td>Eyedropper</td><td><kbd>I</kbd></td><td>Pick a color from the artwork.</td></tr>
@@ -237,94 +208,85 @@
 <p class="small">Keys are shown as on macOS; on Windows and Linux use Ctrl for ⌘.</p>
 
 <h2 id="panels">Panels</h2>
-<p>The right side has a <b>Preview</b> at the top and collapsible sections below it. Each section shows a short summary when closed:</p>
 <table class="wrap">
   <tr><th>Section</th><th>What's in it</th></tr>
-  <tr><td>Preview</td><td><span class="ui">Image</span> or <span class="ui">Print</span> view, single channels (W K C M Y), and the <span class="ui">On garment</span> colors to preview the transfer on a shirt.</td></tr>
-  <tr><td>Layout</td><td>The selected item: upscaling, copies, step and repeat, auto-nest.</td></tr>
-  <tr><td>Ink volume</td><td>Ink adjustments per channel (±%), drop sizes and the ink cap.</td></tr>
+  <tr><td>Preview</td><td><span class="ui">Image</span> or <span class="ui">Print</span> view, single channels (W K C M Y), and <span class="ui">On garment</span> colors.</td></tr>
+  <tr><td>Layout</td><td>Upscaling, copies, step and repeat, auto-nest.</td></tr>
+  <tr><td>Ink volume</td><td>Ink per channel (±%), drop sizes and the ink cap.</td></tr>
   <tr><td>White</td><td>White underbase, white mode, choke and spread, halftoned white, white volume.</td></tr>
-  <tr><td>Color</td><td>The color profile: the built-in M1630 profile or a loaded <code>.pmm</code> package.</td></tr>
-  <tr><td>Output</td><td>Presets, mirror, start margin, feather, direction, speed, the automatic cutter, and job details.</td></tr>
+  <tr><td>Color</td><td>The color profile: built in, or a loaded <code>.pmm</code> or <code>.icc</code>.</td></tr>
+  <tr><td>Output</td><td>Presets, mirror, start margin, feather, direction, speed and the cutter.</td></tr>
   <tr><td>Media</td><td>Roll width or sheet size.</td></tr>
 </table>
 
 <h2 id="status">Status bar</h2>
-<p>The status bar keeps each thing in its place, so nothing gets cut off:</p>
 <ul>
-  <li><b>Left:</b> the project name (with <span class="ui">edited</span> when there are unsaved changes) and the printer's state.</li>
-  <li><b>Middle, one thing at a time:</b> a print's progress (<span class="ui">Printing pass 37 of 100</span>); else a <a href="#scheduled">scheduled run</a> or its heads-up, with <span class="ui">Skip this time</span>, <span class="ui">Run now</span> or <span class="ui">Stop</span>; else maintenance or a move; else start-up; else a new message, for 8 seconds. With nothing to say, it stays empty.</li>
-  <li><b>Recent messages:</b> a message that has had its 8 seconds waits under the <b>clock</b>; a blue dot marks one you haven't seen. Click the clock for the list.</li>
-  <li><b>Notices:</b> lasting conditions, most urgent first: the <a href="#waste-bottle">waste bottle</a>, <a href="#keep-awake">on battery</a> with a run due, the job queue, an update. The first shows as a chip; the rest fold into <span class="ui">+N</span>, which lists them. Each opens where it's dealt with.</li>
-  <li><b>Right:</b> the <b>estimate</b> (ink, film, time and cost: click it for the details, the sheet's size and prices), the zoom, and the inches/millimeters switch.</li>
+  <li><b>Left:</b> the project name (<span class="ui">edited</span> when unsaved) and the printer's state.</li>
+  <li><b>Middle:</b> one thing at a time: a print's progress, a <a href="#scheduled">scheduled run</a>, maintenance, or a new message.</li>
+  <li><b>Recent messages:</b> under the <b>clock</b>; a blue dot marks one you haven't seen.</li>
+  <li><b>Notices:</b> the <a href="#waste-bottle">waste bottle</a>, <a href="#keep-awake">on battery</a>, the job queue or an update. Click one to deal with it.</li>
+  <li><b>Right:</b> the <b>estimate</b> (click it for details), the zoom, and inches or millimeters.</li>
 </ul>
-<p>The <b>queue chip</b>, for example <span class="ui">Queue · job 1 of 3 · ≈ 13 min left</span>, turns amber when the queue is paused or waiting, and red when it stopped. Click it to show or hide the queue.</p>
-<p>In a narrow window the labels shorten (<span class="ui">34/120</span>), every notice folds into the count, and the estimate shows the cost only.</p>
+<p>The <b>queue chip</b> turns amber when the queue is paused or waiting, and red when it stopped. Click it to show or hide the queue.</p>
 
 <!-- ───────────────────────────────── 4 ───────────────────────────────── -->
 <h1 class="chapter" id="artwork"><span class="num">4</span>Adding artwork</h1>
 <p class="lede">OpenDTF takes PNG, TIFF, JPEG, WebP, GIF, HEIC, SVG and PDF. Transparent areas get no ink and no white.</p>
 <ul>
   <li><b>Drag</b> files onto the sheet, or use <b>File → Add artwork…</b> (<kbd>⌘O</kbd>) or the <b>+</b> above the sheet list.</li>
-  <li>Each item appears in the <b>On this sheet</b> list with its print size. Click it in the list or on the sheet to select it.</li>
+  <li>Each item appears in the <b>On this sheet</b> list with its print size.</li>
 </ul>
 
 <h2 id="batch">Batch import</h2>
-<p>Hand OpenDTF many designs at once and it lays them all out:</p>
+<p>Drop in many designs at once and OpenDTF lays them all out:</p>
 <ul>
-  <li><b>Folders</b>, including subfolders, up to 8 levels deep.</li>
-  <li><b>ZIP files.</b> Only the images are unpacked, with their paths checked. Nothing inside is ever run.</li>
-  <li><b>Multipage PDFs:</b> each page becomes its own design.</li>
-  <li><b>Quantities in file names:</b> <code>Logo 6 copies.png</code>, <code>Logo x6.png</code>, <code>Logo_x6.png</code> or <code>Logo qty6.png</code> add six copies. The count is removed from the item's name, and it's capped at 500 per file.</li>
+  <li><b>Folders</b> (with subfolders) and <b>ZIP files</b> (only the images are used).</li>
+  <li><b>Multipage PDFs:</b> each page becomes a design.</li>
+  <li><b>Quantities in file names:</b> <code>Logo x6.png</code>, <code>Logo_x6.png</code>, <code>Logo qty6.png</code> or <code>Logo 6 copies.png</code> add six copies.</li>
 </ul>
-<p>The new designs are packed onto the sheet below what's already there; nothing that's already placed moves. With shape-aware nesting chosen in Auto-nest, they're packed by their real shapes. One undo removes the whole batch. Limits: 2,000 designs per batch and 500 pages per PDF.</p>
-<div class="callout tip"><b>Tip: customer orders</b>Export a customer's designs into one folder with the counts in the names (<code>Front_x24.png</code>, <code>Pocket_x24.png</code>), drag the folder in, check Preflight and print.</div>
+<p>New designs are packed below what's already on the sheet. One undo removes the whole batch.</p>
+<div class="callout tip"><b>Tip: customer orders</b>Put a customer's designs in one folder with the counts in the names (<code>Front_x24.png</code>, <code>Pocket_x24.png</code>), drag the folder in, check Preflight and print.</div>
 
 <h2 id="resolution">Resolution and upscaling</h2>
-<p>The <span class="ui">Layout</span> section shows the item's resolution at its print size. Below 150 dpi it shows a warning in amber. <span class="ui">Upscale</span> offers 2×, 3×, 4× or a fixed 300 dpi, and it doesn't rely on AI.</p>
+<p>The <span class="ui">Layout</span> section shows the item's resolution at its print size, in amber below 150 dpi. <span class="ui">Upscale</span> offers 2×, 3×, 4× or 300 dpi.</p>
 
 <h2 id="preflight">Preflight</h2>
-<p>The Preflight button next to Print checks the sheet before you print. It also appears at the top of the Print dialog when there are issues.</p>
+<p>Preflight checks the sheet before you print:</p>
 <table class="wrap">
   <tr><th>Check</th><th>What it means, and the fix</th></tr>
-  <tr><td>Resolution ≥ 150 dpi on all items</td><td>Low-resolution art prints soft. Upscale it, or print it smaller.</td></tr>
-  <tr><td>No ghost pixels</td><td>Semi-transparent edge pixels print as a speckled white halo. One click fixes them with <span class="ui">Solid edges</span>.</td></tr>
-  <tr><td>Overlapping ink</td><td>Items whose inked areas overlap; overlapping transparent margins are fine. One click selects them, and they're outlined in red on the sheet.</td></tr>
-  <tr><td>Everything fits the media width</td><td>An item hangs over the roll or sheet edge.</td></tr>
+  <tr><td>Resolution ≥ 150 dpi</td><td>Low-resolution art prints soft. Upscale it, or print it smaller.</td></tr>
+  <tr><td>No ghost pixels</td><td>Semi-transparent edges print as a white halo. Fix it with <span class="ui">Solid edges</span>.</td></tr>
+  <tr><td>Overlapping ink</td><td>Designs whose ink overlaps; click to select them.</td></tr>
+  <tr><td>Fits the media width</td><td>A design hangs over the edge.</td></tr>
 </table>
-
 <!-- ───────────────────────────────── 5 ───────────────────────────────── -->
 <h1 class="chapter" id="layout"><span class="num">5</span>Layout and gang sheets</h1>
 <p class="lede">Fill the film with as many designs as fit, the way you want them.</p>
 <ul>
-  <li><b>Move</b> by dragging, or nudge with the arrow keys (<kbd>⇧</kbd> + arrows for bigger steps). <b>Resize</b> from the corners, or type exact <b>W × H</b> in the options bar. The link button keeps the proportions; unlink it to stretch to any size, for example an exact 2 × 8 in.</li>
-  <li><b>Rotate</b> by quarter turns and <b>flip</b> from the options bar.</li>
-  <li><b>Shirt size:</b> fit the selection to a shirt size's largest print area in one click, or add one copy per size of an order (see <a href="#shirt-sizes">Shirt sizes</a>).</li>
+  <li><b>Move</b> by dragging or with the arrow keys (<kbd>⇧</kbd> for bigger steps). <b>Resize</b> from the corners, or type <b>W × H</b>. Unlink the proportions to stretch.</li>
+  <li><b>Rotate</b> and <b>flip</b> from the options bar.</li>
+  <li><b>Shirt size:</b> fit a design to a shirt size in one click (see <a href="#shirt-sizes">Shirt sizes</a>).</li>
   <li><b>Align and distribute</b> to each other (<span class="ui">Selection</span>) or to the media (<span class="ui">Media</span>).</li>
   <li><b>Copies</b> adds more of the selected item. <b>Step and repeat</b> fills rows and columns.</li>
-  <li><b>Auto-nest</b> packs everything onto the least film, by bounding box or by the artwork's real shape, with rotation.</li>
-  <li><b>Media:</b> a roll (13 in / 330 mm, 300 mm, 24 in / 610 mm, 600 mm, or custom) or a cut sheet (A4, A3, A3+, Letter, Tabloid, 13 × 19 in or custom). The <b>gap</b> between items is in Settings → Media &amp; layout; the start margin (<span class="ui">Print start from home</span>) is in Settings → Printers → Calibration.</li>
-  <li><b>Long prints:</b> on a roll, a print can be as long as the film. OpenDTF streams it to the printer instead of building one huge job file. The sheet itself still has to fit in memory: OpenDTF uses at most a quarter of the computer's RAM for it (on an 8 GB computer, a 13-inch sheet about 3 m long). A longer sheet gets a message; print it as shorter sheets.</li>
+  <li><b>Auto-nest</b> packs everything onto the least film, by box or by the artwork's real shape.</li>
+  <li><b>Media:</b> a roll (13 in / 330 mm, 300 mm, 24 in / 610 mm, 600 mm, or custom) or a cut sheet (A4, A3, A3+, Letter, Tabloid, 13 × 19 in or custom). The <b>gap</b> between items is in Settings → Media &amp; layout.</li>
+  <li><b>Long prints:</b> a roll print can be as long as the film, as long as the sheet fits in your computer's memory. If it doesn't, OpenDTF says so; print it as shorter sheets.</li>
 </ul>
+<p>Designs print where they sit across the sheet: its left edge is at the printer's home end, so a centered design prints centered. If a design sits too far right for the carriage, Preflight says how far to move it.</p>
 <figure><img src="../screenshots/gang-sheet.png" alt="Shape-aware auto-nest"><figcaption>Shape-aware auto-nest with rotation.</figcaption></figure>
 
 <h2 id="shirt-sizes">Shirt sizes</h2>
-<p>Size a design for a shirt in one click. Select one or more designs and click <span class="ui">Shirt size ▾</span> in the options bar, after the W and H fields. The menu has a tab for each group (<span class="ui">Adult</span> and <span class="ui">Youth</span> to start) and a chip for each size with its largest print area, W × H, for example <span class="ui">L 10.5 × 12.5</span>.</p>
+<p>Select one or more designs and click <span class="ui">Shirt size ▾</span> in the options bar. Each size shows its largest print area, for example <span class="ui">L 10.5 × 12.5</span>.</p>
 <ul>
-  <li><b>Hover a chip</b> (or move to it with the arrow keys) to preview it: the size's largest print area appears as a dashed box at the design's top-left corner, with a line such as <span class="ui">Adult L · max 10.50 × 12.50 in → tiger becomes 8.73 × 12.50 in</span>. Nothing changes until you pick a size.</li>
-  <li><b>Click a chip</b> (or press <kbd>Space</kbd> or <kbd>Return</kbd>) to fit each selected design inside that size: it keeps its proportions and grows or shrinks until it touches the size's maximum width or height (scale = the smaller of max W ÷ W and max H ÷ H). Its top-left corner stays put, and, as with a typed W, it never gets wider than the sheet. The resolution, Preflight and the estimates follow, and the whole selection is one undo step (<span class="ui">Undo Shirt size</span>). <kbd>Esc</kbd> closes the menu.</li>
+  <li><b>Hover a size</b> to preview it: a dashed box shows the print area and what the design becomes.</li>
+  <li><b>Click a size</b> to fit each design inside it, keeping its proportions. It's one undo step.</li>
 </ul>
 <figure><img src="img/shirt-size-menu.jpg" alt="The Shirt size menu"><figcaption>Shirt size ▾ over the tiger, Adult L hovered: the dashed box is Adult L's largest print area, and the line says what the tiger becomes.</figcaption></figure>
 <h3 id="size-order">One copy per size</h3>
-<p>For an order in several sizes, select <b>one</b> design and choose <span class="ui">One copy per size…</span> at the bottom of the menu. (With several designs selected it is greyed out: each design's copies would have different sizes. Run it once per design.) The dialog lists every size of every group with the size its copy will have and a <span class="ui">−</span> quantity <span class="ui">+</span> stepper; sizes with a quantity are highlighted, and the summary reads, for example, <span class="ui">14 copies in 5 sizes</span>.</p>
-<ul>
-  <li><span class="ui">Add 14 copies</span> adds the copies as new designs with the original's edits (knockout, halftone, background removal…), each fitted to its size and named after it, for example <code>tiger · Adult L</code>, so the transfers are easy to sort after printing. They're packed upright below the sheet's designs and become the selection. The original stays where it is.</li>
-  <li><b>Auto-nest after adding</b> (on at first; OpenDTF remembers it) then nests the whole sheet with your Auto-nest settings. With Auto-nest set to boxes, adding and nesting are <b>one undo step</b>. A shape-aware nest runs in the background as usual and is a second undo step of its own: undo once for the nest, again for the copies.</li>
-  <li>Sizes with the same print area give the same copy size (Adult S and M are both 10 × 12 in to start), and a tall design that fills the height comes out the same for sizes of the same height.</li>
-</ul>
+<p>For an order in several sizes, select <b>one</b> design and choose <span class="ui">One copy per size…</span>. Set a quantity for each size, then <span class="ui">Add copies</span>. Each copy is fitted to its size and named after it (for example <code>tiger · Adult L</code>). <b>Auto-nest after adding</b> nests the sheet right away.</p>
 <figure><img src="img/shirt-size-order.jpg" alt="One copy per shirt size"><figcaption>One copy per size for the tiger: 2 Youth M, 3 Adult M, 5 Adult L, 2 Adult XL and 2 Adult 2X, 14 copies in 5 sizes.</figcaption></figure>
 <h3 id="shirt-size-settings">Your sizes</h3>
-<p><span class="ui">Edit sizes…</span> in the menu opens <b>Settings → Media &amp; layout → Shirt sizes</b>: the largest print area for each size. Common sizes are built in; change them to match your blanks.</p>
+<p><span class="ui">Edit sizes…</span> opens <b>Settings → Media &amp; layout → Shirt sizes</b>. Change the sizes to match your blanks:</p>
 <table>
   <tr><th>Adult</th><th>Max W × H</th><th>Youth</th><th>Max W × H</th></tr>
   <tr><td>Adult S</td><td>10 × 12 in</td><td>Youth XS</td><td>8 × 12 in</td></tr>
@@ -335,87 +297,68 @@
   <tr><td>Adult 3X</td><td>13 × 15 in</td><td></td><td></td></tr>
   <tr><td>Adult 4X</td><td>14 × 16 in</td><td></td><td></td></tr>
 </table>
-<ul>
-  <li>Each group is a card: type a size's name, <span class="ui">Max W</span> and <span class="ui">Max H</span> (in inches or millimeters, as Settings → General → Units says), <span class="ui">×</span> removes a size and <span class="ui">+ Add size</span> adds one. The trash button removes the group.</li>
-  <li><span class="ui">+ Add group</span> adds a group of your own (Toddler, Hoodie, Tote…); type its name in the card. Renaming a group renames its sizes that start with the old name.</li>
-  <li>A chip shows a size's name without its group's name: <code>Adult L</code> in Adult shows <span class="ui">L</span>, <code>Toddler 2T</code> in Toddler shows <span class="ui">2T</span>. A name that doesn't start with its group's name shows in full.</li>
-  <li>A value that differs from the built-in size is outlined in amber, and the line under the cards names the changed sizes. <b>Double-click</b> a value to put it back; <span class="ui">Reset to defaults</span> brings back all the built-in groups and sizes.</li>
-  <li>A size must be more than 0 and at most 60 in (1524 mm); anything else is refused with a message and the size keeps its value.</li>
-</ul>
+<p>Type a size's name, <span class="ui">Max W</span> and <span class="ui">Max H</span>; <span class="ui">+ Add size</span> and <span class="ui">+ Add group</span> add your own (Toddler, Hoodie…). Changed values are outlined in amber; double-click one to put it back, or use <span class="ui">Reset to defaults</span>.</p>
 <figure><img src="img/prefs-shirt-sizes.jpg" alt="Settings, Shirt sizes"><figcaption>Settings → Media &amp; layout → Shirt sizes, with Youth XL widened to 11.5 in.</figcaption></figure>
 
 <h2 id="snap">Snapping, smart guides and the grid</h2>
-<p>When you drag or resize an item, its edges and center snap to nearby lines, and <b>smart guides</b> show what it lined up with and the distances. Snap is on by default.</p>
+<p>When you drag or resize, items snap to nearby edges and centers, and <b>smart guides</b> show what lined up.</p>
 <ul>
-  <li><b>View → Snap</b> (<kbd>⇧⌘;</kbd>) turns snapping on or off.</li>
-  <li><b>View → Snap to</b> chooses what items snap to: <span class="ui">Smart guides</span>, <span class="ui">Item edges and centers</span> (and the sheet's gap from a neighbor), <span class="ui">Sheet edges and center</span>, <span class="ui">Equal spacing</span> and <span class="ui">Grid</span>. All but Grid are on at first.</li>
-  <li><b>Hold <kbd>⌘</kbd></b> (Ctrl on Windows and Linux) while dragging to move or resize freely, without snapping. Arrow-key nudges never snap.</li>
-  <li><b>The grid</b> is drawn on the sheet (on by default since 1.5, also for anyone updating from an earlier version, once; turn it off and it stays off). <b>View → Show grid</b> (<kbd>⌘'</kbd>) hides or shows it. Set its spacing (1 in or 25 mm at first) and its finer subdivisions in <b>Settings → General → Grid</b>. Items snap to it only with <span class="ui">Snap to → Grid</span> on, which stays off unless you turn it on.</li>
+  <li><b>View → Snap</b> (<kbd>⇧⌘;</kbd>) turns snapping on or off; <b>View → Snap to</b> chooses what to snap to.</li>
+  <li><b>Hold <kbd>⌘</kbd></b> (Ctrl on Windows and Linux) while dragging to move freely.</li>
+  <li><b>View → Show grid</b> (<kbd>⌘'</kbd>) shows the grid. Set its spacing in <b>Settings → General → Grid</b>.</li>
 </ul>
 <figure><img src="img/snap-guides.jpg" alt="Smart guides"><figcaption>A smart guide: the item lines up with the leaf above it, and the distance to its neighbor is shown.</figcaption></figure>
 
 <h2 id="export">Export for other printers and vendors</h2>
-<p>Use OpenDTF's editing (knockouts, halftones, background removal, upscaling, text, nesting) and send the result to another DTF printer, another RIP or a transfer vendor. Choose <b>File → Export…</b> (<kbd>⌘E</kbd>), or right-click a design in the Layers panel and choose <span class="ui">Export…</span>. Export needs no printer: it works with none connected or set up.</p>
-<p>The receiving RIP does the printer-specific work (the white underbase and its color profile), so OpenDTF exports what vendors usually ask for: <b>RGB (sRGB) on a transparent background</b>, every pixel fully opaque or fully clear, with <b>halftones and knockouts baked in</b> exactly as OpenDTF would print them. Halftone and knockout dots are cut at half coverage at the export resolution, so a 50 % tone exports as 50 % ink at 300 or 600 dpi. The file carries its resolution (and, for PNG, an sRGB tag), so it opens at the right size.</p>
+<p>Edit in OpenDTF, then send the result to another DTF printer, RIP or transfer vendor. Choose <b>File → Export…</b> (<kbd>⌘E</kbd>). No printer is needed.</p>
+<p>OpenDTF exports what vendors usually ask for: <b>RGB on a transparent background</b>, with <b>halftones and knockouts baked in</b>. The receiving RIP makes the white underbase.</p>
 <ul>
-  <li><b>Selected design</b> exports the selected design with its edits at its sheet size (the caption names the design, its edits and its size). With several selected, they go into one file as they sit on the sheet, or tick <span class="ui">Every selected design as its own file</span> to save each into a folder you choose, named after the design (for example <code>tiger-knockout-black.png</code>; a name that's taken gets <code>-2</code>, <code>-3</code>…).</li>
-  <li><b>Gang sheet</b> puts every design on the sheet into one file. Pick the vendor's <b>sheet width</b> (13 in, 22 in, 24 in or Custom) and the <b>spacing</b> between designs (⅛, ¼ or ½ in). OpenDTF nests the designs for that width with its shape-aware nesting. Your own print sheet, and its undo history, stay exactly as they are. The preview shows the layout on a checkerboard with the size in inches and pixels.</li>
-  <li><b>Format:</b> PNG (what most vendors ask for) or TIFF (LZW, with an alpha channel). <b>Resolution:</b> 300 dpi (the usual DTF standard), 150 or 600 dpi.</li>
+  <li><b>Selected design</b>: the selection at its sheet size, in one file or one file per design.</li>
+  <li><b>Gang sheet</b>: every design in one file. Pick the vendor's <b>sheet width</b> (13, 22, 24 in or custom) and the <b>spacing</b>. Your own sheet doesn't change.</li>
+  <li><b>Format:</b> PNG or TIFF. <b>Resolution:</b> 300 dpi (the usual), 150 or 600 dpi.</li>
 </ul>
-<p>The <b>Vendor check</b> beside the preview looks at what you're about to send. It is general guidance drawn from common DTF vendor artwork requirements, not any one vendor's rules, so check your vendor's own requirements too. Each line is a ✓ or a ⚠ with a one-line fix:</p>
-<ul>
-  <li><b>300 dpi at the print size.</b> A design below it shows its resolution and the size it would have at 300 dpi; <span class="ui">Upscale…</span> opens the upscale tool for it.</li>
-  <li><b>No semi-transparent pixels.</b> Soft shadows and glows export (and print) as solid ink. <span class="ui">Remove ghost pixels</span> makes each pixel solid or clear, in one undo step.</li>
-  <li><b>No white box behind a design.</b> Art saved on a white background would print as a white rectangle; <span class="ui">Remove background…</span> opens the tool for it.</li>
-  <li><b>Nothing thinner than 0.3 mm.</b> Hairlines at least 3 mm long, or tiny text whose strokes are mostly that thin, may not transfer or last in the wash (a warning only). Short wisps such as fur, spines and soft edges don't count, and halftone dots are left to the LPI test sheet.</li>
-  <li><b>Spacing</b> (gang sheet): the designs are at least the chosen gap apart, and none is wider than the sheet.</li>
-</ul>
-<p>With anything to look at, the button reads <span class="ui">Export anyway</span>; when all is clear, <span class="ui">Export…</span>. The footer shows the file name and about how big it will be. The file is written in the background, a strip at a time (a 22 × 40 in sheet at 300 dpi is 6,600 × 12,000 pixels), and appears only once it's complete; <span class="ui">Show in Finder</span> (Explorer on Windows) opens its folder. OpenDTF remembers your export settings for next time.</p>
+<p>The <b>Vendor check</b> flags common problems, each with a fix: below 300 dpi, semi-transparent pixels, a white box behind a design, lines thinner than 0.3 mm, and designs too close or too wide. Check your vendor's own rules too. OpenDTF remembers your export settings.</p>
 
 <h2 id="proof">Customer proofs</h2>
-<p>Send your customer a page to approve before you print. Choose <b>File → Customer proof…</b>, right-click a design in the Layers panel and choose <span class="ui">Customer proof…</span>, or click <span class="ui">Customer proof…</span> in the estimate's popover. Like export, it needs no printer.</p>
+<p>Send your customer a page to approve before you print: <b>File → Customer proof…</b> (or right-click a design). No printer is needed.</p>
 <ul>
-  <li><b>Shirt:</b> the <a href="#garment">garment control</a>, starting from the design's knockout shirt.</li>
-  <li><b>Placement:</b> <span class="ui">Full front</span> (a print area about 12 in wide), <span class="ui">Left chest</span> (about 4 in, on the wearer's left) or <span class="ui">Back</span> (about 12 in, below the collar). The design is drawn at its real print size on an adult shirt about 22 in across, so the customer sees how big it will be; a design much wider than the placement's usual size gets a note in the dialog.</li>
-  <li><b>On the page:</b> <span class="ui">Print size</span>, <span class="ui">Price</span> (one finished shirt from <a href="#pricing">your pricing</a>: the transfer, the blank and the pressing), <span class="ui">Approval line</span> and <span class="ui">Halftone dots up close</span> (off by default: a round close-up of the middle of the design at about 3× actual size), plus your <b>shop name</b> and a <b>note to the customer</b> (by default, <span class="ui">Colors on screen may differ slightly from the print.</span>).</li>
+  <li><b>Shirt:</b> the shirt color (<a href="#garment">garment control</a>).</li>
+  <li><b>Placement:</b> <span class="ui">Full front</span>, <span class="ui">Left chest</span> or <span class="ui">Back</span>. The design is shown at its real size.</li>
+  <li><b>On the page:</b> print size, price (from <a href="#pricing">your pricing</a>), an approval line, optional halftone close-up, your shop name and a note.</li>
 </ul>
-<p>The preview on the right is the page as it will be saved: your shop name and the date, the design on our own simple shirt drawing (front or back) in the chosen color, then the design's name, print size, shirt and price, the note, and <span class="ui">Approved by ____ Date ____</span>. The design is shown as it prints, with its knockout and halftone: the shirt shows between the dots and where the design is clear.</p>
-<p><b>Format:</b> <span class="ui">PDF</span> (one Letter page, A4 when the units are millimeters, with sharp text), <span class="ui">JPG</span> or <span class="ui">PNG</span> (the same page at 200 dpi). <span class="ui">Save proof…</span> asks where. OpenDTF remembers the shop name, note, placement, format and options for next time.</p>
+<p>Save it as <span class="ui">PDF</span>, <span class="ui">JPG</span> or <span class="ui">PNG</span>. OpenDTF remembers your choices.</p>
 <figure><img src="img/proof-dialog.jpg" alt="The Customer proof dialog"><figcaption>A proof for the tiger on a black shirt, full front, with its price.</figcaption></figure>
 
 <!-- ───────────────────────────────── 6 ───────────────────────────────── -->
 <h1 class="chapter" id="editing"><span class="num">6</span>Editing artwork</h1>
-<p class="lede">Every edit is non-destructive: you can change it, reset it or undo it later. The original file is never changed.</p>
+<p class="lede">Every edit can be changed, reset or undone later. The original file is never changed.</p>
 
 <h2 id="adjust">Adjust colors</h2>
-<p>Select an item and press <kbd>A</kbd>. The panel shows a live histogram. Adjustments include <b>curves</b>, <b>levels</b>, color (exposure, contrast, saturation and similar), <b>replace color</b>, <b>detail</b> (denoise and sharpen) and <b>upscaling</b>. In the tool bar, <span class="ui">Before</span> or <span class="ui">Split</span> (<kbd>\</kbd> flips) compares the design without the adjustments, <span class="ui">Reset adjustments</span> starts over (the design's other changes stay), and <span class="ui">Done</span> finishes.</p>
+<p>Select an item and press <kbd>A</kbd>. The panel has a live histogram, <b>curves</b>, <b>levels</b>, color (exposure, contrast, saturation…), <b>replace color</b>, <b>detail</b> (denoise and sharpen) and <b>upscaling</b>. <span class="ui">Reset adjustments</span> starts over.</p>
 <figure><img src="../screenshots/editing.png" alt="Curves"><figcaption>Curves over the histogram, live on the photo.</figcaption></figure>
 
 <h2 id="bg">Remove background and magic wand</h2>
-<p><b>Remove background</b> (<kbd>B</kbd>) clears a color: click the artwork, and the <span class="ui">Connected</span> area of that color (or that color everywhere, <span class="ui">Global</span>) is cleared, within the <span class="ui">Tolerance</span>. Cleared pixels get no ink and no white.</p>
-<p>A background often needs more than one color, such as a white backdrop and the gray shadow on the floor under the subject. <b>Shift-click</b> the artwork (or press <span class="ui">Add area · or Shift-click the artwork</span>, then click) to add another <b>area</b>. Each area clears its own color with its own Tolerance and its own Connected or Global choice, and together they make one cutout. The <span class="ui">Cleared areas</span> list shows a card for each: its numbered pin, its color, its Tolerance and Connected | Global, and <span class="ui">×</span> to remove it. Click a card to select that area. A click without Shift replaces the selected area, as before. The areas' numbered pins show on the artwork. Drag a pin to move its area: it takes the color under the new point, as a new click would. Adding, removing or moving an area, and each Tolerance drag, is one step you can undo. A design can have up to 8 areas.</p>
-<p><span class="ui">Remove white</span> and <span class="ui">Remove black</span> set the selected area to clear white or black from the edges of the artwork (or everywhere with Global), keeping its Tolerance. With no area yet, they add one. The <b>Edges</b> section chokes and feathers the edge of the whole cutout, and can remove ghost pixels. The <b>Magic wand</b> (<kbd>W</kbd>) works the same way: a click clears the connected area there, and Shift-click adds another area. <span class="ui">Restore background</span> (<span class="ui">Restore</span> with the wand) in the tool bar brings the whole background back. Projects saved before 1.4 open with their one color as Area 1, unchanged.</p>
-<figure class="half"><img src="img/remove-bg.jpg" alt="Remove background with three cleared areas"><figcaption>Remove background: three cleared areas, each with its own tolerance (the backdrop at 12 %, then, Shift-clicked, the floor shadow between the legs at 18 % and the darker shadow under the belly at 12 %), with Choke 2 px and Remove ghost pixels. Keeping the tolerances low leaves the collar's cream lining intact.</figcaption></figure>
+<p><b>Remove background</b> (<kbd>B</kbd>): click a color in the artwork to clear it, only the <span class="ui">Connected</span> area or that color everywhere (<span class="ui">Global</span>), within the <span class="ui">Tolerance</span>. Cleared pixels get no ink and no white.</p>
+<p><b>Shift-click</b> to add another area, for example a shadow under the subject. Each area has its own color and Tolerance; <span class="ui">×</span> removes one. Drag an area's pin to move it.</p>
+<p><span class="ui">Remove white</span> and <span class="ui">Remove black</span> are quick starts. <b>Edges</b> chokes and feathers the cutout and removes ghost pixels. The <b>Magic wand</b> (<kbd>W</kbd>) works the same way. <span class="ui">Restore background</span> brings it all back.</p>
+<figure class="half"><img src="img/remove-bg.jpg" alt="Remove background with three cleared areas"><figcaption>Remove background with three cleared areas: the backdrop and two floor shadows, each with its own tolerance.</figcaption></figure>
 
 <h2 id="halftone">Halftones and knockouts</h2>
-<p>The <b>Halftone</b> tool (<kbd>⌘K</kbd>) has one panel, <b>Halftone &amp; knockout</b>. Select a design on the sheet, then work down the panel:</p>
+<p>The <b>Halftone</b> tool (<kbd>⌘K</kbd>) has one panel. Select a design, then work down it:</p>
 <ol class="steps">
-  <li><b>Shirt:</b> the shared garment control (see <a href="#garment">The garment color</a>): <span class="ui">None (film)</span>, black, white, gray or navy, or the rainbow button for any color. The shirt is both what a knockout drops and the garment preview of the sheet (the caption says so, for example <span class="ui">Black shirt · also the garment preview</span>).</li>
-  <li><b>Look:</b> <span class="ui">Solid</span> (as it is), <span class="ui">Halftone</span> (the whole design prints as dots, nothing drops out), <span class="ui">Knockout</span> (the shirt color drops out and fades through dots, the rest prints solid) or <span class="ui">Both</span> (the shirt drops out and the rest prints as dots). Knockout and Both need a shirt. With a halftone, <span class="ui">Between dots</span> chooses whether the shirt shows between the dots or white ink fills them.</li>
-  <li><b>Screen:</b> set once for the halftone and the knockout's fade together. Eight dot shapes: <span class="ui">Round</span>, <span class="ui">Ellipse</span> (dots that join into chains in the midtones), <span class="ui">Diamond</span> (they meet corner to corner at 50 %), <span class="ui">Square</span>, <span class="ui">Line</span>, <span class="ui">Cross</span>, <span class="ui">Grid</span> (a grid of lines with square holes) and <span class="ui">FM</span> (fine scattered dots, no frequency or angle). <b>Frequency</b> (15–65 lpi) and <b>Angle</b>. <b>Dots from:</b> <span class="ui">Dark areas</span> puts the big dots where the art is dark, for white and light shirts; <span class="ui">Light areas</span> puts them where the art is light, for dark shirts, so the shirt fills the shadows. Until you pick one by hand, it follows the shirt (<span class="ui">Auto</span>). If you noted the finest frequency your LPI test sheet held, a finer screen shows a warning, for example <span class="ui">Finer than your tested 45 lpi</span>.</li>
-  <li><b>Tone:</b> with a knockout, <span class="ui">Subtle</span>, <span class="ui">Balanced</span> or <span class="ui">Strong</span> sets how much drops out. On the color ramp, drag the left handle (<b>Shirt shows</b>: colors this close to the shirt are left off) and the right one (<b>Solid from</b>: colors this different print solid; in between they fade into dots). <b>Fade curve</b> maps the artwork's tone to dot size before screening: <span class="ui">Edit</span> opens the curve with its <b>black point</b> (tones at or below it get no dot, since tiny dots don't hold on film), <b>gamma</b> (above 1 the mid dots shrink, below 1 they grow) and <b>white point</b> (tones at or above it print solid), and the presets <span class="ui">Soft fade</span>, <span class="ui">Linear</span>, <span class="ui">Punchy</span> and <span class="ui">Vintage</span>. Double-click the curve to go back to Linear.</li>
-  <li><b>Check:</b> <span class="ui">Highlight dropped areas on the sheet</span> marks what a knockout drops in pink while you adjust; the pink never prints. The panel also says whether the white underbase under the design is solid or halftoned (a sheet setting), with a link to <span class="ui">Open White settings</span>.</li>
+  <li><b>Shirt:</b> the garment color (see <a href="#garment">The garment color</a>). It's what a knockout drops, and the sheet's preview.</li>
+  <li><b>Look:</b> <span class="ui">Solid</span>, <span class="ui">Halftone</span> (the design prints as dots), <span class="ui">Knockout</span> (the shirt color drops out) or <span class="ui">Both</span>. <span class="ui">Between dots</span> chooses shirt or white ink between the dots.</li>
+  <li><b>Screen:</b> the dot shape, <b>Frequency</b> (15–65 lpi) and <b>Angle</b>. <b>Dots from:</b> <span class="ui">Dark areas</span> for light shirts, <span class="ui">Light areas</span> for dark shirts (it follows the shirt until you pick).</li>
+  <li><b>Tone:</b> how much drops out (<span class="ui">Subtle</span>, <span class="ui">Balanced</span>, <span class="ui">Strong</span>), and on the ramp, where colors start to show and where they print solid. <b>Fade curve</b> shapes the dots; double-click it to reset.</li>
+  <li><b>Check:</b> <span class="ui">Highlight dropped areas on the sheet</span> marks what drops out in pink (it never prints).</li>
 </ol>
-<p>At the bottom, <span class="ui">Print LPI test sheet…</span> opens the test sheet (see below) and <span class="ui">Remove</span> takes the halftone and the knockout off (<kbd>⌘Z</kbd> brings them back). Every setting is one undo step, saved with the project.</p>
-<p>Projects from earlier versions open with one screen: when a design had both a halftone and a knockout, the halftone's screen is kept for both.</p>
+<p><span class="ui">Remove</span> takes the halftone and knockout off. Every setting is saved with the project.</p>
 <figure><img src="img/halftone-dots.jpg" alt="The tiger as a dot halftone on a black shirt"><figcaption>Halftone dots at 30 lpi on a black shirt. <span class="ui">Dots from</span> switched to <span class="ui">Light areas</span> by itself.</figcaption></figure>
 <h3 id="lpi-test">The LPI test sheet</h3>
-<p><b>Printer › Print LPI test sheet…</b> (or the panel's button) makes an 11 × 4 in strip: columns of 15, 25, 35, 45, 55 and 65 lpi, rows of 5, 25, 50 and 80 % tone, and a black box with thin white outlines inside to check that color sits on its white. Choose the <b>dot shape</b>, the <b>angle</b> (22.5° or 45°) and the <b>ink</b>: <span class="ui">Black on a white underbase</span>, <span class="ui">White only</span> or <span class="ui">CMYK gray</span> (no white). The dialog shows the film and ink it takes. <span class="ui">Add to sheet</span> places it as a design (it prints with the sheet's white settings); <span class="ui">Print now</span> prints it alone through the Print dialog, with the same checks as any print.</p>
+<p><b>Printer › Print LPI test sheet…</b> prints a strip of screens from 15 to 65 lpi at several tones. Choose the dot shape, the angle and the ink, then <span class="ui">Add to sheet</span> or <span class="ui">Print now</span>.</p>
 <figure><img src="img/lpi-test.jpg" alt="The Print LPI test sheet dialog"><figcaption>Print LPI test sheet: round dots at 22.5°, black on a white underbase, 45 lpi noted as the finest that held.</figcaption></figure>
-<p>Press it like a real transfer, then set <b>Finest that held</b> to the finest column whose dots all held. OpenDTF remembers it and warns when a design's screen is finer.</p>
-<p>In the tool bar, <span class="ui">Reset halftone</span> takes off the halftone and the knockout together (one undo step), and <span class="ui">Before</span> or <span class="ui">Split</span> shows the design without them.</p>
-<p><b>Reset one setting:</b> double-click its name, its slider or a ramp handle to put just that setting back to its default, as in Photoshop. This works for every slider in OpenDTF. Click a value to type a new one.</p>
-<p>Every change shows live. To see the result on a shirt, choose a color under <span class="ui">On garment</span> in the Preview panel. In the <span class="ui">Image</span> view, the shirt shows through the artwork; in the <span class="ui">Print</span> view, you see a proof of the print on that shirt.</p>
+<p>Press it like a real transfer, then set <b>Finest that held</b>. OpenDTF warns when a design's screen is finer.</p>
+<p><b>Reset one setting:</b> double-click its name or slider. This works for every slider in OpenDTF. Click a value to type a new one.</p>
 <div class="callout tip"><b>Tip</b>Every film and press behaves a little differently. Before a big run, print one design with your halftone or knockout settings and press it.</div>
 <figure><img src="img/annotated-knockout.jpg" alt="The Halftone and knockout panel, with its parts numbered"><figcaption>The Halftone &amp; knockout panel on a black shirt. The numbers match the list below.</figcaption></figure>
 <ol class="legend">
@@ -428,38 +371,27 @@
 </ol>
 
 <h2 id="garment">The garment color</h2>
-<p>One control sets the shirt color everywhere it matters: <span class="ui">On garment</span> in the Preview panel, <span class="ui">Shirt</span> in the Halftone &amp; knockout panel, and the shirt of a <a href="#proof">customer proof</a>. It has <span class="ui">Film</span> (no shirt; not on a proof), black, white, gray and navy, then a <b>rainbow</b> button that opens the <a href="#picker">color picker</a> for any other color, with its eyedropper to pick the shirt color from a design on the sheet (<kbd>Esc</kbd> stops) and a hex field. The last custom color you picked stays as one more swatch after the rainbow, so a red or heather shirt you use often is one click away. Every swatch has a name for screen readers and a tooltip.</p>
+<p>One control sets the shirt color: <span class="ui">On garment</span> in Preview, <span class="ui">Shirt</span> in Halftone &amp; knockout, and a proof's shirt. It has <span class="ui">Film</span> (no shirt), black, white, gray, navy and a <b>rainbow</b> button for any color (with an eyedropper). Your last custom color stays as an extra swatch.</p>
 <ul>
-  <li>Picking in <b>Halftone &amp; knockout</b> sets the selected design's knockout shirt (what it drops, saved with the design) and the sheet's garment preview, as one undo step.</li>
-  <li>Picking in <b>Preview</b> sets the garment preview only, so you can see a design on another shirt without changing its knockout.</li>
-  <li>Selecting a design with a knockout switches the preview to its shirt, so the preview and the panel agree.</li>
-  <li>Picking on a <b>proof</b> sets the proof's shirt and the preview with it.</li>
+  <li>In <b>Halftone &amp; knockout</b> it sets the design's knockout shirt and the preview.</li>
+  <li>In <b>Preview</b> it sets the preview only.</li>
 </ul>
-<p>Projects from earlier versions open unchanged: a red shirt, which had its own swatch before, shows as the custom swatch.</p>
 
 <h2 id="text">Text</h2>
 <ol class="steps">
-  <li>Press <kbd>T</kbd>. Click on the sheet and type, or drag to draw a box of the size you want.</li>
-  <li>In the tool bar, choose the <b>font</b> (a searchable list of every font installed on your computer; ↑ and ↓ preview them live), the <b>size</b>, the <b>alignment</b> and the <b>color</b>.</li>
-  <li>In the Text panel, set an exact <b>W × H</b>, plus <b>letter</b> and <b>line spacing</b> and an <b>outline</b>.</li>
+  <li>Press <kbd>T</kbd>. Click on the sheet and type, or drag to draw a box.</li>
+  <li>In the tool bar, choose the <b>font</b>, <b>size</b>, <b>alignment</b> and <b>color</b>.</li>
+  <li>In the Text panel, set <b>W × H</b>, <b>letter</b> and <b>line spacing</b> and an <b>outline</b>.</li>
 </ol>
-<p>Text is drawn from the font at print resolution, so it stays sharp at any size, even when stretched, turned or cropped. Centered and right-aligned text grows from its center or right edge as you type.</p>
+<p>Text stays sharp at any size.</p>
 <figure><img src="img/text.jpg" alt="Text tool"><figcaption>The Text tool: font, size, alignment and color in the tool bar; size, spacing and outline in the panel.</figcaption></figure>
 
 <h2 id="picker">The color picker</h2>
-<p>Every color swatch (text, outline, shirt and garment preview, replace color) opens the same picker:</p>
-<ul>
-  <li>a saturation/brightness square and a hue strip;</li>
-  <li>H S B, R G B and #hex fields;</li>
-  <li><b>New</b> and <b>Current</b> swatches;</li>
-  <li>an <b>eyedropper</b> to take a color from the artwork;</li>
-  <li>presets, your recent colors, and saved swatches (right-click removes one).</li>
-</ul>
-
+<p>Every color swatch opens the same picker: a color square and hue strip, H S B, R G B and #hex fields, an <b>eyedropper</b>, presets, recent colors and saved swatches (right-click removes one).</p>
 <!-- ───────────────────────────────── 7 ───────────────────────────────── -->
 <h1 class="chapter" id="white"><span class="num">7</span>White ink and color</h1>
 <h2>White underbase</h2>
-<p>In the <span class="ui">White</span> section, <span class="ui">Print white underbase</span> turns white on or off for the selected item. The <b>white modes</b> are:</p>
+<p>In the <span class="ui">White</span> section, <span class="ui">Print white underbase</span> turns white on or off. The <b>white modes</b>:</p>
 <table class="wrap">
   <tr><th>Mode</th><th>White goes</th></tr>
   <tr><td>Under color</td><td>Under every pixel that has color.</td></tr>
@@ -470,8 +402,8 @@
   <tr><td>Inverse</td><td>Only where the artwork is pure white.</td></tr>
 </table>
 <ul>
-  <li><b>Inflation:</b> <span class="ui">Choke</span> pulls the white in from the edges, so it doesn't peek out; <span class="ui">Spread</span> pushes it out. Not sure how much? <span class="ui">Print test…</span> beside Edges prints the white choke test (see <a href="#maintenance">Maintenance</a>).</li>
-  <li><b>Less white under darks</b> takes white away under dark colors, for dark shirts: <span class="ui">Off</span> (the default) prints full white everywhere, and 100&nbsp;% removes the most, leaving pure black with no white. With it on, <b>Knockout</b> leaves colors at or below that darkness with no white at all, so a dark shirt shows through as the black (10 % by default). Set Knockout to <span class="ui">Off</span> to keep the reduced white under black too.</li>
+  <li><b>Inflation:</b> <span class="ui">Choke</span> pulls the white in from the edges; <span class="ui">Spread</span> pushes it out. <span class="ui">Print test…</span> prints the <a href="#choke-test">white choke test</a>.</li>
+  <li><b>Less white under darks</b> takes white away under dark colors, for dark shirts (<span class="ui">Off</span> by default). With it on, <b>Knockout</b> leaves the darkest colors with no white, so the shirt shows through as black.</li>
   <li><b>Halftone white</b> screens the underbase for lighter, softer large prints.</li>
   <li><b>White volume:</b> <span class="ui">Normal</span> or <span class="ui">Double</span>.</li>
 </ul>
@@ -485,14 +417,13 @@
 </ol>
 
 <h2>Color profiles</h2>
-<p>OpenDTF converts your artwork's colors to the printer's inks through a color profile:</p>
 <ul>
-  <li><b>The built-in profile,</b> the default, chosen by your printer model. The M1630 Pro's (<span class="ui">Built-in M1630 Pro profile</span>) is fitted to the Pro's own profile package, about 1 ΔE2000 from it on average. The original M1630's (<span class="ui">Built-in M1630 profile</span>) is fitted to the M1630's Colorbox profile, about 0.9 ΔE2000 from it on average; it has no curves or density settings yet. Change the model under <span class="ui">Printer</span> and the preview follows.</li>
-  <li><b>The printer's profile package</b> (<code>.pmm</code>) or another printer profile (<code>.icc</code>), optional: load it with <span class="ui">Color → Printer → Load…</span>. <span class="ui">Use built-in profile</span> goes back to the built-in one. Packages built for the "ISO Coated v2 (ECI)" reference also use that ICC profile. OpenDTF finds it in your system's color folders; it's a free download from eci.org.</li>
+  <li><b>The built-in profile</b> is the default, chosen by your printer: <span class="ui">Built-in M1630 Pro profile</span> or <span class="ui">Built-in M1630 profile</span>.</li>
+  <li><b>Your own profile</b> (optional): load the printer's package (<code>.pmm</code>) or an <code>.icc</code> with <span class="ui">Color → Printer → Load…</span>. <span class="ui">Use built-in profile</span> goes back. Packages made for "ISO Coated v2 (ECI)" also need that profile installed (a free download from eci.org).</li>
 </ul>
 
 <h2>Ink volume</h2>
-<p>The <span class="ui">Ink volume</span> section adjusts each channel and the total by ± percent (<span class="ui">Default</span> means no change). It also sets the drop sizes (<span class="ui">Small only</span> or <span class="ui">Small + large</span>) and the ink cap.</p>
+<p>The <span class="ui">Ink volume</span> section adjusts each channel and the total by ± percent (<span class="ui">Default</span> means no change), and sets the drop sizes and the ink cap.</p>
 
 <!-- ───────────────────────────────── 8 ───────────────────────────────── -->
 <h1 class="chapter" id="printing"><span class="num">8</span>Printing</h1>
@@ -501,17 +432,18 @@
 <table class="wrap">
   <tr><th>Setting</th><th>What it does</th></tr>
   <tr><td>Preset</td><td>Saved combinations of output settings.</td></tr>
-  <tr><td>Mirror for transfer</td><td>Prints mirrored, as DTF transfers need (on by default).</td></tr>
-  <tr><td>Start margin</td><td>Where printing begins, measured from the carriage's home end (Colorbox's default: 105 mm).</td></tr>
+  <tr><td>Mirror for transfer</td><td>Flips each design in place, as DTF transfers need (on by default). The layout stays as on screen.</td></tr>
+  <tr><td>Start margin</td><td>Where printing begins, from the carriage's home end (105 mm by default).</td></tr>
+  <tr><td>Resolution</td><td><span class="ui">720 × 1080</span> (6 passes, faster, less ink) or <span class="ui">720 × 1440</span> (8 passes, finer). Each printer starts at its own default: the M1630 Pro 1440, the original M1630 1080.</td></tr>
   <tr><td>Feather</td><td><span class="ui">Standard</span> or <span class="ui">Fine</span>: how passes blend, to hide banding.</td></tr>
   <tr><td>Direction</td><td><span class="ui">Both ways</span> (faster) or <span class="ui">One way</span>.</td></tr>
-  <tr><td>Speed</td><td><span class="ui">High</span>, <span class="ui">Medium</span> or <span class="ui">Low</span>. Slower speeds print sharper fine detail and take longer: each pass takes about 1.35× as long at Medium and about 2× as long at Low. The estimates include it. New sheets use the speed in Settings → Print defaults.</td></tr>
+  <tr><td>Speed</td><td><span class="ui">High</span>, <span class="ui">Medium</span> or <span class="ui">Low</span>. Slower is sharper and takes longer.</td></tr>
   <tr><td>Automatic cutter</td><td>Cuts the film after the print.</td></tr>
 </table>
-<p><b>Undo covers these settings too.</b> Every change to the sheet's print settings (Output, White, Ink volume, Color, Media, the gap and the garment preview) is an undo step, named in the Edit menu, for example <span class="ui">Undo White mode</span>. A whole slider drag is one step, and a preset is one step. App preferences and printer calibration aren't part of undo.</p>
+<p>Changes to the sheet's print settings can be undone like any edit.</p>
 
 <h2 id="print-dialog">The Print dialog</h2>
-<p>Press <span class="ui">Print sheet</span> (<kbd>⌘P</kbd>), or choose <span class="ui">Print now</span> from its <b>▾</b> menu. Before anything moves, the dialog shows the passes, white, feather, direction, speed, estimated time, film used, ink per channel, and the cost per print. If Preflight found issues, they're listed at the top, and the button reads <span class="ui">Print anyway</span>.</p>
+<p>Press <span class="ui">Print sheet</span> (<kbd>⌘P</kbd>). Before anything moves, the dialog shows how the sheet will print, the time, film, ink and cost. Preflight issues are listed at the top.</p>
 <figure><img src="img/annotated-print-dialog.jpg" alt="The Print dialog with its parts numbered"><figcaption>The Print dialog: everything that will happen, and what it will cost, before you press Print.</figcaption></figure>
 <ol class="legend">
   <li><b>How it prints:</b> mirrored for transfer, the passes and weave, white volume, feather, direction and speed (set in the Output and White panels).</li>
@@ -523,52 +455,50 @@
 <div class="callout warn"><b>The printer will move</b>Check that the film is loaded and that you're at the printer before you press Print.</div>
 
 <h2 id="system-printing">Printers on this computer</h2>
-<p>OpenDTF can also print a sheet on any printer set up on this computer (a <b>system printer</b>), through the computer's own printer driver: proofs, regular color prints, transfer paper, and more. For example, an Epson with sublimation ink for mugs and shirts: turn <span class="ui">Mirror</span> on. The sheet prints <b>at 100%</b> (never scaled to fit), with <b>no white</b>: a printer like this has no white ink, and clear areas stay paper. The pages come from the same artwork as <a href="#export">Export</a>, with halftones and knockouts as you made them.</p>
+<p>OpenDTF can also print on any printer set up on this computer (a <b>system printer</b>): proofs, color prints or transfer paper. For sublimation, turn <span class="ui">Mirror</span> on. Sheets print <b>at 100%</b> with <b>no white</b>.</p>
 <ol class="steps">
-  <li>Set the printer up in your computer's printer settings first, as for any program.</li>
-  <li>In <b>Settings → Printers</b>, press <span class="ui">Add a printer…</span> and pick it from this computer's printers. It's added with the System printer settings: the printer's default paper (Letter, or A4 where that's its default), 0.12 in margins, 300 dpi, Mirror off. The page is there even with the printer tools off: then <span class="ui">Print sheet</span> comes back next to <span class="ui">Export…</span> for these printers (the M1630 stays hidden).</li>
-  <li>In the printer's own settings (its driver), turn <b>color adjustment off</b> (or color management off) and choose <b>high quality</b>, once.</li>
-  <li>Press <span class="ui">Print sheet</span>. Once a printer is added, the Print dialog has a <span class="ui">Printer</span> row at the top: choose the printer there. Each sheet remembers the printer it printed on (saved in the project); a new sheet starts on the M1630.</li>
+  <li>Set the printer up in your computer's settings first.</li>
+  <li>In <b>Settings → Printers</b>, press <span class="ui">Add a printer…</span> and pick it.</li>
+  <li>In <span class="ui">Details…</span>, under <b>Printer driver</b>, choose the paper type and quality, and turn <b>Color adjustment</b> off if you use a color profile.</li>
+  <li>Press <span class="ui">Print sheet</span> and choose the printer in the <span class="ui">Printer</span> row. Each sheet remembers its printer.</li>
 </ol>
-<p>With a system printer chosen, the dialog shows <span class="ui">Paper</span> (the printer's paper unless you pick another), small previews of each page as it will print, and <span class="ui">1 page · 100%</span> (with <span class="ui">· mirrored</span> when Mirror is on). If the sheet has white set to print, it adds <span class="ui">No white ink on this printer</span>. A sheet bigger than the paper shows one red line with both sizes; choose a bigger paper, or turn on Split pages. <span class="ui">Print</span> sends it to the printer and the status bar shows the job number.</p>
+<p>The dialog shows the paper and a preview of each page. If the sheet is bigger than the paper, choose a bigger paper or turn on Split pages.</p>
 <figure><img src="img/print-system.jpg" alt="The Print dialog with a printer on this computer chosen"><figcaption>The Print dialog with the Epson chosen: paper, the page preview, and the summary.</figcaption></figure>
-<p><b>Details…</b> on a printer's row in Settings → Printers sets:</p>
+<p><b>Details…</b> on a printer's row sets:</p>
 <table class="wrap">
   <tr><th>Setting</th><th>What it does</th></tr>
   <tr><td>Paper</td><td>Letter, Legal, Tabloid, 13 × 19 in, A4, A3 or A3+.</td></tr>
-  <tr><td>Margins</td><td>The edge the printer can't print: none (borderless), 0.12, 0.25 or 0.5 in.</td></tr>
+  <tr><td>Margins</td><td>The edge the printer can't print: none, 0.12, 0.25 or 0.5 in.</td></tr>
   <tr><td>Resolution</td><td>300 dpi suits most prints; 600 or 720 dpi for fine work.</td></tr>
-  <tr><td>Color profile</td><td>An ICC profile for the printer, its ink and paper (optional). Without one, colors go out as sRGB.</td></tr>
-  <tr><td>Mirror</td><td>On for sublimation and other transfer paper; off for prints read as they are.</td></tr>
-  <tr><td>Split pages</td><td>For sheets bigger than the paper: the sheet prints on several pages, edge to edge, at 100%. The Print dialog shows the pages numbered and placed as they join. Trim the margin on the edges that join, then butt the pages together.</td></tr>
+  <tr><td>Color profile</td><td>Use an RGB profile made for your ink and paper; if you don't have one, print without it.</td></tr>
+  <tr><td>Mirror</td><td>On for sublimation and other transfer paper.</td></tr>
+  <tr><td>Split pages</td><td>For sheets bigger than the paper: trim the joining edges and butt the pages together.</td></tr>
 </table>
-<p><span class="ui">Print a size test</span> prints the 100 mm square described below. <span class="ui">Remove printer</span> takes it off the list (sheets set to it go back to the M1630). Each printer's row shows its paper and resolution, and its state from the computer: Ready, Printing, No paper, Off, Needs attention or Unknown.</p>
+<p><b>Printer driver</b> shows the printer's own settings by the driver's names: paper type, quality and color adjustment, with the rest under <span class="ui">Show all…</span>. They're saved for that printer and sent with every print; the computer's own defaults don't change. On Windows, <span class="ui">Open…</span> shows the driver's own window and OpenDTF keeps what you set there. AirPrint printers offer only quality and paper type; for full control, add the printer with its maker's driver.</p>
 <figure><img src="img/prefs-printers.jpg" alt="Settings, Printer, Printers"><figcaption>Settings → Printers: each printer, its settings in one line, and its state.</figcaption></figure>
-<p><b>Check the size once.</b> In the printer's <span class="ui">Details…</span>, press <span class="ui">Print a size test</span>: it prints a 100 mm square with 10 mm marks, on that printer's paper with its margins and mirror. Measure it: it should be 100 mm both ways. If it comes out smaller, look for "fit to page" or a borderless enlargement in the printer's settings. From the command line, <code>opendtf print-system --ruler 100 --send</code> does the same (leave out <code>--send</code> to only see what it would do).</p>
-<p><b>What's been tried:</b> Tried with an Epson ET-2803 on a Mac and a Windows PC; on both, the size test measured 100 mm both ways.</p>
+<p><b>Check the size once:</b> <span class="ui">Print a size test</span> prints a 100 mm square. Measure it. If it's smaller, turn off "fit to page" in the printer's settings.</p>
 
 <h2 id="during">During a print</h2>
 <ul>
-  <li><b>Pause</b> stops after the current pass. After a minute, the head is capped so it doesn't dry out. Press again to resume.</li>
-  <li><b>The droplet</b> cleans the head at the next safe point, then carries on (see <a href="#maintenance">Maintenance</a>).</li>
-  <li><b>Stop</b> asks first, then cancels safely after the pass in progress.</li>
-  <li>The status bar shows the progress, pass by pass.</li>
+  <li><b>Pause</b> stops after the current pass; after a minute the head is capped. Press again to resume.</li>
+  <li><b>The droplet</b> cleans the head at the next safe point, then carries on.</li>
+  <li><b>Stop</b> asks first, then cancels safely after the current pass.</li>
 </ul>
 
 <h2 id="queue">The job queue</h2>
-<p>The queue prints several sheets one after another. Each job is a copy of the sheet as it was when you added it; later edits to the sheet don't change it.</p>
+<p>The queue prints several sheets one after another. Each job is a copy of the sheet as it was when you added it.</p>
 <ol class="steps">
-  <li>Lay out a sheet, then open the <b>▾</b> next to <span class="ui">Print sheet</span> and choose <span class="ui">Add to queue</span> (<kbd>⇧⌘P</kbd>). <span class="ui">Add copies of this sheet to the queue…</span> adds the same sheet several times, each copy its own job.</li>
-  <li>Open the queue with the queue chip in the status bar, or <b>View → Queue</b> (<kbd>⇧⌘J</kbd>). It replaces the panels on the right.</li>
-  <li>Check the order. Drag a job by its handle to move it, click its name to rename it, or press <b>×</b> to remove it.</li>
-  <li>Press <span class="ui">Start queue</span>. Nothing prints until you do: a queue that isn't running only collects jobs.</li>
+  <li>Choose <span class="ui">Add to queue</span> (<kbd>⇧⌘P</kbd>) from the <b>▾</b> next to <span class="ui">Print sheet</span>.</li>
+  <li>Open the queue with the queue chip or <b>View → Queue</b> (<kbd>⇧⌘J</kbd>).</li>
+  <li>Drag jobs to reorder, click a name to rename, <b>×</b> to remove.</li>
+  <li>Press <span class="ui">Start queue</span>. Nothing prints until you do.</li>
 </ol>
-<p>While the queue runs, jobs you add print after the ones already in it. <span class="ui">Pause queue</span> lets the job that's printing finish and starts nothing after it; <span class="ui">Resume queue</span> carries on. <span class="ui">Clear</span> removes the waiting jobs. The footer shows the totals for the whole queue: jobs, film, ink, time and cost.</p>
+<p><span class="ui">Pause queue</span> lets the current job finish. <span class="ui">Clear</span> removes the waiting jobs.</p>
 <table class="wrap">
   <tr><th>Setting</th><th>What it does</th></tr>
-  <tr><td>Between jobs</td><td><span class="ui">Cut</span>: the automatic cutter cuts the film after each job. <span class="ui">20 mm gap</span>: 20 mm of blank film after each job, no cut.</td></tr>
-  <tr><td>Pause before each job</td><td>The queue waits for you before every job, to load film or check the last print. Press <span class="ui">Start job</span> to go on.</td></tr>
-  <tr><td>Film left on the roll</td><td>Type the meters left on your roll. The queue counts down as it prints, warns when its jobs need more film than that, and pauses before a job that won't fit. After you change the roll, press <span class="ui">I loaded a new roll</span>.</td></tr>
+  <tr><td>Between jobs</td><td><span class="ui">Cut</span> after each job, or a <span class="ui">20 mm gap</span>.</td></tr>
+  <tr><td>Pause before each job</td><td>Waits for <span class="ui">Start job</span> before every job.</td></tr>
+  <tr><td>Film left on the roll</td><td>The meters left. The queue warns and pauses before a job that won't fit. Press <span class="ui">I loaded a new roll</span> after changing it.</td></tr>
 </table>
 <figure><img src="img/annotated-queue.jpg" alt="The job queue while printing, with its parts numbered"><figcaption>The queue while printing. The numbers match the list below.</figcaption></figure>
 <ol class="legend">
@@ -580,225 +510,202 @@
   <li><b>The queue chip</b> in the status bar: click it to show or hide the queue.</li>
 </ol>
 <h3>When something goes wrong</h3>
-<p>The queue is careful by design:</p>
 <ul>
-  <li><b>An error or a cancel stops the queue.</b> A red banner says which job stopped, at which pass and why. Nothing else starts until you choose <span class="ui">Restart this job</span> (it prints again from the start; a stopped sheet can't be resumed) or <span class="ui">Skip to next</span> (the job stays in the history).</li>
-  <li><b>It waits for the printer.</b> A job starts only when the printer is <span class="ui">Ready</span>, no start-up is running, and no dialog (maintenance, the printer menu, Settings, Print) or Windows driver switch is open.</li>
-  <li><b>A reopened queue never starts by itself.</b> The queue and its settings are saved, but after OpenDTF restarts, you press <span class="ui">Start queue</span> again.</li>
+  <li><b>An error or a cancel stops the queue.</b> A red banner says why. Choose <span class="ui">Restart this job</span> or <span class="ui">Skip to next</span>.</li>
+  <li><b>A job starts only when the printer is ready</b> and no dialog is open.</li>
+  <li><b>After a restart, the queue never starts by itself.</b> Press <span class="ui">Start queue</span> again.</li>
 </ul>
 <figure><img src="img/queue-paused.jpg" alt="A stopped queue"><figcaption>A stopped queue: the banner names the job and the reason, and the film warning says the next job won't fit.</figcaption></figure>
 
 <h2 id="history">Print history</h2>
-<p><b>View → History</b> (<kbd>⇧⌘H</kbd>), or the <span class="ui">History</span> tab of the queue panel, lists every job that printed, stopped or failed, newest first, grouped by day. Each print you make with <span class="ui">Print now</span> is there too.</p>
-<ul>
-  <li><b>Search</b> by job name or by a design's name.</li>
-  <li><b>Reprint</b> adds the same sheet to the end of the queue.</li>
-  <li><b>Open</b> opens the job's sheet to edit it, as a new untitled sheet. OpenDTF asks about unsaved changes first.</li>
-  <li>The <b>trash</b> button removes one entry; <span class="ui">Clear history…</span> removes them all.</li>
-  <li>The footer shows <b>this week's totals</b>: jobs, film, ink and cost.</li>
-</ul>
-<p>OpenDTF keeps the last 500 entries.</p>
+<p><b>View → History</b> (<kbd>⇧⌘H</kbd>) lists every job that printed, stopped or failed. <b>Search</b> by name, <b>Reprint</b> to queue it again, or <b>Open</b> to edit its sheet. The footer shows this week's totals.</p>
 <figure><img src="img/queue-history.jpg" alt="Print history"><figcaption>The print history: Reprint, Open and this week's totals.</figcaption></figure>
 
 <h2 id="hotfolder">The hot folder</h2>
-<p>A hot folder turns files saved into a folder into new jobs in the queue: for example, designs exported from another program or dropped in by a coworker. Set it up in <b>Settings → Hot folder</b>:</p>
+<p>A hot folder turns files saved into a folder into jobs in the queue. Set it up in <b>Settings → Hot folder</b>:</p>
 <table class="wrap">
   <tr><th>Setting</th><th>What it does</th></tr>
-  <tr><td>Watch a hot folder</td><td>Turns watching on. PNG, JPEG, TIFF, PDF, SVG and ZIP files, and OpenDTF projects, are taken about 2 seconds after they finish saving.</td></tr>
-  <tr><td>Folder</td><td>The folder to watch (<span class="ui">Choose…</span>).</td></tr>
-  <tr><td>Layout</td><td><span class="ui">Nest onto one sheet</span>: files saved together are auto-nested with your Auto-nest settings. <span class="ui">One sheet per file</span>: each file gets its own sheet. Projects keep their own layout.</td></tr>
-  <tr><td>Move processed files</td><td>On: queued files move into a <code>Done</code> folder, and files that can't be read move into <code>Failed</code> with a note saying why. Off: files stay where they are, and files already in the folder are left alone.</td></tr>
+  <tr><td>Watch a hot folder</td><td>Turns watching on (images, PDF, SVG, ZIP and OpenDTF projects).</td></tr>
+  <tr><td>Folder</td><td>The folder to watch (<span class="ui">Change…</span>).</td></tr>
+  <tr><td>Layout</td><td><span class="ui">Nest onto one sheet</span> or <span class="ui">One sheet per file</span>.</td></tr>
+  <tr><td>Move processed files</td><td>Moves files into <code>Done</code>, or <code>Failed</code> with a note.</td></tr>
 </table>
-<div class="callout tip"><b>The hot folder never starts a print</b>Hot-folder sheets only join the queue, with the media and print defaults of new sheets. They print when you start the queue, or when it's already running, after the same safety checks as any other job.</div>
+<div class="callout tip"><b>The hot folder never starts a print</b>Hot-folder sheets only join the queue. They print when you start the queue.</div>
 <figure><img src="img/prefs-hot-folder.jpg" alt="Settings, Hot folder"><figcaption>Settings → Hot folder.</figcaption></figure>
-
 <!-- ───────────────────────────────── 9 ───────────────────────────────── -->
 <h1 class="chapter" id="maintenance"><span class="num">9</span>Maintenance</h1>
-<p class="lede">The Printer menu has the everyday steps: nozzle check, head cleaning, power flush, load ink and <span class="ui">I emptied the waste bottle…</span>. <b>Settings → Printers → Maintenance</b> holds the settings: automatic cleaning during long prints, scheduled maintenance for the days you don't print, white ink stirring and circulation, and the waste ink bottle.</p>
+<p class="lede">The Printer menu has the everyday steps. <b>Settings → Printers → Maintenance</b> holds automatic cleaning, scheduled maintenance, white ink timing and the waste bottle.</p>
 <figure><img src="img/prefs-maintenance.jpg" alt="Settings, Maintenance"><figcaption>Settings → Printers → Maintenance: automatic head cleaning, then scheduled maintenance, white ink and the waste bottle.</figcaption></figure>
 <table class="wrap">
-  <tr><th>Step</th><th>Time</th><th>What it does</th></tr>
-  <tr><td>Full maintenance</td><td>≈ 2 min</td><td>Two head cleanings, a nozzle check, then the film 50 mm forward. It ends capped.</td></tr>
-  <tr><td>Nozzle check</td><td>≈ 20 s</td><td>Prints a test pattern to spot missing nozzles.</td></tr>
-  <tr><td>Head cleaning</td><td>≈ 40 s</td><td>Suction, wipe and head flush. It ends capped.</td></tr>
-  <tr><td>Power flush</td><td>≈ 50 s</td><td>A 5-second purge before a head cleaning, for clogged nozzles.</td></tr>
-  <tr><td>Load ink</td><td>≈ 6 s</td><td>Draws ink into the head through the cap.</td></tr>
-  <tr><td>Cut film now</td><td>≈ 25 s</td><td>Cuts the film where it is.</td></tr>
-  <tr><td>Home &amp; cap</td><td></td><td>Parks the carriage and caps the head. Do this after moving the carriage.</td></tr>
+  <tr><th>Step</th><th>What it does</th></tr>
+  <tr><td>Full maintenance</td><td>Two head cleanings, a nozzle check, then the film 50 mm forward. It ends capped.</td></tr>
+  <tr><td>Nozzle check</td><td>Prints a test pattern to spot missing nozzles.</td></tr>
+  <tr><td>Head cleaning</td><td>Suction, wipe and head flush. It ends capped.</td></tr>
+  <tr><td>Power flush</td><td>A purge before a head cleaning, for clogged nozzles.</td></tr>
+  <tr><td>Load ink</td><td>Draws ink into the head through the cap.</td></tr>
+  <tr><td>Cut film now</td><td>Cuts the film where it is.</td></tr>
+  <tr><td>Home &amp; cap</td><td>Parks the carriage and caps the head. Do this after moving the carriage.</td></tr>
 </table>
 <div class="callout warn"><b>Power flush uses much more ink</b>Check that the waste ink bottle has room first. Use it for stubborn clogs, not as routine cleaning.</div>
 <div class="callout tip"><b>Tip: fading colors</b>If a color starts to fade or band, run a nozzle check. If nozzles are missing, run a head cleaning and check again.</div>
 
 <h2 id="full-maintenance">Full maintenance</h2>
-<p><b>Printer menu → Full maintenance</b> runs a whole care routine in one go, in about 2 minutes: <b>two head cleanings</b>, a <b>nozzle check</b>, then the film <b>50 mm forward</b> so the check is easy to see, and <b>Home &amp; cap</b>. A confirmation lists the steps first. While it runs, the status bar shows the step (for example <span class="ui">Maintenance · step 2 of 5: Head cleaning</span>) with <span class="ui">Stop</span>, which finishes the step that's running and caps the head. If the printer is busy for a moment between steps, the run waits, up to 30 seconds. It's listed in the maintenance history, and a step that fails ends the run there, with the banner saying what to check. Use it at the start of the day, or after the printer has stood for a while.</p>
+<p><b>Printer menu → Full maintenance</b> runs two head cleanings, a nozzle check, 50 mm of film and <b>Home &amp; cap</b> in about 2 minutes. <span class="ui">Stop</span> finishes the current step and caps the head. Use it at the start of the day, or after the printer has stood.</p>
 
 <h2 id="moving">Moving the film and carriage</h2>
-<p>In the printer menu, <b>Film</b> and <b>Carriage</b> each have arrows and step sizes in millimeters; the same moves sit on the toolbar, beside the printer button. <b>Click</b> an arrow for one step. <b>Hold</b> it, and the film or carriage moves smoothly until you let go; pressing Esc or clicking outside the window stops it too. The carriage stops at the end of its travel, and one hold moves the film at most 100 mm (hold again to keep going). In the printer menu, the film moves forward only. Before moving, the cap tray goes down.</p>
-<p>When a held move brings the carriage back home, OpenDTF caps the head by itself a moment later, as the printer's own driver does. If you leave the carriage elsewhere, use <span class="ui">Home &amp; cap</span>.</p>
-<p>With <span class="ui">Keep the printer's panel on the ready screen</span> on (Settings → Printers → M1630 → Front panel), the printer's front-panel keys work the same way while OpenDTF is idle:</p>
+<p>In the printer menu (and the quick moves), <b>click</b> an arrow for one step, or <b>hold</b> it to keep moving until you let go. Esc stops too. The carriage stops at the end of its travel. When the carriage comes back home, the head caps by itself; if you leave it elsewhere, use <span class="ui">Home &amp; cap</span>.</p>
+<p>With <span class="ui">Keep the printer's panel on the ready screen</span> on (Settings → Printers → M1630), the printer's own keys work while OpenDTF is idle:</p>
 <table class="wrap">
   <tr><th>Key</th><th>Tap</th><th>Hold</th></tr>
-  <tr><td>◀</td><td>Carriage one step away from home</td><td>Moves away until you let go (or it reaches the end of its travel)</td></tr>
-  <tr><td>▶</td><td>Carriage one step toward home</td><td>Moves toward home until you let go; at home, the head caps</td></tr>
-  <tr><td>▼</td><td>Film one step forward</td><td>Feeds until you let go, at most 100 mm per hold</td></tr>
-  <tr><td>▲</td><td>Film one step back (carriage at home)</td><td>Pulls back until you let go, at most 100 mm per hold</td></tr>
+  <tr><td>◀</td><td>Carriage one step away from home</td><td>Moves away until you let go</td></tr>
+  <tr><td>▶</td><td>Carriage one step toward home</td><td>Moves toward home; at home, the head caps</td></tr>
+  <tr><td>▼</td><td>Film one step forward</td><td>Feeds until you let go</td></tr>
+  <tr><td>▲</td><td>Film one step back (carriage at home)</td><td>Pulls back until you let go</td></tr>
   <tr><td>Return</td><td colspan="2">Home &amp; cap when the carriage is away</td></tr>
   <tr><td>Enter</td><td colspan="2">The OpenDTF panel menu</td></tr>
 </table>
 
 <h2 id="daily-offer">Start the day with Full maintenance</h2>
-<p>The first time the printer is ready on a day with no print, nozzle check or maintenance yet, OpenDTF asks <span class="ui">Start the day with Full maintenance?</span>, with when the last maintenance was: <span class="ui">Run full maintenance</span>, <span class="ui">Not today</span> or <span class="ui">Don't ask again</span>. It asks once a day at most, and never while something prints, runs or waits in the queue. Turn it off with <span class="ui">Offer Full maintenance on the day's first connect</span> in <b>Settings → Printers → Maintenance</b>.</p>
+<p>The first time the printer is ready on a new day, OpenDTF asks <span class="ui">Start the day with Full maintenance?</span> Choose <span class="ui">Run full maintenance</span>, <span class="ui">Not today</span> or <span class="ui">Don't ask again</span>. Turn it off in <b>Settings → Printers → Maintenance</b>.</p>
 
 <h2 id="waste-bottle">The waste ink bottle</h2>
-<p>Every head cleaning, power flush and ink load (and every cleaning during a long print) pumps ink into the waste bottle. <b>Settings → Printers → Maintenance → Waste ink bottle</b> keeps count since you last emptied it, for example <span class="ui">Since Sunday, Dec 20: 14 head cleanings, 2 power flushes</span>.</p>
-<p>OpenDTF knows how long each one runs the pump, but not how many milliliters that is on your printer, so it <b>learns</b>. When you empty the bottle, choose <b>Printer → I emptied the waste bottle…</b> and say how full it was: <span class="ui">¼</span>, <span class="ui">½</span>, <span class="ui">¾</span> or <span class="ui">Full</span> (or <span class="ui">Not sure, just reset</span>). From then on the card shows an estimate, for example <span class="ui">About 60 % full · ≈ 9 cleanings until full</span>, and each emptying refines it. Before the first, it shows counts only, never a made-up percentage.</p>
-<p>At your warning level (<span class="ui">70 %</span>, <span class="ui">80 %</span> or <span class="ui">90 %</span>) the status bar shows <span class="ui">Waste bottle ≈ 85 % full</span>, and <a href="#scheduled">scheduled maintenance</a> waits (and then skips) instead of overfilling it. Your own cleanings still run.</p>
+<p>Cleanings, flushes and ink loads fill the waste bottle. <b>Settings → Printers → Maintenance → Waste ink bottle</b> counts them since you last emptied it.</p>
+<p>When you empty it, choose <b>Printer → I emptied the waste bottle…</b> and say how full it was. OpenDTF learns from that and then shows an estimate, for example <span class="ui">About 60 % full</span>. At your warning level (70, 80 or 90 %) the status bar warns, and scheduled maintenance waits instead of overfilling it.</p>
 
 <h2 id="long-prints">Head cleaning during long prints</h2>
-<p>Like Colorbox, OpenDTF cleans the head every <b>800 printed passes</b>, counted across jobs. You can choose Off, 400, 800 or 1600 in Settings → Printers → Maintenance. It waits for a safe point: after a pass that ends at the home side, and between items on a gang sheet when one is close. Then it parks, caps, cleans (≈ 45 s) and continues. <b>The film doesn't move, so the print stays in register.</b> The page also shows <span class="ui">Passes since last clean</span> (with <span class="ui">Reset</span>). Any head cleaning or power flush resets the count.</p>
+<p>Like Colorbox, OpenDTF cleans the head every <b>800 printed passes</b> (Off, 400, 800 or 1600 in Settings → Printers → Maintenance). It waits for a safe point, cleans, and continues. <b>The film doesn't move, so the print stays in register.</b></p>
 
 <h2 id="scheduled">Scheduled maintenance</h2>
-<p>An idle head dries out. <b>Scheduled maintenance</b> runs a head clean, a nozzle check and a film feed on its own, at set times, even overnight, so the head stays healthy on days you don't print. Turn on <span class="ui">Run maintenance on a schedule</span> in <b>Settings → Printers → Maintenance</b>. A schedule is ready to go: <b>every day at 1:00 AM and 1:00 PM</b>, a head clean, then a nozzle check, then 100 mm of film. Thanks to Ben for the idea.</p>
+<p>An idle head dries out. <b>Scheduled maintenance</b> runs a head clean, a nozzle check and a film feed at set times, even overnight. Turn on <span class="ui">Run maintenance on a schedule</span> in <b>Settings → Printers → Maintenance</b>. The ready-made schedule runs <b>every day at 1:00 AM and 1:00 PM</b>. Thanks to Ben for the idea.</p>
 <figure><img src="img/prefs-maint-schedule.jpg" alt="Scheduled maintenance and its editor"><figcaption>Settings → Printers → Maintenance: a schedule and its editor: when it runs, its steps, and what happens if the printer is busy.</figcaption></figure>
-<p>Each schedule shows when it runs, its steps, and when it runs next. <span class="ui">Edit…</span> opens its editor; <span class="ui">Run now</span> runs it at once; its switch turns just that schedule off. Add up to four with <span class="ui">+ Add schedule</span>.</p>
+<p><span class="ui">Edit…</span> opens a schedule; <span class="ui">Run now</span> runs it; its switch turns it off. Add up to four.</p>
 <table class="wrap">
   <tr><th>In the editor</th><th>Choices</th></tr>
-  <tr><td>When</td><td><b>At set times</b> (up to six a day, in 30-minute steps), <b>Every few hours</b> (4, 6, 8, 12 or 24 h since the last run) or <b>After idle</b> (2 to 24 h with no print or maintenance), and the days it runs.</td></tr>
-  <tr><td>Steps, in order</td><td><b>Head clean</b> (Normal, or Strong: a power flush, then a head cleaning), <b>Nozzle check</b> and <b>Feed film</b> (50 to 200 mm), up to six. Move them with ↑ ↓. Every run ends with <b>Home &amp; cap</b>.</td></tr>
-  <tr><td>If the printer is busy</td><td>How long to wait for a busy or switched-off printer before skipping the run (30 min to 4 h); whether to skip right after a print (the head was just used); and a 60-second heads-up first.</td></tr>
+  <tr><td>When</td><td><b>At set times</b>, <b>Every few hours</b> or <b>After idle</b>, and the days.</td></tr>
+  <tr><td>Steps, in order</td><td><b>Head clean</b> (Normal or Strong), <b>Nozzle check</b> and <b>Feed film</b> (50 to 200 mm). Every run ends with <b>Home &amp; cap</b>.</td></tr>
+  <tr><td>If the printer is busy</td><td>How long to wait before skipping, and a 60-second heads-up first.</td></tr>
 </table>
-<p><b>When it runs.</b> Only when the printer is on, started and idle: never during a print, a cleaning or a move, and not while the queue has jobs. It waits for them, then runs. OpenDTF must be running, and the film loaded for the nozzle check and the feed. If the computer slept through a run, it runs when OpenDTF next opens, if that's within 6 hours; otherwise it's skipped. Turning a schedule on or changing it never runs a time that has already passed.</p>
-<p><b>In the status bar.</b> The heads-up counts down with <span class="ui">Skip this time</span> and <span class="ui">Run now</span>. While a run waits for the printer, it says so, with <span class="ui">Skip this time</span>. During the run it shows the step, for example <span class="ui">step 2 of 4: Nozzle check</span>, with <span class="ui">Stop</span>. A head clean can't be stopped halfway, so Stop finishes the step that's running, skips the rest, and caps the head.</p>
-<p>Every step is the Printer menu's own operation, with the same safe moves. If a step fails, the run stops there and the banner says what to check; nothing else moves.</p>
-<p><b>Maintenance history</b>, under the schedules, lists the last runs and whether each was done, ran late, was skipped, missed or failed, plus head cleanings and nozzle checks from the Printer menu. It keeps 90 days, and the support bundle includes it.</p>
-<p id="keep-awake"><b>Keeping the computer awake.</b> With <span class="ui">Keep this computer awake for schedules</span> on (Settings → Printers → Maintenance, on by default), the computer doesn't go to sleep from 30 minutes before a run until it's done; the screen still can. On battery power, with a run due in the next 12 hours, the status bar warns <span class="ui">On battery: maintenance at 1:00 AM may not run</span>: plug it in. A laptop whose lid is closed may still sleep.</p>
-<p>With the heads-up on, a run starts a minute after its time: the 60-second heads-up comes first.</p>
+<p><b>When it runs:</b> only when the printer is on, started and idle, and OpenDTF is running. Load film for the nozzle check and feed. The status bar shows the heads-up with <span class="ui">Skip this time</span> and <span class="ui">Run now</span>, and the run with <span class="ui">Stop</span>. If a step fails, the run stops and nothing else moves.</p>
+<p><b>Maintenance history</b> lists the last runs and Printer-menu cleanings.</p>
+<p id="keep-awake"><b>Keeping the computer awake:</b> with <span class="ui">Keep this computer awake for schedules</span> on (the default), the computer doesn't sleep before a run. On battery, the status bar warns; plug it in. A laptop with its lid closed may still sleep.</p>
 
 <h2 id="white-ink-timing">White ink stirring and circulation</h2>
-<p>White ink is heavy: left alone, its pigment settles in the tank and the lines. The printer keeps it moving on its own timers, with two jobs:</p>
+<p>White ink settles if left alone. The printer keeps it moving on two timers:</p>
 <ul>
   <li><b>Stirring</b> mixes the white ink tank. Lancelot default: <b>60 s every 30 min</b>.</li>
-  <li><b>Circulation</b> moves white ink through the lines. Lancelot default: <b>60 s every 1438 min</b> (23 h 58 min, about once a day).</li>
+  <li><b>Circulation</b> moves white ink through the lines. Lancelot default: <b>60 s every 1438 min</b> (about once a day).</li>
 </ul>
-<p>Set both in <b>Settings → Printers → Maintenance</b>. Run times are in <b>seconds</b> (10 to 120 s); intervals are in <b>minutes</b>, from the start of one run to the start of the next (1 min to 24 h). A value outside those ranges is shown in red and not used; the setting keeps its previous value. A card you've changed shows <span class="ui">Changed</span> and its own <span class="ui">Reset</span>; double-click <span class="ui">Run</span> or <span class="ui">every</span> to reset just that value, or use <span class="ui">Reset to Lancelot defaults</span> for both cards.</p>
-<p><b>When a change applies.</b> If the printer is started and idle, OpenDTF sends the new timing at once and the page says <span class="ui">Sent to the printer at</span> and the time. If a print, cleaning or move is running, it's sent right after that finishes. If the printer is off or not started, the change is saved and goes out with the next start-up. A new stirring timing takes effect right away; for circulation, the next run comes one full interval after the change.</p>
-<p><b>Stir and circulate after start-up</b> (on by default): every time OpenDTF starts the printer, whether you just switched it on or it was already on when OpenDTF connected, the white ink is stirred and circulated once, right away, for your run times; then your timing above applies again. OpenDTF does this by briefly writing a short interval to the printer's timers, since writing a timer starts its run at once. A reconnect within 30 minutes doesn't do it again. The printer's <b>White Ink Stirring</b> and <b>Cycle</b> switches must be on for either to run.</p>
-<p>OpenDTF pauses stirring and circulation while it prints, cleans or moves the head or film, and turns them back on afterwards with your timing, like Colorbox. The printer keeps its schedule when no computer is connected.</p>
+<p>Set both in <b>Settings → Printers → Maintenance</b>: run time in seconds (10 to 120 s), interval in minutes (1 min to 24 h). <span class="ui">Reset to Lancelot defaults</span> puts both back. Changes go to the printer right away when it's idle, or at the next start-up.</p>
+<p><b>Stir and circulate after start-up</b> (on by default) runs both once each time OpenDTF starts the printer. The printer's <b>White Ink Stirring</b> and <b>Cycle</b> switches must be on.</p>
 <div class="callout tip"><b>Print rarely?</b>Stirring and circulation only run while the printer is switched on. Leave it on between print days, or use the printer's holiday mode for long breaks.</div>
 <figure><img src="img/prefs-white-ink.jpg" alt="Settings, Ink &amp; waste"><figcaption>Settings → Printers → Maintenance: white ink stirring and circulation, then the waste ink bottle.</figcaption></figure>
 
 <h2 id="alignment">Two-way alignment</h2>
-<p>When printing both ways, the passes coming back must land exactly on the passes going out. <b>Settings → Printers → Calibration → Two-way alignment</b> has one value per speed, in steps of 1/720 in (0.035 mm). Each speed starts at Colorbox's values, and Medium is already corrected.</p>
+<p>When printing both ways, the passes coming back must land on the passes going out. <b>Settings → Printers → Calibration → Two-way alignment</b> has one value per speed.</p>
 <ol class="steps">
-  <li>Load film, then click <span class="ui">Print test…</span> beside the speed you want to check, and <span class="ui">Print</span>. It prints one strip of 21 numbered blocks in black, both ways, on one band of film: about 15 seconds, ending capped. Feed a little film first if something was printed there.</li>
-  <li>Look closely, with a loupe or a zoomed phone photo. In each block, the top half of the lines printed going out and the bottom half coming back. Find the block where the halves meet in one straight line.</li>
-  <li>In <span class="ui">Which block's lines are straight?</span>, pick that block's number and click <span class="ui">Set … to …</span>. The numbers are the values themselves, around the current one, so the block you pick is the value that's set. Between two blocks? Pick either, and print the test again to check.</li>
+  <li>Load film, click <span class="ui">Print test…</span> beside the speed, and <span class="ui">Print</span>. It prints a strip of numbered blocks.</li>
+  <li>With a loupe or a zoomed photo, find the block whose lines look like one straight line.</li>
+  <li>In <span class="ui">Which block's lines are straight?</span>, pick its number and click <span class="ui">Set … to …</span>.</li>
 </ol>
-<p>The <b>+</b> and <b>−</b> buttons still nudge a speed by one step; <b>+</b> moves the returning passes away from the capping side.</p>
+<p><b>+</b> and <b>−</b> nudge a value by one step.</p>
 <figure><img src="img/prefs-calibration.jpg" alt="Calibration"><figcaption>Settings → Printers → Calibration: two-way alignment per speed with Print test…, white edges with the white choke test, the carriage travel with Measure…, and the print start.</figcaption></figure>
 
 <h2 id="choke-test">White choke test</h2>
-<p>Inflation sets how far the white underbase sits inside the color edge (<b>choke</b>) or outside it (<b>spread</b>), in steps of 1/720 in (0.035 mm). The right amount depends on your film, powder and press: too much spread leaves a white halo around colors on dark shirts, and too much choke leaves a dark rim inside them. The test finds it with one strip.</p>
+<p>Inflation sets whether the white sits inside the color edge (<b>choke</b>) or outside it (<b>spread</b>). Too much spread leaves a white halo on dark shirts; too much choke leaves a dark rim.</p>
 <ol class="steps">
-  <li>Load film, then click <span class="ui">Print test…</span> beside <b>Edges</b> in the White section, or in <b>Settings → Printers → Calibration → White edges</b>, and <span class="ui">Print</span>. It prints 9 blocks, each a red circle, a blue box and a thin yellow line, from <b>C12</b> (Choke 12 px, 0.42 mm) through <b>0</b> to <b>S12</b> (Spread 12 px). The strip is about 40 mm long; with the usual margins the print uses about 60 mm of film, as the print window shows. It uses the open sheet's white settings, so it matches your prints; the sheet itself isn't changed.</li>
-  <li>Powder, cure and press the strip on a dark scrap shirt, as you would a real transfer. Judge it on the shirt, not on the film.</li>
-  <li>In <span class="ui">Which block has the cleanest edges?</span>, pick the block with no white line around the colors and no dark rim inside them, and click <span class="ui">Set inflation to …</span>. That sets the open sheet's inflation; with <span class="ui">Also use it for new sheets</span> checked (the default), new sheets start with it too, as shown on the White edges card.</li>
+  <li>Load film, click <span class="ui">Print test…</span> beside <b>Edges</b> in the White section (or in Settings → Printers → Calibration), and <span class="ui">Print</span>. It prints 9 blocks from <b>C12</b> (choke) through <b>0</b> to <b>S12</b> (spread).</li>
+  <li>Powder, cure and press the strip on a dark scrap shirt. Judge it on the shirt.</li>
+  <li>In <span class="ui">Which block has the cleanest edges?</span>, pick the cleanest and click <span class="ui">Set inflation to …</span>. <span class="ui">Also use it for new sheets</span> keeps it for new sheets.</li>
 </ol>
-<p>Run it again when you change film, powder or white ink. Between two blocks? Pick either, or set any value with the Inflation slider.</p>
+<p>Run it again when you change film, powder or white ink.</p>
 
 <h2 id="travel">Carriage travel</h2>
-<p>How far the carriage can go from home sets the printable width. <b>Settings → Printers → Calibration → Carriage</b> shows it, with <span class="ui">Measured</span> or <span class="ui">Not measured</span>. A printer that hasn't been measured uses the M1630 Pro's travel; other printers, like the original M1630, can stop shorter, so measure once before printing wide sheets. Some printers report a short "settling" state after each move; Measure… waits for it (up to 2 s) before checking the next step. Prints that would go further are stopped in Preflight, before anything moves.</p>
+<p>How far the carriage can go sets the printable width. <b>Settings → Printers → Calibration → Carriage</b> shows <span class="ui">Measured</span> or <span class="ui">Not measured</span>. Measure once before printing wide sheets, especially on the original M1630. Prints that would go further are stopped before anything moves.</p>
 <ol class="steps">
-  <li>Click <span class="ui">Measure…</span>, check nothing is in the carriage's path, and switch on <span class="ui">I'm at the printer</span>. Stay at the printer, with a hand near the power switch.</li>
-  <li><span class="ui">Start</span>: the carriage moves slowly to 353 mm from home, in hops of at most 70 mm, each planned from where it is, then out in 3.5 mm steps, and 1 mm steps past 406 mm, checked after each one. It stops at the first step it doesn't reach, or at OpenDTF's own limit, then goes home and caps the head. About 2 minutes. <span class="ui">Stop</span> ends it before the next step; nothing is saved.</li>
-  <li>The result shows how far it went, the travel to save (30 counts back) and the printable width. <span class="ui">Save</span> keeps it for this printer; with a measurement already saved, <span class="ui">Keep</span> leaves that one.</li>
+  <li>Click <span class="ui">Measure…</span>, check nothing is in the carriage's path, and switch on <span class="ui">I'm at the printer</span>. Keep a hand near the power switch.</li>
+  <li><span class="ui">Start</span>: the carriage moves out slowly, step by step, until it can't go further, then goes home and caps. <span class="ui">Stop</span> ends it; nothing is saved.</li>
+  <li>Check the result and press <span class="ui">Save</span>.</li>
 </ol>
-<p>A step counts as reached within 15 counts (0.5 mm) of its target, or 0.3 % of a long move (at most 60 counts): the original M1630 stops slightly short on long moves, about 0.15 %, with Wellprint too.</p>
-<p>If no step clears, it says <span class="ui">Measuring didn't finish</span> with the reason, and nothing is saved.</p>
 <div class="callout warn"><b>If the printer stops answering at the end</b>Some boards lock when the carriage meets the end of its travel. Switch the printer off, slide the carriage back home by hand (by the carriage, not the print head), then switch it on. The measurement is kept.</div>
-<p><b>Print start from home</b>, on the same page, is where printing begins (the X margin; Colorbox: 105 mm). Your printer's panel may show its own margin; a smaller start leaves more width. On the <b>original M1630</b>, a print start lands where Wellprint's does: its profile adds the 720 counts (25.4 mm) by which Wellprint's origin sits further out, so its default 92 mm prints where Wellprint's 92 mm does. The printable width shown accounts for it and for the printer's own run-up past the art (850 counts on the Pro, 1 700 on the original): at 92 mm and 13,600 counts of travel, about 11.1 in on the original.</p>
-
+<p><b>Feed calibration</b>, on the same page, corrects the film feed by up to ±1 %. Print a design of known height and measure it: if 200 mm prints as 199 mm, set +0.50 %. <span class="ui">Reset</span> goes back to the printer profile's value. Each printer model keeps its own feed calibration and measured carriage travel.</p>
+<p><b>Print start from home</b>, on the same page, is where printing begins (105 mm by default; 92 mm on the original M1630). A smaller start leaves more width.</p>
+<h3 id="film-edge">Film edge to print start</h3>
+<p>The canvas shows the whole film. The shaded <span class="ui">Film guard</span> strip on the left is film under the edge guard that can't be printed. <b>Print start from home</b> moves the ink; <b>Film edge to print start</b> (12.5 mm by default) only tells the canvas where the film begins and doesn't move ink. A shaded <span class="ui">Out of reach</span> strip on the right is film the carriage can't reach: run <span class="ui">Measure…</span> to use it.</p>
+<ol>
+  <li>Align a design to the left and print it.</li>
+  <li>Measure from the film's home-side edge to the first ink.</li>
+  <li>Set <span class="ui">Film edge to print start</span> to that distance. If ink lands on the guard, raise <span class="ui">Print start from home</span>.</li>
+</ol>
 <!-- ───────────────────────────────── 10 ───────────────────────────────── -->
 <h1 class="chapter" id="settings"><span class="num">10</span>Settings reference</h1>
-<p class="lede">Open Settings with <kbd>⌘,</kbd> (on Windows and Linux it's at the end of the Edit menu). Changes save automatically. The search box at the top filters the pages; the old page names (Connection, Schedule, Pricing, Panel &amp; cutter…) still find the page that holds them now.</p>
+<p class="lede">Open Settings with <kbd>⌘,</kbd> (on Windows and Linux it's at the end of the Edit menu). Changes save automatically. The search box filters the pages.</p>
 <figure><img src="img/annotated-settings.jpg" alt="The Settings window, with its parts numbered"><figcaption>The Settings window. The numbers match the list below.</figcaption></figure>
 <ol class="legend">
   <li><b>Search</b> every page: type a word ("white", "cutter", "usb") to see only the pages that have it.</li>
-  <li><b>App:</b> General (with Appearance and Printer tools) and Updates.</li>
+  <li><b>App:</b> General and Updates.</li>
   <li><b>Sheets &amp; jobs:</b> Media &amp; layout (with Shirt sizes), Print defaults and the Hot folder.</li>
-  <li><b>Printers:</b> Printers, M1630, Calibration and Maintenance. M1630, Calibration and Maintenance are hidden when the printer tools are off; Printers always shows.</li>
+  <li><b>Printers:</b> Printers, M1630, Calibration and Maintenance (the last three are hidden when the printer tools are off).</li>
   <li><b>Business:</b> Costs &amp; pricing.</li>
-  <li><b>The open page:</b> its title and what it's for, then its groups, each with a small label (and a <span class="ui">?</span> to its guide section where there is one).</li>
-  <li><b>Done.</b> There's nothing to save: every change saves automatically.</li>
+  <li><b>The open page:</b> its groups, with a <span class="ui">?</span> to the guide where there is one.</li>
+  <li><b>Done.</b> Every change saves automatically.</li>
 </ol>
 <table class="wrap">
   <tr><th>Page</th><th>Groups and settings</th></tr>
   <tr><td colspan="2"><b>App</b></td></tr>
-  <tr><td>General</td><td>Workspace: open the last project on launch · show rulers · units (inches or millimeters) · Grid: spacing and subdivisions · Saving: autosave for crash recovery (every 1, 2, 5 or 10 minutes, or off) · Appearance: theme (Dark, Light or System; the canvas around the sheet stays neutral gray in either theme) · Printer tools: I print on a Lancelot M1630 or M1630 Pro (off: design and export only; see <a href="#design-only">Printer tools</a>), Windows: Install driver… if it's missing, Linux: the USB permission command if the rule is missing</td></tr>
-  <tr><td>Updates</td><td>Install updates automatically (on by default) · Check for updates (on by default) · the current status · Restart to install · Check now · Skip this version · All release notes</td></tr>
+  <tr><td>General</td><td>Open the last project on launch · rulers · units (inches or millimeters) · grid · autosave · theme (Dark, Light or System) · printer tools (see <a href="#design-only">Printer tools</a>)</td></tr>
+  <tr><td>Updates</td><td>Install updates automatically · Check for updates (both on by default) · Check now · Skip this version (see <a href="#updates">Updates</a>)</td></tr>
   <tr><td colspan="2"><b>Sheets &amp; jobs</b></td></tr>
-  <tr><td>Media &amp; layout</td><td>Roll or sheet · roll width or sheet size · gap between items · Use these for the open sheet (Apply) · Shirt sizes: groups (Adult, Youth, your own) and each size's Max W and Max H, + Add size, + Add group, double-click a value to reset it, Reset to defaults (see <a href="#shirt-sizes">Shirt sizes</a>)</td></tr>
-  <tr><td>Print defaults</td><td>Print speed for new sheets · Use these for the open sheet (Apply)</td></tr>
-  <tr><td>Hot folder</td><td>Watch a hot folder · folder · layout of new files · move processed files (see <a href="#hotfolder">The hot folder</a>)</td></tr>
+  <tr><td>Media &amp; layout</td><td>Roll or sheet · width or size · gap between items · shirt sizes (see <a href="#shirt-sizes">Shirt sizes</a>)</td></tr>
+  <tr><td>Print defaults</td><td>Print speed for new sheets</td></tr>
+  <tr><td>Hot folder</td><td>See <a href="#hotfolder">The hot folder</a></td></tr>
   <tr><td colspan="2"><b>Printers</b></td></tr>
-  <tr><td>Printers</td><td>Add a printer… · DTF: the M1630 with its state, Details… opens the M1630 page · On this computer: one row per added printer with its paper, resolution and state; Details…: Page (paper, margins, resolution), Output (mirror, Split pages, color profile), Remove printer, Print a size test (see <a href="#system-printing">Printers on this computer</a>)</td></tr>
-  <tr><td>M1630</td><td>Status · Printer profile with its status and a one-line summary (Details…, Change…: the profile list, Disclaimer, Load a profile file…) · Start-up: built in or recorded, Fast head start-up (on by default), settings folder with the last start-up and Show in Finder · Front panel: keep the panel on the ready screen, manual cutter (see <a href="#front-panel">Front panel</a>) · Windows: USB driver (Use with OpenDTF, Switch back to Lancelot) and Ports…</td></tr>
-  <tr><td>Calibration</td><td>Two-way alignment per speed, with a test print · white edges: the inflation new sheets start with, and the white choke test · carriage travel (Measure…) · print start from home</td></tr>
-  <tr><td>Maintenance</td><td>Automatic head cleaning: clean during long prints (Off, 400, 800 or 1600 passes), passes since last clean and Reset · Scheduled maintenance: the schedules (up to four, each with its days, times and steps; Edit…, Run now, its own switch, + Add schedule, next run), keep this computer awake for schedules, offer Full maintenance on the day's first connect · Maintenance history · White ink: stirring and circulation run times and intervals (Lancelot defaults 60 s every 30 min, 60 s every 1438 min), stir and circulate after start-up, Reset to Lancelot defaults · Waste ink bottle: how full it is and when to warn. The nozzle check, head cleaning, power flush, load ink and I emptied the waste bottle… are on the Printer menu.</td></tr>
+  <tr><td>Printers</td><td>Add a printer… · the M1630 · printers on this computer, each with Details… (see <a href="#system-printing">Printers on this computer</a>)</td></tr>
+  <tr><td>M1630</td><td>Status · printer profile · start-up · front panel (see <a href="#front-panel">Front panel</a>) · Windows: USB driver and Ports…</td></tr>
+  <tr><td>Calibration</td><td>Two-way alignment · white edges and the choke test · carriage travel · print start from home</td></tr>
+  <tr><td>Maintenance</td><td>Cleaning during long prints · scheduled maintenance · maintenance history · white ink timing · waste ink bottle</td></tr>
   <tr><td colspan="2"><b>Business</b></td></tr>
-  <tr><td>Costs &amp; pricing</td><td>Your costs: ink and film prices for the cost estimates, saved in <code>prices.json</code> next to the other settings (see <a href="#costs">Costs and estimates</a>) · Transfers, Quantity discounts and Finished shirts: your selling prices (see <a href="#pricing">Pricing</a>) · Show prices in the status bar</td></tr>
+  <tr><td>Costs &amp; pricing</td><td>Ink and film prices (see <a href="#costs">Costs and estimates</a>) · your selling prices (see <a href="#pricing">Pricing</a>)</td></tr>
 </table>
 <h3 id="front-panel">Front panel</h3>
-<p><b>Keep the printer's panel on the ready screen</b> (Settings → Printers → M1630 → Front panel): while idle, OpenDTF refreshes the panel every 1.5 s, as the vendor software does, and answers its keys: LEFT / RIGHT move the carriage, DOWN / UP the film, RETURN homes and caps, ENTER opens the panel menu. During a print, RETURN then ENTER cancels it. Off leaves the panel alone: its keys and the cutting switch are ignored, and the command-line tool can use the printer while OpenDTF runs.</p>
-<p><b>Manual cutter (Film Cutting Switch)</b>: hold the printer's Film Cutting Switch for a moment to cut the film where it is (no feed). Off: the switch is ignored. It needs the panel setting above. On the original M1630, OpenDTF doesn't drive the cutter yet: cut the film by hand.</p>
+<p><b>Keep the printer's panel on the ready screen</b> (Settings → Printers → M1630): while idle, the printer's keys move the carriage and film (see <a href="#moving">Moving the film and carriage</a>). During a print, RETURN then ENTER cancels it. Off leaves the panel alone.</p>
+<p><b>Manual cutter (Film Cutting Switch)</b>: hold the printer's switch to cut the film where it is. It needs the panel setting above. The original M1630 has no cutter support yet: cut by hand.</p>
 <figure><img src="img/prefs-general.jpg" alt="Settings, General"><figcaption>Settings → General.</figcaption></figure>
 
 <!-- ───────────────────────────────── 11 ───────────────────────────────── -->
 <h1 class="chapter" id="costs"><span class="num">11</span>Costs and estimates</h1>
-<p>OpenDTF estimates every print's ink (per channel), film, time and cost. The status bar shows the estimate for the whole sheet; click it for the details. Prices are set in <b>Settings → Costs & pricing</b>, or from the estimate's popover:</p>
-<ul>
-  <li><b>Ink</b> per liter, either one price for all inks or <span class="ui">Price each ink separately</span>;</li>
-  <li><b>Film</b> per meter.</li>
-</ul>
-<p>The Print dialog shows the cost of the print, split into ink and film.</p>
+<p>OpenDTF estimates each print's ink, film, time and cost. The status bar shows it for the whole sheet; click it for details. Set your prices in <b>Settings → Costs & pricing</b>: <b>ink</b> per liter (one price, or <span class="ui">Price each ink separately</span>) and <b>film</b> per meter.</p>
 <figure class="half"><img src="img/cost-popover.jpg" alt="Cost estimate"><figcaption>The estimate and prices.</figcaption></figure>
 
 <h2 id="pricing">Pricing</h2>
-<p><b>Settings → Costs & pricing</b> holds what you charge, in the currency of your cost settings:</p>
+<p><b>Settings → Costs & pricing</b> also holds what you charge:</p>
 <ul>
-  <li><b>Priced by:</b> <span class="ui">Per sq in</span> (the design's printed size, W × H, times a rate; $0.06 to start), <span class="ui">Markup on cost</span> (the design's share of the sheet's ink and film cost, by area, plus a markup; 300 % to start, which sells at 4 × cost) or <span class="ui">Per inch of film</span> (the sheet's length times a rate, $0.50 to start, shared by its designs by area).</li>
-  <li><b>Minimum</b> per transfer ($3.00) and <b>Round up to</b> $0.05, $0.25 or $1.00.</li>
-  <li><b>Quantity discounts</b> by the copies of a design on the sheet: 1–11 full price, 12–49 10 % off and 50 or more 20 % off to start; the starts and the discounts are yours to change.</li>
-  <li><b>Finished shirts (for proofs):</b> the blank shirt ($6.00) and the pressing ($2.75).</li>
+  <li><b>Priced by:</b> <span class="ui">Per sq in</span>, <span class="ui">Markup on cost</span> or <span class="ui">Per inch of film</span>.</li>
+  <li><b>Minimum</b> per transfer and <b>Round up to</b> $0.05, $0.25 or $1.00.</li>
+  <li><b>Quantity discounts</b> by the number of copies.</li>
+  <li><b>Finished shirts (for proofs):</b> the blank shirt and the pressing.</li>
 </ul>
-<p>Under the fields, a worked example uses the selected design, for example <span class="ui">tiger at 6.00 × 8.59 in = 51.5 sq in × $0.06 = $3.09, rounded up to $3.25. On a shirt: $3.25 + $6.00 + $2.75 = $12.00</span>. All money is counted in whole cents and always rounds up.</p>
-<p>The first time you open the page, the status bar's estimate gains the sheet's price, for example <span class="ui">≈ 6.78 ml · 1.04 m · 8 min 50 s · $1.45 · $66.25</span>; <span class="ui">Show prices in the status bar</span> turns it off again. With prices on, clicking the estimate shows <span class="ui">This sheet</span>: the ink and film cost, <span class="ui">Your price</span> for its transfers, <span class="ui">Profit before labor</span>, and each design's price with its copies (and <span class="ui">each (minimum)</span> where the minimum set it). <span class="ui">Copy quote</span> copies a plain-text quote (your shop name, the date, each design and the total), <span class="ui">Customer proof…</span> makes a proof for the selected design, and <span class="ui">Edit prices</span> opens this page.</p>
+<p>A worked example under the fields uses the selected design. With prices set, the estimate shows your price and profit, design by design. <span class="ui">Copy quote</span> copies a plain-text quote; <span class="ui">Show prices in the status bar</span> turns the price off.</p>
 <figure class="half"><img src="img/pricing-popover.jpg" alt="The estimate with prices"><figcaption>The sheet's cost, price and profit, design by design.</figcaption></figure>
 
 <!-- ───────────────────────────────── 12 ───────────────────────────────── -->
 <h1 class="chapter" id="files"><span class="num">12</span>Projects, updates and shortcuts</h1>
 <h2>Projects</h2>
 <ul>
-  <li><b>File → Save project</b> (<kbd>⌘S</kbd>) saves the sheet as an <code>.odtf</code> file: the layout, every item and every edit. <b>Open project</b> is <kbd>⇧⌘O</kbd>, and recent projects are in the File menu.</li>
+  <li><b>File → Save project</b> (<kbd>⌘S</kbd>) saves the sheet as an <code>.odtf</code> file with every edit. <b>Open project</b> is <kbd>⇧⌘O</kbd>.</li>
   <li><b>Embed images in project</b> keeps the artwork inside the file, so it opens on another computer.</li>
-  <li><b>Autosave</b> keeps a recovery copy of unsaved work and offers it after a crash. It never overwrites your project.</li>
+  <li><b>Autosave</b> keeps a recovery copy and offers it after a crash. It never overwrites your project.</li>
 </ul>
 
 <h2 id="updates">Updates</h2>
-<div class="callout warn"><b>Windows, 1.4.0</b> automatic updates didn't install on Windows in 1.4.0 (a bug, fixed in 1.5): <span class="ui">Restart to install</span> closed OpenDTF but the update didn't run. Windows installs on 1.4.0 must install 1.5 by hand once, with the one-line installer or the setup program; your settings are kept. From 1.5 on, updates are automatic. macOS and Linux AppImage updates worked in 1.4.0.</div>
-<p>OpenDTF asks GitHub whether a newer version is out each time it starts, and again once a day while it stays open (after the print, if one is running). Nothing else is sent. <b>Settings → Updates</b> shows the version you're on, where the update stands, and two switches:</p>
+<p>OpenDTF checks GitHub for a newer version each time it starts, and once a day while it stays open. Nothing else is sent. <b>Settings → Updates</b> has two switches:</p>
 <ul>
-  <li><b>Install updates automatically</b> (on by default, also after updating from 1.3): a new stable release downloads in the background while you work, and installs when you <b>restart</b> or the next time you <b>quit</b> OpenDTF. The status bar then shows <span class="ui">Update ready</span>; its <span class="ui">Restart to install</span> quits (asking about unsaved changes first, as on any quit), installs and opens the new version. Nothing pops up over your work.</li>
-  <li><b>Check for updates</b>: off, OpenDTF never contacts GitHub and nothing downloads or installs. You can still check by hand with <span class="ui">Check now</span> or <b>Help → Check for Updates…</b>.</li>
+  <li><b>Install updates automatically</b> (on by default): a new release downloads in the background and installs when you <b>restart</b> or <b>quit</b>. The status bar shows <span class="ui">Update ready</span> with <span class="ui">Restart to install</span>.</li>
+  <li><b>Check for updates</b>: off, OpenDTF never contacts GitHub. <span class="ui">Check now</span> and <b>Help → Check for Updates…</b> still work.</li>
 </ul>
 <figure><img src="img/prefs-updates.jpg" alt="Settings › Updates"><figcaption>Settings → Updates: a new version downloaded, its signature verified, ready to install.</figcaption></figure>
-<p><b>The signature check.</b> Every release is signed by the OpenDTF project when it is built. Before installing, OpenDTF checks that signature with the project's key built into the app, then checks the downloaded file against the signed checksums. If anything doesn't match, the download is deleted, nothing is installed, and Settings → Updates says it <span class="ui">couldn't be verified</span>; OpenDTF tries again later. Downloads come only from GitHub.</p>
-<p><b>While printing.</b> An update never installs while the printer is printing, cleaning or moving, while the queue has jobs, or while a print or maintenance dialog is open. The chip then reads <span class="ui">Update after printing</span>, and <span class="ui">Restart to install</span> waits until the printer is idle. Quitting during a print leaves the update for the next quit.</p>
+<p>Every update is signed by the OpenDTF project; one that doesn't verify is deleted and never installed. An update never installs during a print or while the queue has jobs.</p>
 <figure class="half"><img src="img/update-waiting-print.jpg" alt="Update after printing"><figcaption>A job prints: the update waits.</figcaption></figure>
-<p><b>Which releases.</b> Stable releases only, never an older version, and never one you chose to <span class="ui">Skip this version</span>. Test versions (release candidates) are offered only if you installed one yourself.</p>
-<p><b>On each system.</b> macOS replaces OpenDTF.app where it is (it keeps the old one until the new one is in place, and puts it back if anything fails); running from the disk image or a folder you can't change shows a notice instead. On Windows the installer runs on its own after OpenDTF quits; Windows asks for permission, as for any install. It keeps your printer driver as it is. A PowerShell (<code>install.ps1</code>) install updates the same way without asking; the portable zip shows a notice. On Linux the AppImage replaces itself; <code>.deb</code> and tarball installs show a notice: update them with your package manager or the new download.</p>
-<p><span class="ui">What's new</span> in the update notice shows the new version's release notes inside OpenDTF, with <span class="ui">Restart to install</span> once it's ready. After an update, the first launch shows <span class="ui">What's new in OpenDTF …</span> once, with the release notes and a link to the full notes on GitHub.</p>
-<p>With automatic updates off (or where a system can't update itself), <span class="ui">Update available</span> appears in the status bar instead (never during a print), with <b>What's new</b> and a download link; on Windows, it also shows the update line with a Copy button.</p>
+<p>Only stable releases are offered, never one you chose to <span class="ui">Skip this version</span>. The portable Windows zip and Linux <code>.deb</code> and tarball installs show a notice instead; update those by hand.</p>
 
 <h2>Keyboard shortcuts</h2>
 <p class="small">Shown as on macOS; use Ctrl for ⌘ on Windows and Linux. Press <kbd>?</kbd> in the app for this list.</p>
@@ -821,7 +728,6 @@
   <tr><td>Enter</td><td>Apply the crop</td></tr>
   <tr><td>Arrows / ⇧ + arrows</td><td>Nudge 1 px / 10 px</td></tr>
   <tr><td>⌘[ / ⌘]</td><td>Send backward / bring forward</td></tr>
-  <tr><td>Arrows · Space / Return · Esc</td><td>In the Shirt size menu: move between sizes (previewed) · fit to it · close</td></tr>
 </table>
 <table>
   <tr><th>Keys</th><th>Action</th></tr>
@@ -831,14 +737,12 @@
   <tr><td>⌘R</td><td>Show / hide rulers</td></tr>
   <tr><td>⌘'</td><td>Show / hide the grid</td></tr>
   <tr><td>⇧⌘;</td><td>Snap on / off</td></tr>
-  <tr><td>⌘ + drag</td><td>Move or resize without snapping</td></tr>
   <tr><td>⌘Y</td><td>Image ↔ print preview</td></tr>
   <tr><td>1 – 7</td><td>Image, Print, White, K, C, M, Y</td></tr>
   <tr><td>\</td><td>Before ↔ after (editing tools)</td></tr>
   <tr><td>⇧⌘J</td><td>Show / hide the job queue</td></tr>
   <tr><td>⇧⌘H</td><td>Show / hide the print history</td></tr>
   <tr><td>Space + drag</td><td>Pan (any tool)</td></tr>
-  <tr><td>Middle drag / scroll</td><td>Pan; pinch or Ctrl + scroll zooms</td></tr>
   <tr><td>V · H · C</td><td>Select · Hand · Crop</td></tr>
   <tr><td>A · B · W</td><td>Adjust · Remove background · Magic wand</td></tr>
   <tr><td>T · I</td><td>Text · Eyedropper</td></tr>
@@ -851,29 +755,26 @@
 <h1 class="chapter" id="trouble"><span class="num">13</span>Troubleshooting and help</h1>
 <table class="wrap">
   <tr><th>What you see</th><th>What to do</th></tr>
-  <tr><td>The printer isn't found</td><td>Check the USB cable and that the printer is on. On Linux, use the <code>.deb</code> or the tarball's <code>install.sh</code>, which set up USB access.</td></tr>
-  <tr><td>"uses another driver?" (Windows)</td><td>The printer is on the Lancelot driver. Fully close Colorbox, then go to Settings → Printers → M1630 → <span class="ui">Use with OpenDTF</span>.</td></tr>
-  <tr><td>The installer says the printer didn't switch (Windows)</td><td>Colorbox, or its background driver, had the printer busy. Close it and click <span class="ui">Use with OpenDTF</span>, or run the install line again.</td></tr>
-  <tr><td>"usb: endpoint already in use" (Windows)</td><td>Fixed in 1.0.0-rc.14. Update to the latest release.</td></tr>
+  <tr><td>The printer isn't found</td><td>Check the USB cable and that the printer is on. On Linux, use the <code>.deb</code> or the tarball's <code>install.sh</code>.</td></tr>
+  <tr><td>"uses another driver?" (Windows)</td><td>The printer is on the Lancelot driver. Close Colorbox, then Settings → Printers → M1630 → <span class="ui">Use with OpenDTF</span>.</td></tr>
+  <tr><td>The printer didn't switch (Windows)</td><td>Colorbox had the printer busy. Close it and click <span class="ui">Use with OpenDTF</span> again.</td></tr>
   <tr><td>Thin lines print doubled in two-way printing</td><td>Tune that speed's <a href="#alignment">two-way alignment</a>.</td></tr>
   <tr><td>Colors fade or band</td><td>Run a nozzle check, then a head cleaning. For stubborn clogs, a power flush.</td></tr>
-  <tr><td>A white halo around designs</td><td>Ghost pixels: run Preflight's fix, or use Remove background → Edges. A thin, even white line around every color: too much spread; run the <a href="#choke-test">white choke test</a>.</td></tr>
-  <tr><td>Sluggish on a small laptop (Intel N95, N100)</td><td>Preparing a print uses all of the computer's cores, so it's slower on small laptops. Plug in and set Windows' power mode to Best performance; update the Intel graphics driver; close other programs. See the Windows guide's small-laptops section.</td></tr>
-  <tr><td>"The sheet is too long for this computer's memory"</td><td>OpenDTF uses at most a quarter of the RAM for a sheet. Split it into shorter sheets; the job queue prints them one after another.</td></tr>
-  <tr><td>"Queue paused: … stopped at pass …"</td><td>A job stopped on an error or a cancel. Read the reason in the banner, fix it, then choose <span class="ui">Restart this job</span> or <span class="ui">Skip to next</span>.</td></tr>
-  <tr><td>"Settings recovered"</td><td>A settings file was damaged or came from a newer OpenDTF. Check your settings, especially two-way alignment; the old file was kept in the settings folder.</td></tr>
+  <tr><td>A white halo around designs</td><td>Ghost pixels: run Preflight's fix. An even white line around every color: run the <a href="#choke-test">white choke test</a>.</td></tr>
+  <tr><td>Slow on a small laptop</td><td>Plug in, set Windows' power mode to Best performance, and close other programs.</td></tr>
+  <tr><td>"The sheet is too long for this computer's memory"</td><td>Split it into shorter sheets; the queue prints them one after another.</td></tr>
+  <tr><td>"Queue paused: … stopped at pass …"</td><td>Read the reason, fix it, then <span class="ui">Restart this job</span> or <span class="ui">Skip to next</span>.</td></tr>
+  <tr><td>"Settings recovered"</td><td>A settings file was damaged. Check your settings, especially two-way alignment.</td></tr>
 </table>
 
 <h2 id="help">Getting help</h2>
-<p><b>Help → Printable care checklist</b> opens a one-page checklist in your browser, ready to print and keep by the printer: every day, every print, every week, shutting down, before a break (the printer's Holiday Mode) and after a break, with a row to initial each day.</p>
-<p>Report a problem or ask for a feature: <a href="https://opendtf.dev/support">opendtf.dev/support</a> explains what to attach, then takes you to <a href="https://github.com/Astryx-Labs/opendtf/issues">GitHub issues</a>, where every report is tracked.</p>
+<p><b>Help → Printable care checklist</b> opens a one-page checklist to print and keep by the printer.</p>
+<p>To report a problem or ask for a feature:</p>
 <ol class="steps">
-  <li><b>Help → Export support bundle…</b> saves a ZIP file with OpenDTF's logs, your settings, the app and system versions, and the printer's and queue's state.</li>
-  <li><b>Help → Report a problem…</b> opens <a href="https://opendtf.dev/support">opendtf.dev/support</a> in your browser: it explains what to include, then takes you to a new issue on GitHub (a free GitHub account is needed). Describe what you did and what happened, and attach the support bundle and a photo or screenshot if you can.</li>
+  <li><b>Help → Export support bundle…</b> saves a ZIP with OpenDTF's logs and settings.</li>
+  <li><b>Help → Report a problem…</b> opens <a href="https://opendtf.dev/support">opendtf.dev/support</a>, which takes you to <a href="https://github.com/Astryx-Labs/opendtf/issues">GitHub issues</a>. Say what you did and what happened, and attach the bundle and a photo if you can.</li>
 </ol>
-<p><b>Nothing is sent automatically.</b> The bundle stays on your computer until you attach it. Personal details are taken out of it: user and folder names, paths outside OpenDTF's own folder, file, design and job names, e-mail addresses, the hot folder and recent-project paths, names you typed (such as a maintenance schedule's), and your prices and proof details (shop name, notes), which are left out entirely. A report on GitHub is public, so open the ZIP first if you'd like to check. Your artwork is never in it.</p>
-<p>The log itself is in the <code>logs</code> folder inside OpenDTF's settings folder (shown in Settings → Printers → M1630). It's small: a few files of 512 KB at most, replaced as they fill up.</p>
-
+<p><b>Nothing is sent automatically.</b> Personal details (names, paths, prices) are taken out of the bundle, and your artwork is never in it. GitHub reports are public, so open the ZIP first if you'd like to check.</p>
 <h2>License</h2>
 <p>OpenDTF is free and open source under the GNU Affero General Public License v3 or later (AGPL-3.0-or-later). An additional permission (AGPL section 7) allows combining it with the Microsoft DirectX Shader Compiler that the Windows packages include. The Windows packages also include libwdi's <code>wdi-simple</code> (LGPL-3.0) to install the USB driver, and Microsoft's DirectX Shader Compiler, each under its own license. See <code>NOTICE</code> in the repository and in each package.</p>
 <p class="small">OpenDTF is not affiliated with Lancelot or any printer manufacturer, dealer, print-head maker or RIP vendor. Product names are used only to describe compatibility.</p>

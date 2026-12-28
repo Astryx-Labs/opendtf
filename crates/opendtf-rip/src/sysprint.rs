@@ -19,6 +19,7 @@
 //!    rendered pages go straight to the driver through GDI
 //!    ([`opendtf_win::print`]); or a dry run that only says what it would do.
 
+pub mod driver;
 pub mod os;
 pub mod pdf;
 

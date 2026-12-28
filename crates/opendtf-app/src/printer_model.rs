@@ -233,6 +233,7 @@ impl State {
             self.set_print(|pr| pr.auto_cut = false);
         }
         self.builtin_color_changed(builtin);
+        self.refresh_roll();
         crate::support::info(format!("printer model: {}", m.key()));
         self.message = Some(if matches!(m, PrinterModel::Loaded(_)) {
             format!(
@@ -400,6 +401,68 @@ mod tests {
         assert_eq!(s.job_weave().model, PrinterModel::Pro);
     }
 
+    /// The Print dialog's Speed row and the support log's job line show what
+    /// the printer actually uses.
+    #[test]
+    fn the_dialog_and_the_log_show_the_printers_own_values() {
+        use opendtf_protocol::pass::PrintSpeed;
+        assert_eq!(
+            crate::view::speed_text(PrinterModel::Pro, PrintSpeed::Medium),
+            "Medium"
+        );
+        let one = crate::view::speed_text(PrinterModel::Original, PrintSpeed::Medium);
+        assert!(one.contains("Wellprint"), "{one}");
+        let mut s = State::new();
+        let plan = crate::print::Plan::example(10);
+        s.set_printer_model(PrinterModel::Pro);
+        let line = s.job_log_line(&plan);
+        assert!(
+            line.contains("mirror on") && line.contains("feed 728091/18000"),
+            "{line}"
+        );
+        assert!(line.contains("color Built-in M1630 Pro profile"), "{line}");
+        s.set_printer_model(PrinterModel::Original);
+        let line = s.job_log_line(&plan);
+        assert!(
+            line.contains("feed 6009/149") && line.contains("285.80 steps/mm"),
+            "{line}"
+        );
+        assert!(line.contains("less white under darks off"), "{line}");
+    }
+
+    /// The resolution: each printer's default (the Pro 1440, the original
+    /// 1080), a choice kept per sheet, one the printer doesn't offer
+    /// ignored; the weave, the built-in color and the job follow it.
+    #[test]
+    fn the_resolution_follows_the_printer_and_the_choice() {
+        use opendtf_protocol::mode::{ML_720X1080, ML_720X1440};
+        use opendtf_protocol::printers::ColorBuiltin;
+        let mut s = State::new();
+        s.set_printer_model(PrinterModel::Pro);
+        assert_eq!(
+            (s.print_mode(), s.job_weave().mode),
+            (ML_720X1440, ML_720X1440)
+        );
+        assert_eq!(s.print_modes(), [ML_720X1440, ML_720X1080]);
+        assert_eq!(s.print.resolution, None);
+        s.set_resolution(1080);
+        assert_eq!(
+            (s.print_mode(), s.print.resolution),
+            (ML_720X1080, Some(1080))
+        );
+        assert_eq!(s.job_weave().mode, ML_720X1080);
+        assert_eq!(s.color_builtin(), ColorBuiltin::M1630Pro1080);
+        s.set_resolution(1440);
+        assert_eq!((s.print_mode(), s.print.resolution), (ML_720X1440, None));
+        assert_eq!(s.color_builtin(), ColorBuiltin::M1630Pro);
+        s.set_printer_model(PrinterModel::Original);
+        assert_eq!(s.print_mode(), ML_720X1080);
+        assert_eq!(s.job_weave().mode, ML_720X1080);
+        // A saved value the printer doesn't offer is ignored.
+        s.print.resolution = Some(2160);
+        assert_eq!(s.print_mode(), ML_720X1080);
+    }
+
     #[test]
     fn each_model_uses_its_own_built_in_color() {
         use opendtf_protocol::printers::ColorBuiltin;
@@ -415,6 +478,7 @@ mod tests {
             s.settings_for(&s.items[0]).builtin_color,
             BuiltinColor::M1630
         );
+        assert_eq!(s.settings_for(&s.items[0]).builtin_scale, 1.0);
         assert_eq!(
             s.color.printer_name(s.color_builtin()),
             "Built-in M1630 Pro profile"
@@ -427,6 +491,17 @@ mod tests {
             crate::render::job_options(&set, 720, 720).builtin_color,
             BuiltinColor::M1630Original
         );
+        // Its model is made for 720 × 1080, its default mode: unscaled; at
+        // 1440 it puts 0.75 of the ink per row.
+        assert_eq!(set.builtin_scale, 1.0);
+        s.set_resolution(1440);
+        let set = s.settings_for(&s.items[0]);
+        assert_eq!(set.builtin_scale, 0.75);
+        assert_eq!(
+            crate::render::job_options(&set, 720, 720).ink_volume,
+            [0.75; 4]
+        );
+        s.set_resolution(1080);
         assert_eq!(
             s.color.printer_name(s.color_builtin()),
             "Built-in M1630 profile"

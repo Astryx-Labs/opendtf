@@ -18,13 +18,18 @@
 //! `GetDeviceCaps`, refused if it falls outside the printable area). No
 //! files are needed; a dry run still writes the PDF to look at.
 //!
+//! The driver's own settings chosen in Settings ([`super::driver`]) go
+//! with every job: `-o KEY=VALUE` for CUPS, the saved `DEVMODEW` on Windows.
+//!
 //! Every send has a dry run ([`Send::DryRun`]) that only says what it would
 //! do.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use opendtf_protocol::paper::Paper;
+use opendtf_win::driver::DevMode;
 use opendtf_win::print as win;
 
 use super::{Canvas, JobFiles, PageSetup};
@@ -104,6 +109,16 @@ pub struct Job {
     pub printer: String,
     pub title: String,
     pub copies: u32,
+    pub driver: DriverSettings,
+}
+
+/// The driver settings saved for a printer (only those changed).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DriverSettings {
+    /// CUPS option → choice; on Windows `dmMediaType` and `dmPrintQuality`.
+    pub options: BTreeMap<String, String>,
+    /// Windows: the DEVMODE from the driver's own window.
+    pub devmode: Option<DevMode>,
 }
 
 /// Run it, or only say what would run.
@@ -232,7 +247,7 @@ pub fn default_paper(queue: &str) -> Option<Paper> {
 
 /// The `lp` arguments for a job.
 pub fn lp_args(job: &Job, paper: Paper, pdf: &Path) -> Vec<String> {
-    vec![
+    [
         "-d".into(),
         job.printer.clone(),
         "-n".into(),
@@ -243,9 +258,15 @@ pub fn lp_args(job: &Job, paper: Paper, pdf: &Path) -> Vec<String> {
         format!("media={}", paper.cups_media()),
         "-o".into(),
         "print-scaling=none".into(),
-        "--".into(),
-        pdf.display().to_string(),
     ]
+    .into_iter()
+    .chain(
+        super::driver::lp_options(&job.driver.options)
+            .into_iter()
+            .flat_map(|o| ["-o".to_string(), o]),
+    )
+    .chain(["--".into(), pdf.display().to_string()])
+    .collect()
 }
 
 fn run(mut c: Command) -> Result<String, String> {
@@ -365,9 +386,14 @@ pub fn windows_command(job: &Job, setup: &PageSetup, pages: usize, how: &Send) -
         Send::ToFile(f) => format!(" into {}", f.display()),
         _ => String::new(),
     };
+    let driver = if job.driver.devmode.is_some() || !job.driver.options.is_empty() {
+        ", with the driver settings from Settings"
+    } else {
+        ""
+    };
     format!(
         "GDI: {pages} page(s) × {} cop{} to \"{}\"{to}, {} ({w:.2} × {h:.2} in), at 100% from the \
-         paper's corner (CreateDCW, StartDocW, StretchDIBits, EndDoc)",
+         paper's corner{driver} (CreateDCW, StartDocW, StretchDIBits, EndDoc)",
         job.copies.max(1),
         if job.copies.max(1) == 1 { "y" } else { "ies" },
         job.printer,
@@ -393,8 +419,17 @@ fn send_windows(
         Send::ToFile(f) => Some(f.as_path()),
         _ => None,
     };
-    let mut doc = win::Doc::start(&job.printer, &job.title, win_paper(setup.paper), out)
-        .map_err(|e| e.to_string())?;
+    let base = super::driver::win_devmode(&job.driver.options, job.driver.devmode.clone(), || {
+        opendtf_win::driver::default_devmode(&job.printer).ok()
+    });
+    let mut doc = win::Doc::start_with(
+        &job.printer,
+        &job.title,
+        win_paper(setup.paper),
+        out,
+        base.as_ref(),
+    )
+    .map_err(|e| e.to_string())?;
     for _ in 0..job.copies.max(1) {
         super::each_page(canvas, setup, |_, p| {
             doc.page(&win::PageImage {
@@ -436,6 +471,7 @@ mod tests {
             printer: "EPSON_ET_2800_Series".into(),
             title: "Mug wrap".into(),
             copies: 2,
+            driver: DriverSettings::default(),
         }
     }
 
@@ -547,6 +583,24 @@ mod tests {
         assert_eq!(a.last().unwrap(), "/tmp/a b.pdf");
         let a = lp_args(&job(), Paper::Super13x19, Path::new("x.pdf"));
         assert!(a.contains(&"media=Custom.13x19in".to_string()));
+    }
+
+    #[test]
+    fn lp_sends_the_driver_settings_before_the_file() {
+        let mut j = job();
+        j.driver.options.insert("EPIJ_CMat".into(), "3".into());
+        j.driver.options.insert("EPIJ_Medi".into(), "12".into());
+        j.driver.options.insert("MediaType".into(), "12".into());
+        let a = lp_args(&j, Paper::Letter, Path::new("/tmp/x.pdf"));
+        let s = a.join(" ");
+        assert!(
+            s.ends_with(
+                "-o print-scaling=none -o EPIJ_CMat=3 -o EPIJ_Medi=12 -o MediaType=12 -- /tmp/x.pdf"
+            ),
+            "{s}"
+        );
+        let w = windows_command(&j, &PageSetup::sublimation(), 1, &Send::DryRun);
+        assert!(w.contains("with the driver settings from Settings"), "{w}");
     }
 
     #[test]

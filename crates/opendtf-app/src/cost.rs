@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use opendtf_protocol::job::{DEFAULT_WHITE_SHIFT_ROWS, JobHeader};
+use opendtf_protocol::job::JobHeader;
 #[cfg(test)]
 use opendtf_protocol::weave::PrintDirection;
 use opendtf_protocol::weave::{WeaveParams, WhiteVolume};
@@ -151,7 +151,8 @@ pub fn passes_for(print_mm: f64, weave: impl Into<WeaveParams>) -> usize {
     if print_mm <= 0.0 {
         return 0;
     }
-    let rows = print_mm / 25.4 * 1440.0 + DEFAULT_WHITE_SHIFT_ROWS as f64;
+    let rows =
+        print_mm / 25.4 * w.mode.dpi_y as f64 + crate::print::white_shift_rows(w.mode) as f64;
     ((rows + w.lead() as f64) / w.step_rows() as f64).ceil() as usize
 }
 
@@ -178,7 +179,8 @@ pub fn secs_for_dir(passes: usize, direction: PrintDirection) -> f64 {
 
 /// Film advanced for `passes` passes, mm (the weave feeds one step a pass).
 pub fn film_for(passes: usize, weave: impl Into<WeaveParams>) -> f64 {
-    passes as f64 * weave.into().step_rows() as f64 / 1440.0 * 25.4
+    let w = weave.into();
+    passes as f64 * w.step_rows() as f64 / w.mode.dpi_y as f64 * 25.4
 }
 
 /// Money spent on a print.
@@ -294,12 +296,13 @@ impl crate::State {
     /// still rendering count as nothing yet). The print dialog's plan counts
     /// the real job instead.
     pub fn sheet_estimate(&self) -> Estimate {
-        let weave = self.print.weave();
+        let weave = self.print.weave().with_mode(self.print_mode());
         let volume = weave.white;
         let mut pl = [0f64; 5];
         for it in &self.items {
             let Some(p) = &it.preview else { continue };
-            let dev_px = (it.w_mm as f64 / 25.4 * 720.0) * (it.h_mm() as f64 / 25.4 * 1440.0);
+            let dev_px = (it.w_mm as f64 / 25.4 * 720.0)
+                * (it.h_mm() as f64 / 25.4 * weave.mode.dpi_y as f64);
             for (c, v) in pl.iter_mut().enumerate() {
                 *v += p.ink.pl_per_px[c] as f64 * dev_px;
             }

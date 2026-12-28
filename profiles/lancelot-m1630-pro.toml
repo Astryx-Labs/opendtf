@@ -35,12 +35,30 @@ settle_max_ms = 2000
 [carriage]
 travel_default = 13600
 print_start_mm = 105
+# Film between its home-side edge and the print start (the film guard the
+# edge runs under), mm: owner-measured 2026-12-27. The canvas shades it.
+film_edge_to_print_start_mm = 12.5
+# Home-ward fire start past X1 + the origin, per speed (High, Medium, Low).
+home_fire_bias = [574, 572, 570]
+
+[feed]
+# 728091/18000 steps per nozzle = 286.65 steps/mm (capture 005's 85 feeds).
+steps_per_nozzle = [728091, 18000]
+
+[film]
+image_rotation = 0
 
 [cutter]
 present = true
 
+[print]
+# Two-drop modes; 720 × 1440 (8 passes) is the default.
+modes = ["720x1440", "720x1080"]
+default_mode = "720x1440"
+
 [color]
-builtin = "m1630-pro"
+# One built-in per mode: 720 × 1440 and 720 × 1080.
+builtins = ["m1630-pro", "m1630-pro-1080"]
 
 [text]
 motion = "Pro speeds (High / Medium / Low)"

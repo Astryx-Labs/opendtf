@@ -73,6 +73,9 @@ pub enum BuiltinColor {
     /// ([`crate::builtin_m1630_original`]): close to its Colorbox equipment
     /// profile, limits included. Use with a 100 % `dot_max`.
     M1630Original,
+    /// OpenDTF's fitted M1630 Pro model for 720 × 1080 prints
+    /// ([`crate::builtin_m1630_pro1080`]). Use with a 100 % `dot_max`.
+    M1630Pro1080,
 }
 
 impl Default for JobOptions {
@@ -260,6 +263,9 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
         (None, BuiltinColor::M1630) => crate::builtin_m1630::separate_rows(src, kcmy),
         (None, BuiltinColor::M1630Original) => {
             crate::builtin_m1630_original::separate_rows(src, kcmy)
+        }
+        (None, BuiltinColor::M1630Pro1080) => {
+            crate::builtin_m1630_pro1080::separate_rows(src, kcmy)
         }
     };
 

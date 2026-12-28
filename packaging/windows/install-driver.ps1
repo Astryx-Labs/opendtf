@@ -6,7 +6,7 @@
 # If the printer is plugged in, it is switched to WinUSB now, also from the
 # Lancelot driver (Cypress CyUSB3): the vendor's software (Colorbox) then can't
 # reach it until you switch back with restore-vendor-driver.ps1 (or OpenDTF
-# Settings > Printer > Connection). If it isn't plugged in, the driver is
+# Settings > Printers > M1630 > USB driver). If it isn't plugged in, the driver is
 # added to Windows' driver store for when it is; on a PC that also has the
 # Lancelot driver, Windows may still pick that one, so plug the printer in and
 # run this again.
@@ -123,7 +123,7 @@ function Close-Colorbox {
     return (@(Get-ColorboxProcesses).Count -eq 0)
 }
 
-$colorboxBusy = "Colorbox is still running (its printer driver keeps the printer busy). Close it, then switch the printer to OpenDTF."
+$colorboxBusy = "Colorbox is running and holds the printer. Close it, then try again."
 
 # OpenDTF's own checks (no administrator rights, nothing installed).
 if ($CheckColorbox) {
@@ -182,7 +182,7 @@ if ($busy.Count -gt 0) {
     }
     Add-Type -AssemblyName PresentationFramework
     $answer = [System.Windows.MessageBox]::Show(
-        "Colorbox is still running (its printer driver keeps the printer busy). Close it to switch the printer to OpenDTF.`n`nClose Colorbox for you now?",
+        "Colorbox is running and holds the printer.`n`nClose Colorbox now?",
         'OpenDTF', 'YesNo', 'Warning')
     if ("$answer" -ne 'Yes') { exit 3 }
     if (-not (Close-Colorbox)) {
@@ -243,7 +243,7 @@ if ($ThisPortOnly) {
     if ($oem) {
         $code = Set-PresentPrinterDriver (Join-Path $env:windir "INF\$oem")
         if ($code -ne 0) {
-            Show-Message "This port couldn't be switched to OpenDTF's driver (Windows error $code). Close Colorbox, unplug the printer, plug it back in and try again." 'Warning'
+            Show-Message "This port couldn't switch to OpenDTF's driver (Windows error $code). Close Colorbox, replug the printer and try again." 'Warning'
             exit 2
         }
     } else {
@@ -272,7 +272,7 @@ if ($ThisPortOnly) {
         Show-Message "This USB port now uses OpenDTF's driver. The printer's other ports keep theirs." 'Information'
         exit 0
     }
-    Show-Message "OpenDTF's driver is installed, but this port didn't switch yet. Close Colorbox, unplug the printer, plug it back in and try again." 'Warning'
+    Show-Message "OpenDTF's driver is installed, but this port didn't switch. Close Colorbox, replug the printer and try again." 'Warning'
     exit 2
 }
 
@@ -303,7 +303,7 @@ $wdiArgs = @(
 $p = Start-Process $exe -ArgumentList $wdiArgs -Wait -PassThru -WindowStyle Hidden
 Remove-Item -Recurse -Force $dest -ErrorAction SilentlyContinue
 if ($p.ExitCode -ne 0) {
-    Show-Message "The printer driver could not be installed (code $($p.ExitCode)). Close Colorbox, plug in the printer and try again, or switch it with Zadig (https://zadig.akeo.ie): Options > List All Devices, pick 04B4 00F1, WinUSB, Replace Driver." 'Warning'
+    Show-Message "The printer driver couldn't be installed (code $($p.ExitCode)). Close Colorbox, plug in the printer and try again." 'Warning'
     exit $p.ExitCode
 }
 
@@ -318,12 +318,12 @@ do {
 } while ((Get-Date) -lt $deadline)
 
 if ($service -eq 'winusb') {
-    Show-Message "The printer now uses OpenDTF's driver. Open OpenDTF to print. To print from Colorbox again, switch back in OpenDTF Settings > Printer > Connection." 'Information'
+    Show-Message "The printer now uses OpenDTF's driver. To print from Colorbox again, switch back in Settings > Printers > M1630 > USB driver." 'Information'
     exit 0
 }
 if (-not $printer) {
-    Show-Message "OpenDTF's driver is installed; it will be used when you plug in the printer. If Colorbox's driver is also installed, run this again with the printer connected." 'Information'
+    Show-Message "OpenDTF's driver is installed. It's used when you plug in the printer." 'Information'
     exit 4
 }
-Show-Message "OpenDTF's driver is installed, but the printer didn't switch yet. Close Colorbox, then in OpenDTF use Settings > Printer > Connection > Use with OpenDTF (or run this again)." 'Warning'
+Show-Message "OpenDTF's driver is installed, but the printer didn't switch. Close Colorbox, then use Settings > Printers > M1630 > USB driver > Use with OpenDTF." 'Warning'
 exit 2

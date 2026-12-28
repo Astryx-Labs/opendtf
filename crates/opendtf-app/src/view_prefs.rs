@@ -8,7 +8,7 @@ use rune::tok::type_;
 use rune::{Cursor, El, Key, Tx, col, el, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Dialog, Kit, Link as LinkButton, NumberField,
-    SegmentedControl, Select, SelectAppearance, Switch, TextInput,
+    SegmentedControl, Select, SelectAppearance, SelectOption, Switch, TextInput,
 };
 
 use crate::State;
@@ -961,7 +961,7 @@ fn help_title(k: &Kit, title: &str, url: &'static str) -> El {
 fn profile_summary(m: opendtf_protocol::model::PrinterModel) -> String {
     use opendtf_protocol::printers::Flush;
     let p = m.printer();
-    let (profile, _) = opendtf_protocol::profile::PrinterProfile::load();
+    let (profile, _) = opendtf_protocol::profile::PrinterProfile::load_for(m.key());
     let travel = if profile.max_travel != opendtf_protocol::motion::DEFAULT_MAX_TRAVEL {
         format!(
             "{} counts measured",
@@ -1389,6 +1389,7 @@ pub fn sub_dialogs(s: &State, k: &Kit, layer: &mut Vec<El>) {
     profile_change_dialog(s, k, layer);
     ports_dialog(s, k, layer);
     sys_edit_dialog(s, k, layer);
+    sys_driver_all_dialog(s, k, layer);
 }
 
 /// A system printer's state as a word and its color.
@@ -1565,10 +1566,7 @@ fn printers_page(s: &State, k: &Kit) -> Vec<El> {
                     .child(
                         Button::new("Details…")
                             .variant(ButtonVariant::Neutral)
-                            .on_press(move |s: &mut State| {
-                                s.sys.select = None;
-                                s.prefs.sys_edit = Some(i);
-                            })
+                            .on_press(move |s: &mut State| s.open_sys_details(i))
                             .build(k)
                             .key(format!("prefs-sys-edit-{i}")),
                     )
@@ -1696,6 +1694,8 @@ fn sys_edit_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         p.tile,
         move |s: &mut State| s.edit_sys_printer(i, |q| q.tile = !q.tile),
     );
+    let driver = driver_group(s, k, i, p, &mut pops);
+    let has_driver = driver.is_some();
     let body = col()
         .w_full()
         .gap(14.0)
@@ -1719,12 +1719,16 @@ fn sys_edit_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 setting("Color profile", "", icc),
             ],
         ))
+        .children(driver)
         .child(
-            text(
+            text(if has_driver {
+                "Print a size test prints a 100 mm square with 10 mm marks: measure it, it \
+                 should be 100 mm both ways."
+            } else {
                 "In the printer's own settings, turn color adjustment off and choose high \
                  quality once. Print a size test prints a 100 mm square with 10 mm marks: \
-                 measure it, it should be 100 mm both ways.",
-            )
+                 measure it, it should be 100 mm both ways."
+            })
             .font(CAPTION)
             .color(muted())
             .w_full()
@@ -1740,7 +1744,7 @@ fn sys_edit_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             Button::new("Remove printer")
                 .variant(ButtonVariant::Danger)
                 .on_press(move |s: &mut State| {
-                    s.prefs.sys_edit = None;
+                    s.close_sys_details();
                     s.remove_sys_printer(i);
                 })
                 .build(k)
@@ -1758,10 +1762,7 @@ fn sys_edit_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(
             Button::new("Done")
                 .variant(ButtonVariant::Contrast)
-                .on_press(|s: &mut State| {
-                    s.sys.select = None;
-                    s.prefs.sys_edit = None;
-                })
+                .on_press(|s: &mut State| s.close_sys_details())
                 .build(k)
                 .key("sys-edit-done"),
         );
@@ -1784,11 +1785,201 @@ fn sys_edit_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .fit()
         .body_padded(true)
         .open(true)
-        .on_close(|s: &mut State| {
-            s.sys.select = None;
-            s.prefs.sys_edit = None;
-        })
+        .on_close(|s: &mut State| s.close_sys_details())
         .child(col().w_full().gap(14.0).child(title).child(body))
+        .footer(footer)
+        .build(k, layer);
+    layer.extend(pops);
+}
+
+/// A driver setting's select, with the driver's names.
+fn driver_select(
+    s: &State,
+    k: &Kit,
+    i: usize,
+    p: &crate::sysprint::SysPrinter,
+    o: &opendtf_rip::sysprint::driver::DriverOption,
+    pops: &mut Vec<El>,
+) -> El {
+    let key = o.key.clone();
+    let open_key = o.key.clone();
+    let shut = |s: &mut State| s.sys.driver_select = None;
+    Select::options(
+        format!("sys-driver-{}", o.key),
+        o.choices
+            .iter()
+            .map(|c| SelectOption::new(c.value.clone(), c.label.clone())),
+    )
+    .label(o.label.clone())
+    .appearance(SelectAppearance::Field)
+    .width(SELECT_W)
+    .current(o.value(&p.driver))
+    .open(s.sys.driver_select.as_deref() == Some(o.key.as_str()))
+    .on_toggle(move |s: &mut State| {
+        s.sys.select = None;
+        s.sys.driver_select = if s.sys.driver_select.as_deref() == Some(open_key.as_str()) {
+            None
+        } else {
+            Some(open_key.clone())
+        };
+    })
+    .on_close(shut)
+    .on_choose(move |s: &mut State, v: &str, _| s.set_sys_driver(i, &key, v))
+    .build(k, pops)
+}
+
+/// Details…: PRINTER DRIVER, the driver's own settings by its names: paper
+/// type, quality and color adjustment first, then Show all… (CUPS) or the
+/// driver's own window (Windows). `None` until they're read.
+fn driver_group(
+    s: &State,
+    k: &Kit,
+    i: usize,
+    p: &crate::sysprint::SysPrinter,
+    pops: &mut Vec<El>,
+) -> Option<El> {
+    use opendtf_rip::sysprint::driver::Role;
+    let title = |right: &str| {
+        row()
+            .w_full()
+            .center_y()
+            .child(card_title("Printer driver"))
+            .child(text(right.to_string()).font(CAPTION).color(muted()))
+    };
+    let d = match s.sys_driver(&p.name)? {
+        Ok(d) => d,
+        Err(e) => {
+            return Some(
+                card(
+                    Some(title("")),
+                    vec![card_note(format!(
+                        "Couldn't read the driver's settings: {e}"
+                    ))],
+                )
+                .key("sys-driver"),
+            );
+        }
+    };
+    let mut rows = Vec::new();
+    for r in Role::ALL {
+        let Some(o) = d.role(r) else {
+            continue;
+        };
+        let help = match r {
+            Role::ColorAdjust => "Off when you use a color profile.",
+            _ => "",
+        };
+        rows.push(setting(r.label(), help, driver_select(s, k, i, p, o, pops)));
+    }
+    if d.windows {
+        let saved = !p.devmode.is_empty();
+        let open = row()
+            .gap(8.0)
+            .center_y()
+            .children(saved.then(|| {
+                Button::new("Clear")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(move |s: &mut State| s.edit_sys_printer(i, |q| q.set_devmode(None)))
+                    .build(k)
+                    .key("sys-driver-clear")
+            }))
+            .child(
+                Button::new("Open…")
+                    .variant(ButtonVariant::Neutral)
+                    .disabled(s.sys.driver_window.is_some())
+                    .on_press(move |s: &mut State| s.open_sys_driver_window(i))
+                    .build(k)
+                    .key("sys-driver-open"),
+            );
+        rows.push(setting(
+            "Driver settings",
+            "Opens the driver's own window; OpenDTF keeps your choices.",
+            open,
+        ));
+        rows.push(card_note(
+            "Windows drivers keep color adjustment and other extras in their own window, so              OpenDTF opens it and remembers what you set there.",
+        ));
+    } else if d.driverless {
+        rows.push(card_note(
+            "For full control, add the printer with its maker's driver.",
+        ));
+    } else {
+        let n = d.others().count();
+        if n > 0 {
+            rows.push(setting(
+                "All driver settings",
+                &format!("{n} more, as the driver names them."),
+                Button::new("Show all…")
+                    .variant(ButtonVariant::Neutral)
+                    .on_press(|s: &mut State| {
+                        s.sys.select = None;
+                        s.sys.driver_select = None;
+                        s.sys.driver_all = true;
+                    })
+                    .build(k)
+                    .key("sys-driver-all"),
+            ));
+        }
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    Some(card(Some(title(&d.label)), rows).key("sys-driver"))
+}
+
+/// Show all…: every other driver setting, by the driver's names.
+fn sys_driver_all_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    if !s.sys.driver_all {
+        return;
+    }
+    let Some(i) = s.prefs.sys_edit else {
+        return;
+    };
+    let Some(p) = s.sys_printers().get(i) else {
+        return;
+    };
+    let Some(Ok(d)) = s.sys_driver(&p.name) else {
+        return;
+    };
+    let mut pops = Vec::new();
+    let rows: Vec<El> = d
+        .others()
+        .map(|o| setting(&o.label, "", driver_select(s, k, i, p, o, &mut pops)))
+        .collect();
+    let close = |s: &mut State| {
+        s.sys.driver_select = None;
+        s.sys.driver_all = false;
+    };
+    let footer = row()
+        .w_full()
+        .px(16.0)
+        .py(12.0)
+        .gap(8.0)
+        .center_y()
+        .child(
+            text("Saved for this printer and sent with every print.".to_string())
+                .font(CAPTION)
+                .color(muted())
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(
+            Button::new("Done")
+                .variant(ButtonVariant::Contrast)
+                .on_press(close)
+                .build(k)
+                .key("sys-driver-all-done"),
+        );
+    Dialog::new("sys-driver-all-dialog", "All driver settings")
+        .description(format!("{} · {}", p.display_name(), d.label))
+        .width(560.0)
+        .height(620.0)
+        .body_padded(true)
+        .body_scrollable(true)
+        .open(true)
+        .on_close(close)
+        .child(card(None, rows).key("sys-driver-all-list"))
         .footer(footer)
         .build(k, layer);
     layer.extend(pops);
@@ -1912,7 +2103,7 @@ fn calibration(s: &State, k: &Kit) -> Vec<El> {
     use opendtf_protocol::motion::DEFAULT_MAX_TRAVEL;
     use opendtf_protocol::pass::PrintSpeed;
     use opendtf_protocol::profile::PrinterProfile;
-    let (profile, err) = PrinterProfile::load();
+    let (profile, err) = PrinterProfile::load_for(s.printer_model().key());
     let travel = profile.effective_max_travel();
     let calibrated = profile.max_travel != DEFAULT_MAX_TRAVEL;
     let mut bidi = vec![];
@@ -1989,7 +2180,98 @@ fn calibration(s: &State, k: &Kit) -> Vec<El> {
         field(s, k, F_MARGIN, "Print start from home", "mm", false),
     )
     .key("prefs-start-margin");
-    let mut carriage = vec![travel_row, start_row];
+    // Feed calibration: ±1 % on the profile's feed scale, in printer.toml.
+    let adj = profile.feed_adjust;
+    let feed_step = |title: &'static str, d: i32, key: &'static str| {
+        let m = opendtf_protocol::weave::FEED_ADJUST_MAX;
+        let next = (adj + d).clamp(-m, m);
+        let mut b = Button::new(title).variant(ButtonVariant::Ghost);
+        if next == adj {
+            b = b.disabled(true);
+        } else {
+            b = b.on_press(move |s: &mut State| s.set_feed_adjust(next));
+        }
+        b.build(k).key(key)
+    };
+    let feed_row = setting(
+        "Feed calibration",
+        "Print a design of known height and measure it: if 200 mm prints as 199 mm, set +0.50 %.",
+        row()
+            .gap(10.0)
+            .center_y()
+            .children((adj != 0).then(|| {
+                LinkButton::new("Reset")
+                    .on_press(|s: &mut State| s.set_feed_adjust(0))
+                    .build(k)
+                    .key("prefs-feed-reset")
+            }))
+            .child(
+                row()
+                    .gap(2.0)
+                    .center_y()
+                    .border(1.0, c(0x3a3f4a))
+                    .radius(8.0)
+                    .child(feed_step("−", -5, "feed-minus"))
+                    .child(
+                        row().w(64.0).center().child(
+                            text(format!("{:+.2} %", adj as f64 / 100.0))
+                                .font(crate::view_kit::NUM)
+                                .color(txt())
+                                .key("feed-value"),
+                        ),
+                    )
+                    .child(feed_step("+", 5, "feed-plus")),
+            ),
+    )
+    .key("prefs-feed");
+    // Film edge to print start: the film guard, tenths of a mm on the
+    // profile's, in printer.toml.
+    let fe = profile.film_edge_adjust;
+    let fe_step = |title: &'static str, d: i32, key: &'static str| {
+        let m = opendtf_protocol::profile::FILM_EDGE_ADJUST_MAX;
+        let next = (fe + d).clamp(-m, m);
+        let mut b = Button::new(title).variant(ButtonVariant::Ghost);
+        if next == fe {
+            b = b.disabled(true);
+        } else {
+            b = b.on_press(move |s: &mut State| s.set_film_edge_adjust(next));
+        }
+        b.build(k).key(key)
+    };
+    let (lo, hi) = opendtf_protocol::printers::FILM_EDGE_RANGE_MM;
+    let guard = (s.printer_model().film_edge_mm() + fe as f32 / 10.0).clamp(lo, hi);
+    let edge_row = setting(
+        "Film edge to print start",
+        "How far in from the film's home-side edge printing starts (the film guard). The canvas shades it.",
+        row()
+            .gap(10.0)
+            .center_y()
+            .children((fe != 0).then(|| {
+                LinkButton::new("Reset")
+                    .on_press(|s: &mut State| s.set_film_edge_adjust(0))
+                    .build(k)
+                    .key("prefs-film-edge-reset")
+            }))
+            .child(
+                row()
+                    .gap(2.0)
+                    .center_y()
+                    .border(1.0, c(0x3a3f4a))
+                    .radius(8.0)
+                    .child(fe_step("−", -1, "film-edge-minus"))
+                    .child(
+                        row().w(64.0).center().child(
+                            text(format!("{guard:.1} mm"))
+                                .font(crate::view_kit::NUM)
+                                .color(txt())
+                                .key("film-edge-value"),
+                        ),
+                    )
+                    .child(fe_step("+", 1, "film-edge-plus")),
+            ),
+    )
+    .key("prefs-film-edge");
+    let mut carriage = vec![travel_row, start_row, edge_row, feed_row];
     if let Some(e) = err {
         carriage.push(card_note(format!("printer.toml: {e}")).key("prefs-travel-err"));
     }
@@ -2423,13 +2705,20 @@ fn white_ink(s: &State, k: &Kit) -> Vec<El> {
                      intervals 1 min to 24 h. Both run only while the printer is on.",
         )));
     let kick = s.prefs.prefs.white_kick;
+    // A printer whose profile keeps the circulation off only stirs.
+    let circulates = s.printer_model().white_circulation();
+    let kick_title = if circulates {
+        "Stir and circulate after start-up"
+    } else {
+        "Stir after start-up"
+    };
     let kick_row = setting(
-        "Stir and circulate after start-up",
+        kick_title,
         "Once, right after the printer is ready; needs its White Ink switches on.",
         switch(
             k,
             "prefs-white-kick",
-            "Stir and circulate after start-up",
+            kick_title,
             kick,
             move |s: &mut State| s.set_prefs(|p| p.white_kick = !kick),
         ),
@@ -2437,12 +2726,11 @@ fn white_ink(s: &State, k: &Kit) -> Vec<El> {
     vec![
         card(
             Some(help_title(k, "White ink", GUIDE_WHITE_INK)),
-            vec![
-                white_card(s, k, true),
-                white_card(s, k, false),
-                kick_row,
-                status_row.px(14.0).py(9.0),
-            ],
+            [white_card(s, k, true)]
+                .into_iter()
+                .chain(circulates.then(|| white_card(s, k, false)))
+                .chain([kick_row, status_row.px(14.0).py(9.0)])
+                .collect(),
         ),
         info,
     ]
@@ -3033,6 +3321,120 @@ mod tests {
         assert!(rt.state.sys_printers().is_empty());
         assert!(prefs::Prefs::load(&dir).sys_printers.is_empty());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn details_show_the_driver_settings_and_show_all() {
+        let mut s = State::default();
+        s.sys.fake = Some(crate::sysprint::fake_printers());
+        s.prefs.prefs.sys_printers = vec![crate::sysprint::SysPrinter::new("EPSON_ET_2800_Series")];
+        s.open_prefs();
+        s.prefs.page = Page::Printers;
+        let dir = std::env::temp_dir().join(format!("opendtf-sysdrv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        s.project.dir = Some(dir.clone());
+        let mut rt = app(s);
+        click(&mut rt, "prefs-sys-edit-0");
+        assert!(!has(&rt, "sys-driver"), "nothing until the driver is read");
+        rt.state.sys.drivers.insert(
+            "EPSON_ET_2800_Series".into(),
+            Ok(crate::sysprint::fake_epson_driver()),
+        );
+        settle(&mut rt);
+        for k in [
+            "sys-driver",
+            "sys-driver-EPIJ_Medi-trigger",
+            "sys-driver-EPIJ_Qual-trigger",
+            "sys-driver-EPIJ_CMat-trigger",
+            "sys-driver-all",
+        ] {
+            assert!(has(&rt, k), "{k}");
+        }
+        assert!(
+            !has(&rt, "sys-driver-EPIJ_Hori-trigger"),
+            "the driver's mirror is hidden"
+        );
+        assert!(
+            !has(&rt, "sys-driver-EPIJ_Gamm-trigger"),
+            "behind Show all…"
+        );
+        click(&mut rt, "sys-driver-all");
+        assert!(rt.state.sys.driver_all);
+        assert!(has(&rt, "sys-driver-EPIJ_Gamm-trigger"));
+        assert!(
+            !has(&rt, "sys-driver-MediaType-trigger"),
+            "a twin, set with Paper type"
+        );
+        rt.state.set_sys_driver(0, "EPIJ_Gamm", "1");
+        rt.state.set_sys_driver(0, "EPIJ_Medi", "13");
+        let saved = prefs::Prefs::load(&dir);
+        let d = &saved.sys_printers[0].driver;
+        assert_eq!(d.get("EPIJ_Gamm").map(String::as_str), Some("1"));
+        assert_eq!(d.get("MediaType").map(String::as_str), Some("13"));
+        assert_eq!(d.len(), 3, "only changes: {d:?}");
+        click(&mut rt, "sys-driver-all-done");
+        assert!(!rt.state.sys.driver_all);
+        click(&mut rt, "sys-edit-done");
+        assert_eq!(rt.state.prefs.sys_edit, None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn windows_details_offer_the_drivers_own_window() {
+        let mut s = State::default();
+        s.sys.fake = Some(crate::sysprint::fake_printers());
+        s.prefs.prefs.sys_printers = vec![crate::sysprint::SysPrinter::new("EPSON_ET_2800_Series")];
+        s.open_prefs();
+        s.prefs.page = Page::Printers;
+        s.prefs.sys_edit = Some(0);
+        s.sys.drivers.insert(
+            "EPSON_ET_2800_Series".into(),
+            Ok(crate::sysprint::fake_windows_driver()),
+        );
+        let mut rt = app(s);
+        assert!(has(&rt, "sys-driver-dmMediaType-trigger"));
+        assert!(has(&rt, "sys-driver-dmPrintQuality-trigger"));
+        assert!(has(&rt, "sys-driver-open"));
+        assert!(
+            !has(&rt, "sys-driver-all"),
+            "the rest is in the driver's window"
+        );
+        assert!(!has(&rt, "sys-driver-clear"), "nothing saved yet");
+        // Tests never open a real window.
+        click(&mut rt, "sys-driver-open");
+        assert!(rt.state.sys.driver_window.is_none());
+    }
+
+    #[test]
+    fn the_print_dialog_warns_when_the_driver_adjusts_color_too() {
+        let mut s = State::default();
+        s.sys.fake = Some(crate::sysprint::fake_printers());
+        let mut p = crate::sysprint::SysPrinter::new("EPSON_ET_2800_Series");
+        p.icc = Some("/nonexistent/epson-matte.icc".into());
+        s.prefs.prefs.sys_printers = vec![p];
+        s.sys.drivers.insert(
+            "EPSON_ET_2800_Series".into(),
+            Ok(crate::sysprint::fake_epson_driver()),
+        );
+        s.items.push(crate::Item::new(
+            "a",
+            image::RgbaImage::from_pixel(100, 100, image::Rgba([30, 120, 220, 255])),
+            25.0,
+        ));
+        crate::scenes::render_all_now(&mut s);
+        s.sheet_printer = Some("EPSON_ET_2800_Series".into());
+        s.request_print();
+        // The queue's default is Off (No Color Adjustment): no warning.
+        assert!(!s.sys_driver_adjusts_color("EPSON_ET_2800_Series"));
+        let mut rt = app(s);
+        assert!(has(&rt, "print-go"));
+        assert!(!has(&rt, "print-driver-color"));
+        rt.state.set_sys_driver(0, "EPIJ_CMat", "0");
+        settle(&mut rt);
+        assert!(has(&rt, "print-driver-color"), "Manual Settings is on");
+        // Without a color profile the driver's color is the color.
+        rt.state.prefs.prefs.sys_printers[0].icc = None;
+        assert!(!rt.state.sys_driver_adjusts_color("EPSON_ET_2800_Series"));
     }
 
     #[test]

@@ -126,7 +126,7 @@ pub fn printable_width_mm(
 ) -> f32 {
     let origin = margin_mm_to_origin(margin_mm as f64) + model.origin_offset();
     let max_travel = opendtf_protocol::motion::print_limits(max_travel).max_target;
-    let bias = opendtf_protocol::pass::PrintSpeed::High.home_fire_bias();
+    let bias = model.home_fire_bias(opendtf_protocol::pass::PrintSpeed::High);
     let counts = (max_travel - origin - bias - model.overrun()).max(0);
     counts as f32 / 720.0 * 25.4
 }
@@ -164,17 +164,17 @@ mod tests {
         assert!(d >= 12.75, "{d}");
     }
 
-    /// The original M1630: its own overrun (1 700) and origin offset (720)
-    /// shorten the width at its 92 mm print start; it matches the pass math.
+    /// The original M1630: its own overrun (1 700) and fire bias (571)
+    /// change the width at its 92 mm print start; it matches the pass math.
     #[test]
     fn printable_width_uses_the_printers_overrun_and_origin_offset() {
         use opendtf_protocol::model::PrinterModel::{Original, Pro};
         let travel = opendtf_protocol::motion::DEFAULT_MAX_TRAVEL;
         let pro = printable_width_mm(92.0, travel, Pro);
         let orig = printable_width_mm(92.0, travel, Original);
-        // 720 + (1 700 − 850) counts less = 1 570 counts ≈ 55.4 mm.
+        // (1 700 − 850) − (574 − 571) counts less = 847 counts.
         assert!(
-            ((pro - orig) - 1570.0 / 720.0 * 25.4).abs() < 0.01,
+            ((pro - orig) - 847.0 / 720.0 * 25.4).abs() < 0.01,
             "{pro} {orig}"
         );
         // The widest art that fits: its home-ward pre-roll lands on the limit.

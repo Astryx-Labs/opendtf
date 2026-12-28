@@ -74,6 +74,30 @@ pub const HOME_TOL: i32 = 15;
 pub const CORRECT_AT: i32 = 10;
 /// Every predicted carriage target of a maintenance move stays inside this.
 pub const X_RANGE: (i32, i32) = (-40, 3_450);
+/// Hard ceiling of the station range for any printer: a longer wipe sweep
+/// (the original M1630's ends near 3 819) may widen [`X_RANGE`] up to here.
+pub const X_RANGE_MAX: i32 = 3_900;
+
+/// Carriage counts the wipe sweep covers (steps / steps per count).
+fn sweep_counts(steps: u32) -> i32 {
+    (steps as f64 / X_STEPS_PER_COUNT).round() as i32
+}
+
+/// Where the sweep must end for `model` (from the wipe start's range):
+/// the Pro's 3 380..=3 430.
+pub fn sweep_end_range(model: opendtf_protocol::model::PrinterModel) -> (i32, i32) {
+    let d = sweep_counts(model.maintenance().wipe_sweep_steps) - 3;
+    (WIPE_START_RANGE.0 + d, WIPE_START_RANGE.1 + d)
+}
+
+/// The station range for `model`: [`X_RANGE`], widened to cover its wipe
+/// sweep's end (never past [`X_RANGE_MAX`]).
+pub fn x_range(model: opendtf_protocol::model::PrinterModel) -> (i32, i32) {
+    let hi = (sweep_end_range(model).1 + 20)
+        .max(X_RANGE.1)
+        .min(X_RANGE_MAX);
+    (X_RANGE.0, hi)
+}
 /// Tray test hold time.
 pub const TRAY_TEST_HOLD_MS: u64 = 5_000;
 /// Slow seek profile: every tray move and every maintenance X move.
@@ -148,7 +172,7 @@ impl MaintIo for Printer {
         let _ = self.show(lines);
     }
     fn loop_on_writes(&self) -> [(u16, u8); 5] {
-        self.white_ink().loop_on()
+        self.idle_restore()
     }
     fn model(&self) -> opendtf_protocol::model::PrinterModel {
         Printer::model(self)
@@ -550,9 +574,10 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
             Direction::Away => from + d,
             Direction::Toward => from - d,
         };
-        if !(X_RANGE.0..=X_RANGE.1).contains(&from) || !(X_RANGE.0..=X_RANGE.1).contains(&to) {
+        let range = x_range(self.io.model());
+        if !(range.0..=range.1).contains(&from) || !(range.0..=range.1).contains(&to) {
             return Err(MaintError::Refused(format!(
-                "carriage {from} -> {to} is outside {X_RANGE:?}"
+                "carriage {from} -> {to} is outside {range:?}"
             )));
         }
         let dbit = if dir == Direction::Away { 0x02 } else { 0x00 };
@@ -588,7 +613,13 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
             } else {
                 Direction::Away
             };
-            c = self.x_move(steps_for(c), dir, PROFILE_SEEK, false, 5_000)?;
+            // The table-400 return, at this printer's speed (the Pro's is
+            // the seek profile; the original's Wellprint's slower one).
+            let back = Profile {
+                table_len: 400,
+                divider: self.io.model().maintenance().clean_return_divider,
+            };
+            c = self.x_move(steps_for(c), dir, back, false, 5_000)?;
         }
         if c.abs() >= CORRECT_AT {
             let dir = if c < 0 {
@@ -659,7 +690,41 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
 
     /// Phase 5: pump on with the tray at 2000, head MIC block (`410B=DE`),
     /// 8 s, exit pulses, pump off, second exit pulses (MAINT_SPEC §2).
-    fn pump_mic(&mut self, ms: u64) -> R<()> {
+    /// From the head block's height ([`TRAY_CLEAN`]) straight up to the cap
+    /// (+1350 = [`TRAY_CAP`]), carriage at home.
+    fn tray_raise_to_cap(&mut self) -> R<()> {
+        if self.h != Some(TRAY_CLEAN) {
+            return Err(MaintError::Refused(format!(
+                "tray to the cap from {TRAY_CLEAN} only (is {:?})",
+                self.h
+            )));
+        }
+        self.wait_idle(3_000)?;
+        let p = self.io.pos()?;
+        if p.abs() > HOME_TOL {
+            return Err(MaintError::Refused(format!(
+                "tray to the cap: carriage at {p}, not at home"
+            )));
+        }
+        let by = TRAY_CAP - TRAY_CLEAN;
+        self.say(&format!("tray up {by} more, to the cap (carriage at {p})"));
+        self.h = None;
+        self.tray_trigger(by, 0x3A)?;
+        let f = self.wait_motion(2_500)?;
+        let a = self.io.rd(0x4A0C)?;
+        if f != 0x19 || a & 0x02 == 0 {
+            return Err(MaintError::Check(format!(
+                "tray to the cap did not end as expected (400F={f:#04x} 4A0C={a:#04x})"
+            )));
+        }
+        self.h = Some(TRAY_CAP);
+        self.say("capped");
+        Ok(())
+    }
+
+    /// The head block; `second_exit`: leave it twice as the Pro's driver
+    /// does (Wellprint leaves it once on the original M1630).
+    fn pump_mic(&mut self, ms: u64, second_exit: bool) -> R<()> {
         if self.h != Some(TRAY_CLEAN) {
             return Err(MaintError::Refused(format!(
                 "head block only at tray {TRAY_CLEAN} (is {:?})",
@@ -673,6 +738,9 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
             let left = mic_exit(io, [0x5E, 0x5E]);
             held.and(left)
         })?;
+        if !second_exit {
+            return Ok(());
+        }
         self.say("head block left (410B back to 1E)");
         mic_exit(self.io, [0x1E, 0x5E])
     }
@@ -856,10 +924,13 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
             )));
         }
         self.tray_up(TRAY_WIPE)?;
-        let c = self.x_move(WIPE_SWEEP_STEPS, Direction::Away, PROFILE_SEEK, true, 4_000)?;
-        if !(SWEEP_END_RANGE.0..=SWEEP_END_RANGE.1).contains(&c) {
+        let model = self.io.model();
+        let sweep = model.maintenance().wipe_sweep_steps;
+        let c = self.x_move(sweep, Direction::Away, PROFILE_SEEK, true, 4_000)?;
+        let end = sweep_end_range(model);
+        if !(end.0..=end.1).contains(&c) {
             return Err(MaintError::Check(format!(
-                "sweep ended at {c}, expected {SWEEP_END_RANGE:?}"
+                "sweep ended at {c}, expected {end:?}"
             )));
         }
         self.panel_title("Move Tray");
@@ -873,8 +944,22 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
 
         self.step(75.0, "tray to 2000, pump 8 s with the head block");
         self.tray_up(TRAY_CLEAN)?;
-        self.pump_mic(mic)?;
+        let cap_from_clean = self.io.model().maintenance().cap_from_clean;
+        self.pump_mic(mic, !cap_from_clean)?;
 
+        if cap_from_clean {
+            // As Wellprint cleans the original M1630: from the head block's
+            // 2000 straight up to the cap (+1350), no drain.
+            self.step(87.5, "tray up to the cap");
+            self.tray_raise_to_cap()?;
+            self.step(100.0, "idle motor restore");
+            self.idle_motor_restore()?;
+            self.say(&format!(
+                "head cleaning done: pump {:.1} s in total, head capped",
+                self.pump_used_ms as f64 / 1000.0
+            ));
+            return Ok(());
+        }
         if final_drain == 0 {
             // No final drain (e.g. the original M1630, as Wellprint cleans).
             self.step(87.5, "tray down");
@@ -1105,7 +1190,12 @@ pub fn white_timing_set<L: MaintIo + ?Sized>(
     log: &mut dyn FnMut(&str),
 ) -> R<()> {
     check_timing(&t).map_err(MaintError::Refused)?;
-    let (stir, on) = (t.stir(), t.loop_on());
+    let circulation = io.model().white_circulation();
+    let (stir, on) = if circulation {
+        (t.stir(), t.loop_on())
+    } else {
+        (t.stir(), opendtf_protocol::startup_m1630::WHITE_LOOP_OFF)
+    };
     Maint::new(io, log).run(|m| {
         m.idle_motor_stop()?;
         m.say(&format!(
@@ -1113,10 +1203,14 @@ pub fn white_timing_set<L: MaintIo + ?Sized>(
             t.stir_for_s, t.stir_every_min
         ));
         m.wr(&stir)?;
-        m.say(&format!(
-            "white circulation on: {} s every {} min (4A0F=20, 4078..7B)",
-            t.loop_for_s, t.loop_every_min
-        ));
+        if circulation {
+            m.say(&format!(
+                "white circulation on: {} s every {} min (4A0F=20, 4078..7B)",
+                t.loop_for_s, t.loop_every_min
+            ));
+        } else {
+            m.say("white circulation kept off (this printer's profile; 4A0F=00, 4078..7B=00)");
+        }
         m.wr(&on)?;
         m.idle_stopped = false;
         Ok(())

@@ -217,7 +217,7 @@ impl Pass {
             Direction::Toward => {
                 self.x1 as i32
                     + self.print_origin()
-                    + self.speed.home_fire_bias()
+                    + self.model.home_fire_bias(self.speed)
                     + clamp_home_adjust(self.home_adjust)
             }
         }
@@ -577,11 +577,13 @@ pub fn limit_writes() -> Vec<(u16, u8)> {
 mod tests {
     use super::*;
 
-    /// The original M1630's origin offset (720 counts) moves both directions'
-    /// fire start, and so the pre-roll and run-out every bound check uses;
-    /// its 92 mm fires column 0 at 3 328, where Wellprint's does.
+    /// The origin offset moves both directions' fire start (and so the
+    /// pre-roll and run-out every bound check uses). Both M1630s have none:
+    /// Wellprint fires sheet column c at 2 608 + c for its 92 mm (ben-r5). Its
+    /// home-ward pass of 8 500 columns from sheet column 720 starts at
+    /// 11 836: the original's fire bias of 571.
     #[test]
-    fn the_origin_offset_moves_both_directions() {
+    fn the_original_fires_where_wellprint_does() {
         use crate::model::PrinterModel::{Original, Pro};
         let at = |model, direction| Pass {
             x0: 100,
@@ -594,12 +596,20 @@ mod tests {
         };
         assert_eq!(margin_mm_to_origin(92.0), 2_608);
         let (pa, oa) = (at(Pro, Direction::Away), at(Original, Direction::Away));
-        assert_eq!(pa.fire_start(), 100 + 2_608, "the Pro is unchanged");
-        assert_eq!(oa.fire_start(), 100 + 3_328, "Wellprint's 92 mm");
-        assert_eq!(oa.print_origin() - pa.print_origin(), 720);
+        assert_eq!(pa.fire_start(), 100 + 2_608);
+        assert_eq!(oa.fire_start(), 100 + 2_608, "no offset");
         let (pt, ot) = (at(Pro, Direction::Toward), at(Original, Direction::Toward));
-        assert_eq!(ot.fire_start() - pt.fire_start(), 720, "home-ward too");
-        assert_eq!(ot.fire_start(), 2_000 + 3_328 + 574);
+        // Home-ward: each printer's own fire bias (the Pro's 574 at High).
+        assert_eq!(pt.fire_start(), 2_000 + 2_608 + 574);
+        assert_eq!(ot.fire_start(), 2_000 + 2_608 + 571);
+        // Wellprint's pass: the design's left edge 720 columns in.
+        let wellprint = Pass {
+            x0: 0,
+            x1: 8_500 - 563,
+            origin: 2_608 + 720,
+            ..at(Original, Direction::Toward)
+        };
+        assert_eq!(wellprint.fire_start(), 11_836);
         // Pre-roll and run-out follow, with each printer's overrun.
         assert_eq!(oa.pre_roll(), oa.fire_start() - 1_700);
         assert_eq!(ot.pre_roll(), ot.fire_start() + 1_700);

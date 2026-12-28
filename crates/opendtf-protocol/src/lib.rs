@@ -7,6 +7,7 @@
 
 pub mod display;
 pub mod job;
+pub mod mode;
 pub mod model;
 pub mod motion;
 pub mod paper;
