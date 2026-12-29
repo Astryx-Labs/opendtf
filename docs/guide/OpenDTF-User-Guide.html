@@ -12,7 +12,7 @@
   <h1>User Guide</h1>
   <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
-  <div class="meta"><span>Version 1.12.10</span><span>December 2026</span><span>opendtf.dev</span></div>
+  <div class="meta"><span>Version 1.12.11</span><span>December 2026</span><span>opendtf.dev</span></div>
 </section>
 
 <nav class="toc">
@@ -57,6 +57,16 @@
   <li><b>The job queue never prints on its own.</b> It stops on any error or cancel. After a restart, you start it again yourself.</li>
   <li><b>OpenDTF is not made, endorsed or supported by Lancelot</b> or any other printer maker, dealer or RIP vendor.</li>
 </ul>
+
+<h2 id="what-opendtf-changes">What OpenDTF changes</h2>
+<ul>
+  <li><b>Firmware and flash memory:</b> nothing. OpenDTF never updates the firmware or writes to the printer's flash memory, where the printer keeps its own settings and counters.</li>
+  <li><b>Windows:</b> the printer's USB driver, from Lancelot's to OpenDTF's (WinUSB). While it's on, Colorbox can't print. Switch back in <span class="ui">Settings › Printers › M1630</span> (or for one USB port only, under <span class="ui">Advanced</span>), or say <span class="ui">Yes</span> when you uninstall.</li>
+  <li><b>Mac:</b> nothing. <b>Linux:</b> one udev rule.</li>
+  <li><b>Colorbox:</b> stays installed, with its files and settings as they were.</li>
+  <li>As far as we know, nothing OpenDTF sends stays on the printer after you switch it off.</li>
+</ul>
+<p>OpenDTF isn't made or supported by Lancelot, which recommends its own software. If your printer is under warranty, ask your dealer before you install.</p>
 
 <!-- ───────────────────────────────── 2 ───────────────────────────────── -->
 <h1 class="chapter" id="start"><span class="num">2</span>Getting started</h1>

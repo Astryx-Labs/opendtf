@@ -230,6 +230,8 @@ OpenDTF moves real hardware: the carriage, the capping station, the ink pump, th
 - Keep hands clear of the carriage. OpenDTF switches the pump off on every exit.
 - If anything sounds, moves or looks wrong, switch the printer off.
 
+**What OpenDTF changes:** nothing in the printer's firmware or flash memory (where it keeps its own settings and counters). On Windows, the printer's USB driver, from Lancelot's to OpenDTF's (WinUSB): Colorbox can't print while it's on; switch back in Settings › Printers › M1630, or say Yes when you uninstall. Mac: nothing. Linux: one udev rule. Colorbox stays installed as it was. As far as we know, nothing OpenDTF sends stays on the printer after you switch it off. OpenDTF isn't made or supported by Lancelot, which recommends its own software. If your printer is under warranty, ask your dealer before you install. [More](docs/guide/OpenDTF-User-Guide.html#what-opendtf-changes)
+
 ## Disclaimer
 
 OpenDTF is an independent, community project. By downloading, building, installing or using it, you accept the following:

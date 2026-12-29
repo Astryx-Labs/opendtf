@@ -4,6 +4,13 @@
 //! (main board 0x40xx, head board 0x41xx/0x42xx). How one op is framed on
 //! USB is still unknown, so this module only models and parses the ops.
 
+/// The printer's flash memory: the 0x40D0–0x40DF command block and the
+/// 0x5000–0x5FFF window, where the printer keeps its own settings and
+/// counters. OpenDTF never writes either.
+pub fn is_flash(a: u16) -> bool {
+    (0x40D0..=0x40DF).contains(&a) || (0x5000..=0x5FFF).contains(&a)
+}
+
 /// One register operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegOp {

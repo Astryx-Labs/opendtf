@@ -189,9 +189,7 @@ pub struct Allow {
 }
 
 /// Is this a flash register (never written by OpenDTF)?
-pub fn is_flash(a: u16) -> bool {
-    (0x40D0..=0x40DF).contains(&a) || (0x5000..=0x5FFF).contains(&a)
-}
+pub use opendtf_protocol::regs::is_flash;
 
 /// The single choke point for every maintenance write.
 pub fn guarded_write<L: MaintIo + ?Sized>(io: &mut L, w: &[(u16, u8)], allow: Allow) -> R<()> {

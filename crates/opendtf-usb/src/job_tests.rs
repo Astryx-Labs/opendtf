@@ -1993,3 +1993,38 @@ fn a_short_long_move_falls_back_to_checked_hops() {
         lines.join("\n")
     );
 }
+
+/// The printer connection refuses any write to the flash (0x40D0–0x40DF,
+/// 0x5000–0x5FFF) before anything is sent: the whole batch is dropped.
+#[test]
+fn printer_write_refuses_flash_and_sends_nothing() {
+    for a in [0x40D0u16, 0x40D6, 0x40DF, 0x5000, 0x5A5A, 0x5FFF] {
+        let (mut p, sim) = sim_printer(13_600);
+        let before = sim.lock().unwrap().writes.len();
+        let e = p.write(&[(0x4A0F, 0x00), (a, 0x01)]).unwrap_err();
+        assert!(
+            matches!(e, crate::printer::PrinterError::Flash(x) if x == a),
+            "{e}"
+        );
+        assert!(e.to_string().contains("flash"), "{e}");
+        assert_eq!(
+            sim.lock().unwrap().writes.len(),
+            before,
+            "{a:#06x}: something went out"
+        );
+    }
+    // Next to them: allowed.
+    let (mut p, sim) = sim_printer(13_600);
+    p.write(&[(0x40CF, 0), (0x40E0, 0x10), (0x4FFF, 0), (0x6000, 0)])
+        .unwrap();
+    assert!(sim.lock().unwrap().writes.len() >= 4);
+}
+
+/// A normal job on both models still prints with the guard in place (no
+/// path writes the flash).
+#[test]
+fn a_normal_job_never_touches_the_flash_guard() {
+    let (r, lines, w) = run_original(far_job(), 0.0, true);
+    assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+    assert!(w.iter().all(|&(a, _)| !opendtf_protocol::regs::is_flash(a)));
+}

@@ -34,6 +34,8 @@ pub enum PrinterError {
     Tray(String),
     #[error("carriage stopped at {got}, expected about {want}")]
     MissedTarget { got: i32, want: i32 },
+    #[error("refused a write to {0:#06x}: OpenDTF never writes the printer's flash memory")]
+    Flash(u16),
 }
 
 /// Every printer connection switches the cap pump off when it is dropped
@@ -232,6 +234,14 @@ impl Printer {
 
     /// Write registers in one transfer, in order.
     pub fn write(&mut self, writes: &[(u16, u8)]) -> Result<(), PrinterError> {
+        // The last guard for every register write: a flash address refuses
+        // the whole batch before anything is sent.
+        if let Some(&(a, _)) = writes
+            .iter()
+            .find(|(a, _)| opendtf_protocol::regs::is_flash(*a))
+        {
+            return Err(PrinterError::Flash(a));
+        }
         let mut cmd = Vec::with_capacity(writes.len() * 4);
         for (a, v) in writes {
             let [lo, hi] = a.to_le_bytes();
