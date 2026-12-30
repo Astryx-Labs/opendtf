@@ -62,7 +62,7 @@ function NewLog {
     , $new
 }
 function Has($lines, $part, $what) {
-    if (@($lines | Where-Object { $_.Contains($part) }).Count -gt 0) { Ok $what } else { Fail "$what (no log line with: $part)" }
+    if (@($lines | Where-Object { $_.IndexOf($part, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -gt 0) { Ok $what } else { Fail "$what (no log line with: $part)" }
 }
 function Devices($inst) {
     $t = (pnputil /enum-devices /instanceid "$inst" /drivers) -join "`n"

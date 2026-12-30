@@ -71,6 +71,9 @@ fn quiet(mut c: std::process::Command) -> Option<std::process::Child> {
 }
 
 impl Awake {
+    // On Linux the logind block is the function's tail once the other
+    // platforms' code is compiled out, so its `return`s look needless there.
+    #[allow(clippy::needless_return)]
     fn hold() -> Option<Awake> {
         if cfg!(windows) {
             return opendtf_win::StayAwake::hold().map(|w| Awake {
