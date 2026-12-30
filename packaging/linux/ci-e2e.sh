@@ -20,9 +20,11 @@ fail=0
 ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; fail=1; }
 
-# 1. Keep awake.
+# 1. Keep awake. A CI runner has no login session, so polkit refuses logind's
+# sleep block to the runner user (a desktop user's active session is allowed):
+# take it as root here. The code path is the same.
 out="$(mktemp)"
-"$app" --self-test-keep-awake 6 >"$out" 2>&1 &
+sudo env HOME="$(mktemp -d)" "$app" --self-test-keep-awake 6 >"$out" 2>&1 &
 pid=$!
 sleep 3
 list="$(systemd-inhibit --list --no-pager || true)"
