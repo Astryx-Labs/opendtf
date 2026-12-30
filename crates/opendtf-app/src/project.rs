@@ -1026,6 +1026,7 @@ impl State {
         self.project.relink.clear();
         self.project.relink_note = None;
         self.sheet_printer = None;
+        self.escp.forget_paper_media();
         self.refresh_roll();
     }
 
@@ -1068,7 +1069,9 @@ impl State {
         // The project's color choices (not saved as the app default).
         o.sheet.color.apply(&mut self.color);
         self.sheet_printer = o.sheet.printer.clone();
+        self.escp.forget_paper_media();
         self.refresh_roll();
+        self.sync_paper_media();
         self.project.embed = o.embed;
         for r in o.items {
             match r {

@@ -789,6 +789,202 @@ fn scene_prefs_system_printer(s: &mut State) {
     s.prefs.page = crate::prefs::Page::Printers;
 }
 
+/// Board 41: an ET-2803 on OpenDTF's own driver (Wi-Fi), its made-up
+/// network and USB, and a Canon on the computer's own driver.
+fn seed_escp(s: &mut State) {
+    use crate::escp_ui::{EscpPrinter, EscpState, EscpStatus, WifiConn};
+    seed_epson(s);
+    s.prefs.prefs.sys_printers[0] = crate::sysprint::SysPrinter {
+        description: "Canon G3070 series".into(),
+        mirror: false,
+        ..crate::sysprint::SysPrinter::new("Canon_G3070_series")
+    };
+    s.prefs.prefs.escp_printers = vec![EscpPrinter {
+        id: "epson-et2800-1".into(),
+        profile: "epson-et2800".into(),
+        name: "EPSON ET-2800 Series".into(),
+        wifi: Some(WifiConn {
+            ip: "192.168.1.72".into(),
+            found_as: "EPSON ET-2800 Series".into(),
+            typed: false,
+        }),
+        usb: false,
+        use_usb: false,
+        mirror: false,
+        paper: String::new(),
+    }];
+    s.escp.fake_status = Some(std::collections::HashMap::from([(
+        "epson-et2800-1".to_string(),
+        EscpStatus {
+            state: EscpState::Ready,
+            inks: [('C', 62), ('M', 48), ('Y', 71), ('K', 84)]
+                .into_iter()
+                .map(|(color, pct)| crate::escp_ui::Ink {
+                    color,
+                    pct,
+                    low: false,
+                })
+                .collect(),
+        },
+    )]));
+    let f = |name: &str, ip: [u8; 4]| opendtf_protocol::netfind::Found {
+        name: name.into(),
+        model: name.into(),
+        addr: std::net::Ipv4Addr::from(ip),
+        services: vec!["_pdl-datastream._tcp".into()],
+        raw_port: Some(9100),
+    };
+    s.escp.fake_found = Some(vec![
+        f("EPSON ET-2800 Series", [192, 168, 1, 72]),
+        f("EPSON ET-8550 Series", [192, 168, 1, 80]),
+        f("HP OfficeJet Pro 9015e", [192, 168, 1, 41]),
+    ]);
+    s.escp.fake_usb = Some(Vec::new());
+}
+
+/// Board 42: the toolbar's printer picker with the M1630 chosen (moves
+/// beside it) and the Epson and a Canon added.
+fn scene_toolbar_m1630(s: &mut State) {
+    seed_escp(s);
+    one_design_sheet(s, "ride-local", 7.0);
+}
+
+/// The picker with the Epson chosen: name · state · ink, no moves.
+fn scene_toolbar_epson(s: &mut State) {
+    scene_toolbar_m1630(s);
+    s.choose_printer(Some("escp:epson-et2800-1".into()));
+}
+
+/// The picker's ▾ menu with the Epson chosen.
+fn scene_toolbar_epson_menu(s: &mut State) {
+    scene_toolbar_epson(s);
+    s.jog_open = true;
+}
+
+/// The picker's ▾ menu with the M1630 chosen (today's printer menu under
+/// the printer list).
+fn scene_toolbar_m1630_menu(s: &mut State) {
+    scene_toolbar_m1630(s);
+    s.jog_open = true;
+}
+
+/// The Epson out of paper (amber).
+fn scene_toolbar_epson_no_paper(s: &mut State) {
+    scene_toolbar_epson(s);
+    if let Some(f) = s.escp.fake_status.as_mut()
+        && let Some(st) = f.get_mut("epson-et2800-1")
+    {
+        st.state = crate::escp_ui::EscpState::OutOfPaper;
+    }
+}
+
+/// The Epson printing, 34 % sent: progress in the picker, Stop beside it,
+/// Print sheet reads Add to queue.
+fn scene_toolbar_epson_printing(s: &mut State) {
+    scene_toolbar_epson(s);
+    let ctl = std::sync::Arc::new(opendtf_usb::escp::SendControl::default());
+    ctl.sent.store(34, std::sync::atomic::Ordering::SeqCst);
+    s.escp.active = Some(crate::escp_ui::EscpSending {
+        id: "epson-et2800-1".into(),
+        ctl,
+        total: 100,
+        queued: false,
+    });
+    s.escp.sending = true;
+}
+
+/// A computer printer chosen (the Canon): its state, no ink.
+fn scene_toolbar_canon(s: &mut State) {
+    scene_toolbar_m1630(s);
+    s.choose_printer(Some("Canon_G3070_series".into()));
+}
+
+/// Print sheet ▾ with the Epson chosen and "Print on another printer ›"
+/// open.
+fn scene_toolbar_print_menu(s: &mut State) {
+    scene_toolbar_epson(s);
+    s.jobs.ui.add_menu = true;
+    s.jobs.ui.other_open = true;
+}
+
+/// Headless: Settings › Printers with the OpenDTF driver group.
+fn scene_prefs_escp(s: &mut State) {
+    seed_escp(s);
+    scene_prefs(s);
+    s.prefs.page = crate::prefs::Page::Printers;
+}
+
+/// Headless: Add a printer… with the ET-2800 Series picked (before it's
+/// added: an empty OpenDTF driver group).
+fn scene_prefs_escp_add(s: &mut State) {
+    seed_escp(s);
+    s.prefs.prefs.escp_printers.clear();
+    scene_prefs(s);
+    s.prefs.page = crate::prefs::Page::Printers;
+    s.open_add_printer();
+    s.escp_pick(crate::escp_ui::Pick::Found(0));
+}
+
+/// Headless: Details… on the ET-2800 Series (Wi-Fi).
+fn scene_prefs_escp_details(s: &mut State) {
+    scene_prefs_escp(s);
+    s.open_escp_details("epson-et2800-1");
+}
+
+/// Board 43: the Epson's Details… on General.
+fn scene_details_epson_general(s: &mut State) {
+    scene_prefs_escp_details(s);
+    s.set_details_tab(crate::view_details::Kind::Epson, 0);
+}
+
+/// Board 43: the Epson's Details… on Maintenance.
+fn scene_details_epson_maintenance(s: &mut State) {
+    scene_prefs_escp_details(s);
+    s.set_details_tab(crate::view_details::Kind::Epson, 2);
+}
+
+/// Board 43: the Epson out of paper (the header's state and warning line).
+fn scene_details_epson_no_paper(s: &mut State) {
+    scene_prefs_escp_details(s);
+    if let Some(f) = s.escp.fake_status.as_mut()
+        && let Some(st) = f.get_mut("epson-et2800-1")
+    {
+        st.state = crate::escp_ui::EscpState::OutOfPaper;
+    }
+}
+
+/// Board 43: the M1630's Details… (General; Maintenance).
+fn scene_details_m1630(s: &mut State) {
+    seed_escp(s);
+    scene_prefs(s);
+    s.prefs.page = crate::prefs::Page::Printers;
+    s.m1630_details = true;
+}
+
+fn scene_details_m1630_maintenance(s: &mut State) {
+    scene_details_m1630(s);
+    s.set_details_tab(crate::view_details::Kind::M1630, 9);
+}
+
+/// Board 43: a computer printer's Details… (Page & color; Printer driver).
+fn scene_details_computer(s: &mut State) {
+    scene_prefs_system_printer(s);
+    s.prefs.sys_edit = Some(1);
+}
+
+fn scene_details_computer_driver(s: &mut State) {
+    scene_details_computer(s);
+    s.set_details_tab(crate::view_details::Kind::Computer, 1);
+}
+
+/// Headless: the print dialog with the ET-2800 Series picked.
+fn scene_print_escp(s: &mut State) {
+    seed_escp(s);
+    one_design_sheet(s, "ride-local", 7.0);
+    s.sheet_printer = Some("escp:epson-et2800-1".into());
+    s.request_print();
+}
+
 /// Headless: Settings › M1630 with Change… open: both profiles, the
 /// M1630 Pro chosen.
 fn scene_prefs_profile_change(s: &mut State) {
@@ -827,6 +1023,7 @@ fn scene_prefs_system_printer_driver(s: &mut State) {
         Ok(crate::sysprint::fake_epson_driver()),
     );
     s.prefs.sys_edit = Some(0);
+    s.set_details_tab(crate::view_details::Kind::Computer, 1);
 }
 
 /// Headless: the Epson's Show all… list.
@@ -844,6 +1041,7 @@ fn scene_prefs_system_printer_driver_windows(s: &mut State) {
         Ok(crate::sysprint::fake_windows_driver()),
     );
     s.prefs.sys_edit = Some(0);
+    s.set_details_tab(crate::view_details::Kind::Computer, 1);
 }
 
 /// Headless: Settings › Printers with none added.
@@ -1813,6 +2011,25 @@ pub const SCENES: &[Scene] = &[
         scene_prefs_system_printer_driver_windows,
     ),
     ("prefs-profile-change", scene_prefs_profile_change),
+    ("toolbar-m1630", scene_toolbar_m1630),
+    ("toolbar-m1630-menu", scene_toolbar_m1630_menu),
+    ("toolbar-epson", scene_toolbar_epson),
+    ("toolbar-epson-menu", scene_toolbar_epson_menu),
+    ("toolbar-epson-no-paper", scene_toolbar_epson_no_paper),
+    ("toolbar-epson-printing", scene_toolbar_epson_printing),
+    ("toolbar-canon", scene_toolbar_canon),
+    ("toolbar-print-menu", scene_toolbar_print_menu),
+    ("details-epson-general", scene_details_epson_general),
+    ("details-epson-maintenance", scene_details_epson_maintenance),
+    ("details-epson-no-paper", scene_details_epson_no_paper),
+    ("details-m1630", scene_details_m1630),
+    ("details-m1630-maintenance", scene_details_m1630_maintenance),
+    ("details-computer", scene_details_computer),
+    ("details-computer-driver", scene_details_computer_driver),
+    ("prefs-escp", scene_prefs_escp),
+    ("prefs-escp-add", scene_prefs_escp_add),
+    ("prefs-escp-details", scene_prefs_escp_details),
+    ("print-escp", scene_print_escp),
     ("print-confirm-double", scene_print_confirm_double),
     ("print-confirm-fine", scene_print_confirm_fine),
     ("output-feather-dir-cutter", scene_output_feather_dir_cutter),
@@ -2374,10 +2591,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.12.11");
+    s.scene_version = Some("1.13.0");
     let r = crate::update::Release {
-        tag: "v1.12.12".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.12.12".into(),
+        tag: "v1.13.1".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.13.1".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2398,13 +2615,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.12.12 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.13.1 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.12.12 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.13.1 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2552,18 +2769,18 @@ fn scene_whats_new_ahead(s: &mut State) {
     }
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.12.12".
+/// The first launch after an update: "What's new in OpenDTF 1.13.1".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.12.12".into(),
-        from: "1.12.11".into(),
+        version: "1.13.1".into(),
+        from: "1.13.0".into(),
         notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.12.11...v1.12.12"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.13.0...v1.13.1"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.12.12".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.13.1".into(),
         ahead: false,
     });
 }

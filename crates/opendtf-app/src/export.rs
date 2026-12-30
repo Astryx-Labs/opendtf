@@ -150,6 +150,7 @@ struct Design {
 }
 
 /// What the worker needs to plan an export (owned: it runs off-thread).
+#[derive(Clone)]
 struct PlanInput {
     key: PlanKey,
     mode: Mode,
@@ -229,6 +230,7 @@ impl FileSpec {
 
 /// The sheet's artwork for the system printer, ready to finish off the UI
 /// thread.
+#[derive(Clone)]
 pub struct SheetArtwork(PlanInput);
 
 impl SheetArtwork {
@@ -236,6 +238,32 @@ impl SheetArtwork {
     /// worth of artwork, for [`FileSpec::canvas`] at the page setup's dpi.
     pub fn finish(self) -> Option<FileSpec> {
         self.0.run().files.into_iter().next()
+    }
+
+    /// The designs where they sit on a `w_mm` × `h_mm` page (the sheet's
+    /// own coordinates, from its top-left corner): nothing cropped or
+    /// moved, art past the page's edges left to the page's clipping.
+    pub fn finish_on_page(self, w_mm: f32, h_mm: f32) -> Option<FileSpec> {
+        let x0 = self
+            .0
+            .designs
+            .iter()
+            .map(|d| d.item.x_mm)
+            .fold(f32::MAX, f32::min);
+        let y0 = self
+            .0
+            .designs
+            .iter()
+            .map(|d| d.item.y_mm)
+            .fold(f32::MAX, f32::min);
+        let mut f = self.finish()?;
+        for p in &mut f.items {
+            p.x_mm += x0;
+            p.y_mm += y0;
+        }
+        f.w_mm = w_mm;
+        f.h_mm = h_mm;
+        Some(f)
     }
 }
 
@@ -741,7 +769,7 @@ impl State {
         self.sync_export_field();
     }
 
-    fn export_key(&self) -> PlanKey {
+    pub(crate) fn export_key(&self) -> PlanKey {
         let p = self.export_prefs();
         PlanKey {
             mode: p.mode,

@@ -42,7 +42,7 @@ pub fn c(hex: u32) -> Color {
     Color::srgb(crate::theme::map(hex))
 }
 // Workspace palette (dark RIP chrome).
-fn bg_app() -> Color {
+pub(crate) fn bg_app() -> Color {
     c(0x121419)
 }
 fn bg_panel() -> Color {
@@ -205,7 +205,7 @@ fn shortcut_caps(key: &str) -> Vec<String> {
 /// Height of the top toolbar; also the window's titlebar band on macOS.
 pub const TOOLBAR_H: f32 = 52.0;
 
-fn toolbar(s: &State, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
+fn toolbar(s: &State, k: &Kit, inset: f32, win_w: f32, layer: &mut Vec<El>) -> El {
     let has = s.has_selection();
     let ib = |ic: &'static Icon, help: &str, enabled: bool| {
         IconButton::new(ic)
@@ -280,7 +280,7 @@ fn toolbar(s: &State, k: &Kit, inset: f32, layer: &mut Vec<El>) -> El {
         // The printer's state is in the status bar; Start printer is in the
         // Printer menu (and on the start-up error banner). Preflight sits
         // beside Print, where the eye goes before printing.
-        .child(control_bar(s, k, layer));
+        .child(crate::view_picker::control_bar(s, k, layer, win_w));
     row()
         .key("toolbar")
         .w_full()
@@ -341,7 +341,7 @@ fn move_button(
 /// The toolbar's quick moves beside the printer button (not while printing):
 /// film forward, carriage away / toward home, Home & cap. The same checked
 /// moves and step sizes as the Printer menu.
-fn quick_moves(s: &State) -> Vec<El> {
+pub(crate) fn quick_moves(s: &State) -> Vec<El> {
     let ok = s.manual_ready().is_ok();
     let (jog, feed) = (s.jog_mm(), s.feed_mm());
     let why = match s.manual_ready() {
@@ -402,7 +402,7 @@ fn quick_moves(s: &State) -> Vec<El> {
 /// The printer menu under the control bar's printer button (C1 design):
 /// the state, film and carriage moves with their step sizes, then the
 /// printer actions as a plain list. Explanations live in tooltips.
-fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
+pub(crate) fn m1630_menu_body(s: &State, k: &Kit) -> El {
     use opendtf_usb::jog::{FEED_STEPS_MM, JOG_STEPS_MM};
     let ready = s.manual_ready();
     let ok = ready.is_ok();
@@ -657,14 +657,7 @@ fn jog_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
                     |s| s.request_maint(print::MaintOp::Cut),
                 )),
         );
-    Popover::new("jog-menu")
-        .trigger(trigger)
-        .placement(Placement::BottomStart)
-        .width(330.0)
-        .child(body)
-        .open(s.jog_open)
-        .on_close(|s: &mut State| s.jog_open = false)
-        .build(k, layer)
+    body
 }
 
 /// "Cancel printing?": the job keeps running until confirmed.
@@ -881,47 +874,37 @@ fn notice(t: &str, color: Color) -> El {
 /// The print dialog's Printer row is shown once a system printer is added
 /// (M1630-only users see the dialog as before).
 pub fn printer_row_shown(s: &State) -> bool {
-    !s.sys_printers().is_empty()
+    !s.sys_printers().is_empty() || !s.escp_printers().is_empty()
 }
 
-/// The Printer row's entries: the M1630 (not with the printer tools off),
-/// then each added printer, with their states.
+/// The Printer row's entries (the picker's list), with their states.
 pub fn printer_choices(s: &State) -> Vec<String> {
-    let mut names = Vec::new();
-    if s.printer_tools() {
-        let (_, m1630_state) = link_chip(s);
-        names.push(format!("{} · {}", s.printer_name(), m1630_state));
-    }
-    for p in s.sys_printers() {
-        names.push(format!(
-            "{} · {}",
-            p.display_name(),
-            s.sys_state(&p.name).label()
-        ));
-    }
-    names
+    s.printer_entries()
+        .iter()
+        .map(|e| format!("{} · {}", e.name, e.state))
+        .collect()
 }
 
 /// The print dialog's Printer row: the M1630 and each added printer, with
 /// its state. Its list goes into `pops` (drawn above the dialog).
-fn printer_row(s: &State, k: &Kit, pops: &mut Vec<El>) -> Option<El> {
+pub(crate) fn printer_row(s: &State, k: &Kit, pops: &mut Vec<El>) -> Option<El> {
     if !printer_row_shown(s) {
         return None;
     }
+    let entries = s.printer_entries();
     let names = printer_choices(s);
-    // With the printer tools off the M1630 isn't listed: the first entry
-    // is the first system printer.
-    let skip = usize::from(!s.printer_tools());
-    let cur = match &s.sys.dialog {
-        Some(d) => s
-            .sys_printers()
-            .iter()
-            .position(|p| p.name == d.printer)
-            .map_or(0, |i| i + 1),
-        None => 0,
+    if names.is_empty() {
+        return None;
+    }
+    let shown_key = match (&s.escp.dialog, &s.sys.dialog) {
+        (Some(d), _) => Some(format!("{}{}", crate::escp_ui::SHEET_PREFIX, d.id)),
+        (None, Some(d)) => Some(d.printer.clone()),
+        (None, None) => None,
     };
-    let current = names[cur.saturating_sub(skip).min(names.len() - 1)].clone();
+    let cur = entries.iter().position(|e| e.key == shown_key).unwrap_or(0);
+    let current = names[cur].clone();
     let choices = names.clone();
+    let keys: Vec<Option<String>> = entries.into_iter().map(|e| e.key).collect();
     let sel = Select::new("print-printer", &names)
         .label("Printer")
         .appearance(SelectAppearance::Field)
@@ -938,7 +921,7 @@ fn printer_row(s: &State, k: &Kit, pops: &mut Vec<El>) -> Option<El> {
         .on_close(|s: &mut State| s.sys.select = None)
         .on_choose(move |s: &mut State, v: &str, _| {
             if let Some(i) = choices.iter().position(|n| n == v) {
-                s.choose_sheet_printer(i + skip);
+                s.choose_sheet_printer_key(keys[i].clone());
             }
         })
         .build(k, pops);
@@ -1168,6 +1151,10 @@ fn sys_print_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
 
 /// "Print sheet" confirmation: the plan, the safety question, Print / Cancel.
 fn print_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    if s.escp.dialog.is_some() {
+        crate::view_escp::print_dialog(s, k, layer);
+        return;
+    }
     if s.sys.dialog.is_some() {
         sys_print_dialog(s, k, layer);
         return;
@@ -2006,7 +1993,7 @@ fn preflight_popover(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El
 
 /// A segment of the control bar: content on a fill, pressable when `on`
 /// is given.
-fn bar_seg(key: &str, help: String, fill: Color, hover: Color) -> El {
+pub(crate) fn bar_seg(key: &str, help: String, fill: Color, hover: Color) -> El {
     row()
         .key(key.to_string())
         .h(30.0)
@@ -2023,195 +2010,10 @@ fn bar_seg(key: &str, help: String, fill: Color, hover: Color) -> El {
 /// film moves, Home & cap) with pause and stop beside it while a job runs,
 /// then Preflight joined to Print sheet. Print progress stays in the status
 /// bar.
-fn control_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    if !s.printer_tools() {
-        return export_bar(s, k, layer);
-    }
-    let (dot, status) = link_chip(s);
-    let phase = s.print_flow.phase();
-    let printing = phase.is_some();
-    let printer = row()
-        .key("printer-menu")
-        .role("button")
-        .label(format!("Printer: {status}"))
-        .h(30.0)
-        .pl(10.0)
-        .pr(8.0)
-        .gap(8.0)
-        .center_y()
-        .cursor(Cursor::Pointer)
-        .hover_fill(c(0x2f3540))
-        .child(el().size(8.0, 8.0).radius(4.0).fill(c(dot)))
-        .child(text(status).font(type_::LABEL).color(txt()).max_lines(1))
-        .child(rune::icon(&icons::CHEVRON, 12.0).color(muted()))
-        .help("Printer: carriage and film moves, Home & cap".to_string())
-        .help_delay(QUICK_TIP)
-        .on_press(|s: &mut State| s.jog_open = !s.jog_open);
-    let mut group = row()
-        .key("printer-group")
-        .center_y()
-        .fill(c(0x262b35))
-        .clip_rounded(7.0)
-        .child(jog_menu(s, k, printer, layer));
-    if !printing {
-        group = group.children(quick_moves(s));
-    }
-    if printing {
-        let (pause_icon, pause_help, can_pause) = match phase {
-            Some(print::Phase::Running) => (
-                &icons::PAUSE,
-                "Pause after the current pass (the head is capped after 1 min)",
-                true,
-            ),
-            Some(print::Phase::Pausing) => (
-                &icons::PLAY,
-                "Pausing after this pass… (press to keep printing)",
-                true,
-            ),
-            Some(print::Phase::Paused | print::Phase::PausedCapped) => {
-                (&icons::PLAY, "Resume printing", true)
-            }
-            _ => (&icons::PAUSE, "Wait…", false),
-        };
-        let can_stop =
-            phase.is_some_and(|p| !matches!(p, print::Phase::Canceling | print::Phase::Ended));
-        let sep = || el().w(1.0).h(18.0).fill(c(0x3a404c));
-        let mut pause = bar_seg("pause", pause_help.to_string(), c(0x262b35), c(0x2f3540))
-            .px(9.0)
-            .child(rune::icon(pause_icon, 16.0).color(if can_pause { txt() } else { muted() }));
-        if can_pause {
-            pause = pause
-                .role("button")
-                .label(pause_help)
-                .cursor(Cursor::Pointer)
-                .on_press(|s: &mut State| s.toggle_pause());
-        }
-        let mut stop = bar_seg(
-            "cancel-print",
-            "Stop printing…".to_string(),
-            c(0x262b35),
-            c(0x3a2626),
-        )
-        .px(9.0)
-        .child(rune::icon(&icons::STOP, 16.0).color(if can_stop { c(0xff8a7a) } else { muted() }));
-        if can_stop {
-            stop = stop
-                .role("button")
-                .label("Stop printing")
-                .cursor(Cursor::Pointer)
-                .on_press(|s: &mut State| s.request_cancel_print());
-        }
-        // Clean the head at the next safe point (after a pass, carriage home).
-        let asked = s.clean_during_print_requested();
-        let can_clean = !asked
-            && matches!(s.print_flow, PrintFlow::Printing { .. })
-            && matches!(phase, Some(print::Phase::Running | print::Phase::Pausing));
-        let clean_help = if asked {
-            "Head cleaning requested: after the current pass, with the carriage at home"
-        } else {
-            "Clean the head at the next safe point (≈ 45 s): after the current pass, park, cap, \
-             clean, then go on. The film doesn't move, so the print stays in register."
-        };
-        let mut clean = bar_seg(
-            "clean-print",
-            clean_help.to_string(),
-            c(0x262b35),
-            c(0x2f3540),
-        )
-        .px(9.0)
-        .child(rune::icon(&icons::DROP, 16.0).color(if asked {
-            c(0x5aa9ff)
-        } else if can_clean {
-            txt()
-        } else {
-            muted()
-        }));
-        if can_clean {
-            clean = clean
-                .role("button")
-                .label("Clean the head at the next safe point")
-                .cursor(Cursor::Pointer)
-                .on_press(|s: &mut State| s.request_clean_during_print());
-        }
-        group = group
-            .child(sep())
-            .child(pause)
-            .child(sep())
-            .child(clean)
-            .child(sep())
-            .child(stop);
-    }
-    // Preflight joined to Print.
-    let idle = matches!(s.print_flow, PrintFlow::Idle);
-    let check = preflight_chip(s, k, layer, "before printing", "ready to print");
-    // Print sheet ▾: Print now while the printer is free, else the sheet
-    // joins the queue; the ▾ menu has both and "Add copies…".
-    let has_items = !s.items.is_empty();
-    let free = idle && s.idle();
-    // The M1630 still on the Lancelot driver can't print (a printer on the
-    // computer's own driver can).
-    let blocked = s
-        .driver_blocked()
-        .filter(|_| s.sheet_sys_printer().is_none());
-    let can_print = has_items && blocked.is_none();
-    let help = if !has_items {
-        "Add artwork first".to_string()
-    } else if let Some(b) = blocked {
-        b.to_string()
-    } else if free {
-        format!(
-            "Plan the job, then print it on the {} (⌘P) · ▾ for the queue",
-            s.prefs.prefs.printer_model.map_or("printer", |m| m.label())
-        )
-    } else {
-        "The printer is busy: adds this sheet to the queue (⇧⌘P)".to_string()
-    };
-    let mut print_seg = bar_seg(
-        "print",
-        help,
-        if can_print { c(0xf2f3f5) } else { c(0x3a3f4a) },
-        if can_print { c(0xfafbfc) } else { c(0x3a3f4a) },
-    )
-    .px(14.0)
-    .child(text("Print sheet").font(type_::LABEL).color(if can_print {
-        c(0x111317)
-    } else {
-        muted()
-    }));
-    if can_print {
-        print_seg = print_seg
-            .role("button")
-            .label("Print sheet")
-            .cursor(Cursor::Pointer)
-            .on_press(|s: &mut State| {
-                if s.idle() {
-                    s.request_print()
-                } else {
-                    s.add_to_queue()
-                }
-            });
-    }
-    let more = bar_seg(
-        "print-more",
-        "Add to queue, Print now, copies".to_string(),
-        if can_print { c(0xdadde2) } else { c(0x343944) },
-        if can_print { c(0xeceef1) } else { c(0x343944) },
-    )
-    .px(8.0)
-    .border_sides([0.0, 0.0, 0.0, 1.0], c(0xb9bdc4))
-    .role("button")
-    .label("Print options")
-    .cursor(Cursor::Pointer)
-    .child(rune::icon(&icons::CHEVRON, 13.0).color(if can_print { c(0x111317) } else { muted() }))
-    .on_press(|s: &mut State| s.jobs.ui.add_menu = !s.jobs.ui.add_menu);
-    let more = crate::view_queue::print_menu(s, k, more, layer);
-    let action = row()
-        .key("print-group")
-        .center_y()
-        .clip_rounded(7.0)
-        .children(check)
-        .child(print_seg)
-        .child(more);
+/// Design only (printer tools off): Preflight joined to Export… (File ›
+/// Export…) in place of the printer menu and Print sheet; Print sheet
+/// for the system printers once one is added.
+pub(crate) fn export_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     row()
         .key("control-bar")
         .gap(6.0)
@@ -2220,14 +2022,11 @@ fn control_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .fill(bg_app())
         .border(1.0, c(0x2a2e37))
         .center_y()
-        .child(group)
-        .child(action)
+        .child(export_group(s, k, layer, s.desktop_print_only()))
 }
 
-/// Design only (printer tools off): Preflight joined to Export… (File ›
-/// Export…) in place of the printer menu and Print sheet; Print sheet
-/// for the system printers once one is added.
-fn export_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+/// Preflight joined to Export… (and Print sheet when `print`).
+pub(crate) fn export_group(s: &State, k: &Kit, layer: &mut Vec<El>, print: bool) -> El {
     let check = preflight_chip(s, k, layer, "before exporting", "ready to export");
     let has_items = !s.items.is_empty();
     let mut export = bar_seg(
@@ -2255,7 +2054,7 @@ fn export_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             .on_press(|s: &mut State| s.open_export());
     }
     // A system printer added: Print sheet returns next to Export….
-    let print = s.desktop_print_only().then(|| {
+    let print = print.then(|| {
         let mut seg = bar_seg(
             "print-desktop",
             if has_items {
@@ -2284,26 +2083,16 @@ fn export_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         seg
     });
     row()
-        .key("control-bar")
-        .gap(6.0)
-        .padding(4.0)
-        .radius(10.0)
-        .fill(bg_app())
-        .border(1.0, c(0x2a2e37))
+        .key("export-group")
         .center_y()
-        .child(
-            row()
-                .key("export-group")
-                .center_y()
-                .clip_rounded(7.0)
-                .children(check)
-                .child(export)
-                .children(print),
-        )
+        .clip_rounded(7.0)
+        .children(check)
+        .child(export)
+        .children(print)
 }
 
 /// The Preflight chip (issues or a check mark) and its popover.
-fn preflight_chip(
+pub(crate) fn preflight_chip(
     s: &State,
     k: &Kit,
     layer: &mut Vec<El>,
@@ -2902,7 +2691,8 @@ fn canvas(s: &State, k: &Kit) -> El {
                 }
             })
             .children(film_strips(s, o))
-            .child(sheet);
+            .child(sheet)
+            .children(paper_margins(s, o));
         if s.rulers {
             stage.children(view_edit::rulers(s, o))
         } else {
@@ -4793,7 +4583,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .fill(bg_app())
         .children(menubar)
-        .child(toolbar(s, &k, inset, &mut layer))
+        .child(toolbar(s, &k, inset, cx.window_size().0, &mut layer))
         .child(crate::view_options::options_bar(
             s,
             &k,
@@ -5012,6 +4802,71 @@ fn film_strips(s: &State, o: [f32; 2]) -> Vec<El> {
         ));
     }
     out
+}
+
+/// A paper's margins on a printer on OpenDTF's driver: the edges no ink
+/// reaches, over the designs (art there is clipped when printed), shaded
+/// like the film guard with a line at the printable edge. Inert: designs
+/// under them stay movable.
+fn paper_margins(s: &State, o: [f32; 2]) -> Vec<El> {
+    let Some(p) = s.sheet_margins() else {
+        return Vec::new();
+    };
+    let z = s.zoom;
+    let [l, t, r, b] = p.margins;
+    let (w, h) = (p.w, p.h);
+    let vh = if s.view_size[1] > 0.0 {
+        s.view_size[1]
+    } else {
+        h * z + o[1]
+    };
+    // A strip as the film guard's: dark, hatched, over the art (art there
+    // doesn't print); only its part in view gets hatch tiles.
+    let shade = |key: &'static str, x: f32, y: f32, ww: f32, hh: f32| {
+        let (sx, sy, sw, sh) = (o[0] + x * z, o[1] + y * z, ww * z, hh * z);
+        let mut e = el()
+            .key(key)
+            .absolute(sx, sy)
+            .size(sw, sh)
+            .fill(c(0x1a1a1e).alpha(0.7))
+            .clip_rounded(0.0)
+            .inert();
+        if sw >= 1.0 && sh >= 1.0 {
+            let r0 = ((-sy) / HATCH_PT).floor().max(0.0) as usize;
+            let r1 = (((vh - sy) / HATCH_PT).ceil().max(0.0) as usize)
+                .min((sh / HATCH_PT).ceil() as usize);
+            let cols = (sw / HATCH_PT).ceil() as usize;
+            for row in r0..r1 {
+                for col in 0..cols {
+                    e = e.child(
+                        el().absolute(col as f32 * HATCH_PT, row as f32 * HATCH_PT)
+                            .size(HATCH_PT, HATCH_PT)
+                            .pixels_fit(hatch(), rune::SurfaceFit::Stretch)
+                            .inert(),
+                    );
+                }
+            }
+        }
+        e
+    };
+    let line = |key: &'static str, x: f32, y: f32, ww: f32, hh: f32| {
+        el().key(key)
+            .absolute(o[0] + x * z, o[1] + y * z)
+            .size((ww * z).max(2.0), (hh * z).max(2.0))
+            .fill(c(0xe5b94e))
+            .inert()
+    };
+    vec![
+        shade("paper-margin-left", 0.0, 0.0, l, h),
+        shade("paper-margin-right", w - r, 0.0, r, h),
+        shade("paper-margin-top", l, 0.0, w - l - r, t),
+        shade("paper-margin-bottom", l, h - b, w - l - r, b),
+        // The printable edge, as the film guard's line.
+        line("paper-edge-left", l, t, 0.0, h - t - b),
+        line("paper-edge-right", w - r, t, 0.0, h - t - b),
+        line("paper-edge-top", l, t, w - l - r, 0.0),
+        line("paper-edge-bottom", l, h - b, w - l - r, 0.0),
+    ]
 }
 
 /// Size of one hatch tile on screen, points.

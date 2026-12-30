@@ -298,11 +298,15 @@ pub fn print_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
     let e = s.sheet_estimate();
     let money = s.prices.money(e.cost(&s.prices).total);
     let size = size_text(s, s.roll_mm, s.length_mm());
-    let busy = !s.idle();
+    let busy = !s.idle() || s.printing_progress().is_some();
     let queued_after = s.jobs.active.is_some() || s.jobs.armed || busy;
+    let chosen = s.chosen_entry();
+    let m1630 = chosen.group == crate::picker::Group::Dtf;
     let add_sub = format!(
         "{} {size} · ≈ {} · {money}",
-        if queued_after {
+        if !m1630 {
+            "Waits in the queue for this printer."
+        } else if queued_after {
             "Prints after the current job."
         } else if s.jobs.is_empty() {
             "Waits in the queue until you start it."
@@ -311,6 +315,12 @@ pub fn print_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
         },
         fmt_min(e.secs)
     );
+    // Another printer: no film, passes or film cost to estimate.
+    let add_sub = if m1630 {
+        add_sub
+    } else {
+        format!("Waits in the queue for the {}.", chosen.short)
+    };
     let entry = |key: &'static str,
                  ic: &'static rune::Icon,
                  title: &str,
@@ -363,9 +373,27 @@ pub fn print_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
         r
     };
     let can_add = !s.items.is_empty();
+    let media = if m1630 {
+        s.media.describe()
+    } else {
+        s.sheet_escp_printer()
+            .map(|p| p.paper_short())
+            .or_else(|| s.sheet_sys_printer().map(|p| p.paper().label()))
+            .unwrap_or_default()
+    };
+    let print_now = format!("Print now on {}", chosen.short);
     let menu = col()
         .w_full()
         .gap(2.0)
+        .child(
+            text(format!("{} · {}", chosen.name, media).to_uppercase())
+                .key("menu-print-header")
+                .font(TextStyle::new(10.5, 600.0))
+                .color(c(0x8a919d))
+                .px(12.0)
+                .pt(4.0)
+                .pb(2.0),
+        )
         .child(entry(
             "menu-add-queue",
             &icons::QUEUE,
@@ -378,14 +406,11 @@ pub fn print_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
         .child(entry(
             "menu-print-now",
             &icons::PRINT,
-            "Print now",
+            &print_now,
             if busy {
                 "Available when the printer is free".to_string()
             } else {
-                format!(
-                    "Plan the job, then print it on the {}",
-                    s.prefs.prefs.printer_model.map_or("printer", |m| m.label())
-                )
+                format!("Plan the job, then print it on the {}", chosen.name)
             },
             "⌘P",
             can_add && !busy,
@@ -418,6 +443,74 @@ pub fn print_menu(s: &State, k: &Kit, trigger: El, layer: &mut Vec<El>) -> El {
             }
             r
         });
+    // "Print on another printer ›": a one-off print there; the chosen
+    // printer stays.
+    let others = s.other_printers();
+    let menu = if others.is_empty() {
+        menu
+    } else {
+        let open = s.jobs.ui.other_open;
+        let mut m = menu
+            .child(el().w_full().h(1.0).fill(card_line()).my(4.0))
+            .child(
+                row()
+                    .key("menu-other-printer")
+                    .role("menuitem")
+                    .label("Print on another printer")
+                    .w_full()
+                    .px(12.0)
+                    .py(9.0)
+                    .radius(7.0)
+                    .child(
+                        text("Print on another printer")
+                            .font(TextStyle::new(12.5, 400.0))
+                            .color(if can_add { c(0xc9cdd4) } else { muted() })
+                            .grow(1.0),
+                    )
+                    .child(
+                        text(if open { "⌄" } else { "›" })
+                            .font(type_::LABEL)
+                            .color(muted()),
+                    )
+                    .focusable(true)
+                    .hover(c(0x262b35))
+                    .cursor(Cursor::Pointer)
+                    .on_press(|s: &mut State| s.jobs.ui.other_open = !s.jobs.ui.other_open),
+            );
+        if open {
+            for (i, e) in others.into_iter().enumerate() {
+                let key = e.key.clone();
+                let mut r = row()
+                    .key(format!("menu-other-{i}"))
+                    .role("menuitem")
+                    .label(format!("Print on {}", e.name))
+                    .w_full()
+                    .pl(26.0)
+                    .pr(12.0)
+                    .py(7.0)
+                    .radius(7.0)
+                    .gap(8.0)
+                    .center_y()
+                    .child(el().size(8.0, 8.0).radius(4.0).fill(c(e.tone.rgb())))
+                    .child(
+                        text(e.name.clone())
+                            .font(TextStyle::new(12.5, 400.0))
+                            .color(if can_add { txt() } else { muted() })
+                            .grow(1.0),
+                    )
+                    .child(text(e.state.clone()).font(type_::LABEL).color(muted()));
+                if can_add {
+                    r = r
+                        .focusable(true)
+                        .hover(c(0x262b35))
+                        .cursor(Cursor::Pointer)
+                        .on_press(move |s: &mut State| s.print_once_on(key.clone()));
+                }
+                m = m.child(r);
+            }
+        }
+        m
+    };
     Popover::new("print-menu")
         .trigger(trigger)
         .placement(Placement::BottomEnd)
@@ -697,6 +790,18 @@ fn job_card(s: &State, k: &Kit, index: usize, j: &QueueJob, next: bool) -> El {
         size_text(s, j.info.width_mm, j.info.length_mm),
         designs(j.info.designs.len())
     );
+    // A job for another printer says which.
+    let meta = match &j.info.printer {
+        Some(key) => {
+            let name = s
+                .printer_entries()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key.as_str()))
+                .map_or_else(|| "a printer no longer added".to_string(), |e| e.name);
+            format!("{meta} · on {name}")
+        }
+        None => meta,
+    };
     let renaming = q.ui.renaming.as_ref().filter(|(rid, _)| *rid == id);
     let name: El = match renaming {
         Some((_, edit)) => TextInput::new(edit)

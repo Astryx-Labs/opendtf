@@ -166,6 +166,7 @@ Each printer has a [printer profile](docs/PRINTER-PROFILES.md) with a status of 
 
 - **Lancelot M1630 Pro** (13" roll, single Epson XP600 head): Stable, fully supported.
 - **Lancelot M1630 (original)**: Alpha. Tested on a real M1630 by its owner; print quality is still being fine-tuned. Choose **M1630** on first launch or in Settings › Printers › M1630, and run Measure… first. The cutter stays off. Thanks to Benjamin Freedman for the captures.
+- **Epson ET-2800 Series** (ET-2800, ET-2803): Alpha. Printed with OpenDTF's own driver over Wi-Fi, no Epson software: status and ink levels, Letter or A4, Mirror for sublimation, and a color set for Hiipoo sublimation ink. Not yet: USB on Windows, nozzle check and head cleaning. Add it in Settings › Printers › Add a printer…, then print a test page first.
 - **Sister models:** B Transfer's and other rebrands are likely the same machine, but untested. If you have one, please [tell us how it goes](https://github.com/Astryx-Labs/opendtf/issues).
 
 ## Install

@@ -6,10 +6,12 @@
 //! this crate holds only the transport abstraction and the safety types.
 
 pub mod display;
+pub mod escp;
 pub mod job;
 pub mod mode;
 pub mod model;
 pub mod motion;
+pub mod netfind;
 pub mod paper;
 pub mod pass;
 pub mod printers;

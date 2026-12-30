@@ -681,6 +681,9 @@ pub struct Prefs {
     /// to print sheets on (`sysprint.rs`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sys_printers: Vec<crate::sysprint::SysPrinter>,
+    /// Settings › Printers: printers on OpenDTF's own driver (`escp_ui.rs`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub escp_printers: Vec<crate::escp_ui::EscpPrinter>,
 }
 
 /// The white-ink timing the user set: run times in seconds, intervals in
@@ -855,6 +858,7 @@ impl Default for Prefs {
             keep_awake: true,
             waste: crate::waste::Waste::default(),
             sys_printers: Vec::new(),
+            escp_printers: Vec::new(),
         }
     }
 }
@@ -1148,6 +1152,7 @@ impl State {
 
     pub fn close_prefs(&mut self) {
         self.prefs.open = false;
+        self.m1630_details = false;
         self.prefs.select = None;
     }
 
@@ -1586,6 +1591,20 @@ mod tests {
                 ..Default::default()
             },
             sys_printers: vec![crate::sysprint::SysPrinter::new("EPSON ET-2800 Series")],
+            escp_printers: vec![crate::escp_ui::EscpPrinter {
+                id: "epson-et2800-1".into(),
+                profile: "epson-et2800".into(),
+                name: "EPSON ET-2800 Series".into(),
+                wifi: Some(crate::escp_ui::WifiConn {
+                    ip: "192.168.1.72".into(),
+                    found_as: "EPSON ET-2800 Series".into(),
+                    typed: false,
+                }),
+                usb: true,
+                use_usb: false,
+                mirror: false,
+                paper: String::new(),
+            }],
         }
     }
 

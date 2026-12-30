@@ -69,6 +69,15 @@ pub struct JobOptions {
     pub color: Option<color::ColorOptions>,
     /// The conversion used without a printer profile.
     pub builtin_color: BuiltinColor,
+    /// Per-channel tone curves (K C M Y), as 256-entry tables applied to
+    /// each channel's tone after the color conversion and before the ink
+    /// cap, volume and screening. `None` (every printer but the Epson
+    /// backend's) leaves the tones as they are.
+    pub tone: Option<[[u8; 256]; 4]>,
+    /// A 3D conversion ([`crate::lut::ColorLut`]) used instead of the
+    /// built-in one when there's no ICC profile. `None` for every printer
+    /// but the Epson backend's.
+    pub lut: Option<std::sync::Arc<crate::lut::ColorLut>>,
 }
 
 /// The conversion used when no printer profile is loaded.
@@ -122,6 +131,8 @@ impl Default for JobOptions {
             pure_colors: false,
             color: None,
             builtin_color: BuiltinColor::Naive,
+            tone: None,
+            lut: None,
         }
     }
 }
@@ -405,6 +416,11 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
             .ok()
     });
     let convert = |src: &[u8], kcmy: [&mut [u8]; 4]| match (&managed, opt.builtin_color) {
+        (None, _) if opt.lut.is_some() => {
+            if let Some(l) = &opt.lut {
+                l.separate_rows(src, kcmy)
+            }
+        }
         (Some(f), _) => f(src, kcmy),
         (None, BuiltinColor::Naive) => separation::naive_rows(src, opt.gcr, opt.ink_limit, kcmy),
         (None, BuiltinColor::M1630) => crate::builtin_m1630::separate_rows(src, kcmy),
@@ -450,7 +466,13 @@ pub fn build_job(img: &RgbaImage, opt: &JobOptions) -> Vec<u8> {
         std::array::from_fn(|v| (v as f32 * f).round().clamp(0.0, 255.0) as u8)
     };
     let [vk, vc, vm, vy] = opt.ink_volume;
-    let maps = [scale(vk), scale(vc), scale(vm), scale(vy)];
+    let mut maps = [scale(vk), scale(vc), scale(vm), scale(vy)];
+    if let Some(tone) = &opt.tone {
+        for (m, t) in maps.iter_mut().zip(tone) {
+            let capped = *m;
+            *m = std::array::from_fn(|v| capped[t[v] as usize]);
+        }
+    }
     // Wire channel order: K C M Y W. Level indices map through WIRE.
     // SmallOnly matches the vendor's drop usage (captures 001/003): binary
     // halftone whose "on" level is the small drop (index 1). SmallLarge

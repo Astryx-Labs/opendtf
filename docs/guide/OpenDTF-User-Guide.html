@@ -12,7 +12,7 @@
   <h1>User Guide</h1>
   <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
-  <div class="meta"><span>Version 1.12.11</span><span>December 2026</span><span>opendtf.dev</span></div>
+  <div class="meta"><span>Version 1.13.0</span><span>December 2026</span><span>opendtf.dev</span></div>
 </section>
 
 <nav class="toc">
@@ -180,7 +180,7 @@
 
 <h2 id="control-bar">Toolbar and control bar</h2>
 <ul>
-  <li><b>The printer button</b> shows the printer's state. Click it for the <b>printer menu</b>: film and carriage moves and maintenance (see <a href="#maintenance">Maintenance</a>).</li>
+  <li><b>The printer picker</b> shows the chosen printer, its state and, for an Epson, its ink. Click it to choose another printer; with the M1630 chosen, the same menu has film and carriage moves and maintenance (see <a href="#maintenance">Maintenance</a>). <span class="ui">Print sheet</span> prints on the printer shown, and queued jobs remember their printer.</li>
   <li><b>Quick moves:</b> <span class="ui">Film ↓</span>, <span class="ui">carriage ◀ ▶</span> and <span class="ui">Home &amp; cap</span>. Click for one step, hold to keep moving. While printing they become <span class="ui">Pause</span>, the <span class="ui">droplet</span> (clean the head at the next safe point) and <span class="ui">Stop</span>.</li>
   <li><b>Preflight</b>: a green check, or an amber warning with a count. Click it for the list.</li>
   <li><b>Print sheet</b> opens the Print dialog. Its <b>▾</b> menu has <span class="ui">Add to queue</span>, <span class="ui">Print now</span> and <span class="ui">Add copies of this sheet to the queue…</span>.</li>
@@ -476,7 +476,7 @@
 </ol>
 <p>The dialog shows the paper and a preview of each page. If the sheet is bigger than the paper, choose a bigger paper or turn on Split pages.</p>
 <figure><img src="img/print-system.jpg" alt="The Print dialog with a printer on this computer chosen"><figcaption>The Print dialog with the Epson chosen: paper, the page preview, and the summary.</figcaption></figure>
-<p><b>Details…</b> on a printer's row sets:</p>
+<p><b>Details…</b> opens the same sheet for every printer: its state at the top, then tabs. For a printer on this computer they're <b>Page &amp; color</b> and <b>Printer driver</b>; they set:</p>
 <table class="wrap">
   <tr><th>Setting</th><th>What it does</th></tr>
   <tr><td>Paper</td><td>Letter, Legal, Tabloid, 13 × 19 in, A4, A3 or A3+.</td></tr>
@@ -489,6 +489,21 @@
 <p><b>Printer driver</b> shows the printer's own settings by the driver's names: paper type, quality and color adjustment, with the rest under <span class="ui">Show all…</span>. They're saved for that printer and sent with every print; the computer's own defaults don't change. On Windows, <span class="ui">Open…</span> shows the driver's own window and OpenDTF keeps what you set there. AirPrint printers offer only quality and paper type; for full control, add the printer with its maker's driver.</p>
 <figure><img src="img/prefs-printers.jpg" alt="Settings, Printer, Printers"><figcaption>Settings → Printers: each printer, its settings in one line, and its state.</figcaption></figure>
 <p><b>Check the size once:</b> <span class="ui">Print a size test</span> prints a 100 mm square. Measure it. If it's smaller, turn off "fit to page" in the printer's settings.</p>
+
+<h2 id="epson">Epson printers (Alpha)</h2>
+<p>OpenDTF drives the <b>Epson ET-2800 Series</b> (ET-2800, ET-2803) with its own driver, over Wi-Fi. No Epson software is needed.</p>
+<ol class="steps">
+  <li>In <b>Settings → Printers</b>, press <span class="ui">Add a printer…</span>.</li>
+  <li>Pick it under <b>Found on your network</b>, or type its IP address and choose the model; OpenDTF checks the model before adding it.</li>
+  <li>In <span class="ui">Details…</span> → <b>Maintenance</b>, press <span class="ui">Print a test page</span> before your first prints.</li>
+</ol>
+<p><b>Details…</b> has three tabs: <b>General</b> (connection and printer profile), <b>Page &amp; color</b> and <b>Maintenance</b>. The top shows the printer's state and ink levels.</p>
+<ul>
+  <li><b>Paper:</b> Letter or A4 (A4 isn't checked on the printer yet). While the Epson is chosen, the sheet is that paper, and the edges it can't print are shaded. Designs print where they sit.</li>
+  <li><b>Mirror:</b> on for sublimation, set per printer.</li>
+  <li><b>Color:</b> <span class="ui">Sublimation ink (Hiipoo)</span>, made for that ink.</li>
+</ul>
+<p><b>Not yet:</b> USB printing on Windows, nozzle check and head cleaning, and other Epson models (more printer profiles later).</p>
 
 <h2 id="during">During a print</h2>
 <ul>

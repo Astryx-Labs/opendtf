@@ -9,7 +9,8 @@
 //! stable users, release candidates too for release-candidate users), never
 //! older than the running one, never one the user skipped.
 //!
-//! Downloads run through the system curl, one hop at a time: the first URL
+//! Downloads run over OpenDTF's own HTTPS (rustls, certificates checked
+//! against the bundled Mozilla roots), one hop at a time: the first URL
 //! must be this repository's release download, and redirects may only go to
 //! GitHub's download hosts over HTTPS. Each file has a size limit. Nothing
 //! downloaded is run, opened or unpacked before its signature and checksum
@@ -86,7 +87,7 @@ pub fn allowed_redirect(url: &str) -> bool {
 // ── fetching ──────────────────────────────────────────────────────────
 
 /// Downloads one URL to a file, at most `limit` bytes, reporting the bytes
-/// so far. The real one is [`Curl`]; tests serve files from a folder.
+/// so far. The real one is [`HttpsFetch`]; tests serve files from a folder.
 pub trait Fetch: Send + Sync {
     fn fetch(
         &self,
@@ -97,13 +98,14 @@ pub trait Fetch: Send + Sync {
     ) -> Result<(), String>;
 }
 
-/// The system curl, one redirect hop at a time (each checked). Stops when
-/// `cancel` is set (updates turned off).
-pub struct Curl {
+/// OpenDTF's own HTTPS (certificates checked against the bundled Mozilla
+/// roots), one redirect hop at a time (each checked). Stops when `cancel`
+/// is set (updates turned off).
+pub struct HttpsFetch {
     pub cancel: Arc<AtomicBool>,
 }
 
-impl Fetch for Curl {
+impl Fetch for HttpsFetch {
     fn fetch(
         &self,
         url: &str,
@@ -114,30 +116,86 @@ impl Fetch for Curl {
         if !update::network_allowed() {
             return Err("network access is off here".into());
         }
-        if !allowed_start(url) {
-            return Err("not an OpenDTF release download".into());
-        }
-        let mut url = url.to_string();
-        for _ in 0..6 {
-            let (code, next) = curl_once(&url, dest, limit, &self.cancel, progress)?;
-            match code {
-                200 => return check_size(dest, limit),
-                301 | 302 | 303 | 307 | 308 => {
-                    if !allowed_redirect(&next) {
-                        let _ = std::fs::remove_file(dest);
-                        return Err("GitHub redirected the download somewhere else".into());
-                    }
-                    url = next;
-                }
-                _ => {
+        fetch_hops(
+            crate::https::verified(),
+            url,
+            dest,
+            limit,
+            &self.cancel,
+            progress,
+            &|u| allowed_start(u),
+        )
+    }
+}
+
+/// Download `url` to `dest` one hop at a time: the first URL must pass
+/// `start_ok`, each redirect [`allowed_redirect`], at most 6 hops, at most
+/// `limit` bytes; a failure deletes the file.
+pub fn fetch_hops(
+    config: Arc<rustls::ClientConfig>,
+    url: &str,
+    dest: &Path,
+    limit: u64,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64),
+    start_ok: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    if !start_ok(url) {
+        return Err("not an OpenDTF release download".into());
+    }
+    let agent = format!("OpenDTF/{}", opendtf_protocol::version::display());
+    let lim = crate::https::Limits {
+        connect: Duration::from_secs(10),
+        total: Duration::from_secs(1800),
+        max_body: limit,
+        cancel: Some(cancel),
+    };
+    let mut url = url.to_string();
+    for _ in 0..6 {
+        let r = (|| {
+            use std::io::Write as _;
+            let mut f = std::fs::File::create(dest).map_err(|e| e.to_string())?;
+            let mut done = 0u64;
+            let reply = crate::https::get_with(
+                config.clone(),
+                &url,
+                &[("User-Agent", &agent)],
+                &lim,
+                &mut |b| {
+                    f.write_all(b).map_err(|e| e.to_string())?;
+                    done += b.len() as u64;
+                    progress(done);
+                    Ok(())
+                },
+            )?;
+            f.flush().map_err(|e| e.to_string())?;
+            Ok::<_, String>(reply)
+        })();
+        let reply = match r {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = std::fs::remove_file(dest);
+                return Err(e);
+            }
+        };
+        match reply.status {
+            200 => return check_size(dest, limit),
+            301 | 302 | 303 | 307 | 308 => {
+                let next = reply.header("location").unwrap_or("").to_string();
+                if !allowed_redirect(&next) {
                     let _ = std::fs::remove_file(dest);
-                    return Err(format!("GitHub answered {code}"));
+                    return Err("GitHub redirected the download somewhere else".into());
                 }
+                url = next;
+            }
+            code => {
+                let _ = std::fs::remove_file(dest);
+                return Err(format!("GitHub answered {code}"));
             }
         }
-        let _ = std::fs::remove_file(dest);
-        Err("too many redirects".into())
     }
+    let _ = std::fs::remove_file(dest);
+    Err("too many redirects".into())
 }
 
 /// The file isn't bigger than `limit` (else it is deleted).
@@ -152,69 +210,85 @@ pub fn check_size(dest: &Path, limit: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// One request (no redirects followed): the status and the redirect URL.
-fn curl_once(
-    url: &str,
-    dest: &Path,
-    limit: u64,
-    cancel: &AtomicBool,
-    progress: &mut dyn FnMut(u64),
-) -> Result<(u32, String), String> {
-    let mut c = std::process::Command::new(update::curl());
-    c.args(["--silent", "--show-error", "--proto", "=https"])
-        .args(["--connect-timeout", "10", "--max-time", "1800"])
-        .args(["--max-filesize", &limit.to_string()])
-        .args([
-            "-A",
-            &format!("OpenDTF/{}", opendtf_protocol::version::display()),
-        ])
-        .args(["-w", "%{http_code} %{redirect_url}", "-o"])
-        .arg(dest)
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        c.creation_flags(CREATE_NO_WINDOW);
-    }
-    let mut child = c.spawn().map_err(|e| format!("couldn't run curl ({e})"))?;
-    loop {
-        if child.try_wait().map_err(|e| e.to_string())?.is_some() {
-            break;
+// ── the release pipeline's self-test ──────────────────────────────
+
+/// `opendtf-app --self-test-update [report]`: this build's own updater,
+/// end to end except installing. Asks GitHub for the releases (verified
+/// TLS), takes the newest published stable release with a signed checksum
+/// list, and downloads and verifies this system's update package for it
+/// exactly as an automatic update would (the redirect chain one checked hop
+/// at a time, the minisign signature with this build's key, the checksum;
+/// on macOS the unpacked bundle too). Nothing is installed; the files are
+/// deleted. Returns what it verified, or why not.
+pub fn self_test() -> Result<String, String> {
+    update::allow_network();
+    let key = verify::embedded_key().ok_or("this build has no update key")?;
+    let list = update::parse_releases(&update::fetch()?)?;
+    let kind = if cfg!(target_os = "macos") {
+        Kind::MacApp {
+            app: PathBuf::from("/Applications/OpenDTF.app"),
         }
-        if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = std::fs::remove_file(dest);
-            return Err("the download was stopped".into());
+    } else if cfg!(windows) {
+        Kind::WindowsSetup {
+            exe: PathBuf::from("OpenDTF.exe"),
         }
-        let len = std::fs::metadata(dest).map_or(0, |m| m.len());
-        if len > limit {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = std::fs::remove_file(dest);
-            return Err("the download is larger than expected".into());
+    } else {
+        Kind::AppImage {
+            path: PathBuf::from("OpenDTF.AppImage"),
         }
-        progress(len);
-        std::thread::sleep(Duration::from_millis(200));
+    };
+    let release = list
+        .into_iter()
+        .filter(|r| r.version().is_some_and(|v| v.is_stable()))
+        .find(|r| {
+            r.assets.iter().any(|a| a.name == SUMS_NAME)
+                && r.assets.iter().any(|a| a.name == SIG_NAME)
+                && install::assets_for(&kind, r).is_some()
+        })
+        .ok_or("no published stable release with a signed package for this system")?;
+    let assets = install::assets_for(&kind, &release).ok_or("no package for this system")?;
+    let dir = std::env::temp_dir().join(format!("opendtf-update-self-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let job = Job {
+        release: release.clone(),
+        assets: assets.clone(),
+        kind,
+        dir: dir.clone(),
+        running: Version::parse("0.0.0").ok_or("version")?,
+    };
+    let net = HttpsFetch {
+        cancel: Arc::new(AtomicBool::new(false)),
+    };
+    let stage = run(&job, &net, Some(&key), &mut |_| {});
+    let _ = std::fs::remove_dir_all(&dir);
+    match stage {
+        Stage::Ready(_) => Ok(format!(
+            "verified {}: {} ({} bytes), signed checksum list OK",
+            release.tag,
+            assets
+                .iter()
+                .map(|a| a.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            assets.iter().map(|a| a.size).sum::<u64>()
+        )),
+        Stage::Failed { why, .. } => Err(format!("{}: {why}", release.tag)),
+        other => Err(format!("{}: ended at {other:?}", release.tag)),
     }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        let _ = std::fs::remove_file(dest);
-        let err = String::from_utf8_lossy(&out.stderr);
-        let err = err.trim().trim_start_matches("curl: ");
-        return Err(if err.is_empty() {
-            "the download stopped".into()
-        } else {
-            err.chars().take(160).collect()
-        });
+}
+
+/// The command line form: prints (and writes `report`, for Windows' GUI
+/// build without a console) one line; the exit code is 0 when it verified.
+pub fn self_test_cli(report: Option<&str>) -> i32 {
+    let (code, line) = match self_test() {
+        Ok(m) => (0, format!("update self-test OK: {m}")),
+        Err(e) => (1, format!("update self-test FAILED: {e}")),
+    };
+    println!("{line}");
+    if let Some(p) = report {
+        let _ = std::fs::write(p, format!("{line}\n"));
     }
-    let w = String::from_utf8_lossy(&out.stdout);
-    let (code, next) = w.trim().split_once(' ').unwrap_or((w.trim(), ""));
-    Ok((code.parse().unwrap_or(0), next.trim().to_string()))
+    code
 }
 
 // ── the download ──────────────────────────────────────────────────────
@@ -503,7 +577,7 @@ impl Updater {
         self.set(Stage::Idle);
     }
 
-    /// Run `job` on a background thread (the real curl and key).
+    /// Run `job` on a background thread (the real HTTPS and key).
     pub fn start(&self, job: Job, waker: Option<rune::Waker>) {
         let stop = Arc::new(AtomicBool::new(false));
         if let Ok(mut c) = self.cancel.lock() {
@@ -528,10 +602,10 @@ impl Updater {
                 let wake = wake.clone();
                 move || {
                     let key = verify::embedded_key();
-                    let curl = Curl {
+                    let net = HttpsFetch {
                         cancel: stop.clone(),
                     };
-                    let end = run(&job, &curl, key.as_ref(), &mut |s| {
+                    let end = run(&job, &net, key.as_ref(), &mut |s| {
                         if !stop.load(Ordering::Relaxed) {
                             me.set(s);
                             wake();
@@ -1054,7 +1128,7 @@ mod tests {
                 .find(|(n, _)| n == name)
                 .ok_or("GitHub answered 404")?
                 .1;
-            // Like curl's --max-filesize: stop at the limit.
+            // Like the real download: stop at the limit.
             let n = data.len().min(limit as usize + 1);
             std::fs::write(dest, &data[..n]).unwrap();
             progress(n as u64);

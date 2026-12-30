@@ -1662,6 +1662,8 @@ pub enum AnyPrinter {
     Board(Printer),
     /// A printer on the computer's own driver.
     System(SystemPrinter),
+    /// An Epson inkjet on OpenDTF's own ESC/P2 driver ([`crate::escp`]).
+    Escp(Box<crate::escp::EscpProfile>),
 }
 
 impl AnyPrinter {
@@ -1671,12 +1673,14 @@ impl AnyPrinter {
         match self {
             AnyPrinter::Board(p) => Some(p.status),
             AnyPrinter::System(_) => None,
+            AnyPrinter::Escp(p) => Some(p.status),
         }
     }
     pub fn id(&self) -> &str {
         match self {
             AnyPrinter::Board(p) => &p.id,
             AnyPrinter::System(p) => &p.id,
+            AnyPrinter::Escp(p) => &p.id,
         }
     }
 }
@@ -1692,6 +1696,13 @@ pub fn check_any(text: &str, source: Option<&str>) -> Result<(AnyPrinter, Vec<No
     });
     if backend.as_deref() == Some(SYSTEM_BACKEND) {
         check_system(text, source).map(|(p, n)| (AnyPrinter::System(p), n))
+    } else if backend.as_deref() == Some(crate::escp::BACKEND) {
+        crate::escp::check_profile(text)
+            .map(|p| {
+                let ok = Note::Ok(format!("{} ({})", p.name, crate::escp::BACKEND));
+                (AnyPrinter::Escp(Box::new(p)), vec![ok])
+            })
+            .map_err(|e| e.into_iter().map(Note::Error).collect())
     } else {
         check(text, source).map(|(p, n)| (AnyPrinter::Board(p), n))
     }

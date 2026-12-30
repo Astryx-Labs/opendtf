@@ -900,6 +900,7 @@ fn sig_of(items: &[Item]) -> Vec<(usize, Edits, u32)> {
 }
 
 /// What the worker needs to make one shape's coverage.
+#[derive(Clone)]
 struct ShapeSrc {
     image: Arc<RgbaImage>,
     /// Edits still to apply (scaled to `image`), if `image` isn't the working image.
@@ -929,7 +930,24 @@ impl State {
     /// How wide nesting and copies may lay art: the roll, but never past
     /// the printable width.
     pub fn gang_width(&self) -> f32 {
+        if self.sheet_margins().is_some() {
+            // A paper: between its margins.
+            let a = self.printable_area();
+            return (a[2] - a[0]).max(1.0);
+        }
         self.roll_mm.min(self.printable_mm()).max(1.0)
+    }
+
+    /// Where nesting and copies start across and down (a paper's top-left
+    /// margin; 0, 0 on film).
+    pub fn gang_origin(&self) -> [f32; 2] {
+        match self.sheet_margins() {
+            Some(_) => {
+                let a = self.printable_area();
+                [a[0], a[1]]
+            }
+            None => [0.0, 0.0],
+        }
     }
 
     fn rects_of_all(&self) -> Vec<Rect> {
@@ -947,13 +965,15 @@ impl State {
             return;
         };
         let n = n.clamp(1, 999) as usize;
-        let spots = copies_layout(
-            b,
-            n,
-            self.gang_width(),
-            self.spacing_mm,
-            &self.rects_of_all(),
-        );
+        // Laid out from the printable area's left edge (0 on film).
+        let [ox, _] = self.gang_origin();
+        let shift = |r: Rect| [r[0] - ox, r[1], r[2], r[3]];
+        let taken: Vec<Rect> = self.rects_of_all().into_iter().map(shift).collect();
+        let spots: Vec<[f32; 2]> =
+            copies_layout(shift(b), n, self.gang_width(), self.spacing_mm, &taken)
+                .into_iter()
+                .map(|p| [p[0] + ox, p[1]])
+                .collect();
         self.checkpoint();
         let sel = self.selection.clone();
         let mut made = Vec::with_capacity(n * sel.len());
@@ -981,7 +1001,11 @@ impl State {
     /// The step-and-repeat grid for the selection with the dialog's settings.
     pub fn step_grid(&self) -> Option<Grid> {
         let b = self.selection_bounds()?;
-        Some(step_repeat(b, &self.gang.step, self.gang_width()))
+        Some(step_repeat(
+            b,
+            &self.gang.step,
+            self.gang_origin()[0] + self.gang_width(),
+        ))
     }
 
     pub fn open_step_repeat(&mut self) {
@@ -1295,13 +1319,14 @@ impl State {
             return;
         }
         let mut turned = 0;
+        let [ox, oy] = self.gang_origin();
         for (it, p) in self.items.iter_mut().zip(&r.layout.at) {
             if p.turn % 4 != 0 {
                 it.turn(p.turn);
                 turned += 1;
             }
-            it.x_mm = p.x;
-            it.y_mm = p.y;
+            it.x_mm = p.x + ox;
+            it.y_mm = p.y + oy;
         }
         self.pump_proc();
         self.sync_fields();
@@ -1349,6 +1374,7 @@ pub enum NestStep {
 }
 
 /// Everything a nest needs, owned (it runs on a worker).
+#[derive(Clone)]
 pub(crate) struct NestInput {
     sizes: Vec<[f32; 2]>,
     width: f32,

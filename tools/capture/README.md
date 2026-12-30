@@ -49,5 +49,6 @@ Nothing else from the computer goes in.
 | `-Vid 04B4` | The printer's USB vendor ID (default `04B4`, the M1630's board) |
 | `-ProductId 00F1` | Its product ID, if several devices share the vendor ID |
 | `-Interface \\.\USBPcap2` | Use this USBPcap hub instead of finding it |
+| `-Address 40` | With `-Interface`: the printer's USB address on that hub |
 | `-OutDir <folder>` | Save the zip somewhere other than the Desktop |
 | `-SelfTest` | Check the script's parsing code and exit (needs no USBPcap) |

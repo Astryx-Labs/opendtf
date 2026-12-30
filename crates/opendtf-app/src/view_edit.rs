@@ -1312,6 +1312,63 @@ fn half(e: El) -> El {
 }
 
 pub fn media_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    // On a printer with OpenDTF's own driver the sheet is its paper.
+    if let (Some(p), Some(pr)) = (s.escp_paper(), s.sheet_escp_printer()) {
+        let [l, t, r, b] = p.margins;
+        let same = [t, r, b].iter().all(|m| (m - l).abs() < 0.01);
+        let papers: Vec<(String, String)> = pr
+            .profile()
+            .map(|q| {
+                q.papers()
+                    .iter()
+                    .map(|x| (x.id.clone(), x.name.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let opts: Vec<view_kit::Opt> = papers
+            .iter()
+            .map(|x| view_kit::Opt::new(x.1.clone(), None))
+            .collect();
+        let cur = pr.paper_name();
+        let at = papers.iter().position(|x| x.1 == cur).unwrap_or(0);
+        let id = pr.id.clone();
+        let _ = (p.w, p.h);
+        return view_kit::rows()
+            .key("media-paper")
+            .child(view_kit::select_row(
+                s,
+                k,
+                layer,
+                "escp-media-paper",
+                "Paper",
+                &opts,
+                at,
+                move |s: &mut State, i, _: &mut Tx| {
+                    if let Some((pid, _)) = papers.get(i) {
+                        s.set_escp_paper(&id, pid);
+                    }
+                },
+            ))
+            .child(
+                text(if same {
+                    format!(
+                        "{}'s paper. Nothing prints in the {} at its edges: art there is \
+                         clipped.",
+                        pr.name,
+                        s.fmt_len(l)
+                    )
+                } else {
+                    format!(
+                        "{}'s paper. Nothing prints in its margins: art there is clipped.",
+                        pr.name
+                    )
+                })
+                .font(crate::view_kit::CAPTION)
+                .color(crate::view::muted())
+                .w_full()
+                .wrap(),
+            );
+    }
     let m = s.media;
     let mut body = view_kit::rows().child(view_kit::segmented_row(
         "Media",

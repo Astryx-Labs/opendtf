@@ -33,6 +33,7 @@ mod daily;
 mod device;
 mod driver;
 mod edit;
+mod escp_ui;
 mod export;
 mod fontpick;
 mod gang;
@@ -40,6 +41,7 @@ mod garment_ui;
 #[cfg(test)]
 mod halftone_sim_tests;
 mod hotfolder;
+mod https;
 mod icons;
 mod import;
 mod importer;
@@ -56,6 +58,7 @@ mod panel;
 mod pdf;
 #[cfg(test)]
 mod perf_tests;
+mod picker;
 mod ppi;
 mod prefs;
 mod presets;
@@ -92,7 +95,9 @@ mod usb_ports;
 mod view;
 mod view_align;
 mod view_choke;
+mod view_details;
 mod view_edit;
+mod view_escp;
 mod view_export;
 mod view_gang;
 mod view_halftone;
@@ -100,6 +105,7 @@ mod view_kit;
 mod view_lpi;
 mod view_model;
 mod view_options;
+mod view_picker;
 mod view_prefs;
 mod view_preview;
 mod view_pricing;
@@ -1648,6 +1654,12 @@ pub struct State {
     panel_cancel_asked: bool,
     /// The jog & feed panel (toolbar) is open.
     pub jog_open: bool,
+    /// "Print on another printer ›": the chosen printer to go back to.
+    pub one_off_from: Option<Option<String>>,
+    /// Printer Details…: the last tab per printer kind, this session.
+    pub details_tabs: [usize; 3],
+    /// The M1630's Details… sheet is open (Settings › Printers).
+    pub m1630_details: bool,
     /// A printer-menu arrow held down: what it moves and the worker's signal
     /// (the UI refreshes its heartbeat until the arrow is released).
     pub hold: Option<(print::HoldMove, std::sync::Arc<print::HoldSignal>)>,
@@ -1669,8 +1681,11 @@ pub struct State {
     pub export: export::ExportUi,
     /// Printers on the computer's own driver (`sysprint.rs`).
     pub sys: sysprint::SysUi,
+    /// Printers on OpenDTF's own driver (`escp_ui.rs`).
+    pub escp: escp_ui::EscpUi,
     /// The added system printer this sheet prints on (saved in the
-    /// project); `None` is the M1630.
+    /// project; `escp:<id>` for a printer on OpenDTF's driver); `None` is
+    /// the M1630.
     pub sheet_printer: Option<String>,
     /// File › Customer proof… (`proof.rs`).
     pub proof: proof::ProofUi,
@@ -1913,6 +1928,9 @@ impl Default for State {
             driver_close_confirm: false,
             panel_cancel_asked: false,
             jog_open: false,
+            one_off_from: None,
+            details_tabs: crate::view_details::Kind::OPENS_ON,
+            m1630_details: false,
             hold: None,
             hold_queued: false,
             jog_step: 1,
@@ -1922,6 +1940,7 @@ impl Default for State {
             lpi: lpi::LpiUi::default(),
             export: export::ExportUi::default(),
             sys: sysprint::SysUi::default(),
+            escp: escp_ui::EscpUi::default(),
             sheet_printer: None,
             proof: proof::ProofUi::default(),
             pricing_fields: pricing::Fields::default(),
@@ -2319,9 +2338,23 @@ impl State {
         self.jobs.ui.add_menu = false;
         // Printer tools off with a desktop printer added: only desktop
         // printers (the M1630 stays hidden).
-        if self.desktop_print_only() && self.sheet_sys_printer().is_none() {
-            self.sheet_printer = self.sys_printers().first().map(|p| p.name.clone());
+        if self.desktop_print_only()
+            && self.sheet_sys_printer().is_none()
+            && self.sheet_escp_printer().is_none()
+        {
+            self.sheet_printer = match self.escp_printers().first() {
+                Some(p) => Some(format!("{}{}", escp_ui::SHEET_PREFIX, p.id)),
+                None => self.sys_printers().first().map(|p| p.name.clone()),
+            };
             self.refresh_roll();
+            self.sync_paper_media();
+        }
+        // A sheet set to a printer on OpenDTF's own driver.
+        if self.sheet_escp_printer().is_some() {
+            if self.escp.dialog.is_none() && !self.print_flow.dialog_open() {
+                self.open_escp_print();
+            }
+            return;
         }
         // A sheet set to a printer on the computer's own driver.
         if self.sheet_sys_printer().is_some() {
@@ -3820,15 +3853,16 @@ impl State {
     }
 
     fn next_spot(&self) -> (f32, f32) {
-        // Like Colorbox: the first item sits at 0, 0. The job is cropped to the
-        // artwork both ways, so an edge offset prints nothing different; the
-        // gap only separates items.
+        // Like Colorbox: the first item sits at the printable area's corner
+        // (0, 0 on the M1630, beside its film guard; inside a paper's
+        // margins); later ones below the content, the gap apart.
+        let [ox, oy] = self.gang_origin();
         (
-            0.0,
+            ox,
             if self.items.is_empty() {
-                0.0
+                oy
             } else {
-                self.content_bottom() + self.spacing_mm
+                (self.content_bottom() + self.spacing_mm).max(oy)
             },
         )
     }
@@ -3838,7 +3872,12 @@ impl State {
         let (x, y) = self.next_spot();
         it.x_mm = x;
         it.y_mm = y;
-        it.w_mm = it.w_mm.clamp(5.0, self.roll_mm.max(5.0));
+        let room = if self.sheet_margins().is_some() {
+            self.gang_width()
+        } else {
+            self.roll_mm
+        };
+        it.w_mm = it.w_mm.clamp(5.0, room.max(5.0));
         self.items.push(it);
         self.enqueue(self.items.len() - 1);
     }
@@ -3858,6 +3897,9 @@ impl State {
             .map(|it| it.y_mm + it.h_mm())
             .fold(None, |a: Option<f32>, b| Some(a.map_or(b, |a| a.max(b))))
             .map_or(0.0, |b| b + self.spacing_mm);
+        // On a paper: inside its margins.
+        let [ox, oy] = self.gang_origin();
+        let top = top.max(oy);
         // The Auto-nest settings: shape-aware when that mode is chosen
         // (it keeps the box layout when that comes out shorter), packed as a
         // group below the existing content, which doesn't move.
@@ -3874,7 +3916,7 @@ impl State {
             if p.turn % 4 != 0 {
                 it.turn(p.turn);
             }
-            it.x_mm = p.x;
+            it.x_mm = ox + p.x;
             it.y_mm = top + p.y;
         }
         self.sync_fields();
@@ -4174,8 +4216,9 @@ impl State {
         self.checkpoint();
         let w_mm = img.width() as f32 / dpi * 25.4;
         let mut it = Item::new("Text".to_string(), img, w_mm);
-        it.x_mm = (at[0] - pad_mm[0]).max(0.0);
-        it.y_mm = (at[1] - pad_mm[1]).max(0.0);
+        let [ox, oy] = self.gang_origin();
+        it.x_mm = (at[0] - pad_mm[0]).max(ox);
+        it.y_mm = (at[1] - pad_mm[1]).max(oy);
         it.text = Some(spec.clone());
         self.items.push(it);
         let i = self.items.len() - 1;
@@ -4613,7 +4656,8 @@ impl State {
         };
         self.checkpoint();
         let gap = self.spacing_mm;
-        let (dx, dy) = if b[0] + 2.0 * b[2] + gap <= self.roll_mm + 0.01 {
+        let right = self.printable_area()[2];
+        let (dx, dy) = if b[0] + 2.0 * b[2] + gap <= right + 0.01 {
             (b[2] + gap, 0.0)
         } else {
             (0.0, self.content_bottom() + gap - b[1])
@@ -4709,9 +4753,10 @@ impl State {
     pub fn auto_arrange(&mut self) {
         let sizes: Vec<[f32; 2]> = self.items.iter().map(|it| [it.w_mm, it.h_mm()]).collect();
         let l = gang::shelf(&sizes, self.gang_width(), self.spacing_mm);
+        let [ox, oy] = self.gang_origin();
         for (it, p) in self.items.iter_mut().zip(&l.at) {
-            it.x_mm = p.x;
-            it.y_mm = p.y;
+            it.x_mm = ox + p.x;
+            it.y_mm = oy + p.y;
         }
         self.sync_fields();
     }
@@ -4730,21 +4775,22 @@ impl State {
         let Some(b) = self.selection_bounds() else {
             return;
         };
-        let roll = self.roll_mm;
-        let len = self.length_mm();
+        let area = self.printable_area();
         let h = how.horizontal();
         let (lo, span) = match (self.aligns_to_selection(), h) {
             (true, true) => (b[0], b[2]),
             (true, false) => (b[1], b[3]),
-            (false, true) => (0.0, roll),
-            (false, false) => (0.0, len),
+            // The media: its printable area (the whole roll width and
+            // sheet length, or a paper less its margins).
+            (false, true) => (area[0], area[2] - area[0]),
+            (false, false) => (area[1], area[3] - area[1]),
         };
         let target = |it: &Item| {
             if h {
                 how.place(lo, span, it.w_mm)
-                    .clamp(0.0, (roll - it.w_mm).max(0.0))
+                    .clamp(area[0], (area[2] - it.w_mm).max(area[0]))
             } else {
-                how.place(lo, span, it.h_mm()).max(0.0)
+                how.place(lo, span, it.h_mm()).max(area[1])
             }
         };
         let pos = |it: &Item| if h { it.x_mm } else { it.y_mm };
@@ -4755,12 +4801,12 @@ impl State {
         if noop && self.aligns_to_selection() {
             // Already lined up with each other (two photos stacked, say):
             // what's meant is the group on the media, so move it as one.
-            let (glo, gsize, mlen) = if h {
-                (b[0], b[2], roll)
+            let (glo, gsize, mlo, mlen) = if h {
+                (b[0], b[2], area[0], area[2] - area[0])
             } else {
-                (b[1], b[3], len)
+                (b[1], b[3], area[1], area[3] - area[1])
             };
-            let d = how.place(0.0, mlen, gsize).max(0.0) - glo;
+            let d = how.place(mlo, mlen, gsize).max(mlo) - glo;
             if d.abs() < 0.01 {
                 return;
             }
@@ -5958,7 +6004,7 @@ impl State {
 
     /// Pick up finished background work (proxy, full resolution, previews,
     /// the settle timer). True when something changed.
-    fn poll_jobs(&mut self) -> bool {
+    pub(crate) fn poll_jobs(&mut self) -> bool {
         let mut changed = false;
         // After a resize (not while dragging one): re-screen halftones and
         // knockouts at their set lines per inch.
@@ -6003,6 +6049,19 @@ impl State {
         changed |= self.poll_nest();
         changed |= self.poll_export();
         changed |= self.poll_sys();
+        changed |= self.poll_escp();
+        // A one-off print elsewhere: back to the chosen printer once its
+        // dialog is gone and nothing prints.
+        if self.one_off_from.is_some()
+            && !self.print_flow.dialog_open()
+            && self.escp.dialog.is_none()
+            && self.sys.dialog.is_none()
+            && matches!(self.print_flow, PrintFlow::Idle)
+            && self.printing_progress().is_none()
+        {
+            self.end_one_off();
+            changed = true;
+        }
         changed |= self.poll_proof();
         changed
     }
@@ -6544,6 +6603,29 @@ impl State {
             n.dedup();
             out.push((false, format!("{} items{INK_OVERLAP_TAIL}", n.len())));
         }
+        // A paper on OpenDTF's driver: the margins are what doesn't print.
+        if self.escp_paper().is_some() {
+            let n = self.escp_clipped().len();
+            out.push(if n == 0 {
+                (
+                    true,
+                    "Everything is inside the paper's printable area".into(),
+                )
+            } else {
+                (
+                    false,
+                    format!(
+                        "{n} {} into the paper's margins: that part won't print",
+                        if n == 1 {
+                            "item reaches"
+                        } else {
+                            "items reach"
+                        }
+                    ),
+                )
+            });
+            return (out, semi_at);
+        }
         let off = self
             .items
             .iter()
@@ -7027,6 +7109,12 @@ fn sync_text() -> bool {
 }
 
 fn main() {
+    // The release pipeline: this build's own updater, end to end except
+    // installing (no window, no settings, no printer).
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--self-test-update") {
+        std::process::exit(updater::self_test_cli(args.get(i + 1).map(String::as_str)));
+    }
     if !headless() {
         support::init(project::settings_dir().as_deref());
     }
@@ -7052,11 +7140,14 @@ fn main() {
             s.gang.job.set_waker(waker.clone());
             s.export.set_waker(waker.clone());
             s.sys.set_waker(waker.clone());
+            s.escp.set_waker(waker.clone());
             s.proof.set_waker(waker.clone());
             s.waker = Some(waker.clone());
             if !headless() {
                 update::allow_network();
                 s.launch_update_check();
+                // The added Epsons' states and ink, once at start.
+                s.escp_refresh_status();
                 project::spawn_ticker(waker);
                 // The printer service: only with the printer tools on (and
                 // after a first launch's question is answered).

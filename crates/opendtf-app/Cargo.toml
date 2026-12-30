@@ -38,6 +38,12 @@ sha2 = "0.10"
 # Scheduled maintenance: the local clock and time zone (1:00 AM is local,
 # across daylight saving changes). MIT/Apache-2.0.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# OpenDTF's own HTTPS (the update check and downloads, and printer status
+# over IPP-over-TLS): rustls with the ring provider (no cmake or C++
+# toolchain needed), and the Mozilla root certificates bundled
+# (Apache-2.0/ISC/MIT; webpki-roots: CDLA-Permissive-2.0).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
 
 [features]
 # Live hot-patching of src/view.rs under `rune dev`.

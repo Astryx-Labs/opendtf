@@ -382,9 +382,63 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: dist/*, if-no-files-found: error }
 
+  # This build's own updater, before anything is published: the update
+  # check against GitHub's real releases API (verified TLS), then the newest
+  # published stable release's package for this system downloaded through
+  # the real redirect chain and verified with this build's key (signed
+  # checksum list, checksum; on macOS the unpacked bundle), exactly as an
+  # automatic update would, without installing anything. A broken updater
+  # (TLS, redirects, verification) fails here, so it can't ship or become
+  # Latest. Needs no secrets.
+  updater-self-test:
+    name: updater self-test (${{ matrix.os }})
+    needs: [version, macos, linux, windows]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows, runner: windows-latest, artifact: windows }
+          - { os: macos, runner: macos-26-intel, artifact: macos }
+          - { os: linux-x86_64, runner: ubuntu-22.04, artifact: linux-x86_64 }
+          - { os: linux-aarch64, runner: ubuntu-22.04-arm, artifact: linux-aarch64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: "${{ matrix.artifact }}", path: built }
+      - name: run this build's updater (Windows; no install)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'selftest'
+          $zip = Get-ChildItem built -Filter '*-windows-x86_64.zip' | Select-Object -First 1
+          Expand-Archive $zip.FullName -DestinationPath $work
+          $exe = Get-ChildItem $work -Recurse -Filter 'OpenDTF.exe' | Select-Object -First 1
+          $report = Join-Path $env:RUNNER_TEMP 'selftest.txt'
+          # The release build has no console: the result goes to $report.
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--self-test-update', "`"$report`"" -Wait -PassThru
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0) { throw "update self-test exited $($p.ExitCode)" }
+      - name: run this build's updater (macOS / Linux; no install)
+        if: matrix.os != 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/selftest"; mkdir -p "$work"
+          case "${{ matrix.os }}" in
+            macos)
+              ditto -x -k built/*-macos-universal.zip "$work"
+              bin="$work/OpenDTF.app/Contents/MacOS/opendtf-app" ;;
+            linux-*)
+              sudo apt-get update -q && sudo apt-get install -y -q libudev1 libxkbcommon0 libwayland-client0
+              tar -xzf built/opendtf-*-linux-*.tar.gz -C "$work"
+              bin=$(find "$work" -path '*/bin/opendtf-app' | head -1) ;;
+          esac
+          "$bin" --self-test-update "$RUNNER_TEMP/selftest.txt"
+
   publish:
     name: publish release
-    needs: [version, macos, linux, windows]
+    needs: [version, macos, linux, windows, updater-self-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write

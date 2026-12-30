@@ -150,6 +150,11 @@ pub struct JobInfo {
     /// reprints of a sheet share one); `None` = its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub files: Option<JobId>,
+    /// The printer it prints on (the sheet's when it was added): `None` the
+    /// M1630, `escp:<id>` a printer on OpenDTF's driver, else a printer on
+    /// this computer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub printer: Option<String>,
 }
 
 impl Default for JobInfo {
@@ -164,6 +169,7 @@ impl Default for JobInfo {
             print: Print::default(),
             est: Est::default(),
             files: None,
+            printer: None,
         }
     }
 }
@@ -205,6 +211,9 @@ pub struct QueueJob {
     pub thumb: Option<Pixels>,
     /// Pause before each job: the user said "Start" for this one.
     pub released: bool,
+    /// A job for another printer than the M1630: its artwork, frozen
+    /// (`None` once loaded from disk: made again from the snapshot).
+    pub art: Option<crate::export::SheetArtwork>,
 }
 
 // ── history ────────────────────────────────────────────────────────────
@@ -393,6 +402,8 @@ pub struct Ui {
     /// "Add copies…": the dialog is open and its field.
     pub copies_open: bool,
     pub copies_field: NumberFieldState,
+    /// Print sheet ▾ → "Print on another printer ›" is open.
+    pub other_open: bool,
 }
 
 impl Default for Ui {
@@ -409,6 +420,7 @@ impl Default for Ui {
             drag: None,
             copies_open: false,
             copies_field: NumberFieldState::new(Some(2.0)),
+            other_open: false,
         }
     }
 }
@@ -1092,6 +1104,7 @@ impl Queue {
                     info,
                     input: None,
                     released: false,
+                    art: None,
                 })
                 .collect();
         }
@@ -1682,6 +1695,7 @@ impl State {
             print: self.print,
             est,
             files: None,
+            printer: self.sheet_printer.clone(),
         };
         let thumb = sheet_thumb(self);
         if let Some(dir) = self.jobs.dir.clone() {
@@ -1694,11 +1708,21 @@ impl State {
                 sheet: (Queue::snapshot_path(&dir, id), Box::new(sheet)),
             });
         }
+        // Another printer: no film or passes; its artwork as it sits.
+        let desktop = self.sheet_printer.is_some();
+        let mut info = info;
+        if desktop {
+            info.est = Est {
+                cost: info.est.cost,
+                ..Est::default()
+            };
+        }
         QueueJob {
             info,
             input: Some(Arc::new(input)),
             thumb: Some(pixels(thumb)),
             released: false,
+            art: desktop.then(|| self.system_print_artwork()).flatten(),
         }
     }
 
@@ -1762,12 +1786,18 @@ impl State {
     /// Print sheet ▾ → Add to queue (⇧⌘P).
     pub fn add_to_queue(&mut self) {
         self.jobs.ui.add_menu = false;
-        if self.refuse_printer_off() || self.items.is_empty() {
+        if self.items.is_empty() {
             return;
         }
-        if let Some(msg) = self.fit_problem() {
-            self.message = Some(msg);
-            return;
+        // The M1630's checks; other printers check their own page.
+        if self.sheet_printer.is_none() {
+            if self.refuse_printer_off() {
+                return;
+            }
+            if let Some(msg) = self.fit_problem() {
+                self.message = Some(msg);
+                return;
+            }
         }
         let job = self.snapshot_job();
         let id = job.info.id;
@@ -1944,7 +1974,10 @@ impl State {
             }
             self.jobs.save();
         }
-        let free = self.printer_free_for_queue();
+        let free = match self.jobs.next_job().map(|j| j.info.printer.clone()) {
+            Some(Some(p)) => self.desktop_free_for_queue(&p),
+            _ => self.printer_free_for_queue(),
+        };
         match self.jobs.next(free) {
             Next::Start(id) => {
                 self.start_queue_job(id);
@@ -1967,6 +2000,10 @@ impl State {
         let Some(job) = self.jobs.job(id).cloned() else {
             return;
         };
+        if let Some(p) = job.info.printer.clone() {
+            self.start_desktop_job(id, &p, job.art.clone());
+            return;
+        }
         let input = match job.input.clone() {
             Some(i) => Ok(i),
             None => self.input_from_snapshot(id).map(Arc::new),
@@ -1990,6 +2027,114 @@ impl State {
             ((*input).clone(), cut, gap),
             |(input, cut, gap): (JobInput, bool, f64)| input.prepare(cut, gap),
         );
+    }
+
+    /// The queue may send to printer `key` (not the M1630) now: nothing
+    /// else prints or is asked, no dialog, the printer is added and can be
+    /// reached.
+    pub fn desktop_free_for_queue(&self, key: &str) -> bool {
+        let reachable = match key.strip_prefix(crate::escp_ui::SHEET_PREFIX) {
+            Some(id) => {
+                self.escp_printer(id).is_some()
+                    && !self.escp_status(id).state.unreachable()
+                    && !self.escp.sending
+            }
+            None => self.sys_printers().iter().any(|p| p.name == key) && !self.sys.sending,
+        };
+        reachable
+            && self.idle()
+            && self.jobs.active.is_none()
+            && self.print_now.is_none()
+            && !self.modal_open()
+    }
+
+    /// Start a queued job on a printer other than the M1630: plan its page
+    /// and send it (an Epson) or hand it to the computer's printing.
+    fn start_desktop_job(
+        &mut self,
+        id: JobId,
+        key: &str,
+        art: Option<crate::export::SheetArtwork>,
+    ) {
+        self.jobs.begin(id, false);
+        let art = match art {
+            Some(a) => Ok(a),
+            None => self.art_from_snapshot(id),
+        };
+        let art = match art {
+            Ok(a) => a,
+            Err(e) => {
+                let ended = self.jobs.fail_start(&e);
+                self.after_end(&ended);
+                self.jobs.save();
+                return;
+            }
+        };
+        if let Some(a) = self.jobs.active.as_mut() {
+            a.printing = true;
+        }
+        self.banner = None;
+        let r = match key.strip_prefix(crate::escp_ui::SHEET_PREFIX) {
+            Some(pid) => self.escp_queue_send(pid, art),
+            None => self.sys_queue_send(key, art),
+        };
+        if let Err(e) = r {
+            self.queue_desktop_ended(Err(e));
+        }
+    }
+
+    /// A desktop job's artwork from its snapshot file.
+    fn art_from_snapshot(&self, id: JobId) -> Result<crate::export::SheetArtwork, String> {
+        let dir = self
+            .jobs
+            .dir
+            .clone()
+            .ok_or_else(|| "This job's sheet wasn't saved.".to_string())?;
+        let files = self.jobs.job(id).map_or(id, |j| j.info.files_id());
+        self.jobs.flush();
+        let f = project::read(&Queue::snapshot_path(&dir, files))?;
+        let t = project::scratch_state(f)?;
+        t.system_print_artwork()
+            .ok_or_else(|| "This job's sheet is empty.".to_string())
+    }
+
+    /// A queued job on another printer ended: sent (or handed to the
+    /// computer), stopped, or failed. Stopped and failed stop the queue.
+    pub(crate) fn queue_desktop_ended(&mut self, r: Result<(String, bool), String>) {
+        let Some(a) = self.jobs.active else {
+            match r {
+                Ok((m, _)) => self.message = Some(m),
+                Err(e) => {
+                    self.banner_title = "Printing didn't start".into();
+                    self.banner = Some(e);
+                }
+            }
+            return;
+        };
+        let secs = ((now_ms() - a.started) as f64 / 1000.0).max(0.0);
+        let (outcome, reason) = match &r {
+            Ok((_, false)) => (Outcome::Printed, String::new()),
+            Ok((_, true)) => (
+                Outcome::Canceled { done: 0, total: 1 },
+                "You stopped the job: the page was ended and ejects. Nothing else in the \
+                 queue will start until you choose."
+                    .to_string(),
+            ),
+            Err(e) => (
+                Outcome::Failed {
+                    done: 0,
+                    total: 1,
+                    reason: e.clone(),
+                },
+                format!("{e} Nothing else in the queue will start until you choose."),
+            ),
+        };
+        if let Ok((m, _)) = &r {
+            self.message = Some(m.clone());
+        }
+        let ended = self.jobs.end(outcome, secs, 0.0, &reason);
+        self.after_end(&ended);
+        self.jobs.save();
     }
 
     /// The print input of a job loaded from disk, from its snapshot file.
@@ -2175,6 +2320,7 @@ impl State {
             input: e.input.clone(),
             thumb: e.thumb.clone(),
             released: false,
+            art: None,
         });
         self.toast(format!(
             "“{name}” added to the queue: job {n} of {}.",
@@ -2272,6 +2418,7 @@ mod tests {
             input: None,
             thumb: None,
             released: false,
+            art: None,
         }
     }
 

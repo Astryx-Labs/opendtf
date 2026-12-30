@@ -5,6 +5,7 @@
 
 pub mod control;
 pub mod cutter;
+pub mod escp;
 pub mod jog;
 pub mod keys;
 pub mod maint;

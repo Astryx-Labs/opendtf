@@ -23,6 +23,7 @@
 #   -Vid 04B4        USB vendor ID of the printer (default 04B4, the M1630 board)
 #   -ProductId 00F1  USB product ID, to tell several devices apart (optional)
 #   -Interface \\.\USBPcap2   use this USBPcap root hub instead of finding it
+#   -Address 40      the printer's USB address on that hub (with -Interface)
 #   -OutDir <folder> where the zip goes (default: your Desktop)
 #   -SelfTest        check the parsing code and exit (needs no USBPcap)
 #
@@ -33,17 +34,16 @@ param(
     [string]$Vid = '04B4',
     [string]$ProductId = '',
     [string]$Interface = '',
+    [int]$Address = 0,
     [string]$OutDir = '',
     [switch]$SelfTest
 )
 
 $ErrorActionPreference = 'Stop'
-$ScriptVersion = '1.0'
+$ScriptVersion = '1.1'
 $ScriptUrl = 'https://github.com/Astryx-Labs/opendtf/raw/main/tools/capture/opendtf-capture.ps1'
-$UsbPcapCmd = Join-Path $env:ProgramFiles 'USBPcap\USBPcapCMD.exe'
-if (-not $UsbPcapCmd -or $UsbPcapCmd -eq 'USBPcap\USBPcapCMD.exe') {
-    $UsbPcapCmd = 'C:\Program Files\USBPcap\USBPcapCMD.exe'
-}
+# (A string join, not Join-Path, so -SelfTest also runs where there is no C:.)
+$UsbPcapCmd = if ($env:ProgramFiles) { "$($env:ProgramFiles)\USBPcap\USBPcapCMD.exe" } else { 'C:\Program Files\USBPcap\USBPcapCMD.exe' }
 
 # ---- parsing USBPcapCMD's extcap output (pure functions, self-tested) ------
 
@@ -83,6 +83,66 @@ function Get-ExtcapNames([string[]]$Lines) {
     foreach ($l in $Lines) {
         if ($l -match '^value \{arg=99\}\{value=[^}]*\}\{display=([^}]*)\}') {
             $out += ($Matches[1] -replace '^\[\d+\] ', '').Trim()
+        }
+    }
+    , $out
+}
+
+# Every device on a hub with the names of its functions (the disabled
+# `{parent=N}` lines), so a composite device can be told apart by what it
+# contains, not by its generic name.
+function ConvertFrom-ExtcapTree([string[]]$Lines) {
+    $devs = [ordered]@{}
+    foreach ($l in $Lines) {
+        if ($l -match '^value \{arg=99\}\{value=(\d+)\}\{display=\[\d+\] ([^}]*)\}\{enabled=true\}') {
+            $devs[[string]$Matches[1]] = [pscustomobject]@{ Address = [int]$Matches[1]; Name = $Matches[2].Trim(); Children = @() }
+        } elseif ($l -match '^value \{arg=99\}\{value=\d+_\d+\}\{display=([^}]*)\}\{enabled=false\}\{parent=(\d+)') {
+            $d = $devs[[string]$Matches[2]]
+            if ($d) { $d.Children += ($Matches[1] -replace '^\[\d+\] ', '').Trim() }
+        }
+    }
+    , @($devs.Values)
+}
+
+# Pick the printer among the hubs' devices. `$Names` are the printer's own
+# names from Windows: the device found by VID/PID and its interface functions
+# (USB\VID_xxxx&PID_yyyy&MI_nn). A device matches by its name and by every
+# function name it shares with the printer; a generic name such as "USB
+# Composite Device" alone never picks a device when another one on the hubs
+# has the same name. Returns the one best match, or $null (ask the user).
+function Select-PrinterDevice($Candidates, [string[]]$Names) {
+    $scored = @()
+    foreach ($c in $Candidates) {
+        $own = [int]($Names -contains $c.Name)
+        $kids = @($c.Children | Where-Object { $Names -contains $_ }).Count
+        if ($own -or $kids) { $scored += [pscustomobject]@{ C = $c; Own = $own; Kids = $kids } }
+    }
+    if ($scored.Count -eq 0) { return $null }
+    $best = ($scored | Measure-Object -Property Kids -Maximum).Maximum
+    $top = @($scored | Where-Object { $_.Kids -eq $best })
+    if ($best -eq 0) {
+        # By name alone: only when that name is on one device.
+        $same = @($Candidates | Where-Object { $_.Name -eq $top[0].C.Name })
+        if ($top.Count -eq 1 -and $same.Count -eq 1) { return $top[0].C }
+        return $null
+    }
+    if ($top.Count -eq 1) { return $top[0].C }
+    $null
+}
+
+# The USBPcap root hubs. `--extcap-interfaces` is read through a process with
+# its output redirected (in an elevated window it printed nothing through
+# `&`, 2026-12-29); if it still lists none, \\.\USBPcap1..16 are probed with
+# `--extcap-config`, which names the devices of each hub that exists.
+function Get-UsbPcapHubs([scriptblock]$Run) {
+    $hubs = ConvertFrom-ExtcapInterfaces (& $Run @('--extcap-interfaces'))
+    if ($hubs.Count -gt 0) { return , $hubs }
+    $out = @()
+    for ($n = 1; $n -le 16; $n++) {
+        $v = "\\.\USBPcap$n"
+        $lines = & $Run @('--extcap-config', '--extcap-interface', $v)
+        if (@($lines | Where-Object { $_ -match '^arg \{number=99\}' }).Count -gt 0) {
+            $out += [pscustomobject]@{ Value = $v; Display = "USBPcap$n" }
         }
     }
     , $out
@@ -135,6 +195,34 @@ function Invoke-SelfTest {
     Check ($devs[1].Address -eq 6 -and $devs[1].Name -eq 'OpenDTF M1630') 'device address and name'
     $names = Get-ExtcapNames $cfg
     Check ($names.Count -eq 3 -and $names[1] -eq 'HID Keyboard Device') 'all names on the hub'
+    # Two composite devices with the same name: only the one whose function
+    # is the printer's is picked; the name alone is ambiguous.
+    $tree = ConvertFrom-ExtcapTree @(
+        'value {arg=99}{value=3}{display=[3] USB Composite Device}{enabled=true}',
+        'value {arg=99}{value=3_1}{display=HID Keyboard Device}{enabled=false}{parent=3}',
+        'value {arg=99}{value=40}{display=[40] USB Composite Device}{enabled=true}',
+        'value {arg=99}{value=40_1}{display=EPSON ET-2800 Series}{enabled=false}{parent=40}',
+        'value {arg=99}{value=40_2}{display=USB Printing Support}{enabled=false}{parent=40}')
+    Check ($tree.Count -eq 2 -and $tree[1].Children.Count -eq 2) 'device tree with functions'
+    $pick = Select-PrinterDevice $tree @('USB Composite Device', 'EPSON ET-2800 Series', 'USB Printing Support')
+    Check ($pick -and $pick.Address -eq 40) 'composite printer picked by its functions'
+    $pick = Select-PrinterDevice $tree @('USB Composite Device')
+    Check ($null -eq $pick) 'a generic name alone is ambiguous'
+    $one = ConvertFrom-ExtcapTree @('value {arg=99}{value=6}{display=[6] OpenDTF M1630}{enabled=true}',
+        'value {arg=99}{value=3}{display=[3] USB Composite Device}{enabled=true}')
+    $pick = Select-PrinterDevice $one @('OpenDTF M1630')
+    Check ($pick -and $pick.Address -eq 6) 'a unique name still matches'
+    # Hubs: an empty --extcap-interfaces falls back to probing.
+    $fake = {
+        param($a)
+        if ($a[0] -eq '--extcap-interfaces') { return @() }
+        if ($a[2] -eq '\\.\USBPcap2') { return @('arg {number=99}{call=--devices}{display=Attached USB Devices}{type=multicheck}') }
+        @()
+    }
+    $hubs = Get-UsbPcapHubs $fake
+    Check ($hubs.Count -eq 1 -and $hubs[0].Value -eq '\\.\USBPcap2') 'hubs found by probing when the list is empty'
+    $fake2 = { param($a) if ($a[0] -eq '--extcap-interfaces') { @('interface {value=\\.\USBPcap1}{display=USBPcap1}') } else { @() } }
+    Check ((Get-UsbPcapHubs $fake2).Count -eq 1) 'hubs from the list when it has them'
     # A pcap with one whole record and a cut-off second one.
     $tmp = [IO.Path]::GetTempFileName()
     try {
@@ -181,6 +269,7 @@ if (-not (Test-Admin)) {
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', "`"$self`"", '-Vid', $Vid)
     if ($ProductId) { $argList += @('-ProductId', $ProductId) }
     if ($Interface) { $argList += @('-Interface', "`"$Interface`"") }
+    if ($Address -gt 0) { $argList += @('-Address', $Address) }
     if ($OutDir) { $argList += @('-OutDir', "`"$OutDir`"") }
     Start-Process powershell.exe -Verb RunAs -ArgumentList $argList
     return
@@ -229,25 +318,60 @@ $printerName = $printerPnp[0].FriendlyName
 Say ''
 Say "Printer found: $printerName ($($printerPnp[0].InstanceId))"
 
+# USBPcapCMD's output, read through a process (see Get-UsbPcapHubs).
+$runUsbPcap = {
+    param([string[]]$a)
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $UsbPcapCmd
+    $psi.Arguments = ($a | ForEach-Object { if ($_ -match ' ') { "`"$_`"" } else { $_ } }) -join ' '
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    try {
+        $pr = [Diagnostics.Process]::Start($psi)
+        $text = $pr.StandardOutput.ReadToEnd()
+        $pr.WaitForExit(10000) | Out-Null
+        @($text -split "`r?`n" | Where-Object { $_ })
+    } catch { @() }
+}
+
+# The printer's names in Windows: the device and its interface functions
+# (same VID/PID, &MI_nn), to recognize it on the hub.
+$printerNames = @()
+foreach ($p in $printerPnp) {
+    if ($p.FriendlyName) { $printerNames += $p.FriendlyName }
+    $base = ($p.InstanceId -split '\\')[1]
+    if ($base) {
+        $printerNames += @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+            Where-Object { $_.InstanceId -like "USB\$base&MI_*" -and $_.FriendlyName } |
+            ForEach-Object { $_.FriendlyName })
+    }
+}
+$printerNames = @($printerNames | Select-Object -Unique)
+
 # Which USBPcap root hub has it, and its USB address there.
-$hubs = ConvertFrom-ExtcapInterfaces (& $UsbPcapCmd --extcap-interfaces 2>$null)
+$hubs = Get-UsbPcapHubs $runUsbPcap
 if ($hubs.Count -eq 0) {
     Say 'USBPcap lists no USB hubs. Restart Windows after installing USBPcap, then try again.'
+    Say "(Or name the hub and address yourself: -Interface \\.\USBPcap1 -Address 40.)"
     return
 }
 $choice = $null
 $hubDevices = @{}
+$candidates = @()
 foreach ($h in $hubs) {
-    $lines = & $UsbPcapCmd --extcap-config --extcap-interface $h.Value 2>$null
+    $lines = & $runUsbPcap @('--extcap-config', '--extcap-interface', $h.Value)
     $hubDevices[$h.Value] = $lines
     if ($Interface -and $h.Value -ne $Interface) { continue }
-    foreach ($d in (ConvertFrom-ExtcapConfig $lines)) {
-        foreach ($p in $printerPnp) {
-            if ($d.Name -and $p.FriendlyName -and $d.Name -eq $p.FriendlyName) {
-                $choice = [pscustomobject]@{ Hub = $h.Value; Address = $d.Address; Name = $d.Name }
-            }
-        }
+    foreach ($d in (ConvertFrom-ExtcapTree $lines)) {
+        $candidates += [pscustomobject]@{ Hub = $h.Value; Address = $d.Address; Name = $d.Name; Children = $d.Children }
     }
+}
+if ($Interface -and $Address -gt 0) {
+    $choice = [pscustomobject]@{ Hub = $Interface; Address = $Address; Name = $printerName }
+} else {
+    $choice = Select-PrinterDevice $candidates $printerNames
 }
 if (-not $choice) {
     Say ''

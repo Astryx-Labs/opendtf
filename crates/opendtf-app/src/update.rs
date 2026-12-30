@@ -5,10 +5,9 @@
 //!
 //! The request is a plain `GET` of the repository's release list with
 //! `User-Agent: OpenDTF/<version>`; nothing else is sent. It runs on a
-//! background thread through the system's `curl` (built into macOS, Windows 10
-//! 1803+ and almost every Linux desktop), so OpenDTF needs no TLS stack of its
-//! own and uses the system's certificates and proxy settings. Any failure
-//! (offline, no curl, rate limit) is silent.
+//! background thread over OpenDTF's own HTTPS (`https.rs`: rustls, the
+//! bundled Mozilla root certificates), the same on every system, with no
+//! other program needed. Any failure (offline, rate limit) is silent.
 //!
 //! Channels: a release candidate is offered newer release candidates and
 //! stable releases; a stable release only stable ones. Development builds
@@ -372,77 +371,87 @@ fn finish(status: Status) {
     }
 }
 
-/// GitHub's release list, through the system's curl.
-fn fetch() -> Result<String, String> {
+/// GitHub's release list, over OpenDTF's own HTTPS (certificates checked
+/// against the bundled Mozilla roots). A redirect is followed only to
+/// another https URL on GitHub's API host.
+pub(crate) fn fetch() -> Result<String, String> {
     if !NETWORK.load(Ordering::Relaxed) {
         return Err("network checks are off here".into());
     }
-    let mut c = std::process::Command::new(curl());
-    c.args([
-        "--fail",
-        "--silent",
-        "--show-error",
-        "--location",
-        "--proto",
-        "=https",
-        "--proto-redir",
-        "=https",
-        "--max-time",
-        &TIMEOUT_SECS.to_string(),
-        "--connect-timeout",
-        "5",
-        "--max-filesize",
-        &MAX_REPLY.to_string(),
-        "-H",
-        "Accept: application/vnd.github+json",
-        "-H",
-        "X-GitHub-Api-Version: 2022-11-28",
-        "-A",
-        &format!("OpenDTF/{}", opendtf_protocol::version::display()),
-        RELEASES_URL,
-    ])
-    .stdin(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        c.creation_flags(CREATE_NO_WINDOW);
+    let agent = format!("OpenDTF/{}", opendtf_protocol::version::display());
+    let lim = crate::https::Limits {
+        connect: Duration::from_secs(5),
+        total: Duration::from_secs(u64::from(TIMEOUT_SECS)),
+        max_body: MAX_REPLY as u64,
+        cancel: None,
+    };
+    let mut url = RELEASES_URL.to_string();
+    for _ in 0..3 {
+        let mut body = Vec::new();
+        let r = crate::https::get(
+            &url,
+            &[
+                ("Accept", "application/vnd.github+json"),
+                ("X-GitHub-Api-Version", "2022-11-28"),
+                ("User-Agent", &agent),
+            ],
+            &lim,
+            &mut |b| {
+                body.extend_from_slice(b);
+                Ok(())
+            },
+        )?;
+        match r.status {
+            200 => return String::from_utf8(body).map_err(|e| e.to_string()),
+            301 | 302 | 303 | 307 | 308 => {
+                let next = r.header("location").unwrap_or("").to_string();
+                if crate::updater::https_host(&next) != Some("api.github.com") {
+                    return Err("GitHub redirected the check somewhere else".into());
+                }
+                url = next;
+            }
+            c => return Err(format!("GitHub answered {c}")),
+        }
     }
-    let out = c.output().map_err(|e| format!("couldn't run curl ({e})"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let err = err.trim().trim_start_matches("curl: ");
-        return Err(if err.is_empty() {
-            "GitHub didn't answer".into()
-        } else {
-            err.chars().take(160).collect()
-        });
-    }
-    String::from_utf8(out.stdout).map_err(|e| e.to_string())
-}
-
-/// curl by full path where the system ships it, so `PATH` can't substitute
-/// another program.
-pub fn curl() -> std::path::PathBuf {
-    if cfg!(windows) {
-        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        std::path::PathBuf::from(root)
-            .join("System32")
-            .join("curl.exe")
-    } else if cfg!(target_os = "macos") {
-        "/usr/bin/curl".into()
-    } else {
-        ["/usr/bin/curl", "/bin/curl", "/usr/local/bin/curl"]
-            .iter()
-            .map(std::path::PathBuf::from)
-            .find(|p| p.is_file())
-            .unwrap_or_else(|| "curl".into())
-    }
+    Err("too many redirects".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The real check and a real release file over OpenDTF's HTTPS
+    /// (certificates verified; GitHub's redirect to its asset host
+    /// followed one checked hop at a time). Network: run by hand with
+    /// `cargo test -- --ignored real_github`.
+    #[test]
+    #[ignore]
+    fn real_github_check_and_download() {
+        NETWORK.store(true, Ordering::Relaxed);
+        let list = fetch().unwrap();
+        assert!(
+            list.contains("tag_name"),
+            "{}",
+            &list[..list.len().min(200)]
+        );
+        let tag = list
+            .split("\"tag_name\":\"")
+            .nth(1)
+            .and_then(|t| t.split('"').next())
+            .unwrap()
+            .to_string();
+        let url = format!("{}{tag}/SHA256SUMS.txt", crate::updater::DOWNLOAD_PREFIX);
+        let dest = std::env::temp_dir().join(format!("opendtf-real-sums-{}", std::process::id()));
+        let f = crate::updater::HttpsFetch {
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        use crate::updater::Fetch;
+        f.fetch(&url, &dest, 1 << 20, &mut |_| {}).unwrap();
+        let t = std::fs::read_to_string(&dest).unwrap();
+        std::fs::remove_file(&dest).ok();
+        eprintln!("{tag}: {} bytes of sums", t.len());
+        assert!(t.len() > 64);
+    }
 
     fn v(s: &str) -> Version {
         Version::parse(s).unwrap()

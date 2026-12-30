@@ -206,6 +206,8 @@ pub struct SysUi {
     pub select: Option<&'static str>,
     /// A job is being sent.
     pub sending: bool,
+    /// The send is a queued job's (its end goes to the queue).
+    pub queued: bool,
     list_job: Latest<Result<Vec<SystemPrinter>, String>>,
     plan_job: Latest<Planned>,
     send_job: Latest<Result<Sent, String>>,
@@ -493,7 +495,8 @@ impl State {
     /// Printer tools off, a system printer added: Print sheet prints on
     /// the system printers only.
     pub fn desktop_print_only(&self) -> bool {
-        !self.printer_tools() && !self.sys_printers().is_empty()
+        !self.printer_tools()
+            && (!self.sys_printers().is_empty() || !self.escp_printers().is_empty())
     }
 
     /// The added printer this sheet prints on, if it's not the M1630.
@@ -566,21 +569,59 @@ impl State {
     /// The Printer row: 0 is the M1630, then each added printer.
     pub fn choose_sheet_printer(&mut self, i: usize) {
         self.sys.select = None;
-        let want = i
-            .checked_sub(1)
-            .and_then(|j| self.sys_printers().get(j))
-            .map(|p| p.name.clone());
-        if want == self.sheet_printer && (want.is_none() == self.sys.dialog.is_none()) {
+        self.escp.select = None;
+        // 0 the M1630, then the other printers as the picker lists them
+        // (OpenDTF's driver, then the computer's).
+        let want = match i {
+            0 => None,
+            i => {
+                let others: Vec<Option<String>> = self
+                    .printer_entries()
+                    .into_iter()
+                    .map(|e| e.key)
+                    .filter(Option::is_some)
+                    .collect();
+                match others.get(i - 1) {
+                    Some(k) => k.clone(),
+                    None => return,
+                }
+            }
+        };
+        self.choose_sheet_printer_key(want);
+    }
+
+    /// The Print dialog's Printer choice: that printer's dialog for the
+    /// sheet (a one-off print stays one).
+    pub fn choose_sheet_printer_key(&mut self, want: Option<String>) {
+        self.sys.select = None;
+        self.escp.select = None;
+        let escp = want
+            .as_deref()
+            .is_some_and(|w| w.starts_with(crate::escp_ui::SHEET_PREFIX));
+        let shown = match (&want, escp) {
+            (None, _) => self.sys.dialog.is_none() && self.escp.dialog.is_none(),
+            (Some(_), true) => self.escp.dialog.is_some(),
+            (Some(_), false) => self.sys.dialog.is_some(),
+        };
+        if want == self.sheet_printer && shown {
             return;
         }
         self.sheet_printer = want;
         self.refresh_roll();
+        if self.one_off_from.is_none() {
+            self.sync_paper_media();
+        }
+        self.close_sys_print();
+        self.close_escp_print();
         if self.sheet_printer.is_some() {
             // Leave the M1630's preparation, if it was running.
             self.cancel_print();
-            self.open_sys_print();
+            if escp {
+                self.open_escp_print();
+            } else {
+                self.open_sys_print();
+            }
         } else {
-            self.close_sys_print();
             self.request_print();
         }
     }
@@ -681,6 +722,37 @@ impl State {
         self.start_send(input);
     }
 
+    /// A queued job for printer `name` on this computer: its artwork on its
+    /// paper with its settings, as Print would send it.
+    pub(crate) fn sys_queue_send(
+        &mut self,
+        name: &str,
+        art: crate::export::SheetArtwork,
+    ) -> Result<(), String> {
+        let p = self
+            .sys_printers()
+            .iter()
+            .find(|p| p.name == name)
+            .cloned()
+            .ok_or_else(|| format!("{name} isn't added any more."))?;
+        let input = SendInput {
+            shown: p.display_name().to_string(),
+            content: Content::Sheet(Some(art)),
+            setup: p.setup(p.paper()),
+            job: os::Job {
+                printer: p.name.clone(),
+                title: self.system_print_title(),
+                copies: 1,
+                driver: p.driver_settings(),
+            },
+            how: os::Send::Print,
+        };
+        self.sys.queued = true;
+        self.message = Some(format!("Sending the queued sheet to {}…", p.display_name()));
+        self.start_send(input);
+        Ok(())
+    }
+
     /// Print a size test on added printer `i`: the 100 mm square, on its
     /// paper with its margins and mirror, through the same path as Print.
     pub fn sys_size_test(&mut self, i: usize) {
@@ -732,6 +804,25 @@ impl State {
     /// the queue.
     fn sys_sent(&mut self, r: Result<Sent, String>) {
         self.sys.sending = false;
+        if std::mem::take(&mut self.sys.queued) {
+            let r2 = r
+                .as_ref()
+                .map(|s| (s.message.clone(), false))
+                .map_err(Clone::clone);
+            self.queue_desktop_ended(r2);
+            if let Ok(sent) = r {
+                self.refresh_sys_printers();
+                if let Some(request) = sent.request
+                    && let Some(w) = self.sys_watcher()
+                {
+                    let _ = w.tx.send(Cmd::Watch {
+                        queue: sent.queue,
+                        request,
+                    });
+                }
+            }
+            return;
+        }
         match r {
             Ok(sent) => {
                 self.message = Some(sent.message);
