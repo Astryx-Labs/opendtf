@@ -5,8 +5,12 @@
 //!
 //! macOS: `caffeinate -i -w <pid>`; Windows: `SetThreadExecutionState` held
 //! by a thread in [`opendtf_win`] (the crate that holds OpenDTF's few Windows
-//! calls, so the app itself has no unsafe code); Linux: `systemd-inhibit
-//! --what=sleep` around a sleeping child.
+//! calls, so the app itself has no unsafe code); Linux: logind's own sleep
+//! inhibitor, `org.freedesktop.login1.Manager.Inhibit("sleep", …,
+//! "block")` over the system bus (rune's D-Bus client, already in the
+//! build), which hands back a file descriptor: held while awake, closed on
+//! drop. elogind offers the same call; without either, it says so once in
+//! the log.
 
 use std::time::{Duration, Instant};
 
@@ -24,8 +28,40 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(30);
 pub struct Awake {
     child: Option<std::process::Child>,
     _win: Option<opendtf_win::StayAwake>,
+    /// Linux: logind's inhibitor lock (released when closed).
+    #[cfg(target_os = "linux")]
+    _lock: Option<std::os::fd::OwnedFd>,
 }
 
+/// Linux: the "keep awake not available" line is logged once.
+#[cfg(target_os = "linux")]
+static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Linux: logind's (or elogind's) sleep inhibitor, as a file descriptor.
+#[cfg(target_os = "linux")]
+fn logind_inhibit() -> Result<std::os::fd::OwnedFd, String> {
+    let bus = rune_dbus::Connection::system_timeout(Duration::from_secs(2))
+        .map_err(|e| format!("no system bus ({e})"))?;
+    if !bus.unix_fd_supported() {
+        return Err("the system bus doesn't pass file descriptors".into());
+    }
+    bus.call::<_, std::os::fd::OwnedFd>(
+        Some("org.freedesktop.login1"),
+        "/org/freedesktop/login1",
+        Some("org.freedesktop.login1.Manager"),
+        "Inhibit",
+        &INHIBIT,
+        Duration::from_secs(5),
+    )
+    .map_err(|e| format!("logind refused ({e})"))
+}
+
+/// The inhibitor request: what, who, why, mode.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub const INHIBIT: (&str, &str, &str, &str) =
+    ("sleep", "OpenDTF", "Scheduled printer maintenance", "block");
+
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn quiet(mut c: std::process::Command) -> Option<std::process::Child> {
     c.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -40,29 +76,41 @@ impl Awake {
             return opendtf_win::StayAwake::hold().map(|w| Awake {
                 child: None,
                 _win: Some(w),
+                #[cfg(target_os = "linux")]
+                _lock: None,
             });
         }
-        let pid = std::process::id().to_string();
-        let child = if cfg!(target_os = "macos") {
+        #[cfg(target_os = "linux")]
+        {
+            match logind_inhibit() {
+                Ok(fd) => {
+                    return Some(Awake {
+                        child: None,
+                        _win: None,
+                        _lock: Some(fd),
+                    });
+                }
+                Err(e) => {
+                    if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        crate::support::info(format!("keep awake not available: {e}"));
+                    }
+                    return None;
+                }
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let pid = std::process::id().to_string();
+            if !cfg!(target_os = "macos") {
+                return None;
+            }
             let mut c = std::process::Command::new("/usr/bin/caffeinate");
             c.args(["-i", "-w", &pid]);
-            quiet(c)
-        } else {
-            let mut c = std::process::Command::new("systemd-inhibit");
-            c.args([
-                "--what=sleep",
-                "--who=OpenDTF",
-                "--why=Scheduled printer maintenance",
-                "--mode=block",
-                "sleep",
-                "86400",
-            ]);
-            quiet(c)
-        }?;
-        Some(Awake {
-            child: Some(child),
-            _win: None,
-        })
+            Some(Awake {
+                child: Some(quiet(c)?),
+                _win: None,
+            })
+        }
     }
 }
 
@@ -71,6 +119,30 @@ impl Drop for Awake {
         if let Some(mut c) = self.child.take() {
             let _ = c.kill();
             let _ = c.wait();
+        }
+    }
+}
+
+/// CI (`--self-test-keep-awake [seconds]`): hold the sleep block for a
+/// few seconds (default 5) and let go, as a schedule window does. Prints
+/// what happened; exit 0 when it held.
+pub fn self_test_cli(args: &[String]) -> i32 {
+    let secs: u64 = args.first().and_then(|a| a.parse().ok()).unwrap_or(5);
+    match Awake::hold() {
+        Some(a) => {
+            println!("keep awake: held for {secs} s");
+            std::thread::sleep(Duration::from_secs(secs));
+            drop(a);
+            println!("keep awake: released");
+            0
+        }
+        None => {
+            #[cfg(target_os = "linux")]
+            if let Err(e) = logind_inhibit() {
+                println!("keep awake: not available: {e}");
+            }
+            println!("keep awake: couldn't hold");
+            1
         }
     }
 }
@@ -206,6 +278,16 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// logind's Inhibit: block sleep, as OpenDTF, with a reason a person
+    /// reads in `systemd-inhibit --list`.
+    #[test]
+    fn the_inhibitor_asks_logind_to_block_sleep() {
+        assert_eq!(INHIBIT.0, "sleep");
+        assert_eq!(INHIBIT.1, "OpenDTF");
+        assert_eq!(INHIBIT.3, "block");
+        assert!(!INHIBIT.2.is_empty());
+    }
 
     /// Windows: holding and releasing the request never hangs.
     #[cfg(windows)]

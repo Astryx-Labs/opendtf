@@ -148,6 +148,55 @@ jobs:
       - run: cargo test
       - run: cargo test -p opendtf-app
 
+  # Windows: OpenDTF's driver helper end to end on a test device (devgen,
+  # from the Windows Driver Kit on the runner image): install from no
+  # driver, restore to a stand-in "previous" driver, this port only with the
+  # class switch, cleanup; no powershell.exe may start
+  # (packaging/windows/ci/driver-e2e.ps1). No printer needed.
+  windows-driver:
+    name: driver helper (Windows, test device)
+    needs: version
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@v2
+        with: { key: windows-driver }
+      - run: cargo build -p opendtf-app
+      # In this Windows PowerShell itself, so the watcher's "no
+      # powershell.exe" means the helper started none.
+      - name: driver helper on a test device
+        shell: powershell
+        run: |
+          & packaging\windows\ci\driver-e2e.ps1 -Exe target\debug\opendtf-app.exe
+          if (-not $?) { exit 1 }
+      - name: driver.log
+        if: always()
+        shell: powershell
+        run: Get-Content "$env:ProgramData\OpenDTF\driver.log" -ErrorAction SilentlyContinue
+
+  # Linux: the desktop app compiled, linted and partly tested on Linux on
+  # every run (default-members leave it out of the test job), then its
+  # keep-awake (logind's inhibitor) and USB-rule ("Set up USB access…")
+  # paths end to end (packaging/linux/ci-e2e.sh).
+  linux-app:
+    name: app on Linux (build, keep awake, USB rule)
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with: { components: clippy }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev libxkbcommon-dev libwayland-dev
+      - uses: Swatinem/rust-cache@v2
+        with: { key: linux-app }
+      - run: cargo clippy -p opendtf-app --all-targets -- -D warnings
+      - run: cargo test -p opendtf-app --bin opendtf-app -- udev keep_awake driver_helper usb_ports
+      - run: cargo build -p opendtf-app
+      - run: packaging/linux/ci-e2e.sh target/debug/opendtf-app
+
   macos:
     name: macOS (universal)
     needs: [version, core, app]
@@ -272,36 +321,6 @@ jobs:
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup -y --no-progress
           }
-      # The printer driver installer: wdi-simple from libwdi (LGPL-3.0, the
-      # library behind Zadig), built unmodified from its release tag with its
-      # own recipe (libwdi's .github/workflows/vs2022.yml).
-      - uses: actions/checkout@v4
-        with:
-          repository: pbatard/libwdi
-          ref: v1.5.1
-          path: libwdi
-          submodules: recursive
-      - name: libwdi support files
-        shell: cmd
-        working-directory: libwdi
-        run: |
-          curl -L https://go.microsoft.com/fwlink/p/?LinkID=253170 -o wdk-redist.msi
-          curl -L https://github.com/mcuee/libusb-win32/releases/download/release_1.4.0.0/libusb-win32-bin-1.4.0.0.zip -o libusb0-redist.zip
-          curl -L https://github.com/mcuee/libusbk/releases/download/V3.1.0.0/libusbK-3.1.0.0-bin.7z -o libusbk-redist.7z
-          msiexec /a wdk-redist.msi /qn TARGETDIR=%CD%\wdk
-          7z x libusb0-redist.zip
-          7z x libusbk-redist.7z
-          del *.zip
-          del *.7z
-          move libusb-win32* libusb0
-          move libusbK* libusbk
-      - uses: microsoft/setup-msbuild@v2
-      - name: build wdi-simple
-        shell: cmd
-        working-directory: libwdi
-        run: |
-          msbuild libwdi.sln /m /p:Configuration=Release,Platform=x64,BuildMacros="WDK_DIR=\"../wdk/Windows Kits/8.0\";LIBUSB0_DIR=\"../libusb0\";LIBUSBK_DIR=\"../libusbk/bin\""
-          certutil -hashfile x64\Release\examples\wdi-simple.exe SHA256
       # Microsoft's DirectX Shader Compiler (dxcompiler.dll, dxil.dll) beside
       # OpenDTF.exe: the UI compiles its DirectX 12 shaders with it instead of
       # the much slower legacy FXC (d3dcompiler_47.dll). Redistributable under
@@ -317,8 +336,6 @@ jobs:
       - run: pwsh packaging/windows/build.ps1
         env:
           OPENDTF_DXC_DIR: ${{ runner.temp }}\dxc
-          OPENDTF_WDI_SIMPLE: ${{ github.workspace }}\libwdi\x64\Release\examples\wdi-simple.exe
-          OPENDTF_LIBWDI_DIR: ${{ github.workspace }}\libwdi
           OPENDTF_RELEASE_TAG: ${{ needs.version.outputs.ref }}
       # The one-line installer, end to end on Windows PowerShell 5.1 (what
       # users have): install from the zip just built, check the app, Start
@@ -338,7 +355,7 @@ jobs:
           if ($LASTEXITCODE) { throw "install.ps1 exited $LASTEXITCODE" }
           $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenDTF'
           $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'OpenDTF'
-          foreach ($p in (Join-Path $dir 'OpenDTF.exe'), (Join-Path $dir 'cli\opendtf.exe'), (Join-Path $dir 'dxcompiler.dll'), (Join-Path $dir 'dxil.dll'), (Join-Path $dir 'uninstall.ps1'), (Join-Path $menu 'OpenDTF.lnk'), $key) {
+          foreach ($p in (Join-Path $dir 'OpenDTF.exe'), (Join-Path $dir 'cli\opendtf.exe'), (Join-Path $dir 'dxcompiler.dll'), (Join-Path $dir 'dxil.dll'), (Join-Path $dir '.opendtf-script-install'), (Join-Path $menu 'OpenDTF.lnk'), $key) {
             if (-not (Test-Path $p)) { throw "missing after install: $p" }
           }
           if ((Get-ItemProperty $key).DisplayVersion -ne '${{ needs.version.outputs.tag }}') { throw 'wrong DisplayVersion' }
@@ -361,18 +378,28 @@ jobs:
           if ($LASTEXITCODE) { throw "install.ps1 (upgrade) exited $LASTEXITCODE" }
           if (Test-Path $first) { throw 'an upgrade wrote first-run.json over existing preferences' }
           Remove-Item -Recurse -Force $settings
-          # The uninstaller install.ps1 writes parses, and with no OpenDTF
-          # driver on the runner (-NoDriver) it skips the switch back cleanly
-          # (restore-vendor-driver.ps1 -Check: nothing to switch back).
-          $errs = $null
-          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $dir 'uninstall.ps1'), [ref]$null, [ref]$errs) | Out-Null
-          if ($errs) { throw "uninstall.ps1: $($errs -join '; ')" }
+          if ((Get-ItemProperty $key).UninstallString -notmatch '--uninstall$') { throw 'the uninstaller is not OpenDTF.exe --uninstall' }
+          # This build's own per-user update, end to end without the network:
+          # the zip just built unpacked next to the install and swapped in by
+          # OpenDTF.exe --update-apply's code (no PowerShell).
+          # (Run from a copy outside the install, as the real update runs.)
+          $applier = Join-Path $env:RUNNER_TEMP 'opendtf-update-apply.exe'
+          Copy-Item (Join-Path $dir 'OpenDTF.exe') $applier
+          $st = Start-Process $applier -ArgumentList '--update-self-test', "`"$($zip.FullName)`"", "`"$dir`"" -Wait -PassThru -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'update-self-test.txt')
+          Get-Content (Join-Path $env:RUNNER_TEMP 'update-self-test.txt')
+          if ($st.ExitCode) { throw "the update self-test exited $($st.ExitCode)" }
+          if ((Get-ItemProperty $key).DisplayVersion -notmatch '^\d') { throw 'the update left no DisplayVersion' }
+          # The driver check (no administrator rights): nothing to switch
+          # back on a runner without OpenDTF's driver.
+          $c = Start-Process (Join-Path $dir 'OpenDTF.exe') -ArgumentList '--driver-helper', 'check' -Wait -PassThru
+          if ($c.ExitCode -ne 0) { throw "--driver-helper check exited $($c.ExitCode) on a runner without OpenDTF's driver" }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'driver\restore-vendor-driver.ps1') -Check
-          if ($LASTEXITCODE -ne 0) { throw "restore-vendor-driver.ps1 -Check exited $LASTEXITCODE on a runner without OpenDTF's driver" }
-          $out = powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'uninstall.ps1') -Quiet | Out-String
-          Write-Host $out
-          if ($out -notmatch 'The printer driver was not changed') { throw 'uninstall.ps1 tried to change the printer driver' }
-          Start-Sleep -Seconds 5
+          if ($LASTEXITCODE -ne 0) { throw "restore-vendor-driver.ps1 -Check exited $LASTEXITCODE" }
+          # The uninstaller (quiet: the same as Settings > Apps without the
+          # questions); its copy in the temp folder removes the folder.
+          $u = Start-Process (Join-Path $dir 'OpenDTF.exe') -ArgumentList '--uninstall', '--quiet' -Wait -PassThru
+          if ($u.ExitCode) { throw "--uninstall exited $($u.ExitCode)" }
+          for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep -Seconds 1 }
           foreach ($p in $dir, $menu, $key) { if (Test-Path $p) { throw "left after uninstall: $p" } }
           Write-Host 'install.ps1: install and uninstall OK'
       - shell: pwsh
@@ -438,7 +465,7 @@ jobs:
 
   publish:
     name: publish release
-    needs: [version, macos, linux, windows, updater-self-test]
+    needs: [version, macos, linux, windows, updater-self-test, windows-driver, linux-app]
     runs-on: ubuntu-latest
     permissions:
       contents: write

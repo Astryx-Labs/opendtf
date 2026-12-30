@@ -472,6 +472,7 @@ mod tests {
                 class: String::new(),
                 location_info: info.into(),
                 location_path: path.into(),
+                driver_inf: String::new(),
             };
         ports_from(&[
             i(
@@ -565,9 +566,9 @@ mod tests {
         assert_eq!(s.port_prompt, None);
     }
 
-    /// Windows (CI's runner, no printer): the driver scripts parse, the
-    /// this-port-only switch stops before asking for administrator rights,
-    /// and the port listing runs.
+    /// Windows (CI's runner, no printer): the driver scripts parse and stop
+    /// before asking for administrator rights without OpenDTF.exe beside
+    /// them, and the port listing runs.
     #[cfg(windows)]
     #[test]
     fn the_windows_port_scripts_parse_and_stop_without_a_printer() {
@@ -606,7 +607,8 @@ mod tests {
                 "{script} has parse errors: {}",
                 String::from_utf8_lossy(&out.stderr)
             );
-            // No printer on the runner: exit 5 before any UAC prompt.
+            // Thin wrappers: OpenDTF.exe isn't next to packaging\: exit 7,
+            // before any UAC prompt.
             let out = std::process::Command::new("powershell.exe")
                 .args([
                     "-NoProfile",
@@ -621,7 +623,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 out.status.code(),
-                Some(5),
+                Some(7),
                 "{script}: {}",
                 String::from_utf8_lossy(&out.stderr)
             );

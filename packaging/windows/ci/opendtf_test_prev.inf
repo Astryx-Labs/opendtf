@@ -1,0 +1,29 @@
+; CI only: a stand-in for the Lancelot driver, for the driver helper
+; end-to-end test on a test device (packaging/windows/ci/driver-e2e.ps1).
+; A null driver (no files, no service) in the "USB" setup class, as the
+; vendor CyUSB3 driver is, matching the M1630 board hardware id. Never
+; shipped.
+
+[Version]
+Signature="$Windows NT$"
+Class=USB
+ClassGuid={36FC9E60-C465-11CF-8056-444553540000}
+Provider=%Prov%
+DriverVer=12/30/2026,1.0.0.0
+CatalogFile=opendtf_test_prev.cat
+PnpLockdown=1
+
+[Manufacturer]
+%Prov%=Models,NTamd64
+
+[Models.NTamd64]
+%Desc%=Prev, USB\VID_04B4&PID_00F1
+
+[Prev.NT]
+
+[Prev.NT.Services]
+AddService=,2
+
+[Strings]
+Prov="OpenDTF CI"
+Desc="OpenDTF CI stand-in driver"

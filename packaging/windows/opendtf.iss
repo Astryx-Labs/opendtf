@@ -2,8 +2,8 @@
 ; Built by packaging/windows/build.ps1, which passes:
 ;   /DAppVersion=<x.y.z>  /DStage=<folder with the files>  /DOutDir=<output folder>
 ; Installs for all users and asks for administrator rights once: Windows
-; needs them to install the printer's USB driver (WinUSB, through libwdi's
-; wdi-simple, the library behind Zadig), which the installer does by default.
+; needs them to set up the printer's USB driver (Windows' own WinUSB, set by
+; OpenDTF.exe --driver-helper), which the installer does by default.
 
 #ifndef AppVersion
   #error AppVersion is required
@@ -44,7 +44,7 @@ WizardStyle=modern
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-#ifexist Stage + "\driver\wdi-simple.exe"
+#ifexist Stage + "\driver\install-driver.ps1"
 ; Checked by default. Unchecked on a new install, OpenDTF starts in design
 ; and export only mode (no printer menus, never opens USB); see [Code].
 ; The two subtasks (radio buttons) say which printer: both use the same
@@ -61,22 +61,21 @@ Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 [Icons]
 Name: "{autoprograms}\OpenDTF"; Filename: "{app}\OpenDTF.exe"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\OpenDTF.ico"
 Name: "{autoprograms}\OpenDTF README"; Filename: "{app}\README.txt"
-#ifexist Stage + "\driver\wdi-simple.exe"
-Name: "{autoprograms}\Install OpenDTF printer driver"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\driver\install-driver.ps1"""; WorkingDir: "{app}\driver"; IconFilename: "{app}\OpenDTF.ico"; Comment: "Install the printer's WinUSB driver (asks for administrator rights)"
-Name: "{autoprograms}\Switch printer back to Lancelot driver"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\driver\restore-vendor-driver.ps1"""; WorkingDir: "{app}\driver"; IconFilename: "{app}\OpenDTF.ico"; Comment: "Give the printer back to the Lancelot driver so Colorbox can print (asks for administrator rights)"
+#ifexist Stage + "\driver\install-driver.ps1"
+Name: "{autoprograms}\Install OpenDTF printer driver"; Filename: "{app}\OpenDTF.exe"; Parameters: "--driver-helper install --message"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\OpenDTF.ico"; Comment: "Install the printer's WinUSB driver (asks for administrator rights)"
+Name: "{autoprograms}\Switch printer back to Lancelot driver"; Filename: "{app}\OpenDTF.exe"; Parameters: "--driver-helper restore --message"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\OpenDTF.ico"; Comment: "Give the printer back to the Lancelot driver so Colorbox can print (asks for administrator rights)"
 #endif
 Name: "{autodesktop}\OpenDTF"; Filename: "{app}\OpenDTF.exe"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\OpenDTF.ico"; Tasks: desktopicon
 
 [Run]
 ; The printer's USB driver: switches a plugged-in printer to WinUSB, also from
 ; the Lancelot driver (Colorbox then can't print until you switch back:
-; OpenDTF Settings > Printer, or the Start menu entry), or pre-installs it
-; for when the printer is connected.
-#ifexist Stage + "\driver\wdi-simple.exe"
+; OpenDTF Settings > Printer, or the Start menu entry); with no printer
+; plugged in it says to plug it in and use Install driver... later.
+#ifexist Stage + "\driver\install-driver.ps1"
 ; OpenDTF's own driver helper (setup is already elevated; no PowerShell): it
 ; stops if Colorbox runs (its driver keeps the printer busy), gives a plugged-in
-; printer Windows' own WinUSB driver (wdi-simple from driver\ when that fails or
-; the printer isn't plugged in), checks that the printer really switched and
+; printer Windows' own WinUSB driver, checks that the printer really switched and
 ; says so in a message. Logged to %ProgramData%\OpenDTF\driver.log.
 Filename: "{app}\OpenDTF.exe"; Parameters: "--driver-helper install --message"; WorkingDir: "{app}"; StatusMsg: "Installing the printer's USB driver..."; Flags: waituntilterminated; Tasks: usbdriver
 #endif
@@ -97,7 +96,7 @@ var
 begin
   if CurStep <> ssPostInstall then
     Exit;
-#ifexist Stage + "\driver\wdi-simple.exe"
+#ifexist Stage + "\driver\install-driver.ps1"
   Dir := ExpandConstant('{userappdata}\OpenDTF');
   if FileExists(Dir + '\preferences.json') then
     Exit;
@@ -117,7 +116,7 @@ begin
 #endif
 end;
 
-#ifexist Stage + "\driver\wdi-simple.exe"
+#ifexist Stage + "\driver\install-driver.ps1"
 // Uninstalling: offer to give the printer back to the Lancelot driver, so
 // Colorbox can print again (Yes is the default, and what a silent uninstall
 // does). Only uninstalling runs this: an update installs over OpenDTF

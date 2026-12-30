@@ -86,7 +86,7 @@
 <p>There is also a regular installer (<code>…-setup.exe</code>) and a portable <code>.zip</code>. In the installer, untick <span class="ui">I print on a Lancelot M1630 or M1630 Pro from this PC: install its USB driver</span> if you only design and export. These two aren't code-signed, so Windows warns the first time: choose <b>Keep</b>, <b>Keep anyway</b>, then <b>More info → Run anyway</b>. The <a href="https://opendtf.dev/docs/windows">Windows guide</a> shows each step.</p>
 
 <h3>Linux</h3>
-<p>Use the <code>.AppImage</code>, the <code>.deb</code> or the tarball. The <code>.deb</code> and the tarball's <code>install.sh</code> set up USB access for the printer.</p>
+<p>Use the <code>.AppImage</code>, the <code>.deb</code> or the tarball. The <code>.deb</code> and the tarball's <code>install.sh</code> set up USB access for the printer. Otherwise <b>Settings → Printers</b> (and the first-run setup) offer <span class="ui">Set up USB access…</span>: your system asks for your password once.</p>
 
 <h2 id="first">First launch and printer start-up</h2>
 <p>The first time, <span class="ui">Set up OpenDTF</span> walks you through four short steps; skip any of them, everything is also in Settings:</p>
@@ -811,7 +811,7 @@
 </ol>
 <p><b>Nothing is sent automatically.</b> Personal details (names, paths, prices) are taken out of the bundle, and your artwork is never in it. GitHub reports are public, so open the ZIP first if you'd like to check.</p>
 <h2>License</h2>
-<p>OpenDTF is free and open source under the GNU Affero General Public License v3 or later (AGPL-3.0-or-later). An additional permission (AGPL section 7) allows combining it with the Microsoft DirectX Shader Compiler that the Windows packages include. The Windows packages also include libwdi's <code>wdi-simple</code> (LGPL-3.0) to install the USB driver, and Microsoft's DirectX Shader Compiler, each under its own license. See <code>NOTICE</code> in the repository and in each package.</p>
+<p>OpenDTF is free and open source under the GNU Affero General Public License v3 or later (AGPL-3.0-or-later). An additional permission (AGPL section 7) allows combining it with the Microsoft DirectX Shader Compiler that the Windows packages include. The Windows packages also include Microsoft's DirectX Shader Compiler, under its own license. See <code>NOTICE</code> in the repository and in each package.</p>
 <p class="small">OpenDTF is not affiliated with Lancelot or any printer manufacturer, dealer, print-head maker or RIP vendor. Product names are used only to describe compatibility.</p>
 
 </body>

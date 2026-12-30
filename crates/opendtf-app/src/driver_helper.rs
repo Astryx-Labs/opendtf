@@ -15,10 +15,8 @@
 //!
 //! - install: the printer's plugged-in instances (one per USB port) get
 //!   Windows' own WinUSB driver ([`opendtf_win::install::bind_inbox_winusb`]).
-//!   If that fails, or the printer isn't plugged in (Windows' own driver can
-//!   only be set on a plugged-in printer), wdi-simple (libwdi) from the
-//!   `driver\` folder makes and installs OpenDTF's own WinUSB package, as
-//!   before; the log says which path ran.
+//!   Windows' own driver can only be set on a plugged-in printer: without
+//!   one, it asks for the printer (exit 4).
 //! - restore: the printer goes back to the Lancelot (Cypress CyUSB3) driver
 //!   from Windows' driver store. Without `--this-port`, also OpenDTF's old
 //!   driver packages are deleted and unplugged ports still set to WinUSB are
@@ -30,9 +28,13 @@
 //! The exit codes are install-driver.ps1's and restore-vendor-driver.ps1's,
 //! so [`crate::driver::outcome_with`] says the same things: install 0 on
 //! OpenDTF's driver, 2 installed but not switched, 3 Colorbox runs, 4
-//! installed with the printer unplugged, 5 `--this-port` without a printer,
-//! 6 an error (its message says which), 8 Windows blocked wdi-simple, a
-//! wdi-simple code otherwise; restore 0 done, 1 not switched, 5 as install.
+//! the printer isn't plugged in, 5 `--this-port` without a printer,
+//! 6 an error (its message says which); restore 0 done, 1 not switched, 5
+//! as install.
+//!
+//! Started without administrator rights (a shortcut, the driver scripts),
+//! install and restore start themselves again elevated (Windows asks) and
+//! hand back that run's exit code.
 //!
 //! The steps are plain Rust over [`Sys`], tested with a fake; [`RealSys`]
 //! makes the Windows calls through `opendtf_win`.
@@ -173,20 +175,6 @@ pub fn read_result(text: &str) -> (Option<i32>, String, Vec<String>) {
     (code, messages, log)
 }
 
-/// How wdi-simple went.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Wdi {
-    /// It ran and exited with this code (0 done; a libwdi error otherwise).
-    Ran(i32),
-    /// It isn't in the `driver\` folder.
-    Missing,
-    /// Windows wouldn't run it (Smart App Control, an application control
-    /// policy, an antivirus).
-    Blocked(String),
-    /// It didn't start for another reason.
-    Failed(String),
-}
-
 /// What the helper does to Windows (the real one in [`RealSys`]).
 pub trait Sys {
     fn instances(&mut self) -> Result<Vec<Instance>, String>;
@@ -201,18 +189,32 @@ pub trait Sys {
     /// The driver store's third-party packages: (`oem12.inf`, original name).
     fn packages(&mut self) -> Vec<(String, String)>;
     fn delete_package(&mut self, oem: &str) -> Result<(), String>;
-    /// wdi-simple: make and install OpenDTF's WinUSB package.
-    fn wdi(&mut self) -> Wdi;
     fn wait_ms(&mut self, ms: u64);
 }
 
 const COLORBOX_BUSY: &str = "Colorbox is running and holds the printer. Close it, then try again.";
 const PLUG_IN_PORT: &str = "Plug the printer into the USB port you want to set, then try again.";
-const STAGED: &str = "OpenDTF's driver is installed. It's used when you plug in the printer.";
+const PLUG_IN: &str = crate::driver::PLUG_IN_THEN_INSTALL;
 
 fn is_winusb(svc: &Option<String>) -> bool {
     svc.as_deref()
         .is_some_and(|s| s.eq_ignore_ascii_case("winusb"))
+}
+
+/// CI only (`OPENDTF_DRIVER_TEST=1`): the printer is a test device made
+/// with devgen (any enumerator, found by its hardware id), and the
+/// "Lancelot" driver to switch back to is the CI's own stand-in INF, never
+/// the vendor's.
+pub fn test_mode() -> bool {
+    std::env::var_os("OPENDTF_DRIVER_TEST").is_some_and(|v| v == "1")
+}
+
+/// The CI's stand-in for the Lancelot driver (a null driver, class USB).
+pub const TEST_PREV_INF: &str = "opendtf_test_prev.inf";
+
+/// On the Lancelot driver (or, in CI, the stand-in).
+fn on_lancelot(i: &Instance) -> bool {
+    is_lancelot(&i.service) || (test_mode() && i.driver_inf.eq_ignore_ascii_case(TEST_PREV_INF))
 }
 
 fn is_lancelot(svc: &Option<String>) -> bool {
@@ -232,14 +234,19 @@ fn listing(list: &[Instance]) -> String {
     list.iter()
         .map(|i| {
             format!(
-                "{} ({}, {})",
+                "{} ({}, {}{})",
                 i.id,
                 if i.present {
                     "plugged in"
                 } else {
                     "not plugged in"
                 },
-                svc_name(&i.service)
+                svc_name(&i.service),
+                if i.driver_inf.is_empty() {
+                    String::new()
+                } else {
+                    format!(", {}", i.driver_inf)
+                }
             )
         })
         .collect::<Vec<_>>()
@@ -264,49 +271,8 @@ fn settle(sys: &mut dyn Sys, secs: u64, done: impl Fn(&Instance) -> bool) -> Vec
     now
 }
 
-/// The messages for a wdi-simple run that didn't succeed (`None`: it did).
-fn wdi_failed(r: &mut Report, w: &Wdi, native: Option<&str>) -> Option<i32> {
-    match w {
-        Wdi::Ran(0) => None,
-        Wdi::Ran(c) => {
-            r.say(format!(
-                "The printer driver couldn't be installed (code {c}). Close Colorbox, plug in the printer and try again."
-            ));
-            Some(*c)
-        }
-        Wdi::Blocked(e) => {
-            r.say(format!(
-                "Windows blocked OpenDTF's driver installer (wdi-simple.exe): {e}"
-            ));
-            Some(8)
-        }
-        Wdi::Missing | Wdi::Failed(_) => {
-            let why = match (w, native) {
-                (_, Some(n)) => n.to_string(),
-                (Wdi::Failed(e), None) => e.clone(),
-                _ => "wdi-simple.exe is missing".to_string(),
-            };
-            r.say(format!("The driver install stopped with an error: {why}"));
-            Some(6)
-        }
-    }
-}
-
-/// Every-port coverage (the owner decides): `false` gives the printer's
-/// plugged-in port(s) Windows' own WinUSB, and a port used later comes up
-/// on the Lancelot driver (or none) with OpenDTF's Install driver… row;
-/// `true` runs wdi-simple first outside "this port only", as before 1.14,
-/// so OpenDTF's package covers every port, with Windows' own WinUSB as the
-/// fallback when wdi-simple is missing or blocked.
-pub const WDI_FIRST_FOR_ALL_PORTS: bool = false;
-
 /// Install: the printer gets OpenDTF's driver (WinUSB).
 pub fn install(sys: &mut dyn Sys, this_port: bool) -> Report {
-    install_with(sys, this_port, WDI_FIRST_FOR_ALL_PORTS)
-}
-
-/// [`install`], choosing every-port coverage.
-pub fn install_with(sys: &mut dyn Sys, this_port: bool, wdi_first: bool) -> Report {
     let mut r = Report::default();
     r.log(format!(
         "driver helper: install{}",
@@ -331,46 +297,16 @@ pub fn install_with(sys: &mut dyn Sys, this_port: bool, wdi_first: bool) -> Repo
             r.say(PLUG_IN_PORT);
             return r.end(5);
         }
-        // Windows' own driver goes on a plugged-in printer only: OpenDTF's
-        // package waits in the driver store instead.
-        r.log("path: wdi-simple (the printer isn't plugged in)");
-        let w = sys.wdi();
-        r.log(format!("wdi-simple: {w:?}"));
-        if w == Wdi::Missing {
-            r.say(PLUG_IN_PORT);
-            return r.end(5);
-        }
-        if let Some(c) = wdi_failed(&mut r, &w, None) {
-            return r.end(c);
-        }
-        r.say(STAGED);
+        // Windows' own driver goes on a plugged-in printer only.
+        r.say(PLUG_IN);
         return r.end(4);
     }
     let mut failed: Option<String> = None;
-    let mut wdi_done = false;
-    if wdi_first && !this_port {
-        r.log("path: wdi-simple (every port)");
-        let w = sys.wdi();
-        r.log(format!("wdi-simple: {w:?}"));
-        match w {
-            Wdi::Ran(0) => wdi_done = true,
-            // Blocked or missing: Windows' own WinUSB instead (this port).
-            Wdi::Missing | Wdi::Blocked(_) | Wdi::Failed(_) => {}
-            Wdi::Ran(_) => {
-                let c = wdi_failed(&mut r, &w, None).unwrap_or(6);
-                return r.end(c);
-            }
-        }
-    }
-    let targets: Vec<Instance> = if wdi_done {
-        Vec::new()
-    } else {
-        plugged
-            .iter()
-            .filter(|i| !is_winusb(&i.service))
-            .cloned()
-            .collect()
-    };
+    let targets: Vec<Instance> = plugged
+        .iter()
+        .filter(|i| !is_winusb(&i.service))
+        .cloned()
+        .collect();
     for i in &targets {
         r.log(format!(
             "path: Windows' own WinUSB (winusb.inf) on {}, driver before: {}",
@@ -385,22 +321,11 @@ pub fn install_with(sys: &mut dyn Sys, this_port: bool, wdi_first: bool) -> Repo
             }
         }
     }
-    if let Some(native) = &failed
-        && wdi_first
-    {
-        // wdi-simple already didn't run.
+    if let Some(native) = &failed {
         r.say(format!(
             "The driver install stopped with an error: {native}"
         ));
         return r.end(6);
-    }
-    if let Some(native) = &failed {
-        r.log("path: wdi-simple (fallback)");
-        let w = sys.wdi();
-        r.log(format!("wdi-simple: {w:?}"));
-        if let Some(c) = wdi_failed(&mut r, &w, Some(native)) {
-            return r.end(c);
-        }
     }
     let after = settle(sys, 15, |i| is_winusb(&i.service));
     r.log(format!("after: {}", listing(&after)));
@@ -413,7 +338,7 @@ pub fn install_with(sys: &mut dyn Sys, this_port: bool, wdi_first: bool) -> Repo
         return r.end(0);
     }
     if after.is_empty() {
-        r.say(STAGED);
+        r.say(PLUG_IN);
         return r.end(4);
     }
     r.say(if this_port {
@@ -436,7 +361,16 @@ fn to_lancelot(sys: &mut dyn Sys, r: &mut Report, id: &str) -> Result<bool, Stri
             .collect::<Vec<_>>()
             .join(", ")
     ));
-    let Some(i) = pick_lancelot(&nodes) else {
+    let pick = pick_lancelot(&nodes).or_else(|| {
+        test_mode()
+            .then(|| {
+                nodes
+                    .iter()
+                    .position(|n| n.original_inf.eq_ignore_ascii_case(TEST_PREV_INF))
+            })
+            .flatten()
+    });
+    let Some(i) = pick else {
         return Ok(false);
     };
     sys.install_store_driver(id, &nodes[i])?;
@@ -493,7 +427,7 @@ pub fn restore(sys: &mut dyn Sys, this_port: bool) -> Report {
             return r.end(5);
         }
         r.log("path: Lancelot driver from the driver store (this port only)");
-        for i in plugged.iter().filter(|i| !is_lancelot(&i.service)) {
+        for i in plugged.iter().filter(|i| !on_lancelot(i)) {
             match to_lancelot(sys, &mut r, &i.id) {
                 Ok(true) => {}
                 Ok(false) => {
@@ -503,9 +437,9 @@ pub fn restore(sys: &mut dyn Sys, this_port: bool) -> Report {
                 Err(e) => r.log(format!("Lancelot driver failed on {}: {e}", i.id)),
             }
         }
-        let after = settle(sys, 10, |i| is_lancelot(&i.service));
+        let after = settle(sys, 10, on_lancelot);
         r.log(format!("after: {}", listing(&after)));
-        if !after.is_empty() && after.iter().all(|i| is_lancelot(&i.service)) {
+        if !after.is_empty() && after.iter().all(on_lancelot) {
             r.say("This USB port uses the Lancelot driver again: Colorbox can print on it. The printer's other ports keep their drivers.");
             return r.end(0);
         }
@@ -519,7 +453,7 @@ pub fn restore(sys: &mut dyn Sys, this_port: bool) -> Report {
     }
     r.log("path: Lancelot driver from the driver store (all ports)");
     let was_winusb = before.iter().any(|i| is_winusb(&i.service));
-    for i in plugged.iter().filter(|i| !is_lancelot(&i.service)) {
+    for i in plugged.iter().filter(|i| !on_lancelot(i)) {
         match to_lancelot(sys, &mut r, &i.id) {
             Ok(true) => {}
             // No Lancelot driver: set the printer up afresh (no driver,
@@ -556,13 +490,13 @@ pub fn restore(sys: &mut dyn Sys, this_port: bool) -> Report {
         settle(sys, 10, |i| !is_winusb(&i.service))
     };
     r.log(format!("after: {}", listing(&after)));
-    let now = after.first().map(|i| i.service.clone());
-    let (code, msg) = match &now {
+    let now = after.first();
+    let (code, msg) = match now {
         _ if ours.is_empty() && !was_winusb => (
             0,
             "OpenDTF's printer driver isn't installed, so there is nothing to switch back.",
         ),
-        Some(s) if is_lancelot(s) => (
+        Some(i) if on_lancelot(i) => (
             0,
             "The printer uses the Lancelot driver again: Colorbox can print. OpenDTF can't reach the printer until you switch back (OpenDTF Settings > Printers > M1630 > USB driver > Use with OpenDTF).",
         ),
@@ -570,7 +504,7 @@ pub fn restore(sys: &mut dyn Sys, this_port: bool) -> Report {
             0,
             "OpenDTF's printer driver was removed. When you plug in the printer, Windows uses the Lancelot driver if it's installed.",
         ),
-        Some(s) if is_winusb(s) => (
+        Some(i) if is_winusb(&i.service) => (
             1,
             "The printer still uses OpenDTF's driver. Unplug the printer, plug it back in and try again.",
         ),
@@ -589,6 +523,10 @@ pub struct RealSys;
 
 impl Sys for RealSys {
     fn instances(&mut self) -> Result<Vec<Instance>, String> {
+        if test_mode() {
+            return opendtf_win::install::instances_by_hardware_id(VID, PID)
+                .map_err(|e| e.to_string());
+        }
         opendtf_win::install::instances(VID, PID).map_err(|e| e.to_string())
     }
 
@@ -629,39 +567,6 @@ impl Sys for RealSys {
 
     fn delete_package(&mut self, oem: &str) -> Result<(), String> {
         opendtf_win::install::delete_package(oem).map_err(|e| e.to_string())
-    }
-
-    fn wdi(&mut self) -> Wdi {
-        let Some(exe) = crate::driver::driver_folder().map(|d| d.join("wdi-simple.exe")) else {
-            return Wdi::Missing;
-        };
-        if !exe.is_file() {
-            return Wdi::Missing;
-        }
-        let dest = std::env::temp_dir().join("opendtf-usb-driver");
-        let run = std::process::Command::new(&exe)
-            .args([
-                "--name",
-                "DTF printer (OpenDTF)",
-                "--manufacturer",
-                "OpenDTF",
-            ])
-            .args(["--vid", "0x04B4", "--pid", "0x00F1", "--type", "0"])
-            .args(["--inf", "opendtf_printer.inf", "--dest"])
-            .arg(&dest)
-            .args(["--timeout", "120000", "--progressbar"])
-            .status();
-        let _ = std::fs::remove_dir_all(&dest);
-        match run {
-            Ok(s) => Wdi::Ran(s.code().unwrap_or(-1)),
-            // 4551 an application control policy (Smart App Control,
-            // WDAC), 1260 a software restriction policy, 225/226 an
-            // antivirus.
-            Err(e) if matches!(e.raw_os_error(), Some(4551 | 1260 | 225 | 226)) => {
-                Wdi::Blocked(e.to_string())
-            }
-            Err(e) => Wdi::Failed(e.to_string()),
-        }
     }
 
     fn wait_ms(&mut self, ms: u64) {
@@ -715,6 +620,34 @@ pub fn run_cli(args: &[String]) -> i32 {
             return r.code;
         }
     };
+    // Install and restore need administrator rights: started without them
+    // (a shortcut, the driver scripts), start again elevated and hand back
+    // that run's code (it writes the result file and the message itself).
+    if req.job != Job::Check && cfg!(windows) && !opendtf_win::install::is_elevated() {
+        let Ok(exe) = std::env::current_exe() else {
+            return 6;
+        };
+        let mut again = vec![FLAG.to_string()];
+        again.extend(args.iter().cloned());
+        return match opendtf_win::install::run_elevated(&exe, &again) {
+            Ok(code) => code.map_or(6, |c| c as i32),
+            Err(e) if e.raw_os_error() == Some(crate::driver::EXIT_DECLINED) => {
+                let r = Report {
+                    code: crate::driver::EXIT_DECLINED,
+                    messages: vec!["Windows didn't get permission; nothing changed.".into()],
+                    log: vec!["driver helper: Windows permission declined".into()],
+                };
+                if let Some(f) = &req.result {
+                    let _ = std::fs::write(f, r.result_text());
+                }
+                if req.message {
+                    opendtf_win::install::message(&r.messages[0], true);
+                }
+                r.code
+            }
+            Err(_) => 6,
+        };
+    }
     let mut sys = RealSys;
     let r = match req.job {
         Job::Install => install(&mut sys, req.this_port),
@@ -747,6 +680,7 @@ mod tests {
             class: String::new(),
             location_info: String::new(),
             location_path: String::new(),
+            driver_inf: String::new(),
         }
     }
 
@@ -771,7 +705,6 @@ mod tests {
         bind_sticks: bool,
         lancelot_in_store: bool,
         packages: Vec<(String, String)>,
-        wdi: Option<Wdi>,
         calls: Vec<String>,
     }
 
@@ -832,22 +765,6 @@ mod tests {
         fn delete_package(&mut self, oem: &str) -> Result<(), String> {
             self.calls.push(format!("delete {oem}"));
             Ok(())
-        }
-        fn wdi(&mut self) -> Wdi {
-            self.calls.push("wdi".into());
-            let w = self.wdi.clone().unwrap_or(Wdi::Missing);
-            if w == Wdi::Ran(0) {
-                let ids: Vec<String> = self
-                    .list
-                    .iter()
-                    .filter(|i| i.present)
-                    .map(|i| i.id.clone())
-                    .collect();
-                for id in ids {
-                    self.set(&id, Some("WinUSB"));
-                }
-            }
-            w
         }
         fn wait_ms(&mut self, _ms: u64) {}
     }
@@ -941,18 +858,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_bind_falls_back_to_wdi_simple_and_says_so() {
-        let mut s = FakeSys {
-            list: vec![inst(ID7, true, Some("CYUSB3"))],
-            bind_fails: true,
-            wdi: Some(Wdi::Ran(0)),
-            ..FakeSys::default()
-        };
-        let r = install(&mut s, false);
-        assert_eq!(r.code, 0, "{r:?}");
-        assert!(logged(&r, "Windows' own WinUSB failed"));
-        assert!(logged(&r, "path: wdi-simple (fallback)"));
-        // No wdi-simple: the native error is the message.
+    fn a_failed_bind_says_why() {
         let mut s = FakeSys {
             list: vec![inst(ID7, true, Some("CYUSB3"))],
             bind_fails: true,
@@ -967,16 +873,7 @@ mod tests {
                     .to_string()
             ]
         );
-        // Blocked and libwdi errors keep their codes.
-        for (w, code) in [(Wdi::Blocked("blocked".into()), 8), (Wdi::Ran(-9), -9)] {
-            let mut s = FakeSys {
-                list: vec![inst(ID7, true, Some("CYUSB3"))],
-                bind_fails: true,
-                wdi: Some(w),
-                ..FakeSys::default()
-            };
-            assert_eq!(install(&mut s, false).code, code);
-        }
+        assert!(logged(&r, "Windows' own WinUSB failed"));
     }
 
     #[test]
@@ -991,24 +888,24 @@ mod tests {
     }
 
     #[test]
-    fn an_unplugged_printer_stages_the_package_or_asks_for_the_printer() {
+    fn an_unplugged_printer_is_asked_for() {
         let mut s = FakeSys {
             list: vec![inst(ID7, false, Some("CYUSB3"))],
-            wdi: Some(Wdi::Ran(0)),
             ..FakeSys::default()
         };
         let r = install(&mut s, false);
-        assert_eq!(r.code, 4);
-        assert!(logged(
-            &r,
-            "path: wdi-simple (the printer isn't plugged in)"
-        ));
+        assert_eq!((r.code, r.messages[0].as_str()), (4, PLUG_IN));
+        assert_eq!(
+            PLUG_IN,
+            "Plug in the printer and turn it on, then click Install driver…"
+        );
         // This port only: there's no port.
         let r = install(&mut s, true);
         assert_eq!((r.code, r.messages[0].as_str()), (5, PLUG_IN_PORT));
-        // No wdi-simple: plug the printer in.
-        let mut s = FakeSys::default();
-        assert_eq!(install(&mut s, false).code, 5);
+        assert_eq!(
+            s.calls,
+            vec!["colorbox".to_string(), "colorbox".to_string()]
+        );
     }
 
     #[test]
@@ -1120,35 +1017,6 @@ mod tests {
                 .iter()
                 .any(|c| c.starts_with("delete") || c.starts_with("remove"))
         );
-    }
-
-    #[test]
-    fn every_port_coverage_runs_wdi_first_and_falls_back_to_windows_own() {
-        let mut s = FakeSys {
-            list: vec![inst(ID7, true, Some("CYUSB3"))],
-            wdi: Some(Wdi::Ran(0)),
-            ..FakeSys::default()
-        };
-        let r = install_with(&mut s, false, true);
-        assert_eq!(r.code, 0);
-        assert_eq!(s.calls, vec!["colorbox".to_string(), "wdi".to_string()]);
-        assert!(logged(&r, "path: wdi-simple (every port)"));
-        // Blocked: Windows' own WinUSB on the plugged-in port.
-        let mut s = FakeSys {
-            list: vec![inst(ID7, true, Some("CYUSB3"))],
-            wdi: Some(Wdi::Blocked("policy".into())),
-            ..FakeSys::default()
-        };
-        assert_eq!(install_with(&mut s, false, true).code, 0);
-        assert!(s.calls.contains(&format!("bind {ID7}")));
-        // This port only never runs wdi-simple first.
-        let mut s = FakeSys {
-            list: vec![inst(ID7, true, Some("CYUSB3"))],
-            wdi: Some(Wdi::Ran(0)),
-            ..FakeSys::default()
-        };
-        assert_eq!(install_with(&mut s, true, true).code, 0);
-        assert!(!s.calls.contains(&"wdi".to_string()));
     }
 
     #[test]

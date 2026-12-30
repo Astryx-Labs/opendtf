@@ -349,8 +349,8 @@ pub fn apply_finished(s: &mut DriverState, fin: Finished) {
         _ => None,
     };
     match (fin.to, &fin.ended) {
-        // 0 bound, 2 staged but not bound yet, 4 staged (printer unplugged).
-        (Target::OpenDtf, Ended::Exited(0 | 2 | 4)) => set_staged_in(s, true),
+        // 0 bound, 2 installed but not bound yet (4: no printer, nothing set).
+        (Target::OpenDtf, Ended::Exited(0 | 2)) => set_staged_in(s, true),
         (Target::Lancelot, Ended::Exited(0)) => set_staged_in(s, false),
         _ => {}
     }
@@ -363,12 +363,6 @@ pub fn apply_finished(s: &mut DriverState, fin: Finished) {
 /// The switch is there: Windows (and screenshot scenes).
 pub fn available() -> bool {
     is_demo() || cfg!(windows)
-}
-
-/// Where the driver files belong: `driver\` next to OpenDTF.exe (the
-/// scripts for the Start menu, and wdi-simple.exe, the helper's fallback).
-pub fn driver_folder() -> Option<PathBuf> {
-    Some(std::env::current_exe().ok()?.parent()?.join("driver"))
 }
 
 /// The switch buttons can run.
@@ -487,7 +481,7 @@ fn ended_label(to: Target, ended: &Ended) -> String {
                 (_, EXIT_DECLINED) => "Windows permission declined; nothing changed",
                 (Target::OpenDtf, 2) => "installed; the printer is still on another driver",
                 (Target::OpenDtf, 3) => "Colorbox running; nothing changed",
-                (Target::OpenDtf, 4) => "staged; printer not plugged in",
+                (Target::OpenDtf, 4) => "printer not plugged in; nothing changed",
                 (Target::Lancelot, 1) => "not switched back",
                 _ => "failed",
             };
@@ -528,9 +522,10 @@ pub const COLORBOX_OPEN_NOTE: &str =
 /// OpenDTF tried to close Colorbox and couldn't.
 pub const COLORBOX_DIDNT_CLOSE_NOTE: &str =
     "Colorbox didn't close; close it yourself and try again.";
-/// The driver is in Windows; the printer isn't plugged in yet.
-pub const INSTALLED_PLUG_IN: &str =
-    "The driver is installed. Plug in the printer and turn it on, then it connects by itself.";
+/// The printer isn't plugged in: Windows' own driver goes on a plugged-in
+/// printer only.
+pub const PLUG_IN_THEN_INSTALL: &str =
+    "Plug in the printer and turn it on, then click Install driver…";
 
 const SUPPORT_HINT: &str = "Help › Export support bundle… saves the details to send us.";
 
@@ -538,32 +533,6 @@ const SUPPORT_HINT: &str = "Help › Export support bundle… saves the details 
 /// reports now.
 pub fn outcome(to: Target, ended: &Ended, now: Option<&DriverKind>) -> String {
     outcome_with(to, ended, now, "")
-}
-
-/// What a libwdi error code (wdi-simple's exit code) means, in plain words.
-pub fn wdi_error(code: i32) -> Option<&'static str> {
-    Some(match code {
-        -1 => "an input/output error",
-        -2 => "an invalid setting",
-        -3 => "access was denied",
-        -4 => "the printer wasn't found (unplugged?)",
-        -5 => "something it needs wasn't found",
-        -6 => "the printer is busy (Colorbox?)",
-        -7 => "it timed out",
-        -8 => "an overflow",
-        -9 => "Windows is still installing another driver",
-        -10 => "it was interrupted",
-        -11 => "Windows ran out of a resource",
-        -12 => "this isn't supported on this PC",
-        -13 => "the driver already exists",
-        -14 => "it was canceled",
-        -15 => "it needs administrator rights",
-        -16 => "a 32-bit / 64-bit mismatch",
-        -17 => "the driver file is malformed",
-        -18 => "the driver's catalog is missing",
-        -19 => "the driver isn't signed",
-        _ => return None,
-    })
 }
 
 /// The script's own message that matches `start`, from its output.
@@ -621,8 +590,10 @@ pub fn outcome_with(to: Target, ended: &Ended, now: Option<&DriverKind>, detail:
         // install): 2 staged but not switched, 3 Colorbox still running,
         // 4 the printer isn't connected.
         (Target::OpenDtf, _) if code == 3 => COLORBOX_OPEN_NOTE.into(),
-        (Target::OpenDtf, _) if code == 4 => INSTALLED_PLUG_IN.into(),
-        (Target::OpenDtf, Some(DriverKind::NotPlugged)) if code == 0 => INSTALLED_PLUG_IN.into(),
+        (Target::OpenDtf, _) if code == 4 => PLUG_IN_THEN_INSTALL.into(),
+        (Target::OpenDtf, Some(DriverKind::NotPlugged)) if code == 0 => {
+            "Done. Plug in the printer and turn it on, then it connects by itself.".into()
+        }
         (Target::OpenDtf, Some(DriverKind::Lancelot)) if code == 2 => {
             "OpenDTF's driver is installed, but the printer didn't switch yet: it's still on the Lancelot driver. Close Colorbox, unplug the printer, plug it back in and click Install driver… again."
                 .into()
@@ -641,18 +612,6 @@ pub fn outcome_with(to: Target, ended: &Ended, now: Option<&DriverKind>, detail:
             script_line(detail, "The driver install stopped with an error")
                 .or_else(|| script_line(detail, "The elevated driver install ended"))
                 .unwrap_or("The driver install stopped with an unexpected error.")
-        ),
-        (Target::OpenDtf, _) if code == 7 => {
-            "OpenDTF's driver installer (wdi-simple.exe) is missing from the OpenDTF folder. Reinstall OpenDTF, then click Install driver… again."
-                .into()
-        }
-        (Target::OpenDtf, _) if code == 8 => {
-            "Windows blocked OpenDTF's driver installer. You can pick Windows' own driver instead: Device Manager › the printer (Unknown USB device) › Update driver › Browse my computer › Let me pick › Universal Serial Bus devices › WinUsb Device. To see what blocked it: Windows Security › Protection history."
-                .into()
-        }
-        (Target::OpenDtf, _) if code < 0 || wdi_error(code).is_some() => format!(
-            "The driver couldn't be installed: {} (wdi-simple code {code}). Close Colorbox, unplug the printer, plug it back in and click Install driver… again. {SUPPORT_HINT}",
-            wdi_error(code).unwrap_or("an error")
         ),
         (Target::Lancelot, Some(DriverKind::NotPlugged)) if code == 0 => {
             "OpenDTF's driver was removed. Plug in the printer and Windows uses the Lancelot driver, if it's installed."
@@ -752,13 +711,13 @@ pub fn tools_row(d: &DriverState) -> Option<Row> {
                 RowAction::None,
                 true,
             );
-            r.note = d.note.clone().filter(|n| n != INSTALLED_PLUG_IN);
+            r.note = d.note.clone().filter(|n| !n.contains("connects by itself"));
             return Some(r);
         }
         DriverKind::NotPlugged => row(
             "Windows: plug in and switch on the printer to check its driver.",
-            "If you left the driver out when you installed OpenDTF, install it now (it's used \
-             when you plug in the printer).",
+            "If you left the driver out when you installed OpenDTF, plug in the printer and turn \
+             it on, then click Install driver….",
             RowAction::Install,
             false,
         ),
@@ -1273,8 +1232,8 @@ mod tests {
         let absent = || Some(DriverKind::NotPlugged);
         assert!(o(0, Some(DriverKind::OpenDtf)).starts_with("Done"));
         assert_eq!(o(3, lancelot()), COLORBOX_OPEN_NOTE);
-        assert_eq!(o(4, absent()), INSTALLED_PLUG_IN);
-        assert_eq!(o(0, absent()), o(4, absent()));
+        assert_eq!(o(4, absent()), PLUG_IN_THEN_INSTALL);
+        assert!(o(0, absent()).contains("connects by itself"));
         assert!(o(2, lancelot()).contains("didn't switch yet"));
         assert!(o(2, lancelot()).contains("still on the Lancelot driver"));
         assert!(o(2, lancelot()).contains("Install driver…"));
@@ -1292,14 +1251,6 @@ mod tests {
             "{other}"
         );
         assert!(o(1, lancelot()).contains("(code 1)"));
-        // Every way the field report could end says what to do.
-        assert!(
-            o(7, lancelot()).contains("wdi-simple.exe") && o(7, lancelot()).contains("Reinstall")
-        );
-        assert!(o(-9, Some(DriverKind::NoDriver)).contains("still installing another driver"));
-        assert!(o(8, Some(DriverKind::NoDriver)).contains("WinUsb Device"));
-        assert!(!o(8, Some(DriverKind::NoDriver)).contains("Smart App Control off"));
-        assert!(o(-9, Some(DriverKind::NoDriver)).contains("wdi-simple code -9"));
         let script = outcome_with(
             Target::OpenDtf,
             &ex(6),
@@ -1356,7 +1307,7 @@ mod tests {
                     ..Fake::default()
                 },
                 false,
-                "driver: switch to OpenDTF finished: exit 4 (staged; printer not plugged in); \
+                "driver: switch to OpenDTF finished: exit 4 (printer not plugged in; nothing changed); \
                  now: Printer not plugged in or switched off · output: WARNING: one | the \
                  script's last words",
             ),
@@ -1512,9 +1463,19 @@ mod tests {
         let r = tools_row(&s).unwrap();
         assert!(r.title.starts_with("Windows: plug in"), "{}", r.title);
         assert_eq!(r.action, RowAction::Install);
-        // Exit 4: staged, and remembered for the preferences.
+        // Exit 4 (no printer plugged in): nothing set, the install stays.
         let mut f = Fake {
             code: Some(4),
+            after: absent.clone(),
+            ..Fake::default()
+        };
+        apply_finished(&mut s, run_switch(Target::OpenDtf, false, &mut f));
+        assert!(!s.staged);
+        assert_eq!(tools_row(&s).unwrap().action, RowAction::Install);
+        assert_eq!(s.note.as_deref(), Some(PLUG_IN_THEN_INSTALL));
+        // Exit 0, then unplugged: set, and remembered for the preferences.
+        let mut f = Fake {
+            code: Some(0),
             after: absent.clone(),
             ..Fake::default()
         };
@@ -1662,55 +1623,34 @@ mod tests {
         assert!(t.starts_with('…') && t.chars().count() == 401);
     }
 
-    /// install-driver.ps1: Colorbox is found by name before the slow scans,
-    /// closed gracefully before it's stopped, and with -Quiet (OpenDTF) the
-    /// check comes before Windows is asked for permission.
+    /// The driver scripts (kept for the docs page and older uninstallers)
+    /// are thin wrappers around OpenDTF's own driver helper: no wdi-simple,
+    /// no PowerShell driver work of their own.
     #[test]
-    fn the_install_script_checks_colorbox_first() {
-        let ps = include_str!("../../../packaging/windows/install-driver.ps1");
-        let at = |needle: &str| {
-            ps.find(needle)
-                .unwrap_or_else(|| panic!("install-driver.ps1 has no {needle:?}"))
-        };
-        // The names the app's check and close use.
-        assert!(ps.contains("-like 'Colorbox*'") && ps.contains("-like 'C_M1630*'"));
-        // Close-Colorbox: windows first, the rest after.
-        let close = &ps[at("function Close-Colorbox")..];
-        let close = &close[..close.find("\n}\n").unwrap()];
-        let graceful = close.find("CloseMainWindow()").expect("graceful close");
-        let force = close.find("Stop-Process").expect("then stop");
-        assert!(graceful < force);
-        assert!(close.contains("AddSeconds(10)"));
-        // The interactive offer uses the same close (one implementation).
-        let offer = &ps[at("Close Colorbox now?")..];
-        assert!(offer.contains("Close-Colorbox"));
-        // OpenDTF's modes and the -Quiet check run before the elevation.
-        let elevate = at("-Verb RunAs");
-        assert!(at("if ($CheckColorbox)") < elevate);
-        assert!(at("if ($CloseColorbox)") < elevate);
-        assert!(at("if ($Quiet -and @(Get-ColorboxProcesses).Count -gt 0)") < elevate);
-        // A declined UAC prompt has its own code.
-        assert!(ps.contains("Exit-With 1223") && EXIT_DECLINED == 1223);
-        // Every end records its code for the elevated run's parent.
-        assert!(
-            ps.contains("\"EXIT $code\"")
-                && ps.contains("Exit-With 6")
-                && ps.contains("Exit-With 7")
-        );
-        // The driver work itself comes after.
-        assert!(elevate < at("$p = Start-Wdi $wdiArgs"));
-        // wdi-simple runs only through Start-Wdi (a block says so, exit 8).
-        assert_eq!(
-            ps.matches("Start-Process $exe").count(),
-            1,
-            "only in Start-Wdi"
-        );
-        assert!(ps.contains("Exit-With 8"));
-        for code in ["Exit-With 0", "Exit-With 2", "Exit-With 3", "Exit-With 4"] {
-            assert!(ps.contains(code), "{code}");
-        }
+    fn the_driver_scripts_are_thin_wrappers() {
+        let install = include_str!("../../../packaging/windows/install-driver.ps1");
         let back = include_str!("../../../packaging/windows/restore-vendor-driver.ps1");
-        assert!(back.contains("exit 1223") && back.contains("$ResultFile"));
+        for (ps, job) in [(install, "'install'"), (back, "'restore'")] {
+            assert!(ps.contains("'OpenDTF.exe'"), "{job}");
+            assert!(
+                ps.contains(&format!("@('--driver-helper', {job})")),
+                "{job}"
+            );
+            assert!(
+                ps.contains("if (-not $Quiet) { $a += '--message' }"),
+                "{job}"
+            );
+            assert!(
+                ps.contains("'--this-port'") && ps.contains("'--result'"),
+                "{job}"
+            );
+            assert!(ps.contains("exit $p.ExitCode"), "{job}");
+            for gone in ["wdi", "pnputil", "Get-PnpDevice", "-Verb RunAs"] {
+                assert!(!ps.contains(gone), "{job}: {gone}");
+            }
+        }
+        // -Check: the helper's check (no administrator rights).
+        assert!(back.contains("if ($Check) { $a = @('--driver-helper', 'check') }"));
     }
 
     /// Uninstalling offers to switch the printer back to the Lancelot driver
@@ -1721,7 +1661,6 @@ mod tests {
     fn the_uninstallers_offer_to_switch_back() {
         const PROMPT: &str =
             "Switch the printer back to the Lancelot driver so Colorbox can use it?";
-        let restore = include_str!("../../../packaging/windows/restore-vendor-driver.ps1");
         let iss = include_str!("../../../packaging/windows/opendtf.iss");
         let install = include_str!("../../../packaging/windows/install.ps1");
         let find = |text: &str, needle: &str, what: &str| {
@@ -1729,24 +1668,6 @@ mod tests {
                 .unwrap_or_else(|| panic!("{what} has no {needle:?}"))
         };
 
-        // restore-vendor-driver.ps1: -Check needs no rights and comes before
-        // the elevation; only OpenDTF's own packages are ever deleted.
-        let elevate = find(restore, "-Verb RunAs", "restore");
-        assert!(find(restore, "if ($Check)", "restore") < elevate);
-        assert!(restore.contains("exit 10"));
-        assert_eq!(restore.matches("/delete-driver").count(), 1);
-        let delete = find(restore, "/delete-driver", "restore");
-        let line_start = restore[..delete].rfind("foreach").unwrap();
-        assert!(restore[line_start..delete].contains("foreach ($oem in $packages)"));
-        assert!(restore.contains("$packages = @(Get-OpenDtfPackages"));
-        let pick = &restore[find(restore, "function Get-OpenDtfPackages", "restore")..];
-        let pick = &pick[..pick.find("\n}\n").unwrap()];
-        assert!(pick.contains("opendtf_printer\\.inf"));
-        assert!(!pick.to_lowercase().contains("cyusb"));
-        // Unplugged: the printer's stale WinUSB entry is cleared for a fresh
-        // install on the Lancelot driver; every run is logged.
-        assert!(restore.contains("pnputil /remove-device"));
-        assert!(restore.contains("restore-vendor-driver.log"));
         for text in [iss, install] {
             assert!(
                 !text.contains("delete-driver"),
@@ -1776,26 +1697,24 @@ mod tests {
         assert!(!run_section.contains("restore-vendor-driver"));
         assert!(!run_section.contains("--driver-helper restore"));
 
-        // install.ps1's uninstall.ps1: the same question, default yes (also
-        // -Quiet and without a console), the switch before the removal.
-        let body = &install[find(install, "@'\nparam([switch]$Quiet)", "install.ps1")..];
-        let body = &body[..body.find("\n'@ | Set-Content").unwrap()];
-        assert!(body.contains(PROMPT) && body.contains("[Y/n]"));
-        assert!(body.contains("$yes = $true"));
-        let check = find(body, "'--driver-helper', 'check'", "uninstall.ps1");
-        let run = find(body, "'--driver-helper', 'restore'", "uninstall.ps1");
-        assert!(body[run..].starts_with("'--driver-helper', 'restore', '--result'"));
+        // The per-user uninstaller (OpenDTF.exe --uninstall): the same
+        // question, default yes (also --quiet), the check and the switch
+        // before anything is removed. install.ps1 only points at it.
+        let rust = include_str!("win_install.rs");
+        let body = &rust[find(rust, "pub fn uninstall_cli", "win_install.rs")..];
+        let body = &body[..find(body, "\n}\n", "uninstall_cli")];
         assert!(
-            body[run..body[run..].find('\n').map_or(body.len(), |e| run + e)]
-                .contains("-Verb RunAs")
+            body.contains("Switch the printer back to the Lancelot driver so Colorbox can use it?")
         );
-        let removal = find(body, "Remove-Item -Recurse -Force", "uninstall.ps1");
+        assert!(body.contains("let yes = quiet\n"));
+        let check = find(body, "driver_helper::check(", "uninstall_cli");
+        let run = find(body, "\"restore\".into()", "uninstall_cli");
+        let removal = find(body, "remove_dir_all", "uninstall_cli");
         assert!(check < run && run < removal);
-        // Outside the uninstaller, install.ps1 (which updates run) only links
-        // the restore script in the Start menu, and never runs uninstall.ps1.
-        let outside = install.replace(body, "");
-        assert!(!outside.contains("'--driver-helper', 'restore'"));
-        assert!(!outside.contains("& $uninstall") && !outside.contains("-File $uninstall"));
+        assert!(install.contains("UninstallString = \"`\"$exe`\" --uninstall\""));
+        assert!(install.contains("Link 'Uninstall OpenDTF' $exe '--uninstall' $ico"));
+        assert!(!install.contains("'--driver-helper', 'restore'"));
+        assert!(!install.contains("uninstall.ps1"));
         let update = include_str!("update_install.rs");
         assert!(!update.contains("restore-vendor-driver"));
     }

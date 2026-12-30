@@ -14,9 +14,11 @@
 //! - Windows, installed with the setup .exe: re-checks the installer's
 //!   SHA-256, runs it silently (Windows asks for administrator permission:
 //!   the installer is per machine) with the printer driver task off, so an
-//!   update never changes the printer's driver. Installed with install.ps1:
-//!   re-checks the zip and install.ps1, runs it with `-NoDriver` (per user,
-//!   no permission prompt). A portable zip is notice-only.
+//!   update never changes the printer's driver. Installed with install.ps1
+//!   (per user): the verified zip is unpacked next to the install and a copy
+//!   of the new OpenDTF.exe swaps it in (`--update-apply`, see
+//!   [`crate::win_install`]; no PowerShell, no permission prompt). A
+//!   portable zip is notice-only.
 //! - Linux AppImage (`$APPIMAGE`): copies the new AppImage beside the old,
 //!   makes it executable, keeps a backup, renames it into place and removes
 //!   the backup; any failure puts the backup back. A .deb or tarball install
@@ -48,7 +50,8 @@ pub enum Kind {
     /// Windows: installed by the setup .exe (Inno Setup; `unins000.exe`
     /// beside `OpenDTF.exe`).
     WindowsSetup { exe: PathBuf },
-    /// Windows: installed by install.ps1 (`uninstall.ps1` beside it).
+    /// Windows: installed by install.ps1 (its marker, or the older
+    /// `uninstall.ps1`, beside it).
     WindowsScript { exe: PathBuf },
     /// Linux: the AppImage file (`$APPIMAGE`).
     AppImage { path: PathBuf },
@@ -116,7 +119,8 @@ pub fn detect_windows(exe: &Path) -> Kind {
         Kind::WindowsSetup {
             exe: exe.to_path_buf(),
         }
-    } else if dir.join("uninstall.ps1").is_file() {
+    } else if dir.join(crate::win_install::MARKER).is_file() || dir.join("uninstall.ps1").is_file()
+    {
         Kind::WindowsScript {
             exe: exe.to_path_buf(),
         }
@@ -170,7 +174,7 @@ pub fn assets_for(kind: &Kind, release: &Release) -> Option<Vec<Asset>> {
     match kind {
         Kind::MacApp { .. } => Some(vec![one("-macos-universal.zip")?]),
         Kind::WindowsSetup { .. } => Some(vec![one("-windows-x86_64-setup.exe")?]),
-        Kind::WindowsScript { .. } => Some(vec![one("-windows-x86_64.zip")?, one("install.ps1")?]),
+        Kind::WindowsScript { .. } => Some(vec![one("-windows-x86_64.zip")?]),
         Kind::AppImage { .. } => {
             let arch = if cfg!(target_arch = "aarch64") {
                 "-aarch64.AppImage"
@@ -223,6 +227,9 @@ pub struct Plan {
     pub program: PathBuf,
     pub args: Vec<OsString>,
     pub script_file: Option<(PathBuf, &'static str)>,
+    /// A file to copy first (`from`, `to`): Windows, the new OpenDTF.exe
+    /// that applies a per-user update, run from outside the install.
+    pub copy_first: Option<(PathBuf, PathBuf)>,
 }
 
 /// The verified files the helper installs.
@@ -335,11 +342,6 @@ try {
         $flags = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/MERGETASKS=!usbdriver'
         $run = Start-Process -FilePath $File1 -ArgumentList $flags -Verb RunAs -Wait -PassThru
         if ($run.ExitCode -ne 0) { throw "the installer stopped (exit code $($run.ExitCode))" }
-    } elseif ($Kind -eq 'script') {
-        Check $File1 $Hash1
-        Check $File2 $Hash2
-        & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $File2 -AcceptDisclaimer -NoDriver -NoLaunch -ZipPath $File1 -InstallDir $InstallDir
-        if ($LASTEXITCODE) { throw "install.ps1 stopped (exit code $LASTEXITCODE)" }
     } else { throw "unknown update kind $Kind" }
     Done 'ok'
 } catch {
@@ -372,6 +374,7 @@ pub fn plan(kind: &Kind, staged: &Staged, pid: u32, relaunch: bool) -> Option<Pl
             log.clone().into(),
         ],
         script_file: None,
+        copy_first: None,
     };
     match kind {
         Kind::MacApp { app } => {
@@ -387,7 +390,27 @@ pub fn plan(kind: &Kind, staged: &Staged, pid: u32, relaunch: bool) -> Option<Pl
                 staged.version.to_string(),
             ))
         }
-        Kind::WindowsSetup { exe } | Kind::WindowsScript { exe } => {
+        Kind::WindowsScript { exe } => {
+            // The unpacked update (its folder next to the install).
+            let (staging, _) = staged.files.first()?;
+            let helper = staged.dir.join("opendtf-update-apply.exe");
+            let a = crate::win_install::ApplyArgs {
+                staging: staging.clone(),
+                install: exe.parent()?.to_path_buf(),
+                pid,
+                version: staged.version.to_string(),
+                relaunch: relaunch == "1",
+                result,
+                log,
+            };
+            Some(Plan {
+                program: helper.clone(),
+                args: a.to_args(),
+                script_file: None,
+                copy_first: Some((staging.join("OpenDTF.exe"), helper)),
+            })
+        }
+        Kind::WindowsSetup { exe } => {
             let script = staged.dir.join("install-update.ps1");
             let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
             let ps = PathBuf::from(root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
@@ -414,17 +437,6 @@ pub fn plan(kind: &Kind, staged: &Staged, pid: u32, relaunch: bool) -> Option<Pl
                 os("-Hash1"),
                 os(h1.as_str()),
             ];
-            if let Kind::WindowsScript { exe } = kind {
-                let (f2, h2) = staged.files.get(1)?;
-                args.extend([
-                    os("-File2"),
-                    f2.into(),
-                    os("-Hash2"),
-                    os(h2.as_str()),
-                    os("-InstallDir"),
-                    exe.parent()?.into(),
-                ]);
-            }
             args.extend([
                 os("-App"),
                 exe.into(),
@@ -439,6 +451,7 @@ pub fn plan(kind: &Kind, staged: &Staged, pid: u32, relaunch: bool) -> Option<Pl
                 program: ps,
                 args,
                 script_file: Some((script, WINDOWS_SCRIPT)),
+                copy_first: None,
             })
         }
         Kind::NoticeOnly(_) => None,
@@ -456,6 +469,9 @@ pub const fn windows_helper_flags() -> u32 {
 
 /// Start the helper, detached: it outlives the app, which is quitting.
 pub fn spawn(plan: &Plan) -> Result<(), String> {
+    if let Some((from, to)) = &plan.copy_first {
+        std::fs::copy(from, to).map_err(|e| format!("couldn't copy the update helper: {e}"))?;
+    }
     if let Some((path, text)) = &plan.script_file {
         std::fs::write(path, text)
             .map_err(|e| format!("couldn't write the installer helper: {e}"))?;
@@ -468,6 +484,7 @@ pub fn spawn(plan: &Plan) -> Result<(), String> {
         .script_file
         .as_ref()
         .and_then(|(p, _)| p.parent())
+        .or_else(|| plan.copy_first.as_ref().and_then(|(_, p)| p.parent()))
         .filter(|d| d.is_dir())
     {
         c.current_dir(dir);
@@ -621,6 +638,7 @@ pub mod tests {
                 script,
                 "param([string]$Out)\n[IO.File]::WriteAllText($Out, 'ran')\n",
             )),
+            copy_first: None,
         };
         spawn(&plan).unwrap();
         let t = std::time::Instant::now();
@@ -709,7 +727,7 @@ pub mod tests {
         let script = Kind::WindowsScript { exe: "x".into() };
         assert_eq!(
             names(&script).unwrap(),
-            ["OpenDTF-1.4.1-windows-x86_64.zip", "install.ps1"]
+            ["OpenDTF-1.4.1-windows-x86_64.zip"]
         );
         let ai = names(&Kind::AppImage { path: "x".into() }).unwrap();
         assert_eq!(ai.len(), 1);
@@ -926,22 +944,33 @@ pub mod tests {
         ] {
             assert!(WINDOWS_SCRIPT.contains(must), "{must}");
         }
-        // install.ps1: the zip and the script, no driver, the same folder.
+        // The per-user install: a copy of the NEW OpenDTF.exe (from the
+        // unpacked update) applies it; no PowerShell.
         let w = Kind::WindowsScript { exe: exe.clone() };
         let st = staged(
             &d,
-            vec![
-                ("/stage/a.zip".into(), "11".into()),
-                ("/stage/install.ps1".into(), "22".into()),
-            ],
+            vec![("/x/OpenDTF.update".into(), String::new())],
             "1.4.1",
         );
-        let a = strs(&plan(&w, &st, 99, false).unwrap());
-        let after = |flag: &str| a[a.iter().position(|x| x == flag).unwrap() + 1].clone();
-        assert_eq!(after("-Kind"), "script");
-        assert_eq!(after("-Hash2"), "22");
-        assert_eq!(after("-InstallDir"), "C:\\Program Files\\OpenDTF");
-        assert!(WINDOWS_SCRIPT.contains("-NoDriver -NoLaunch -ZipPath $File1"));
+        let p = plan(&w, &st, 99, false).unwrap();
+        assert_eq!(p.program, d.join("opendtf-update-apply.exe"));
+        assert_eq!(
+            p.copy_first,
+            Some((
+                PathBuf::from("/x/OpenDTF.update").join("OpenDTF.exe"),
+                d.join("opendtf-update-apply.exe")
+            ))
+        );
+        assert_eq!(p.script_file, None);
+        let a = strs(&p);
+        assert_eq!(a[0], "--update-apply");
+        let parsed = crate::win_install::ApplyArgs::parse(&a[1..]).unwrap();
+        assert_eq!(parsed.install, PathBuf::from("C:\\Program Files\\OpenDTF"));
+        assert_eq!(
+            (parsed.pid, parsed.version.as_str(), parsed.relaunch),
+            (99, "1.4.1", false)
+        );
+        assert!(!WINDOWS_SCRIPT.contains("install.ps1"));
         // Notice-only: no helper.
         assert_eq!(plan(&Kind::NoticeOnly(NOTICE_PACKAGE), &st, 1, true), None);
     }

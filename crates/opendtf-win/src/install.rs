@@ -71,6 +71,9 @@ pub struct Instance {
     /// Its first location path (`PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(7)`):
     /// the port's identity across replugs and restarts.
     pub location_path: String,
+    /// The bound driver's INF by its original name (`cyusb3.inf`,
+    /// `winusb.inf`), empty without one.
+    pub driver_inf: String,
 }
 
 /// A driver Windows can install on a device.
@@ -224,6 +227,20 @@ pub fn instances(vid: u16, pid: u16) -> io::Result<Vec<Instance>> {
     }
 }
 
+/// CI: [`instances`] of any enumerator (a test device made with devgen is
+/// `ROOT\…` or `SWD\…`), matched by its first hardware id.
+pub fn instances_by_hardware_id(vid: u16, pid: u16) -> io::Result<Vec<Instance>> {
+    #[cfg(windows)]
+    {
+        imp::instances_with(vid, pid, true)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (vid, pid);
+        Err(unavailable())
+    }
+}
+
 /// Install Windows' own WinUSB driver on one instance (see the module notes).
 pub fn bind_inbox_winusb(id: &str) -> io::Result<Bound> {
     #[cfg(windows)]
@@ -332,6 +349,19 @@ pub fn run_elevated(exe: &Path, args: &[String]) -> io::Result<Option<u32>> {
     }
 }
 
+/// This process runs with administrator rights (an elevated token).
+/// `false` elsewhere.
+pub fn is_elevated() -> bool {
+    #[cfg(windows)]
+    {
+        imp::is_elevated()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// A message box ("OpenDTF"), information or warning. Nothing elsewhere.
 pub fn message(text: &str, warn: bool) {
     #[cfg(windows)]
@@ -349,19 +379,20 @@ mod imp {
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
         CM_Get_DevNode_Status, CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW,
         CM_REENUMERATE_SYNCHRONOUS, CM_Reenumerate_DevNode, CR_SUCCESS, DI_ENUMSINGLEINF,
-        DI_FLAGSEX_ALLOWEXCLUDEDDRVS, DI_NEEDREBOOT, DI_NEEDRESTART, DIF_INSTALLDEVICE, DIF_REMOVE,
-        DIGCF_ALLCLASSES, DIIDFLAG_NOFINISHINSTALLUI, DiInstallDevice, HDEVINFO,
-        INFINFO_INF_NAME_IS_ABSOLUTE, SETUP_DI_DRIVER_TYPE, SETUP_DI_REGISTRY_PROPERTY,
-        SP_DEVINFO_DATA, SP_DEVINSTALL_PARAMS_W, SP_DRVINFO_DATA_V2_W, SP_DRVINFO_DETAIL_DATA_W,
-        SP_INF_INFORMATION, SP_ORIGINAL_FILE_INFO_W, SPDIT_CLASSDRIVER, SPDIT_COMPATDRIVER,
-        SPDRP_CLASSGUID, SPDRP_LOCATION_INFORMATION, SPDRP_LOCATION_PATHS, SPDRP_SERVICE,
-        SUOI_FORCEDELETE, SetupDiBuildDriverInfoList, SetupDiCallClassInstaller,
-        SetupDiCreateDeviceInfoList, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo,
-        SetupDiEnumDriverInfoW, SetupDiGetClassDevsW, SetupDiGetDeviceInstallParamsW,
-        SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW,
-        SetupDiGetDriverInfoDetailW, SetupDiOpenDeviceInfoW, SetupDiSetDeviceInstallParamsW,
-        SetupDiSetDeviceRegistryPropertyW, SetupDiSetSelectedDriverW, SetupGetInfInformationW,
-        SetupQueryInfOriginalFileInformationW, SetupUninstallOEMInfW,
+        DI_FLAGSEX_ALLOWEXCLUDEDDRVS, DI_NEEDREBOOT, DI_NEEDRESTART, DICS_FLAG_GLOBAL,
+        DIF_INSTALLDEVICE, DIF_REMOVE, DIGCF_ALLCLASSES, DIIDFLAG_NOFINISHINSTALLUI, DIREG_DRV,
+        DiInstallDevice, HDEVINFO, INFINFO_INF_NAME_IS_ABSOLUTE, SETUP_DI_DRIVER_TYPE,
+        SETUP_DI_REGISTRY_PROPERTY, SP_DEVINFO_DATA, SP_DEVINSTALL_PARAMS_W, SP_DRVINFO_DATA_V2_W,
+        SP_DRVINFO_DETAIL_DATA_W, SP_INF_INFORMATION, SP_ORIGINAL_FILE_INFO_W, SPDIT_CLASSDRIVER,
+        SPDIT_COMPATDRIVER, SPDRP_CLASSGUID, SPDRP_HARDWAREID, SPDRP_LOCATION_INFORMATION,
+        SPDRP_LOCATION_PATHS, SPDRP_SERVICE, SUOI_FORCEDELETE, SetupDiBuildDriverInfoList,
+        SetupDiCallClassInstaller, SetupDiCreateDeviceInfoList, SetupDiDestroyDeviceInfoList,
+        SetupDiEnumDeviceInfo, SetupDiEnumDriverInfoW, SetupDiGetClassDevsW,
+        SetupDiGetDeviceInstallParamsW, SetupDiGetDeviceInstanceIdW,
+        SetupDiGetDeviceRegistryPropertyW, SetupDiGetDriverInfoDetailW, SetupDiOpenDevRegKey,
+        SetupDiOpenDeviceInfoW, SetupDiSetDeviceInstallParamsW, SetupDiSetDeviceRegistryPropertyW,
+        SetupDiSetSelectedDriverW, SetupGetInfInformationW, SetupQueryInfOriginalFileInformationW,
+        SetupUninstallOEMInfW,
     };
     use windows_sys::Win32::Foundation::{
         CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS, GetLastError,
@@ -476,10 +507,61 @@ mod imp {
     }
 
     pub fn instances(vid: u16, pid: u16) -> io::Result<Vec<Instance>> {
+        instances_with(vid, pid, false)
+    }
+
+    /// The bound driver's INF, by its original name (`InfPath` in the
+    /// driver key: `oem12.inf`, then the store's record of it).
+    fn driver_inf(set: HDEVINFO, info: &SP_DEVINFO_DATA) -> String {
+        use windows_sys::Win32::System::Registry::{KEY_READ, RegCloseKey, RegQueryValueExW};
+        // SAFETY: `info` belongs to `set`; the key is closed below.
+        let key =
+            unsafe { SetupDiOpenDevRegKey(set, info, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_READ) };
+        if std::ptr::eq(key, INVALID_HANDLE_VALUE) {
+            return String::new();
+        }
+        let name = wide("InfPath");
+        let mut buf = [0u16; 260];
+        let mut size = (buf.len() * 2) as u32;
+        // SAFETY: `buf` holds `size` bytes; `key` is open.
+        let r = unsafe {
+            RegQueryValueExW(
+                key,
+                name.as_ptr(),
+                null(),
+                null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        // SAFETY: `key` was opened above, closed once.
+        unsafe { RegCloseKey(key) };
+        if r != 0 {
+            return String::new();
+        }
+        let oem = text(&buf);
+        if oem.is_empty() {
+            return oem;
+        }
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        original_name(&format!("{root}\\INF\\{oem}"))
+            .filter(|o| !o.is_empty())
+            .unwrap_or(oem)
+    }
+
+    pub fn instances_with(vid: u16, pid: u16, by_hardware_id: bool) -> io::Result<Vec<Instance>> {
         let usb = wide("USB");
         // SAFETY: `usb` is NUL-terminated and outlives the call; a null class
         // with DIGCF_ALLCLASSES (and no DIGCF_PRESENT: unplugged ones too).
-        let h = unsafe { SetupDiGetClassDevsW(null(), usb.as_ptr(), null_mut(), DIGCF_ALLCLASSES) };
+        // By hardware id (CI): every enumerator.
+        let h = unsafe {
+            SetupDiGetClassDevsW(
+                null(),
+                if by_hardware_id { null() } else { usb.as_ptr() },
+                null_mut(),
+                DIGCF_ALLCLASSES,
+            )
+        };
         if h == INVALID_HANDLE_VALUE as HDEVINFO {
             return Err(err("SetupDiGetClassDevsW"));
         }
@@ -514,7 +596,12 @@ mod imp {
                 continue;
             }
             let id = text(&id);
-            if !crate::device::matches(&id, vid, pid) {
+            let hw = if by_hardware_id {
+                property(set.0, &info, SPDRP_HARDWAREID).unwrap_or_default()
+            } else {
+                id.clone()
+            };
+            if !crate::device::matches(&hw, vid, pid) {
                 continue;
             }
             let (mut status, mut problem) = (0u32, 0u32);
@@ -531,6 +618,7 @@ mod imp {
                     .unwrap_or_default(),
                 // A list of strings: `property` keeps the first.
                 location_path: property(set.0, &info, SPDRP_LOCATION_PATHS).unwrap_or_default(),
+                driver_inf: driver_inf(set.0, &info),
             });
         }
         Ok(out)
@@ -930,6 +1018,33 @@ mod imp {
         // SAFETY: as above.
         unsafe { CloseHandle(sei.hProcess) };
         Ok(ok.then_some(code))
+    }
+
+    pub fn is_elevated() -> bool {
+        use windows_sys::Win32::Security::{
+            GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+        };
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+        let mut token = std::ptr::null_mut();
+        // SAFETY: the current process's pseudo handle; `token` is writable.
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+            return false;
+        }
+        let mut e = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut n = 0u32;
+        // SAFETY: `e` is writable for its size; `token` was opened above.
+        let ok = unsafe {
+            GetTokenInformation(
+                token,
+                TokenElevation,
+                (&mut e as *mut TOKEN_ELEVATION).cast(),
+                std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                &mut n,
+            )
+        } != 0;
+        // SAFETY: `token` is ours, closed once.
+        unsafe { CloseHandle(token) };
+        ok && e.TokenIsElevated != 0
     }
 
     pub fn message(text: &str, warn: bool) {

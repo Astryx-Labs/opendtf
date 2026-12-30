@@ -506,6 +506,31 @@ fn stage_files(
         }
         files = vec![(app, String::new())];
     }
+    // 4. Windows, the per-user install: unpack the verified zip next to the
+    //    install (the same drive: the swap is two renames).
+    if let Kind::WindowsScript { exe } = &job.kind {
+        let Some((zip, _)) = files.first().cloned() else {
+            return failed(&shown, "nothing to install", false);
+        };
+        let Some(parent) = exe.parent().and_then(Path::parent) else {
+            return failed(&shown, "the install folder has no parent folder", false);
+        };
+        let unpacked = parent.join(format!("{}-unpack", crate::win_install::STAGING));
+        let staging = parent.join(crate::win_install::STAGING);
+        let unpack = || -> Result<(), String> {
+            let root = crate::win_install::unzip_package(&zip, &unpacked)?;
+            let _ = std::fs::remove_dir_all(&staging);
+            std::fs::rename(&root, &staging)
+                .map_err(|e| format!("couldn't stage the update ({e})"))?;
+            let _ = std::fs::remove_dir_all(&unpacked);
+            Ok(())
+        };
+        if let Err(e) = unpack() {
+            let _ = std::fs::remove_dir_all(&unpacked);
+            return failed(&shown, e, true);
+        }
+        files = vec![(staging, String::new())];
+    }
     Stage::Ready(Box::new(Ready {
         release: job.release.clone(),
         staged: Staged {

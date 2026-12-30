@@ -11,6 +11,7 @@ pub mod driver;
 pub mod install;
 pub mod print;
 pub mod process;
+pub mod setup;
 
 use std::sync::mpsc;
 use std::thread::JoinHandle;

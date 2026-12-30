@@ -549,8 +549,7 @@ pub fn details(s: &State, k: &Kit, layer: &mut Vec<El>) {
             "Typed by hand; its model is checked before every print.".into()
         }
         _ if usb && cfg!(target_os = "linux") => {
-            "Linux: allow USB access once with the udev rule in the guide (like the M1630's)."
-                .into()
+            "Linux: allow USB access once with Set up USB access… in Settings › Printers.".into()
         }
         _ => String::new(),
     };

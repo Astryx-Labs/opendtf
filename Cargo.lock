@@ -1205,6 +1205,7 @@ dependencies = [
  "opendtf-win",
  "png",
  "rune",
+ "rune-dbus",
  "rune-font",
  "rune-kit",
  "rustls",

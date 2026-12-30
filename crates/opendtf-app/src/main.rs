@@ -87,6 +87,7 @@ mod textedit;
 mod theme;
 mod tools;
 mod travel_ui;
+mod udev;
 #[cfg(test)]
 mod undo_tests;
 mod update;
@@ -124,6 +125,7 @@ mod view_update;
 mod view_usb_ports;
 mod view_waste;
 mod waste;
+mod win_install;
 mod window_fit;
 
 use std::collections::VecDeque;
@@ -7127,6 +7129,24 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == driver_helper::FLAG) {
         std::process::exit(driver_helper::run_cli(&args[i + 1..]));
     }
+    // Windows, the per-user install: update and uninstall without
+    // PowerShell (see win_install).
+    for (flag, run) in [
+        (
+            "--update-apply",
+            win_install::apply_cli as fn(&[String]) -> i32,
+        ),
+        ("--update-self-test", win_install::self_test_cli),
+        ("--uninstall", win_install::uninstall_cli),
+        ("--uninstall-finish", win_install::uninstall_finish_cli),
+        // CI: the Linux keep-awake and USB-rule paths.
+        ("--self-test-keep-awake", keep_awake::self_test_cli),
+        ("--udev", udev::cli),
+    ] {
+        if let Some(i) = args.iter().position(|a| a == flag) {
+            std::process::exit(run(&args[i + 1..]));
+        }
+    }
     if !headless() {
         support::init(project::settings_dir().as_deref());
     }
@@ -9748,7 +9768,7 @@ mod driver_switch_tests {
         let fake = Fake {
             colorbox_open: true,
             closes: true,
-            code: Some(4),
+            code: Some(0),
             after: Some(DriverKind::NotPlugged),
             ..Fake::default()
         };
@@ -9768,7 +9788,11 @@ mod driver_switch_tests {
         assert!(!s.driver_close_confirm);
         settle(&mut s);
         assert_eq!(without_logs(&fake), ["close", "run OpenDtf", "query"]);
-        assert_eq!(s.message.as_deref(), Some(crate::driver::INSTALLED_PLUG_IN));
+        assert!(
+            s.message
+                .as_deref()
+                .is_some_and(|m| m.contains("connects by itself"))
+        );
         // Staged: remembered, and the row stops offering the install.
         assert!(s.prefs.prefs.driver_staged);
         let row = driver::tools_row(&driver::peek()).unwrap();

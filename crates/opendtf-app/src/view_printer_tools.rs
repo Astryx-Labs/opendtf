@@ -272,11 +272,6 @@ pub fn welcome(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-/// A warning row: an amber dot, what's missing and what to do, the action.
-fn warn_row(key: &'static str, title: &str, help: &str, action: Option<El>) -> El {
-    status_row(key, amber(), title, help, None, action)
-}
-
 /// A row with a status dot, a title, help, an optional note under it and the
 /// action.
 fn status_row(
@@ -431,35 +426,78 @@ pub fn close_colorbox_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-/// Linux: the udev rule that lets you open the printer without sudo isn't
-/// installed. The app can't install it (it needs root): the command to run.
+/// Linux: no udev rule lets you open the built-in printers without sudo.
+/// "Set up USB access…" writes one through pkexec (polkit asks for the
+/// password); without pkexec, the one command to run. The rule text is
+/// shown either way.
 pub(crate) fn linux_udev_row(k: &Kit) -> Option<El> {
-    if !cfg!(target_os = "linux") || State::udev_rule_installed() {
+    if !cfg!(target_os = "linux") {
         return None;
     }
-    let copy = Button::new("Copy command")
-        .variant(ButtonVariant::Neutral)
-        .control_size(ControlSize::Small)
-        .on_press(|s: &mut State, tx: &mut Tx| {
-            tx.copy(crate::printer_tools::UDEV_COMMAND.to_string());
-            s.message = Some("Copied. Paste it into a terminal, then replug the printer.".into());
+    let st = crate::udev::status();
+    if st.missing.is_empty() {
+        return None;
+    }
+    let ids = crate::udev::required_ids();
+    let pk = crate::udev::pkexec().is_some();
+    let action = if pk {
+        let mut b = Button::new(if st.running {
+            "Setting up…"
+        } else {
+            "Set up USB access…"
         })
-        .build(k)
-        .key("prefs-tools-udev-copy");
+        .variant(ButtonVariant::Contrast)
+        .control_size(ControlSize::Small);
+        if st.running {
+            b = b.disabled(true);
+        } else {
+            b = b.on_press(|s: &mut State| s.setup_usb_access());
+        }
+        b.build(k).key("prefs-tools-udev-setup")
+    } else {
+        let cmd = crate::udev::command(&ids);
+        Button::new("Copy command")
+            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Small)
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                tx.copy(cmd.clone());
+                s.message =
+                    Some("Copied. Paste it into a terminal, then replug the printer.".into());
+            })
+            .build(k)
+            .key("prefs-tools-udev-copy")
+    };
+    let help = if pk {
+        "So OpenDTF can reach your printers without sudo. Your system asks for your password \
+         once. The rule it adds:"
+    } else {
+        "So OpenDTF can reach your printers without sudo. Run this in a terminal (it asks for \
+         your password), then unplug and replug the printer:"
+    };
+    let details = if pk {
+        crate::udev::rule_text(&ids)
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        crate::udev::command(&ids)
+    };
     Some(
         col()
             .key("prefs-tools-udev")
             .w_full()
-            .child(warn_row(
+            .child(status_row(
                 "prefs-tools-udev-row",
-                "Linux: the printer's USB permission rule isn't installed.",
-                "The .deb and install.sh add it. Otherwise run this in a terminal (it asks for \
-                 your password), then unplug and replug the printer:",
-                Some(copy),
+                amber(),
+                "Linux: USB access for your printers isn't set up.",
+                help,
+                st.note.as_deref(),
+                Some(action),
             ))
             .child(
                 row().w_full().px(18.0).pb(12.0).child(
-                    text(crate::printer_tools::UDEV_COMMAND.to_string())
+                    text(details)
                         .font(crate::view_kit::NUM)
                         .color(txt())
                         .w_full()

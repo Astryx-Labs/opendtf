@@ -80,6 +80,9 @@ assets = [
     ["../../packaging/icon/opendtf-512.png", "usr/share/icons/hicolor/512x512/apps/org.opendtf.OpenDTF.png", "644"],
 ]
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rune-dbus.workspace = true
+
 [dev-dependencies]
 opendtf-rip = { workspace = true, features = ["serde", "test-support"] }
 # Reading exported files back in the export tests.

@@ -238,27 +238,25 @@ impl State {
         self.start_printer_service();
     }
 
-    /// Linux: the udev rule that lets you open the printer without sudo is
-    /// installed (the .deb, the AppImage's install.sh or by hand).
+    /// Linux: a udev rule covers every built-in printer's USB id (the .deb,
+    /// install.sh, "Set up USB access…" or by hand). Read only.
     pub fn udev_rule_installed() -> bool {
-        UDEV_RULE_PATHS
-            .iter()
-            .any(|p| std::path::Path::new(p).is_file())
+        crate::udev::missing().is_empty()
+    }
+
+    /// Linux: "Set up USB access…" (polkit asks for the password).
+    pub fn setup_usb_access(&mut self) {
+        let waker = self.waker.clone();
+        if !crate::udev::install(move || {
+            if let Some(w) = waker {
+                w();
+            }
+        }) {
+            self.message =
+                Some("USB access can't be set up from here: use the command shown.".into());
+        }
     }
 }
-
-/// Where the Linux packages put the printer's udev rule.
-pub const UDEV_RULE_PATHS: [&str; 4] = [
-    "/etc/udev/rules.d/70-opendtf.rules",
-    "/usr/lib/udev/rules.d/70-opendtf.rules",
-    "/lib/udev/rules.d/70-opendtf.rules",
-    "/usr/local/lib/udev/rules.d/70-opendtf.rules",
-];
-
-/// The command that installs the udev rule (the app can't: it needs root).
-pub const UDEV_COMMAND: &str = "echo 'SUBSYSTEM==\"usb\", ATTR{idVendor}==\"04b4\", \
-ATTR{idProduct}==\"00f1\", TAG+=\"uaccess\", MODE=\"0660\", GROUP=\"plugdev\"' | sudo tee \
-/etc/udev/rules.d/70-opendtf.rules && sudo udevadm control --reload && sudo udevadm trigger";
 
 #[cfg(test)]
 mod tests {

@@ -154,63 +154,14 @@ try {
 
 $exe = Join-Path $InstallDir 'OpenDTF.exe'
 $ico = Join-Path $InstallDir 'OpenDTF.ico'
-$ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
-# Uninstaller: removes the app, its shortcuts and the Settings > Apps entry.
-# Settings (%APPDATA%\OpenDTF) stay. If OpenDTF's printer driver is
-# installed, it first asks whether to switch the printer back to the Lancelot
-# driver so Colorbox can print (default yes; -Quiet or no console: yes), and
-# runs OpenDTF's own driver helper for that (OpenDTF.exe --driver-helper
-# restore: Windows asks for administrator rights once; it only ever deletes
-# OpenDTF's own driver package). Updates never run this: they reinstall over
-# the folder.
-$uninstall = Join-Path $InstallDir 'uninstall.ps1'
-@'
-param([switch]$Quiet)
-$ErrorActionPreference = 'SilentlyContinue'
-$dir = Split-Path -Parent $MyInvocation.MyCommand.Path
-Get-Process -Name OpenDTF | Stop-Process -Force
-$driverNote = 'The printer driver was not changed.'
-$helper = Join-Path $dir 'OpenDTF.exe'
-if (Test-Path $helper) {
-    # Exit 10: OpenDTF's driver package is installed or a port is on WinUSB.
-    $c = Start-Process $helper -ArgumentList '--driver-helper', 'check' -Wait -PassThru
-    if ($c.ExitCode -eq 10) {
-        $yes = $true
-        if (-not $Quiet) {
-            # No console to ask on (a non-interactive run): yes.
-            try { $a = Read-Host 'Switch the printer back to the Lancelot driver so Colorbox can use it? [Y/n]' } catch { $a = '' }
-            if (-not [string]::IsNullOrWhiteSpace($a)) { $yes = $a.Trim().ToLower().StartsWith('y') }
-        }
-        if ($yes) {
-            $result = Join-Path ([IO.Path]::GetTempPath()) ('opendtf-restore-' + [Guid]::NewGuid() + '.txt')
-            try {
-                $p = Start-Process $helper -ArgumentList '--driver-helper', 'restore', '--result', "`"$result`"" -Verb RunAs -Wait -PassThru
-                $code = $p.ExitCode
-            } catch {
-                $code = 1223
-            }
-            # The helper's message is its first line (then LOG lines and EXIT).
-            $said = @(Get-Content -LiteralPath $result | Where-Object { $_ -and $_ -notmatch '^(LOG |EXIT )' }) -join ' '
-            Remove-Item -Force $result
-            if ($code -eq 0) {
-                $driverNote = if ($said) { $said.Trim() } else { 'The printer uses the Lancelot driver again.' }
-            } else {
-                $driverNote = "The printer couldn't be switched back to the Lancelot driver (code $code). $said".Trim()
-            }
-        } else {
-            $driverNote = "The printer still uses OpenDTF's driver, so Colorbox can't print. To switch back, run driver\restore-vendor-driver.ps1 from the OpenDTF Windows zip."
-        }
-    }
-}
-Remove-Item -Recurse -Force (Join-Path ([Environment]::GetFolderPath('Programs')) 'OpenDTF')
-Remove-Item -Force (Join-Path ([Environment]::GetFolderPath('Desktop')) 'OpenDTF.lnk')
-Remove-Item -Recurse -Force 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenDTF'
-# This script lives in the folder: delete the folder once it has exited.
-Start-Process cmd.exe -ArgumentList "/c timeout /t 2 >nul & rmdir /s /q `"$dir`"" -WindowStyle Hidden
-Write-Host 'OpenDTF was uninstalled. Your settings in %APPDATA%\OpenDTF were kept.'
-Write-Host $driverNote
-'@ | Set-Content -Encoding UTF8 $uninstall
+# The uninstaller is OpenDTF.exe --uninstall: it removes the app, its
+# shortcuts and the Settings > Apps entry (settings in %APPDATA%\OpenDTF
+# stay), and first offers to switch the printer back to the Lancelot driver
+# (default yes). OpenDTF updates itself (OpenDTF.exe --update-apply), so
+# nothing here is needed after the install. The marker tells OpenDTF it is
+# this kind of install.
+Set-Content -Path (Join-Path $InstallDir '.opendtf-script-install') -Value $Shown -Encoding ASCII
 
 # Start menu.
 $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'OpenDTF'
@@ -228,14 +179,12 @@ function Link($name, $target, $arguments, $icon) {
 }
 Link 'OpenDTF' $exe $null $ico
 Link 'OpenDTF README' (Join-Path $InstallDir 'README.txt') $null $null
-Link 'Uninstall OpenDTF' $ps "-NoProfile -ExecutionPolicy Bypass -File `"$uninstall`"" $ico
+Link 'Uninstall OpenDTF' $exe '--uninstall' $ico
 $drvScript = Join-Path $InstallDir 'driver\install-driver.ps1'
 if (Test-Path $drvScript) {
-    Link 'Install OpenDTF printer driver' $ps "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$drvScript`"" $ico
-}
-$restoreScript = Join-Path $InstallDir 'driver\restore-vendor-driver.ps1'
-if (Test-Path $restoreScript) {
-    Link 'Switch printer back to Lancelot driver' $ps "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$restoreScript`"" $ico
+    # OpenDTF's own driver helper (it asks for administrator rights itself).
+    Link 'Install OpenDTF printer driver' $exe '--driver-helper install --message' $ico
+    Link 'Switch printer back to Lancelot driver' $exe '--driver-helper restore --message' $ico
 }
 
 # Settings > Apps.
@@ -245,7 +194,8 @@ $size = [int]((Get-ChildItem -Recurse -File $InstallDir | Measure-Object -Sum Le
 $props = @{
     DisplayName = 'OpenDTF'; DisplayVersion = $Shown; Publisher = 'The OpenDTF contributors'
     InstallLocation = $InstallDir; DisplayIcon = $ico
-    UninstallString = "`"$ps`" -NoProfile -ExecutionPolicy Bypass -File `"$uninstall`""
+    UninstallString = "`"$exe`" --uninstall"
+    QuietUninstallString = "`"$exe`" --uninstall --quiet"
     URLInfoAbout = "https://github.com/$Repo"
 }
 foreach ($p in $props.GetEnumerator()) { New-ItemProperty -Force -Path $key -Name $p.Key -Value $p.Value | Out-Null }

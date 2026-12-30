@@ -40,6 +40,9 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "92819f25cdc4095386f09
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "92819f25cdc4095386f09e4dc01f67701f904b90", default-features = false }
 # Pure-Rust font reader (outlines for the text tool); same pinned rev as rune.
 rune-font = { git = "https://github.com/anomalyco/rune", rev = "92819f25cdc4095386f09e4dc01f67701f904b90" }
+# Linux: logind's sleep inhibitor over the system bus (keep awake). Already in
+# the build through rune; no new dependency.
+rune-dbus = { git = "https://github.com/anomalyco/rune", rev = "92819f25cdc4095386f09e4dc01f67701f904b90" }
 
 # Release: whole-crate optimization across the workspace (the RIP's hot
 # loops inline across crates). No `panic = "abort"`: the print worker

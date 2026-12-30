@@ -190,7 +190,7 @@ OpenDTF is an independent, community project. By downloading, building, installi
 - **Reverse-engineered behavior.** The protocol, motion limits, cutter, pump and maintenance sequences were worked out from observing one printer. Your printer's firmware, board revision, hardware or calibration may differ, and the same commands may then behave differently or unsafely.
 - **Things change.** Features, settings, file formats, defaults and the user interface may change, be renamed or be removed in any release without notice. Settings and projects saved by one version may not open in another.
 - **Color and output.** Color profiles, ink limits, white layers and print settings are provided as a convenience. Check your output before production runs; you are responsible for the results.
-- **Windows drivers.** OpenDTF's installer and its driver switch change which USB driver Windows uses for the printer (Windows' own WinUSB; libwdi, as Zadig uses, only as a fallback). You make that change at your own risk; switch back to the Lancelot driver to use Colorbox.
+- **Windows drivers.** OpenDTF's installer and its driver switch change which USB driver Windows uses for the printer (Windows' own WinUSB). You make that change at your own risk; switch back to the Lancelot driver to use Colorbox.
 - **Not affiliated.** OpenDTF is not made, endorsed, supported or approved by any printer manufacturer, dealer, print-head maker or RIP vendor. Contacting them for support with OpenDTF installed may not be possible. Product and company names are used only to describe compatibility and remain the property of their owners.
 - **Your local laws apply.** Where the law doesn't allow some of these exclusions or limitations, they apply to the fullest extent the law permits.
 

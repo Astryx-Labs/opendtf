@@ -68,26 +68,11 @@ if ($dxc -and (Test-Path $dxc)) {
     Write-Warning 'OPENDTF_DXC_DIR not set: the app will use the slower FXC shader compiler'
 }
 
-# The printer's USB driver installer: wdi-simple.exe built from libwdi
-# ($env:OPENDTF_WDI_SIMPLE, with its checkout in $env:OPENDTF_LIBWDI_DIR; the
-# release workflow builds both), the script that runs it, libwdi's licenses
-# and a note. Required in CI.
-$wdi = $env:OPENDTF_WDI_SIMPLE
-if ($wdi -and (Test-Path $wdi)) {
-    $drv = Join-Path $stage 'driver'
-    New-Item -ItemType Directory -Force -Path $drv | Out-Null
-    Copy-Item $wdi (Join-Path $drv 'wdi-simple.exe')
-    Copy-Item packaging\windows\install-driver.ps1, packaging\windows\restore-vendor-driver.ps1, packaging\windows\README-driver.txt $drv
-    foreach ($f in 'COPYING', 'COPYING-LGPL') {
-        $src = Join-Path $env:OPENDTF_LIBWDI_DIR $f
-        if (-not (Test-Path $src)) { throw "libwdi license file $f not found (OPENDTF_LIBWDI_DIR)" }
-        Copy-Item $src $drv
-    }
-} elseif ($env:CI) {
-    throw 'OPENDTF_WDI_SIMPLE (wdi-simple.exe from libwdi) is required in CI'
-} else {
-    Write-Warning 'OPENDTF_WDI_SIMPLE not set: no printer driver installer in this build'
-}
+# The printer driver scripts (thin wrappers around OpenDTF.exe
+# --driver-helper; the docs page runs install-driver.ps1) and a note.
+$drv = Join-Path $stage 'driver'
+New-Item -ItemType Directory -Force -Path $drv | Out-Null
+Copy-Item packaging\windows\install-driver.ps1, packaging\windows\restore-vendor-driver.ps1, packaging\windows\README-driver.txt $drv
 # The installer's license page: the disclaimer, then the license.
 Get-Content packaging\DISCLAIMER.txt, LICENSE |
     Set-Content -Encoding utf8 (Join-Path $stage 'LICENSE-AND-DISCLAIMER.txt')
