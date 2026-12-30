@@ -1090,7 +1090,10 @@ impl State {
         #[cfg(not(test))]
         crate::driver::set_staged(self.prefs.prefs.driver_staged);
         if first == FirstLaunch::Ask {
+            // A fresh install: the onboarding (its first step answers the
+            // old welcome's question). People who update never see it.
             self.welcome = Some(true);
+            self.open_onboarding_first();
         }
         self.apply_prefs_defaults();
         self.settle_sheet();
@@ -1604,6 +1607,7 @@ mod tests {
                 use_usb: false,
                 mirror: false,
                 paper: String::new(),
+                ink: String::new(),
             }],
         }
     }
@@ -1681,7 +1685,9 @@ mod tests {
         s.project.dir = Some(dir.clone());
         s.init_prefs(&dir);
         assert_eq!(s.welcome, Some(true));
+        assert!(s.onboard.is_some(), "a fresh install gets the onboarding");
         assert!(s.modal_open(), "the welcome dialog is modal");
+        s.onboard = None;
         // "No, I only design and export", Continue: saved, never asked again.
         s.welcome = Some(false);
         s.answer_welcome();
@@ -1693,6 +1699,7 @@ mod tests {
         let mut again = State::default();
         again.init_prefs(&dir);
         assert_eq!(again.welcome, None, "shown once");
+        assert!(again.onboard.is_none(), "never again on its own");
     }
 
     #[test]
@@ -1716,6 +1723,10 @@ mod tests {
         let mut s = State::default();
         s.init_prefs(&dir);
         assert_eq!(s.welcome, None, "never asked");
+        assert!(
+            s.onboard.is_none(),
+            "people who update never see the onboarding"
+        );
         assert!(s.printer_tools());
         // Turned off later: it stays off.
         let mut p = p;

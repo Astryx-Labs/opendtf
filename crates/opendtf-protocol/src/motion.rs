@@ -222,6 +222,59 @@ pub fn arrive_tolerance(from: i32, to: i32) -> i32 {
     ((0.003 * d).ceil() as i32).clamp(15, 60)
 }
 
+/// A positioning move for a printer whose pre-roll moves must be at least
+/// `min` counts long (the original M1630: a 280-count move to a pre-roll
+/// never ran, ben-r7; Wellprint's shortest pre-roll move is ~900 counts).
+///
+/// The move from `at` to a pre-roll `to` always goes in the direction that
+/// adds run-up (more run-up is harmless: firing is encoder-locked), so the
+/// target may go further that way. Returns `(detour, target)`:
+/// - the target `to` moved further in the travel direction, so the move
+///   (and with `max`, its last hop of at most `max`) is at least `min`
+///   long, when that stays inside the limits;
+/// - otherwise a detour first, `min` counts the other way (inside the
+///   limits), then the target from there;
+/// - `(None, to)` when neither fits (or nothing to move).
+pub fn short_move_plan(
+    at: i32,
+    to: i32,
+    min: i32,
+    max: Option<i32>,
+    limits: &Limits,
+) -> (Option<i32>, i32) {
+    let d = to - at;
+    if d == 0 || min <= 0 {
+        return (None, to);
+    }
+    let s = d.signum();
+    let inside = |p: i32| (limits.min_target..=limits.max_target).contains(&p);
+    // The distance to travel so that every move (and the last hop) is at
+    // least `min`.
+    let need = |dist: i32| -> i32 {
+        let mut dist = dist.max(min);
+        if let Some(max) = max.filter(|&m| m > 0)
+            && dist > max
+        {
+            let n = (dist + max - 1) / max;
+            let last = dist - (n - 1) * max;
+            if last < min {
+                dist += min - last;
+            }
+        }
+        dist
+    };
+    let t = at + s * need(d.abs());
+    if inside(t) {
+        return (None, t);
+    }
+    let back = at - s * min;
+    if inside(back) {
+        let t2 = back + s * need((to - back).abs());
+        return (Some(back), if inside(t2) { t2 } else { to });
+    }
+    (None, to)
+}
+
 /// Is `got` close enough to the planned target? See [`arrive_tolerance`].
 pub fn arrived(m: &XMove, got: i32) -> bool {
     (got - m.to).abs() <= arrive_tolerance(m.from, m.to)
@@ -448,6 +501,74 @@ pub const Y_IDLE: u8 = 0x09;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_pre_roll_moves_grow_to_the_minimum() {
+        let l = Limits {
+            min_target: 40,
+            max_target: 13_500,
+            plausible: (-50, 14_000),
+            max_step: 600,
+        };
+        // ben-r7: at 11 789, pre-roll 12 069 (280 away): goes 900 away.
+        assert_eq!(
+            short_move_plan(11_789, 12_069, 900, Some(1_000), &l),
+            (None, 12_689)
+        );
+        // Toward home the same way.
+        assert_eq!(
+            short_move_plan(5_000, 4_800, 900, Some(1_000), &l),
+            (None, 4_100)
+        );
+        // Long enough already: unchanged.
+        assert_eq!(
+            short_move_plan(1_000, 1_950, 900, Some(1_000), &l),
+            (None, 1_950)
+        );
+        assert_eq!(
+            short_move_plan(1_000, 4_000, 900, Some(1_000), &l),
+            (None, 4_000)
+        );
+        // In hops of 1 000: 1 500 would leave a 500 hop; it becomes 1 900.
+        assert_eq!(
+            short_move_plan(1_000, 2_500, 900, Some(1_000), &l),
+            (None, 2_900)
+        );
+        // No room past the target at the far end: a detour home-ward first.
+        assert_eq!(
+            short_move_plan(13_200, 13_400, 900, Some(1_000), &l),
+            (Some(12_300), 13_400)
+        );
+        // Nor at the home end.
+        assert_eq!(
+            short_move_plan(600, 400, 900, Some(1_000), &l),
+            (Some(1_500), 400)
+        );
+        // Nothing to do, or no minimum.
+        assert_eq!(short_move_plan(700, 700, 900, None, &l), (None, 700));
+        assert_eq!(short_move_plan(700, 750, 0, None, &l), (None, 750));
+        // Every planned move is at least the minimum, inside the limits.
+        for at in (100..13_400).step_by(397) {
+            for to in (100..13_400).step_by(211) {
+                let (det, t) = short_move_plan(at, to, 900, Some(1_000), &l);
+                let legs: Vec<(i32, i32)> = match det {
+                    Some(p) => vec![(at, p), (p, t)],
+                    None => vec![(at, t)],
+                };
+                for (a, b) in legs {
+                    assert!((l.min_target..=l.max_target).contains(&b));
+                    if a != b {
+                        assert!((b - a).abs() >= 900 || to == t, "{at}->{to}: {a}->{b}");
+                    }
+                }
+                // The target never moves against the travel direction.
+                if to != at && det.is_none() {
+                    assert_eq!((t - at).signum(), (to - at).signum());
+                    assert!((t - at).abs() >= (to - at).abs());
+                }
+            }
+        }
+    }
 
     #[test]
     fn plans_a_small_move_away_from_home() {

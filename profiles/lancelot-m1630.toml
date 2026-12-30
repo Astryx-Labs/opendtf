@@ -53,6 +53,11 @@ preroll_max_counts = 1000
 # setting, checked on arrival; the hops are only its fallback. Shorter
 # moves keep the hops.
 long_move_min_counts = 7500
+# A 280-count move to a pre-roll never ran on Ben's printer (r7: "carriage
+# at 11789 but commanded 12069", twice); Wellprint's shortest pre-roll move
+# is ~900 counts (1 690 steps, ben-r2). Shorter ones go further back (more
+# run-up) or with a detour at the ends of the travel.
+preroll_min_counts = 900
 # Wellprint sets bit 4 in its 0x4108 values; its function isn't known, so
 # it stays off until verified.
 reg_4108_bit4 = false
@@ -113,6 +118,10 @@ default_drops = 3
 # ink limit; made for 720 × 1080 (printed at 1440 with 0.75 of the ink per
 # row). The white layer has no curve. See tools/color/BUILTIN_PROFILE.md.
 builtin = "m1630-original"
+# Halftone white stays off by default (as on every printer): Ben found
+# Wellprint's solid white better than OpenDTF's halftone white dots, which
+# show through at the front (r7). The white-layer and yellow-green fix for
+# this printer waits for his redone capture.
 # For reference only, never applied: Colorbox's Adjust curves on Ben's
 # printer, digitized from his screenshots (approximate, ±0.02), ink out at
 # ink in 0.2 / 0.5 / 0.8: K 0.124/0.334/0.624, C 0.071/0.252/0.618,

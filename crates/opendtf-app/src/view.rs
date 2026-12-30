@@ -561,7 +561,7 @@ pub(crate) fn m1630_menu_body(s: &State, k: &Kit) -> El {
     }
     // Windows: the printer is on USB but OpenDTF can't open it, usually
     // because it still uses the Lancelot driver.
-    if cfg!(windows) && s.link == Link::InUse && crate::driver::scripts_dir().is_some() {
+    if cfg!(windows) && s.link == Link::InUse && crate::driver::available() {
         body = body.child(item(
             "menu-driver",
             "Switch to OpenDTF driver…",
@@ -1308,7 +1308,7 @@ fn banner(s: &State, k: &Kit) -> Option<El> {
 /// "Switch to OpenDTF driver…" in a banner about the Lancelot driver
 /// (Windows, with the driver scripts installed).
 fn driver_switch_button(k: &Kit, conflict: bool) -> Option<El> {
-    (conflict && crate::windows() && crate::driver::scripts_dir().is_some()).then(|| {
+    (conflict && crate::windows() && crate::driver::available()).then(|| {
         Button::new("Switch to OpenDTF driver…")
             .variant(ButtonVariant::Contrast)
             .disabled(!crate::driver::can_switch())
@@ -4618,6 +4618,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .on_drop_hover(|s: &mut State, over: bool, tx: &mut Tx| {
             s.drop_over = over.then(|| tx.drag_paths().map_or(0, |p| p.len()));
         });
+    // Under the dialogs its buttons open (the nozzle check's confirmation).
+    crate::view_onboard::sheet(s, &k, &mut layer, cx.window_size());
     print_dialog(s, &k, &mut layer);
     maint_dialog(s, &k, &mut layer);
     full_maint_dialog(s, &k, &mut layer);

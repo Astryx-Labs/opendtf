@@ -3,10 +3,12 @@
 //! needs). A printer has one driver at a time, so only one of the two programs
 //! can reach it.
 //!
-//! The switch runs the scripts the installer puts in `driver\` next to
-//! `OpenDTF.exe` (`install-driver.ps1`, `restore-vendor-driver.ps1`); each
-//! asks for administrator rights itself. Reading the driver needs no rights.
-//! Both run on a background thread; the UI reads [`snapshot`].
+//! The switch is OpenDTF's own driver helper ([`crate::driver_helper`]):
+//! OpenDTF.exe started again with administrator rights (Windows asks the
+//! user), which installs Windows' own WinUSB driver or puts the Lancelot
+//! driver back, and writes how it went to a result file. No PowerShell.
+//! Reading the driver needs no rights. Both run on a background thread; the
+//! UI reads [`snapshot`].
 //!
 //! Before a switch to OpenDTF's driver asks Windows for permission, it checks
 //! (without administrator rights) that Colorbox isn't running: Colorbox keeps
@@ -52,13 +54,6 @@ pub enum Target {
 }
 
 impl Target {
-    fn script(self) -> &'static str {
-        match self {
-            Self::OpenDtf => "install-driver.ps1",
-            Self::Lancelot => "restore-vendor-driver.ps1",
-        }
-    }
-
     fn label(self) -> &'static str {
         match self {
             Self::OpenDtf => "OpenDTF",
@@ -75,7 +70,7 @@ pub enum Step {
     Checking,
     /// Closing Colorbox (the user confirmed it).
     Closing,
-    /// The script runs; Windows asks for permission.
+    /// The driver helper runs; Windows asks for permission.
     Installing,
 }
 
@@ -89,20 +84,21 @@ pub enum Colorbox {
     DidntClose,
 }
 
-/// The scripts' exit code when Windows didn't get administrator rights (the
+/// The helper's (and the scripts') exit code when Windows didn't get administrator rights (the
 /// UAC prompt was declined): Win32 `ERROR_CANCELLED`.
 pub const EXIT_DECLINED: i32 = 1223;
 
 /// How a switch ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ended {
-    /// Colorbox runs: the script wasn't started (no permission asked).
+    /// Colorbox runs: the helper wasn't started (no permission asked).
     ColorboxOpen,
     /// Colorbox was to be closed first and didn't close (no permission asked).
     ColorboxDidntClose,
-    /// The script ran and exited with this code (see install-driver.ps1).
+    /// The helper ran and exited with this code (see
+    /// [`crate::driver_helper`]).
     Exited(i32),
-    /// PowerShell didn't start.
+    /// Windows didn't start the helper.
     NotStarted,
 }
 
@@ -364,25 +360,20 @@ pub fn apply_finished(s: &mut DriverState, fin: Finished) {
     s.finished = Some(fin);
 }
 
-/// The folder with the driver scripts, when this is an installed build
-/// (`driver\` next to the executable). `None` in dev builds and off Windows.
-pub fn scripts_dir() -> Option<PathBuf> {
-    if is_demo() {
-        return Some(PathBuf::from("driver"));
-    }
-    if !cfg!(windows) {
-        return None;
-    }
-    let dir = std::env::current_exe().ok()?.parent()?.join("driver");
-    [Target::OpenDtf, Target::Lancelot]
-        .iter()
-        .all(|t| dir.join(t.script()).is_file())
-        .then_some(dir)
+/// The switch is there: Windows (and screenshot scenes).
+pub fn available() -> bool {
+    is_demo() || cfg!(windows)
+}
+
+/// Where the driver files belong: `driver\` next to OpenDTF.exe (the
+/// scripts for the Start menu, and wdi-simple.exe, the helper's fallback).
+pub fn driver_folder() -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.parent()?.join("driver"))
 }
 
 /// The switch buttons can run.
 pub fn can_switch() -> bool {
-    scripts_dir().is_some() && idle()
+    available() && idle()
 }
 
 /// No switch runs.
@@ -390,8 +381,8 @@ pub fn idle() -> bool {
     with(|s| s.switching.is_none())
 }
 
-/// What a switch does outside OpenDTF (the real ones run PowerShell; tests
-/// use fakes).
+/// What a switch does outside OpenDTF (the real ones run the driver helper;
+/// tests use fakes).
 pub trait Ops: Send {
     /// Whether Colorbox runs: `Ok(Some(names))`, `Ok(None)`, or `Err` when
     /// that couldn't be told. Needs no administrator rights.
@@ -399,7 +390,7 @@ pub trait Ops: Send {
     /// Close Colorbox (its windows first, then what's left): `Ok` once it's
     /// gone. Needs no administrator rights; never asks for them.
     fn close_colorbox(&mut self) -> Result<String, String>;
-    /// Run the switch script (it asks Windows for permission).
+    /// Run the driver helper (Windows asks for permission).
     fn run(&mut self, to: Target) -> Script;
     /// The read-only driver query.
     fn query(&mut self) -> Option<DriverKind>;
@@ -409,7 +400,7 @@ pub trait Ops: Send {
     fn log(&mut self, line: &str);
 }
 
-/// A script's exit code (`None` = it didn't start) and its output.
+/// The helper's exit code (`None` = it didn't start) and its messages.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Script {
     pub code: Option<i32>,
@@ -433,7 +424,7 @@ pub fn run_switch(to: Target, close_first: bool, ops: &mut dyn Ops) -> Finished 
             match ops.colorbox() {
                 Ok(Some(names)) => return stopped(to, Ended::ColorboxOpen, &names, ops),
                 Ok(None) => {}
-                // The script looks again itself, before asking for permission.
+                // The helper looks again itself, with administrator rights.
                 Err(e) => ops.log(&format!(
                     "driver: couldn't check for Colorbox{}",
                     tail_suffix(&e)
@@ -445,7 +436,7 @@ pub fn run_switch(to: Target, close_first: bool, ops: &mut dyn Ops) -> Finished 
     let script = ops.run(to);
     let kind = ops.query();
     let ended = script.code.map_or(Ended::NotStarted, Ended::Exited);
-    let note = outcome(to, &ended, kind.as_ref());
+    let note = outcome_with(to, &ended, kind.as_ref(), &script.output);
     let log = format!(
         "driver: switch to {} finished: {}; now: {}{}",
         to.label(),
@@ -489,7 +480,7 @@ fn ended_label(to: Target, ended: &Ended) -> String {
     match ended {
         Ended::ColorboxOpen => "Colorbox is running (Windows wasn't asked)".into(),
         Ended::ColorboxDidntClose => "Colorbox didn't close (Windows wasn't asked)".into(),
-        Ended::NotStarted => "PowerShell didn't start".into(),
+        Ended::NotStarted => "Windows didn't start the driver helper".into(),
         Ended::Exited(c) => {
             let what = match (to, *c) {
                 (_, 0) => "done",
@@ -537,17 +528,58 @@ pub const COLORBOX_OPEN_NOTE: &str =
 /// OpenDTF tried to close Colorbox and couldn't.
 pub const COLORBOX_DIDNT_CLOSE_NOTE: &str =
     "Colorbox didn't close; close it yourself and try again.";
+/// The driver is in Windows; the printer isn't plugged in yet.
+pub const INSTALLED_PLUG_IN: &str =
+    "The driver is installed. Plug in the printer and turn it on, then it connects by itself.";
+
 const SUPPORT_HINT: &str = "Help › Export support bundle… saves the details to send us.";
 
 /// The line shown after a switch, from how it ended and the driver Windows
 /// reports now.
 pub fn outcome(to: Target, ended: &Ended, now: Option<&DriverKind>) -> String {
+    outcome_with(to, ended, now, "")
+}
+
+/// What a libwdi error code (wdi-simple's exit code) means, in plain words.
+pub fn wdi_error(code: i32) -> Option<&'static str> {
+    Some(match code {
+        -1 => "an input/output error",
+        -2 => "an invalid setting",
+        -3 => "access was denied",
+        -4 => "the printer wasn't found (unplugged?)",
+        -5 => "something it needs wasn't found",
+        -6 => "the printer is busy (Colorbox?)",
+        -7 => "it timed out",
+        -8 => "an overflow",
+        -9 => "Windows is still installing another driver",
+        -10 => "it was interrupted",
+        -11 => "Windows ran out of a resource",
+        -12 => "this isn't supported on this PC",
+        -13 => "the driver already exists",
+        -14 => "it was canceled",
+        -15 => "it needs administrator rights",
+        -16 => "a 32-bit / 64-bit mismatch",
+        -17 => "the driver file is malformed",
+        -18 => "the driver's catalog is missing",
+        -19 => "the driver isn't signed",
+        _ => return None,
+    })
+}
+
+/// The script's own message that matches `start`, from its output.
+fn script_line<'a>(detail: &'a str, start: &str) -> Option<&'a str> {
+    detail.lines().map(str::trim).find(|l| l.starts_with(start))
+}
+
+/// [`outcome`] with the script's output (its messages, from the result
+/// file), so an error says what the script said.
+pub fn outcome_with(to: Target, ended: &Ended, now: Option<&DriverKind>, detail: &str) -> String {
     let code = match ended {
         Ended::ColorboxOpen => return COLORBOX_OPEN_NOTE.into(),
         Ended::ColorboxDidntClose => return COLORBOX_DIDNT_CLOSE_NOTE.into(),
         Ended::NotStarted => {
             return format!(
-                "Couldn't start the driver switch (PowerShell didn't start). {SUPPORT_HINT}"
+                "Couldn't start the driver switch (Windows didn't start OpenDTF's driver helper). {SUPPORT_HINT}"
             );
         }
         Ended::Exited(EXIT_DECLINED) => {
@@ -589,16 +621,39 @@ pub fn outcome(to: Target, ended: &Ended, now: Option<&DriverKind>) -> String {
         // install): 2 staged but not switched, 3 Colorbox still running,
         // 4 the printer isn't connected.
         (Target::OpenDtf, _) if code == 3 => COLORBOX_OPEN_NOTE.into(),
-        (Target::OpenDtf, _) if code == 4 => {
-            "OpenDTF's driver is installed for when you plug in and switch on the printer.".into()
-        }
-        (Target::OpenDtf, Some(DriverKind::NotPlugged)) if code == 0 => {
-            "OpenDTF's driver is installed for when you plug in and switch on the printer.".into()
-        }
-        (Target::OpenDtf, _) if code == 2 => {
-            "OpenDTF's driver is installed, but the printer didn't switch yet. Make sure Colorbox is closed, unplug the printer, plug it back in and try again."
+        (Target::OpenDtf, _) if code == 4 => INSTALLED_PLUG_IN.into(),
+        (Target::OpenDtf, Some(DriverKind::NotPlugged)) if code == 0 => INSTALLED_PLUG_IN.into(),
+        (Target::OpenDtf, Some(DriverKind::Lancelot)) if code == 2 => {
+            "OpenDTF's driver is installed, but the printer didn't switch yet: it's still on the Lancelot driver. Close Colorbox, unplug the printer, plug it back in and click Install driver… again."
                 .into()
         }
+        (Target::OpenDtf, _) if code == 2 => {
+            "OpenDTF's driver is installed, but the printer didn't switch yet. Make sure Colorbox is closed, unplug the printer, plug it back in and click Install driver… again."
+                .into()
+        }
+        // The script said it worked, but Windows still shows another driver.
+        (Target::OpenDtf, Some(k)) if code == 0 => format!(
+            "Windows says OpenDTF's driver is installed, but the printer still shows: {}. Unplug the printer, plug it back in and it connects by itself; if not, click Install driver… again.",
+            k.describe()
+        ),
+        (Target::OpenDtf, _) if code == 6 => format!(
+            "{} {SUPPORT_HINT}",
+            script_line(detail, "The driver install stopped with an error")
+                .or_else(|| script_line(detail, "The elevated driver install ended"))
+                .unwrap_or("The driver install stopped with an unexpected error.")
+        ),
+        (Target::OpenDtf, _) if code == 7 => {
+            "OpenDTF's driver installer (wdi-simple.exe) is missing from the OpenDTF folder. Reinstall OpenDTF, then click Install driver… again."
+                .into()
+        }
+        (Target::OpenDtf, _) if code == 8 => {
+            "Windows blocked OpenDTF's driver installer. You can pick Windows' own driver instead: Device Manager › the printer (Unknown USB device) › Update driver › Browse my computer › Let me pick › Universal Serial Bus devices › WinUsb Device. To see what blocked it: Windows Security › Protection history."
+                .into()
+        }
+        (Target::OpenDtf, _) if code < 0 || wdi_error(code).is_some() => format!(
+            "The driver couldn't be installed: {} (wdi-simple code {code}). Close Colorbox, unplug the printer, plug it back in and click Install driver… again. {SUPPORT_HINT}",
+            wdi_error(code).unwrap_or("an error")
+        ),
         (Target::Lancelot, Some(DriverKind::NotPlugged)) if code == 0 => {
             "OpenDTF's driver was removed. Plug in the printer and Windows uses the Lancelot driver, if it's installed."
                 .into()
@@ -691,12 +746,14 @@ pub fn tools_row(d: &DriverState) -> Option<Row> {
     let mut r = match d.kind.as_ref()? {
         DriverKind::OpenDtf => return None,
         DriverKind::NotPlugged if d.staged => {
-            return Some(row(
+            let mut r = row(
                 "Windows: the printer driver is installed.",
-                "It's used when you plug in and switch on the printer.",
+                "Plug in the printer and turn it on, then it connects by itself.",
                 RowAction::None,
                 true,
-            ));
+            );
+            r.note = d.note.clone().filter(|n| n != INSTALLED_PLUG_IN);
+            return Some(r);
         }
         DriverKind::NotPlugged => row(
             "Windows: plug in and switch on the printer to check its driver.",
@@ -760,30 +817,16 @@ pub fn switch(
     true
 }
 
-/// The real switch: PowerShell and the installed scripts.
-pub struct RealOps {
-    dir: PathBuf,
-}
+/// The real switch: OpenDTF's driver helper, elevated.
+pub struct RealOps;
 
 impl RealOps {
-    /// `None` in dev builds, off Windows and in demo scenes.
+    /// `None` off Windows and in demo scenes.
     pub fn boxed() -> Option<Box<dyn Ops>> {
-        if is_demo() {
+        if is_demo() || !cfg!(windows) {
             return None;
         }
-        let dir = scripts_dir()?;
-        Some(Box::new(Self { dir }))
-    }
-
-    /// install-driver.ps1 in one of its own modes (no administrator rights).
-    fn mode(&self, flag: &str) -> Result<(Option<i32>, String), String> {
-        let out = powershell()
-            .arg("-File")
-            .arg(self.dir.join(Target::OpenDtf.script()))
-            .arg(flag)
-            .output()
-            .map_err(|e| format!("PowerShell didn't start: {e}"))?;
-        Ok((out.status.code(), output_text(&out.stdout, &out.stderr, "")))
+        Some(Box::new(Self))
     }
 }
 
@@ -793,14 +836,11 @@ impl Ops for RealOps {
     }
 
     fn close_colorbox(&mut self) -> Result<String, String> {
-        match self.mode("-CloseColorbox")? {
-            (Some(0), out) => Ok(out),
-            (_, out) => Err(out),
-        }
+        close_colorbox_now()
     }
 
     fn run(&mut self, to: Target) -> Script {
-        run_script(&self.dir.join(to.script()))
+        run_helper(to)
     }
 
     fn query(&mut self) -> Option<DriverKind> {
@@ -815,23 +855,6 @@ impl Ops for RealOps {
     fn log(&mut self, line: &str) {
         crate::support::info(line);
     }
-}
-
-/// stdout, stderr and the result file, as text.
-fn output_text(stdout: &[u8], stderr: &[u8], file: &str) -> String {
-    // The pre-check's message reaches both stderr and the file: once.
-    let mut lines: Vec<String> = Vec::new();
-    let (out, err) = (
-        String::from_utf8_lossy(stdout),
-        String::from_utf8_lossy(stderr),
-    );
-    for l in out.lines().chain(err.lines()).chain(file.lines()) {
-        let l = l.trim();
-        if !l.is_empty() && !lines.iter().any(|x| x == l) {
-            lines.push(l.to_string());
-        }
-    }
-    lines.join("\n")
 }
 
 /// The driver for what Windows reports bound to the printer (USB
@@ -854,25 +877,44 @@ pub fn driver_kind(d: &opendtf_win::device::UsbDriver) -> DriverKind {
     }
 }
 
-/// Colorbox's processes, by the rules install-driver.ps1's
-/// `Get-ColorboxProcesses` uses: by name (`Colorbox*` or `C_M1630*`, its
-/// driver helper); if none, by install folder (a `Colorbox…` folder in the
-/// path) or as the vendor's listener on its driver's ports (21005 control,
-/// 9100 jobs: only when the owner's path names Colorbox, the M1630 or
-/// Lancelot, since a print server may listen on 9100 too). Never this
-/// process. Returns the names, joined with ", " (`None`: not running).
+/// Colorbox's processes (see [`colorbox_ids`]), by name, joined with ", "
+/// (`None`: not running).
 pub fn find_colorbox(
     procs: &[opendtf_win::process::Process],
     me: u32,
     path_of: impl Fn(u32) -> Option<PathBuf>,
     listeners: impl Fn(&[u16]) -> Vec<u32>,
 ) -> Option<String> {
+    let mut names: Vec<&str> = Vec::new();
+    for id in colorbox_ids(procs, me, path_of, listeners) {
+        if let Some(p) = procs.iter().find(|p| p.pid == id)
+            && !names.contains(&p.name())
+        {
+            names.push(p.name());
+        }
+    }
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+/// Colorbox's process ids, by the rules install-driver.ps1's
+/// `Get-ColorboxProcesses` uses: by name (`Colorbox*` or `C_M1630*`, its
+/// driver helper); if none, by install folder (a `Colorbox…` folder in the
+/// path) or as the vendor's listener on its driver's ports (21005 control,
+/// 9100 jobs: only when the owner's path names Colorbox, the M1630 or
+/// Lancelot, since a print server may listen on 9100 too). Never this
+/// process.
+pub fn colorbox_ids(
+    procs: &[opendtf_win::process::Process],
+    me: u32,
+    path_of: impl Fn(u32) -> Option<PathBuf>,
+    listeners: impl Fn(&[u16]) -> Vec<u32>,
+) -> Vec<u32> {
     let named: Vec<u32> = procs
         .iter()
         .filter(|p| p.pid != me && colorbox_name(p.name()))
         .map(|p| p.pid)
         .collect();
-    let ids = if named.is_empty() {
+    if named.is_empty() {
         let mut ids: Vec<u32> = procs
             .iter()
             .filter(|p| p.pid != me && path_of(p.pid).is_some_and(|x| in_colorbox_folder(&x)))
@@ -883,19 +925,12 @@ pub fn find_colorbox(
                 ids.push(pid);
             }
         }
+        ids.sort_unstable();
+        ids.dedup();
         ids
     } else {
         named
-    };
-    let mut names: Vec<&str> = Vec::new();
-    for id in ids {
-        if let Some(p) = procs.iter().find(|p| p.pid == id)
-            && !names.contains(&p.name())
-        {
-            names.push(p.name());
-        }
     }
-    (!names.is_empty()).then(|| names.join(", "))
 }
 
 /// `Colorbox*` or `C_M1630*` (case doesn't matter, as PowerShell's -like).
@@ -923,7 +958,7 @@ fn vendor_path(path: &Path) -> bool {
 }
 
 /// Colorbox's processes now (see [`find_colorbox`]), read through Windows.
-fn colorbox_running() -> Result<Option<String>, String> {
+pub(crate) fn colorbox_running() -> Result<Option<String>, String> {
     use opendtf_win::process;
     let procs = process::processes().map_err(|e| format!("process list: {e}"))?;
     Ok(find_colorbox(
@@ -934,21 +969,65 @@ fn colorbox_running() -> Result<Option<String>, String> {
     ))
 }
 
-pub(crate) fn powershell() -> std::process::Command {
-    let mut c = std::process::Command::new("powershell.exe");
-    c.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-    ]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        c.creation_flags(CREATE_NO_WINDOW);
+fn colorbox_now() -> Vec<u32> {
+    use opendtf_win::process;
+    let procs = process::processes().unwrap_or_default();
+    colorbox_ids(
+        &procs,
+        process::current_pid(),
+        process::image_path,
+        |ports| process::listeners(ports).unwrap_or_default(),
+    )
+}
+
+/// Close Colorbox (only after the user confirmed it): its windows first, as
+/// clicking X does, up to 10 s for them, then what's left is stopped. A
+/// part running with administrator rights can't be stopped from here: then
+/// it says so.
+fn close_colorbox_now() -> Result<String, String> {
+    use opendtf_win::process;
+    let wait = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+    let first = colorbox_running()?;
+    let asked: Vec<u32> = colorbox_now()
+        .into_iter()
+        .filter(|&pid| process::close_windows(pid) > 0)
+        .collect();
+    for _ in 0..20 {
+        let running = colorbox_now();
+        if !asked.iter().any(|p| running.contains(p)) {
+            break;
+        }
+        wait(500);
     }
-    c
+    // A few rounds: with the named processes gone, the folder and port scan
+    // can find more.
+    let mut refused = Vec::new();
+    for _ in 0..3 {
+        let left = colorbox_now();
+        if left.is_empty() {
+            break;
+        }
+        for pid in left {
+            if let Err(e) = process::terminate(pid) {
+                refused.push(format!("{pid}: {e}"));
+            }
+        }
+        wait(1000);
+    }
+    match colorbox_running()? {
+        None => Ok(format!(
+            "closed {}",
+            first.unwrap_or_else(|| "nothing".into())
+        )),
+        Some(names) => Err(format!(
+            "Colorbox didn't close ({names}). Close it yourself (and its driver in Task Manager), then try again.{}",
+            if refused.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", refused.join("; "))
+            }
+        )),
+    }
 }
 
 /// The printer's driver, from SetupAPI (`None` off Windows or when the
@@ -966,37 +1045,87 @@ fn query() -> Option<DriverKind> {
     }
 }
 
-fn run_script(script: &Path) -> Script {
-    // The elevated run's output doesn't come back through the pipes: the
-    // script writes its messages to this file too.
+/// OpenDTF.exe again, elevated, as the driver helper; its result file says
+/// how it went.
+fn run_helper(to: Target) -> Script {
+    use crate::driver_helper::{self, Job, Request};
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let file = std::env::temp_dir().join(format!(
         "opendtf-driver-{}-{}.txt",
         std::process::id(),
         N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    let out = powershell()
-        .arg("-File")
-        .arg(script)
-        .arg("-Quiet")
-        .arg("-ResultFile")
-        .arg(&file)
-        .args(port_mode().then_some("-ThisPortOnly"))
-        .output();
+    let exe = match std::env::current_exe() {
+        Ok(e) => e,
+        Err(e) => {
+            return Script {
+                code: None,
+                output: e.to_string(),
+            };
+        }
+    };
+    let req = Request {
+        job: match to {
+            Target::OpenDtf => Job::Install,
+            Target::Lancelot => Job::Restore,
+        },
+        this_port: port_mode(),
+        result: Some(file.clone()),
+        message: false,
+    };
+    let ran = opendtf_win::install::run_elevated(&exe, &driver_helper::args(&req));
     let written = std::fs::read(&file)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
     let _ = std::fs::remove_file(&file);
-    match out {
-        Ok(o) => Script {
-            code: Some(o.status.code().unwrap_or(1)),
-            output: output_text(&o.stdout, &o.stderr, &written),
-        },
-        Err(e) => Script {
-            code: None,
-            output: e.to_string(),
-        },
+    let (marked, messages, log) = driver_helper::read_result(&written);
+    for l in &log {
+        crate::support::info(format!("driver: {l}"));
     }
+    match ran {
+        Err(e) if e.raw_os_error() == Some(EXIT_DECLINED) => Script {
+            code: Some(EXIT_DECLINED),
+            output: "Windows didn't get permission; nothing changed.".into(),
+        },
+        Err(e) => {
+            crate::support::info(format!("driver: the helper didn't start: {e}"));
+            Script {
+                code: None,
+                output: e.to_string(),
+            }
+        }
+        Ok(process) => {
+            crate::support::info(format!(
+                "driver: helper ({}) exited {} (result file: exit {})",
+                driver_helper::args(&req)[1..2].join(""),
+                process.map_or_else(|| "without a code".to_string(), |c| (c as i32).to_string()),
+                marked.map_or_else(|| "none".to_string(), |c| c.to_string()),
+            ));
+            Script {
+                // The helper's own record first.
+                code: Some(marked.or(process.map(|c| c as i32)).unwrap_or(6)),
+                output: messages,
+            }
+        }
+    }
+}
+
+/// The result file's text without its "EXIT <code>" lines, and the last
+/// such code (install-driver.ps1 writes it as it exits).
+pub fn split_exit_marker(text: &str) -> (Option<i32>, String) {
+    let mut code = None;
+    let mut rest = Vec::new();
+    for l in text.lines() {
+        match l
+            .trim()
+            .strip_prefix("EXIT ")
+            .and_then(|c| c.trim().parse().ok())
+        {
+            Some(c) => code = Some(c),
+            None => rest.push(l),
+        }
+    }
+    (code, rest.join("\n"))
 }
 
 /// Tests: a switch that never leaves the process. `calls` records what ran,
@@ -1144,31 +1273,61 @@ mod tests {
         let absent = || Some(DriverKind::NotPlugged);
         assert!(o(0, Some(DriverKind::OpenDtf)).starts_with("Done"));
         assert_eq!(o(3, lancelot()), COLORBOX_OPEN_NOTE);
-        assert_eq!(
-            o(4, absent()),
-            "OpenDTF's driver is installed for when you plug in and switch on the printer."
-        );
+        assert_eq!(o(4, absent()), INSTALLED_PLUG_IN);
         assert_eq!(o(0, absent()), o(4, absent()));
         assert!(o(2, lancelot()).contains("didn't switch yet"));
+        assert!(o(2, lancelot()).contains("still on the Lancelot driver"));
+        assert!(o(2, lancelot()).contains("Install driver…"));
         assert_eq!(
             o(EXIT_DECLINED, lancelot()),
             "Windows didn't get permission; nothing changed."
         );
-        let other = o(7, lancelot());
+        let other = o(9, lancelot());
         assert!(
             other.contains("couldn't switch") || other.contains("Couldn't switch"),
             "{other}"
         );
         assert!(
-            other.contains("(code 7)") && other.contains("Export support bundle"),
+            other.contains("(code 9)") && other.contains("Export support bundle"),
             "{other}"
         );
         assert!(o(1, lancelot()).contains("(code 1)"));
+        // Every way the field report could end says what to do.
+        assert!(
+            o(7, lancelot()).contains("wdi-simple.exe") && o(7, lancelot()).contains("Reinstall")
+        );
+        assert!(o(-9, Some(DriverKind::NoDriver)).contains("still installing another driver"));
+        assert!(o(8, Some(DriverKind::NoDriver)).contains("WinUsb Device"));
+        assert!(!o(8, Some(DriverKind::NoDriver)).contains("Smart App Control off"));
+        assert!(o(-9, Some(DriverKind::NoDriver)).contains("wdi-simple code -9"));
+        let script = outcome_with(
+            Target::OpenDtf,
+            &ex(6),
+            Some(&DriverKind::NoDriver),
+            "The driver install stopped with an error: Access is denied.",
+        );
+        assert!(
+            script.contains("Access is denied") && script.contains("support bundle"),
+            "{script}"
+        );
+        let silent = o(0, Some(DriverKind::NoDriver));
+        assert!(
+            silent.contains("still shows") && silent.contains("No driver installed"),
+            "{silent}"
+        );
+        assert_eq!(
+            split_exit_marker("Something went wrong\nEXIT -9\n"),
+            (Some(-9), "Something went wrong".to_string())
+        );
+        assert_eq!(
+            split_exit_marker("no marker"),
+            (None, "no marker".to_string())
+        );
         // A bind that landed anyway wins over the code.
         assert!(o(2, Some(DriverKind::OpenDtf)).starts_with("Done"));
         let none = outcome(Target::OpenDtf, &Ended::NotStarted, None);
         assert!(
-            none.contains("PowerShell") && none.contains("support bundle"),
+            none.contains("driver helper") && none.contains("support bundle"),
             "{none}"
         );
         assert_eq!(
@@ -1234,7 +1393,11 @@ mod tests {
                 false,
                 "exit -5 (failed)",
             ),
-            (Fake::default(), false, "finished: PowerShell didn't start"),
+            (
+                Fake::default(),
+                false,
+                "finished: Windows didn't start the driver helper",
+            ),
             (
                 Fake {
                     colorbox_open: true,
@@ -1363,7 +1526,7 @@ mod tests {
         assert_eq!(r.title, "Windows: the printer driver is installed.");
         assert_eq!(
             r.help,
-            "It's used when you plug in and switch on the printer."
+            "Plug in the printer and turn it on, then it connects by itself."
         );
         assert_eq!(r.action, RowAction::None, "no Install button: no loop");
         assert!(r.ok);
@@ -1497,10 +1660,6 @@ mod tests {
         let long = "x".repeat(1000);
         let t = trim_tail(&long);
         assert!(t.starts_with('…') && t.chars().count() == 401);
-        assert_eq!(
-            output_text(b"one\n", b"two\none\n", "two\nthree"),
-            "one\ntwo\nthree"
-        );
     }
 
     /// install-driver.ps1: Colorbox is found by name before the slow scans,
@@ -1531,10 +1690,23 @@ mod tests {
         assert!(at("if ($CloseColorbox)") < elevate);
         assert!(at("if ($Quiet -and @(Get-ColorboxProcesses).Count -gt 0)") < elevate);
         // A declined UAC prompt has its own code.
-        assert!(ps.contains("exit 1223") && EXIT_DECLINED == 1223);
+        assert!(ps.contains("Exit-With 1223") && EXIT_DECLINED == 1223);
+        // Every end records its code for the elevated run's parent.
+        assert!(
+            ps.contains("\"EXIT $code\"")
+                && ps.contains("Exit-With 6")
+                && ps.contains("Exit-With 7")
+        );
         // The driver work itself comes after.
-        assert!(elevate < at("$p = Start-Process $exe"));
-        for code in ["exit 0", "exit 2", "exit 3", "exit 4"] {
+        assert!(elevate < at("$p = Start-Wdi $wdiArgs"));
+        // wdi-simple runs only through Start-Wdi (a block says so, exit 8).
+        assert_eq!(
+            ps.matches("Start-Process $exe").count(),
+            1,
+            "only in Start-Wdi"
+        );
+        assert!(ps.contains("Exit-With 8"));
+        for code in ["Exit-With 0", "Exit-With 2", "Exit-With 3", "Exit-With 4"] {
             assert!(ps.contains(code), "{code}");
         }
         let back = include_str!("../../../packaging/windows/restore-vendor-driver.ps1");
@@ -1592,8 +1764,8 @@ mod tests {
         );
         assert!(code.contains("if UninstallSilent then\n      Answer := IDYES"));
         let uninstall_step = find(code, "CurUninstallStep = usUninstall", "iss");
-        let check = find(code, "RunRestoreScript('-Check'", "iss");
-        let run = find(code, "RunRestoreScript('-Quiet", "iss");
+        let check = find(code, "RunDriverHelper('check'", "iss");
+        let run = find(code, "RunDriverHelper('restore", "iss");
         assert!(uninstall_step < check && check < run);
         assert!(code.contains("usPostUninstall") && code.contains("still uses OpenDTF''s driver"));
         // Installing (an update too) never switches back.
@@ -1602,6 +1774,7 @@ mod tests {
         assert!(!install_code.contains("restore-vendor-driver"));
         let run_section = &iss[find(iss, "\n[Run]\n", "iss")..find(iss, "\n[Code]\n", "iss")];
         assert!(!run_section.contains("restore-vendor-driver"));
+        assert!(!run_section.contains("--driver-helper restore"));
 
         // install.ps1's uninstall.ps1: the same question, default yes (also
         // -Quiet and without a console), the switch before the removal.
@@ -1609,25 +1782,29 @@ mod tests {
         let body = &body[..body.find("\n'@ | Set-Content").unwrap()];
         assert!(body.contains(PROMPT) && body.contains("[Y/n]"));
         assert!(body.contains("$yes = $true"));
-        let check = find(body, "-File $restore -Check", "uninstall.ps1");
-        let run = find(body, "-File $restore -Quiet", "uninstall.ps1");
+        let check = find(body, "'--driver-helper', 'check'", "uninstall.ps1");
+        let run = find(body, "'--driver-helper', 'restore'", "uninstall.ps1");
+        assert!(body[run..].starts_with("'--driver-helper', 'restore', '--result'"));
+        assert!(
+            body[run..body[run..].find('\n').map_or(body.len(), |e| run + e)]
+                .contains("-Verb RunAs")
+        );
         let removal = find(body, "Remove-Item -Recurse -Force", "uninstall.ps1");
         assert!(check < run && run < removal);
         // Outside the uninstaller, install.ps1 (which updates run) only links
         // the restore script in the Start menu, and never runs uninstall.ps1.
         let outside = install.replace(body, "");
-        assert!(!outside.contains("-File $restore"));
+        assert!(!outside.contains("'--driver-helper', 'restore'"));
         assert!(!outside.contains("& $uninstall") && !outside.contains("-File $uninstall"));
         let update = include_str!("update_install.rs");
         assert!(!update.contains("restore-vendor-driver"));
     }
 
     #[test]
-    fn no_scripts_off_windows() {
-        // No driver folder next to a test binary (any OS): never PowerShell.
-        assert!(RealOps::boxed().is_none());
+    fn no_switch_off_windows() {
         if !cfg!(windows) && !is_demo() {
-            assert_eq!(scripts_dir(), None);
+            assert!(RealOps::boxed().is_none());
+            assert!(!available());
             assert!(!can_switch());
         }
     }

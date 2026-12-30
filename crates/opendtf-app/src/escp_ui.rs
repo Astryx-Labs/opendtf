@@ -73,6 +73,11 @@ pub struct EscpPrinter {
     /// The paper (one of the profile's ids; empty = its default).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub paper: String,
+    /// The ink in the printer, as the setup asked: `sublimation` (the
+    /// built-in color set's ink), `epson` (Epson's own ink), or empty (not
+    /// asked).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub ink: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -1016,10 +1021,9 @@ impl State {
 
     /// Add printer: the picked one; the same model already added gets the
     /// new connection instead (one printer, two connections).
-    pub fn add_escp_printer(&mut self) {
-        let Some((prof, wifi, usb)) = self.escp_pick_target() else {
-            return;
-        };
+    /// Add a printer on OpenDTF's driver, or give an added one of the same
+    /// model this connection too (one printer, two connections).
+    pub(crate) fn add_escp(&mut self, prof: EscpProfile, wifi: Option<WifiConn>, usb: bool) {
         let existing = self
             .escp_printers()
             .iter()
@@ -1066,6 +1070,7 @@ impl State {
                     wifi,
                     mirror: false,
                     paper: String::new(),
+                    ink: String::new(),
                 };
                 self.set_prefs(|pr| pr.escp_printers.push(p));
                 self.message = Some(format!(
@@ -1073,6 +1078,13 @@ impl State {
                 ));
             }
         }
+    }
+
+    pub fn add_escp_printer(&mut self) {
+        let Some((prof, wifi, usb)) = self.escp_pick_target() else {
+            return;
+        };
+        self.add_escp(prof, wifi, usb);
         self.close_add_printer();
         // Its state and ink right away (the picker and Settings show it).
         self.escp_refresh_status();

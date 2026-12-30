@@ -191,15 +191,7 @@ irm https://github.com/Astryx-Labs/opendtf/releases/latest/download/install.ps1 
 
 ### 2. First launch
 
-The first time you open OpenDTF, it asks one question:
-
-![Welcome to OpenDTF, with the choices numbered](docs/guide/img/annotated-welcome.jpg)
-
-1. **M1630 Pro:** printing and maintenance, plus design and export.
-2. **M1630 (alpha):** the original M1630 (see [Printers](#printers)).
-3. **No printer:** design and export only, with no printer menus or driver.
-4. **Keep OpenDTF up to date automatically:** on by default (see [Updates](#updates)).
-5. **Continue.** Change any of it later in Settings.
+The first time you open OpenDTF, **Set up OpenDTF** finds your printers on USB and your network, fills in media and ink from each printer's profile, offers an optional check page and ends with a short tour. Skip any step; everything is also in Settings. **I only design for now** turns the printer menus and driver off. Run it again with **Help → Set up OpenDTF again…**.
 
 ### 3. Connect the printer
 

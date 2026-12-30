@@ -810,9 +810,49 @@ impl Printer {
         log: &mut dyn FnMut(&str),
     ) -> Result<i32, PassError> {
         let max = max.max(1);
+        let min = self
+            .model()
+            .maintenance()
+            .preroll_min_counts
+            .filter(|_| !self.no_preroll_min);
+        let mut to = to;
         let mut hops = 0;
         loop {
-            let at = self.wait_settled(Duration::from_millis(200), Duration::from_secs(8))?;
+            let mut at = self.wait_settled(Duration::from_millis(200), Duration::from_secs(8))?;
+            // A printer that doesn't run short moves (the original M1630):
+            // the target goes further the same way (more run-up), or a
+            // detour first, so no hop is shorter than its minimum.
+            if let Some(min) = min {
+                let left = to - at;
+                let d = left.abs();
+                let last = d - ((d + max - 1) / max - 1) * max;
+                if left != 0 && last < min {
+                    let (detour, t) = opendtf_protocol::motion::short_move_plan(
+                        at,
+                        to,
+                        min,
+                        Some(max),
+                        &self.limits,
+                    );
+                    if let Some(p) = detour {
+                        let m = self.move_to(p, profile, &[])?;
+                        at = self.expect_at(
+                            &m,
+                            opendtf_protocol::motion::arrive_tolerance(m.from, m.to),
+                        )?;
+                        hops += 1;
+                        log(&format!(
+                            "pre-roll {to}: detour to {p} (at {at}) for a long enough move"
+                        ));
+                    }
+                    if t != to {
+                        log(&format!(
+                            "pre-roll {to} moved to {t} for a long enough move"
+                        ));
+                        to = t;
+                    }
+                }
+            }
             let left = to - at;
             let next = if left.abs() > max {
                 at + max * left.signum()
@@ -1522,6 +1562,44 @@ impl Printer {
                     self.model().maintenance().preroll_move
                 };
                 let mt = self.model().maintenance();
+                // A printer that doesn't run short moves (the original
+                // M1630): the pre-roll goes further back (more run-up), or a
+                // detour first at the ends of the travel.
+                let mut target = pass.pre_roll();
+                if let Some(min) = mt.preroll_min_counts.filter(|_| !self.no_preroll_min)
+                    && profile == mt.preroll_move
+                {
+                    let at = cmd_counts(cmd);
+                    let d = (target - at).abs();
+                    // One long move on the print setting needs no hop
+                    // planning (its fallback hops plan their own).
+                    let long = mt.long_move_min_counts.is_some_and(|m| d >= m);
+                    let (detour, t) = if long {
+                        (None, target)
+                    } else {
+                        opendtf_protocol::motion::short_move_plan(
+                            at,
+                            target,
+                            min,
+                            mt.preroll_max_counts.filter(|_| !self.no_preroll_hops),
+                            &self.limits,
+                        )
+                    };
+                    if let Some(p) = detour {
+                        self.fast_move(&mut cmd, p, profile, &[])?;
+                        log(&format!(
+                            "pre-roll for pass {}: detour to {p} before {target}",
+                            k + 1
+                        ));
+                    }
+                    if t != target {
+                        log(&format!(
+                            "pre-roll for pass {}: {target} -> {t} (moves of at least {min} counts)",
+                            k + 1
+                        ));
+                        target = t;
+                    }
+                }
                 match mt.preroll_max_counts {
                     // A printer whose pre-roll move is only proven over short
                     // distances (the original M1630): a long one goes in
@@ -1529,22 +1607,17 @@ impl Printer {
                     Some(max)
                         if !self.no_preroll_hops
                             && profile == mt.preroll_move
-                            && (pass.pre_roll() - cmd_counts(cmd)).abs() > max =>
+                            && (target - cmd_counts(cmd)).abs() > max =>
                     {
                         let got = match mt.long_move_min_counts {
-                            Some(min) if (pass.pre_roll() - cmd_counts(cmd)).abs() >= min => self
-                                .one_long_move(
-                                pass.pre_roll(),
-                                pass.print_profile(),
-                                profile,
-                                max,
-                                log,
-                            )?,
-                            _ => self.hop_to(pass.pre_roll(), profile, max, log)?,
+                            Some(min) if (target - cmd_counts(cmd)).abs() >= min => {
+                                self.one_long_move(target, pass.print_profile(), profile, max, log)?
+                            }
+                            _ => self.hop_to(target, profile, max, log)?,
                         };
                         cmd = (got as f64 * X_STEPS_PER_COUNT).round() as i64;
                     }
-                    _ => self.fast_move(&mut cmd, pass.pre_roll(), profile, &[])?,
+                    _ => self.fast_move(&mut cmd, target, profile, &[])?,
                 }
                 if ret {
                     self.wait_profile_done()?;

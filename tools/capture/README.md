@@ -6,7 +6,7 @@
 
 ## Before you start
 
-- **Read the privacy notes.** While it records, everything on the printer's USB connection is captured: the data of whatever is printed (**print a test pattern, never customer artwork**), the names and sometimes serial numbers of other USB devices on the same connection, and keystrokes if a keyboard shares it (don't type passwords while it records). The helper records only the printer when it can find it, which keeps other devices out, plus anything newly plugged into that connection while it records (so the printer is still caught after it restarts): don't plug in phones, drives or other devices until you press **D** for Done.
+- **Read the privacy notes.** While it records, everything on the printer's USB connection is captured: the data of whatever is printed (**print a test pattern, never customer artwork**), the names and sometimes serial numbers of other USB devices on the same connection, and keystrokes if a keyboard shares it (don't type passwords while it records). The helper records only the printer when it can find it, which keeps other devices out, plus anything newly plugged into that connection while it records (so the printer is still caught after it restarts): don't plug in phones, drives or other devices until you press **D** for Done. If no print data arrives that way, the helper says so and offers **W** to record the whole USB connection instead; keystrokes of a keyboard on that connection are then recorded too.
 - **Nothing is uploaded.** The zip stays on your computer. Only ever share it **privately** with the OpenDTF team (once submissions open), never on a public GitHub issue.
 - **Install USBPcap** (free) from [desowin.org/usbpcap](https://desowin.org/usbpcap/) and **restart Windows**: it only works after a restart.
 - Plug the printer in and switch it on. Close OpenDTF; the printer should use its own software's driver.
@@ -27,6 +27,7 @@ It asks for administrator rights (recording USB needs them), then:
 3. asks which software drives the printer and its print settings;
 4. starts recording (a small USBPcap window opens minimized: leave it alone);
 5. shows the steps to mark: press the number **just before** you do that step in the printer's software, then wait until the printer is quiet;
+   it also shows how much print data has arrived, and warns if a step brings none (press **W** then, and do the step again);
 6. **D** stops recording and saves `OpenDTF-capture-<printer>-<date>.zip` on your Desktop.
 
 Ctrl+C at any time also stops the recording and saves what was recorded.
@@ -35,10 +36,10 @@ Ctrl+C at any time also stops the recording and saves what was recorded.
 
 | File | What it holds |
 |---|---|
-| `capture.pcap` | The USB recording (USBPcap format, readable with Wireshark) |
+| `capture.pcap` | The USB recording (USBPcap format, readable with Wireshark); after **W**, `capture-2.pcap` too |
 | `markers.txt` | The time of each step you marked |
 | `notes.txt` | The software, its settings, and your notes |
-| `system.txt` | Windows, PowerShell and USBPcap versions; the printer's name, USB ID and driver; the names of the other devices on that USB hub |
+| `system.txt` | Windows, PowerShell and USBPcap versions; the printer's name, USB ID and driver; what was recorded and how much print data; the names of the other devices on that USB hub |
 
 Nothing else from the computer goes in.
 

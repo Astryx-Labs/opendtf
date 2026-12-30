@@ -12,7 +12,7 @@
   <h1>User Guide</h1>
   <div class="sub">DTF artwork prep for any printer, and a complete RIP for the Lancelot M1630 Pro, on macOS, Windows or Linux.</div>
   <div class="shot"><img src="../screenshots/workspace.png" alt="The OpenDTF workspace"></div>
-  <div class="meta"><span>Version 1.13.0</span><span>December 2026</span><span>opendtf.dev</span></div>
+  <div class="meta"><span>Version 1.13.1</span><span>December 2026</span><span>opendtf.dev</span></div>
 </section>
 
 <nav class="toc">
@@ -89,8 +89,14 @@
 <p>Use the <code>.AppImage</code>, the <code>.deb</code> or the tarball. The <code>.deb</code> and the tarball's <code>install.sh</code> set up USB access for the printer.</p>
 
 <h2 id="first">First launch and printer start-up</h2>
-<p>The first time, OpenDTF asks <span class="ui">Which printer do you use?</span> Choose <span class="ui">M1630 Pro</span>, <span class="ui">M1630</span> (alpha) or <span class="ui">No printer</span> (see <a href="#design-only">Printer tools</a>), then <span class="ui">Continue</span>. Leave <span class="ui">Keep OpenDTF up to date automatically</span> checked unless you'd rather update by hand (see <a href="#updates">Updates</a>).</p>
-<figure><img src="img/annotated-welcome.jpg" alt="Welcome to OpenDTF, with the choices numbered"><figcaption>The first launch: (1) M1630 Pro (stable), (2) M1630 (alpha), or (3) no printer, (4) automatic updates, then (5) Continue.</figcaption></figure>
+<p>The first time, <span class="ui">Set up OpenDTF</span> walks you through four short steps; skip any of them, everything is also in Settings:</p>
+<ol class="steps">
+  <li><b>Find your printers:</b> OpenDTF looks on USB and your network (nothing leaves this computer). Tick the ones to add, or search printer models, or add a printer on this computer. <span class="ui">I only design for now</span> turns the printer tools off (see <a href="#design-only">Printer tools</a>).</li>
+  <li><b>Media and ink:</b> filled in from each printer's profile.</li>
+  <li><b>Check page</b> (optional): a nozzle check or a test page. Nothing prints until you click.</li>
+  <li><b>A short tour</b> of the toolbar.</li>
+</ol>
+<p>Leave <span class="ui">Keep OpenDTF up to date automatically</span> on unless you'd rather update by hand (see <a href="#updates">Updates</a>). <span class="ui">Skip setup</span> closes it. Run it again with <b>Help → Set up OpenDTF again…</b>, or see the tour with <b>Help → Quick tour</b>.</p>
 <p>With the printer tools on:</p>
 <ol class="steps">
   <li>Plug the printer into USB and switch it on.</li>
@@ -106,7 +112,7 @@
 <h2 id="printer-model">Printer profile</h2>
 <p>The M1630 Pro and the original M1630 look the same over USB, so OpenDTF asks which one you have. The <b>printer profile</b> sets how the carriage moves, how the ink pump runs and whether OpenDTF drives the cutter. OpenDTF checks every value against safety limits.</p>
 <ol class="steps">
-  <li>The first-launch question or the Windows installer usually chooses it. Otherwise <span class="ui">Which printer is this?</span> opens when a printer connects. Nothing moves until you choose.</li>
+  <li>The first-launch setup or the Windows installer usually chooses it. Otherwise <span class="ui">Which printer is this?</span> opens when a printer connects. Nothing moves until you choose.</li>
   <li>Pick <span class="ui">M1630 Pro</span> (stable), <span class="ui">M1630</span> (alpha), or <span class="ui">My printer isn't listed</span> (OpenDTF then leaves the printer alone), then <span class="ui">Use …</span>.</li>
   <li><span class="ui">Not now</span> keeps the printer connected, but printing, maintenance and moves wait.</li>
 </ol>
@@ -146,7 +152,7 @@
   <tr><td>Lancelot (CyUSB3, installed with Colorbox)</td><td>Colorbox</td></tr>
 </table>
 <p><b>Do you need this?</b> Only on a Windows PC that also runs Colorbox. Elsewhere OpenDTF sets up the printer once.</p>
-<p>Switch either way in <b>Settings → Printers → M1630 → USB driver</b>: <span class="ui">Use with OpenDTF</span> or <span class="ui">Switch back to Lancelot (Colorbox)</span>. Windows asks for administrator rights each time.</p>
+<p>Switch either way in <b>Settings → Printers → M1630 → USB driver</b>: <span class="ui">Use with OpenDTF</span> or <span class="ui">Switch back to Lancelot (Colorbox)</span>. Windows asks for administrator rights each time. OpenDTF sets up Windows' own WinUSB driver itself (no PowerShell needed); if it can't, the message says why and what to do. More help: <a href="https://opendtf.dev/docs/windows-driver">opendtf.dev/docs/windows-driver</a>. The <code>driver\install-driver.ps1</code> script in the OpenDTF folder still works too.</p>
 <div class="callout warn"><b>Close Colorbox before you switch</b>Colorbox's background driver keeps the printer busy. If Colorbox is running, OpenDTF offers <span class="ui">Close Colorbox and install driver…</span>: save your work in Colorbox first. If Colorbox doesn't close, nothing is changed; close it yourself and try again. Every switch ends with a message; if it shows a code, send us <b>Help → Export support bundle…</b>.</div>
 <figure><img src="../screenshots/windows-driver.png" alt="Settings, Printer, Connection"><figcaption>Settings → Printers → M1630: which driver the printer uses, and the switch buttons (Windows only).</figcaption></figure>
 <h3 id="usb-ports">One USB port for OpenDTF, another for Colorbox</h3>

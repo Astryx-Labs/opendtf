@@ -40,7 +40,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$ScriptVersion = '1.1'
+$ScriptVersion = '1.2'
 $ScriptUrl = 'https://github.com/Astryx-Labs/opendtf/raw/main/tools/capture/opendtf-capture.ps1'
 # (A string join, not Join-Path, so -SelfTest also runs where there is no C:.)
 $UsbPcapCmd = if ($env:ProgramFiles) { "$($env:ProgramFiles)\USBPcap\USBPcapCMD.exe" } else { 'C:\Program Files\USBPcap\USBPcapCMD.exe' }
@@ -172,6 +172,77 @@ function Repair-PcapFile([string]$Path) {
     $records
 }
 
+# What a recording holds so far, read as it grows (USBPcap's pcap format:
+# each record has a USBPCAP_BUFFER_PACKET_HEADER: headerLen u16 @0, info u8
+# @16 (bit 0: a completion, device to host), bus u16 @17, device u16 @19,
+# endpoint u8 @21 (bit 7: IN), transfer u8 @22 (2 control, 3 bulk),
+# dataLength u32 @23). `$State` from New-PcapState is updated in place with
+# the new whole records since the last call: the printer's addresses (from
+# device descriptors with its VID, also after it re-enumerates), and the bulk
+# OUT data sent to them (the print data), with the time of the last one.
+function New-PcapState {
+    [pscustomobject]@{ Offset = 0; Addresses = @{}; BulkOutBytes = [long]0; BulkOutRecords = 0; LastBulkOut = 0.0; Records = 0 }
+}
+
+function Update-PcapState($State, [byte[]]$Bytes, [int]$VidNum) {
+    $pos = 0
+    if ($State.Offset -eq 0) {
+        if ($Bytes.Length -lt 24) { return $State }
+        $pos = 24
+    }
+    while ($pos + 16 -le $Bytes.Length) {
+        $incl = [BitConverter]::ToUInt32($Bytes, $pos + 8)
+        if ($pos + 16 + $incl -gt $Bytes.Length) { break }
+        $r = $pos + 16
+        if ($incl -ge 27) {
+            $hlen = [BitConverter]::ToUInt16($Bytes, $r)
+            $info = $Bytes[$r + 16]
+            $dev = [BitConverter]::ToUInt16($Bytes, $r + 19)
+            $ep = $Bytes[$r + 21]
+            $xfer = $Bytes[$r + 22]
+            $dlen = [BitConverter]::ToUInt32($Bytes, $r + 23)
+            $d = $r + $hlen
+            if ($xfer -eq 2 -and ($info -band 1) -and $hlen -lt $incl -and ($incl - $hlen) -ge 12 -and
+                $Bytes[$d] -eq 0x12 -and $Bytes[$d + 1] -eq 1) {
+                $v = [BitConverter]::ToUInt16($Bytes, $d + 8)
+                $prod = [BitConverter]::ToUInt16($Bytes, $d + 10)
+                if ($v -eq $VidNum) { $State.Addresses[[int]$dev] = ('{0:X4}:{1:X4}' -f $v, $prod) }
+            } elseif ($xfer -eq 3 -and -not ($ep -band 0x80) -and -not ($info -band 1) -and $dlen -gt 0 -and
+                ($State.Addresses.Count -eq 0 -or $State.Addresses.ContainsKey([int]$dev))) {
+                $State.BulkOutBytes += $dlen
+                $State.BulkOutRecords++
+                $State.LastBulkOut = [BitConverter]::ToUInt32($Bytes, $pos) + [BitConverter]::ToUInt32($Bytes, $pos + 4) / 1e6
+            }
+        }
+        $State.Records++
+        $pos += 16 + $incl
+    }
+    $State.Offset += $pos
+    $State
+}
+
+# Read what was added to a recording since the last call (the file stays open
+# for USBPcap: shared read).
+function Read-PcapGrowth($State, [string]$Path, [int]$VidNum) {
+    if (-not (Test-Path $Path)) { return $State }
+    $fs = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+    try {
+        if ($fs.Length -le $State.Offset) { return $State }
+        [void]$fs.Seek($State.Offset, 'Begin')
+        $n = [int][Math]::Min($fs.Length - $State.Offset, 64MB)
+        $buf = New-Object byte[] $n
+        $got = $fs.Read($buf, 0, $n)
+        if ($got -lt $n) { $buf = $buf[0..($got - 1)] }
+    } finally { $fs.Dispose() }
+    Update-PcapState $State $buf $VidNum
+}
+
+# Nothing from the printer is arriving: a step was marked `$Seconds` or more
+# ago (unix time `$MarkedAt`) and no print data was recorded since.
+function Test-NothingArriving($State, [double]$MarkedAt, [double]$Now, [int]$Seconds) {
+    ($MarkedAt -gt 0) -and ($Now - $MarkedAt -ge $Seconds) -and ($State.LastBulkOut -lt $MarkedAt)
+}
+
 function Invoke-SelfTest {
     $script:fail = 0
     function Check($ok, $what) {
@@ -234,6 +305,44 @@ function Invoke-SelfTest {
         Check ($n -eq 1) 'pcap keeps the whole record'
         Check ((Get-Item $tmp).Length -eq 44) 'pcap cut-off record removed'
     } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }
+    # Print data in a recording (USBPcap records): descriptors only, as in an
+    # empty capture; then bulk OUT to the printer; then after it re-enumerates.
+    $hdr = [byte[]](0xd4,0xc3,0xb2,0xa1, 2,0, 4,0, 0,0,0,0, 0,0,0,0, 0xff,0xff,0,0, 249,0,0,0)
+    function Rec([double]$t, [byte[]]$usb) {
+        $sec = [uint32][Math]::Floor($t); $us = [uint32](($t - $sec) * 1e6)
+        $len = [BitConverter]::GetBytes([uint32]$usb.Length)
+        [byte[]]([BitConverter]::GetBytes($sec) + [BitConverter]::GetBytes($us) + $len + $len + $usb)
+    }
+    function UsbHdr([int]$hlen, [byte]$info, [int]$dev, [byte]$ep, [byte]$xfer, [int]$dlen) {
+        $h = New-Object byte[] $hlen
+        [BitConverter]::GetBytes([uint16]$hlen).CopyTo($h, 0)
+        $h[16] = $info
+        [BitConverter]::GetBytes([uint16]1).CopyTo($h, 17)
+        [BitConverter]::GetBytes([uint16]$dev).CopyTo($h, 19)
+        $h[21] = $ep; $h[22] = $xfer
+        [BitConverter]::GetBytes([uint32]$dlen).CopyTo($h, 23)
+        $h
+    }
+    $devDesc = [byte[]](0x12,1, 0x10,2, 0,0,0,0x40, 0xb4,4, 0xf1,0, 0,0, 1,2,0,1)
+    $descOnly = $hdr + (Rec 100 ([byte[]]((UsbHdr 28 1 17 0x80 2 18) + $devDesc)))
+    $st = Update-PcapState (New-PcapState) $descOnly 0x04B4
+    Check ($st.Addresses[17] -eq '04B4:00F1' -and $st.BulkOutBytes -eq 0) 'descriptors only: the printer, no print data'
+    Check (Test-NothingArriving $st 110 160 45) 'nothing arriving 50 s after the print started: warned'
+    Check (-not (Test-NothingArriving $st 110 130 45)) 'not warned before the wait is over'
+    $data = New-Object byte[] 512
+    $more = Rec 120 ([byte[]]((UsbHdr 27 0 17 0x02 3 512) + $data))
+    $other = Rec 121 ([byte[]]((UsbHdr 27 0 5 0x01 3 64) + (New-Object byte[] 64)))
+    $st = Update-PcapState $st ([byte[]]($more + $other)) 0x04B4
+    Check ($st.BulkOutBytes -eq 512 -and $st.BulkOutRecords -eq 1) 'bulk OUT to the printer counted; another device not'
+    Check (-not (Test-NothingArriving $st 110 170 45)) 'print data after the mark: no warning'
+    # Read in pieces as it grows; the printer comes back at a new address.
+    $again = (Rec 200 ([byte[]]((UsbHdr 28 1 18 0x80 2 18) + $devDesc))) + (Rec 201 ([byte[]]((UsbHdr 27 0 18 0x02 3 512) + $data)))
+    $st2 = New-PcapState
+    $all = [byte[]]($descOnly + $more + $again)
+    $st2 = Update-PcapState $st2 ([byte[]]$all[0..99]) 0x04B4
+    $st2 = Update-PcapState $st2 ([byte[]]$all[$st2.Offset..($all.Length - 1)]) 0x04B4
+    Check ($st2.Addresses.ContainsKey(18) -and $st2.BulkOutBytes -eq 1024) 'read as it grows; new address after a restart'
+    Check ([Math]::Abs($st2.LastBulkOut - 201) -lt 0.01) 'time of the last print data'
     if ($script:fail) { Write-Host "$($script:fail) check(s) failed"; exit 1 }
     Write-Host 'All checks passed.'
     exit 0
@@ -407,7 +516,6 @@ if (-not $safeLabel) { $safeLabel = 'printer' }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
 $work = Join-Path $env:TEMP "OpenDTF-capture-$safeLabel-$stamp"
 New-Item -ItemType Directory -Force -Path $work | Out-Null
-$pcap = Join-Path $work 'capture.pcap'
 $markers = Join-Path $work 'markers.txt'
 $notes = Join-Path $work 'notes.txt'
 if (-not $OutDir) { $OutDir = [Environment]::GetFolderPath('Desktop') }
@@ -428,22 +536,79 @@ function Add-Marker([string]$text) {
 
 # Only the printer's address, plus devices that appear later (the printer
 # gets a new address after it's switched off and on). Its descriptors go in
-# first so the capture can be read on its own.
-$capArgs = @('-d', $choice.Hub, '-o', "`"$pcap`"", '--devices', "$($choice.Address)", '--capture-from-new-devices', '--inject-descriptors')
+# first so the capture can be read on its own. If no print data arrives that
+# way (2026-12-30: an original M1630 recorded nothing with the address
+# filter, while a whole-connection recording on the same PC had worked), the
+# helper says so and offers to record the whole USB connection instead
+# (`-A`), in a new part (capture-2.pcap, …).
+$vidNum = [Convert]::ToInt32($Vid, 16)
 $script:proc = $null
 $script:done = $false
+$script:part = 0
+$script:parts = @()
+$script:whole = $false
+$script:state = $null
 $started = $null
 
-function Stop-Capture {
+function Get-CaptureArgs([string]$Path, [bool]$Whole) {
+    if ($Whole) { return @('-d', $choice.Hub, '-o', "`"$Path`"", '-A', '--inject-descriptors') }
+    @('-d', $choice.Hub, '-o', "`"$Path`"", '--devices', "$($choice.Address)", '--capture-from-new-devices', '--inject-descriptors')
+}
+
+# Start a recording part; $false if USBPcap didn't start.
+function Start-CapturePart([bool]$Whole) {
+    $script:part++
+    $name = if ($script:part -eq 1) { 'capture.pcap' } else { "capture-$($script:part).pcap" }
+    $path = Join-Path $work $name
+    $script:proc = Start-Process -FilePath $UsbPcapCmd -ArgumentList (Get-CaptureArgs $path $Whole) -WindowStyle Minimized -PassThru
+    $deadline = (Get-Date).AddSeconds(15)
+    while ((Get-Date) -lt $deadline) {
+        if ($script:proc.HasExited) { break }
+        if ((Test-Path $path) -and (Get-Item $path).Length -gt 24) { break }
+        Start-Sleep -Milliseconds 250
+    }
+    if ($script:proc.HasExited -or -not (Test-Path $path)) { return $false }
+    $script:parts += $path
+    $script:whole = $Whole
+    $script:state = New-PcapState
+    $true
+}
+
+function Stop-UsbPcap {
     if ($script:proc -and -not $script:proc.HasExited) {
         Stop-Process -Id $script:proc.Id -Force -ErrorAction SilentlyContinue
         $script:proc.WaitForExit(5000) | Out-Null
     }
     Start-Sleep -Milliseconds 300
-    if (Test-Path $pcap) {
-        $n = Repair-PcapFile $pcap
-        if ($n -ge 0) { Say "Capture saved: $n USB records, $(Format-Size (Get-Item $pcap).Length)." }
-        else { Say 'Warning: the capture file looks incomplete.' }
+}
+
+# Print data recorded in all parts: (bytes, records).
+function Get-PrintData {
+    $bytes = [long]0; $recs = 0
+    foreach ($p in $script:parts) {
+        $st = Read-PcapGrowth (New-PcapState) $p $vidNum
+        $bytes += $st.BulkOutBytes; $recs += $st.BulkOutRecords
+    }
+    , @($bytes, $recs)
+}
+
+function Stop-Capture {
+    Stop-UsbPcap
+    foreach ($p in $script:parts) {
+        $n = Repair-PcapFile $p
+        $leaf = Split-Path -Leaf $p
+        if ($n -ge 0) { Say "Saved ${leaf}: $n USB records, $(Format-Size (Get-Item $p).Length)." }
+        else { Say "Warning: $leaf looks incomplete." }
+    }
+    $pd = Get-PrintData
+    $script:printData = $pd
+    if ($pd[0] -eq 0) {
+        Say ''
+        Say 'WARNING: this recording holds no print data from the printer. Please send'
+        Say 'the zip anyway (it helps us see why), then run the helper again and choose'
+        Say 'W (record the whole USB connection) before you print.'
+    } else {
+        Say "Print data recorded: $(Format-Size $pd[0]) in $($pd[1]) USB transfers."
     }
 }
 
@@ -456,6 +621,8 @@ function Save-Zip {
         "PowerShell: $($PSVersionTable.PSVersion)",
         "USBPcap: $usbpcapVersion",
         "Hub: $($choice.Hub), printer address $($choice.Address)",
+        "Recording: $(if ($script:whole) { 'the whole USB connection (-A)' } else { 'the printer only (--devices)' }), parts: $(($script:parts | ForEach-Object { Split-Path -Leaf $_ }) -join ', ')",
+        "Print data recorded: $(if ($script:printData) { "$($script:printData[0]) bytes in $($script:printData[1]) bulk OUT transfers" } else { 'unknown' })",
         '',
         "Devices with USB ID ${pattern}:"
     )
@@ -478,17 +645,52 @@ function Save-Zip {
     # stays on this computer.
 }
 
+# One menu key, while watching the recording: every 5 s the new records are
+# read, and once a step was marked (or a note written) 45 s ago with no print
+# data since, the helper says so, once per step. Without a console (no
+# KeyAvailable), a plain Read-Host.
+$script:markedAt = 0.0
+$script:warned = $false
+function Get-UnixNow { ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) / 1000.0 }
+function Watch-Recording {
+    if (-not $script:parts) { return }
+    $script:state = Read-PcapGrowth $script:state $script:parts[-1] $vidNum
+    if (-not $script:warned -and (Test-NothingArriving $script:state $script:markedAt (Get-UnixNow) 45)) {
+        $script:warned = $true
+        Say ''
+        Say 'WARNING: nothing from the printer is reaching the recording (no print data'
+        Say 'for 45 s since your last step).'
+        if (-not $script:whole) {
+            Say '  Press W to record the whole USB connection instead (keystrokes of a'
+            Say '  keyboard on the same connection are recorded too: don''t type passwords),'
+            Say '  then do the step again.'
+        } else {
+            Say '  Check that the printer''s software prints to this printer, or try another USB port.'
+        }
+        Write-Host -NoNewline 'Choice: '
+    }
+}
+function Read-Choice {
+    try { [void][Console]::KeyAvailable } catch { return (Read-Host 'Choice').Trim().ToUpper() }
+    Write-Host -NoNewline 'Choice: '
+    $tick = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        if ([Console]::KeyAvailable) {
+            $k = [Console]::ReadKey($true)
+            Write-Host $k.KeyChar
+            return ([string]$k.KeyChar).Trim().ToUpper()
+        }
+        if ($script:proc.HasExited) { Write-Host ''; return '' }
+        if ($tick.ElapsedMilliseconds -ge 5000) { $tick.Restart(); Watch-Recording }
+        Start-Sleep -Milliseconds 200
+    }
+}
+function Set-Marked { $script:markedAt = Get-UnixNow; $script:warned = $false }
+
 try {
     Say ''
     Say 'Starting the capture (a minimized USBPcap window opens; leave it alone).'
-    $script:proc = Start-Process -FilePath $UsbPcapCmd -ArgumentList $capArgs -WindowStyle Minimized -PassThru
-    $deadline = (Get-Date).AddSeconds(15)
-    while ((Get-Date) -lt $deadline) {
-        if ($script:proc.HasExited) { break }
-        if ((Test-Path $pcap) -and (Get-Item $pcap).Length -gt 24) { break }
-        Start-Sleep -Milliseconds 250
-    }
-    if ($script:proc.HasExited -or -not (Test-Path $pcap)) {
+    if (-not (Start-CapturePart $false)) {
         Say ''
         Say 'The capture didn''t start. Check that USBPcap is installed and Windows was'
         Say "restarted since, then try again. To see USBPcap's own message, run:"
@@ -514,26 +716,41 @@ try {
             Say 'Warning: the USBPcap window closed, so the capture stopped.'
             break
         }
+        Watch-Recording
         $elapsed = (Get-Date) - $started
-        $size = if (Test-Path $pcap) { Format-Size (Get-Item $pcap).Length } else { '0 bytes' }
+        $size = 0
+        foreach ($p in $script:parts) { if (Test-Path $p) { $size += (Get-Item $p).Length } }
         Say ''
-        Say ("Recording {0:hh\:mm\:ss}, {1}. Pick the step you're about to do, then do it" -f $elapsed, $size)
-        Say 'in the printer''s software and wait until the printer is quiet:'
+        Say ("Recording {0:hh\:mm\:ss}, {1}, print data {2}. Pick the step you're about to do," -f $elapsed, (Format-Size $size), (Format-Size $script:state.BulkOutBytes))
+        Say 'then do it in the printer''s software and wait until the printer is quiet:'
         foreach ($k in $menu.Keys) { Say "  $k  $($menu[$k])" }
         Say '  8  Other (type a name)'
         Say '  N  Add a note (what you saw or heard: the pump, the carriage, how long)'
+        if (-not $script:whole) { Say '  W  Record the whole USB connection (if no print data arrives)' }
         Say '  D  Done: stop and save the zip'
-        $c = (Read-Host 'Choice').Trim().ToUpper()
+        $c = Read-Choice
         if ($menu.Contains($c)) {
             Say ("  marked: " + (Add-Marker $menu[$c]))
+            Set-Marked
         } elseif ($c -eq '8') {
             $what = Read-Host 'Name of the step'
-            if ($what) { Say ("  marked: " + (Add-Marker $what)) }
+            if ($what) { Say ("  marked: " + (Add-Marker $what)); Set-Marked }
         } elseif ($c -eq 'N') {
             $note = Read-Host 'Note'
             if ($note) {
                 Add-Content -Path $notes -Value ("{0}`t{1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'), $note) -Encoding UTF8
                 Say '  note saved'
+                Set-Marked
+            }
+        } elseif ($c -eq 'W' -and -not $script:whole) {
+            Say '  Switching to the whole USB connection (a new part of the recording)...'
+            Stop-UsbPcap
+            if (Start-CapturePart $true) {
+                Say ("  marked: " + (Add-Marker 'recording the whole USB connection'))
+                Say '  Now do the step again.'
+            } else {
+                Say '  USBPcap didn''t start for the whole connection; the recording stopped.'
+                break
             }
         } elseif ($c -eq 'D') {
             break

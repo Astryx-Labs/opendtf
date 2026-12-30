@@ -2163,13 +2163,13 @@ fn driver_card(s: &State, k: &Kit) -> El {
             .gap(12.0)
             .center_y()
             .child(value_text(now).key("prefs-driver-now"))
-            .children(driver::scripts_dir().map(|_| {
+            .children(driver::available().then(|| {
                 ghost(k, "Check again", "prefs-driver-refresh", |_: &mut State| {
                     driver::refresh()
                 })
             })),
     )];
-    if driver::scripts_dir().is_none() {
+    if !driver::available() {
         rows.push(card_note(
             "The switch comes with the installed app (driver folder not found next to \
              OpenDTF.exe).",
@@ -2211,7 +2211,7 @@ fn driver_card(s: &State, k: &Kit) -> El {
         );
     }
     if let Some((title, help)) = driver::colorbox_prompt(&d)
-        && driver::scripts_dir().is_some()
+        && driver::available()
     {
         // This page's button is "Use with OpenDTF".
         let help = help.replace("Install driver…", "Use with OpenDTF");

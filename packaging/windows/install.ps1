@@ -160,9 +160,10 @@ $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 # Settings (%APPDATA%\OpenDTF) stay. If OpenDTF's printer driver is
 # installed, it first asks whether to switch the printer back to the Lancelot
 # driver so Colorbox can print (default yes; -Quiet or no console: yes), and
-# runs restore-vendor-driver.ps1 for that (it asks for administrator rights
-# once, and only ever removes OpenDTF's own driver package). Updates never
-# run this: they reinstall over the folder.
+# runs OpenDTF's own driver helper for that (OpenDTF.exe --driver-helper
+# restore: Windows asks for administrator rights once; it only ever deletes
+# OpenDTF's own driver package). Updates never run this: they reinstall over
+# the folder.
 $uninstall = Join-Path $InstallDir 'uninstall.ps1'
 @'
 param([switch]$Quiet)
@@ -170,12 +171,11 @@ $ErrorActionPreference = 'SilentlyContinue'
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Get-Process -Name OpenDTF | Stop-Process -Force
 $driverNote = 'The printer driver was not changed.'
-$restore = Join-Path $dir 'driver\restore-vendor-driver.ps1'
-$ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-if (Test-Path $restore) {
-    # Exit 10: OpenDTF's driver is installed or the printer is on WinUSB.
-    & $ps -NoProfile -ExecutionPolicy Bypass -File $restore -Check
-    if ($LASTEXITCODE -eq 10) {
+$helper = Join-Path $dir 'OpenDTF.exe'
+if (Test-Path $helper) {
+    # Exit 10: OpenDTF's driver package is installed or a port is on WinUSB.
+    $c = Start-Process $helper -ArgumentList '--driver-helper', 'check' -Wait -PassThru
+    if ($c.ExitCode -eq 10) {
         $yes = $true
         if (-not $Quiet) {
             # No console to ask on (a non-interactive run): yes.
@@ -184,9 +184,14 @@ if (Test-Path $restore) {
         }
         if ($yes) {
             $result = Join-Path ([IO.Path]::GetTempPath()) ('opendtf-restore-' + [Guid]::NewGuid() + '.txt')
-            & $ps -NoProfile -ExecutionPolicy Bypass -File $restore -Quiet -ResultFile $result
-            $code = $LASTEXITCODE
-            $said = (Get-Content -LiteralPath $result -Raw) -as [string]
+            try {
+                $p = Start-Process $helper -ArgumentList '--driver-helper', 'restore', '--result', "`"$result`"" -Verb RunAs -Wait -PassThru
+                $code = $p.ExitCode
+            } catch {
+                $code = 1223
+            }
+            # The helper's message is its first line (then LOG lines and EXIT).
+            $said = @(Get-Content -LiteralPath $result | Where-Object { $_ -and $_ -notmatch '^(LOG |EXIT )' }) -join ' '
             Remove-Item -Force $result
             if ($code -eq 0) {
                 $driverNote = if ($said) { $said.Trim() } else { 'The printer uses the Lancelot driver again.' }
@@ -291,8 +296,14 @@ if ($prints) {
     Say 'driver and asks for administrator rights once. Close Colorbox first.'
     Say 'Colorbox can''t print until you switch back: Settings > Printers > M1630 > USB driver,'
     Say 'or Start menu > Switch printer back to Lancelot driver.'
-    & $ps -NoProfile -ExecutionPolicy Bypass -File $drvScript
-    $drv = $LASTEXITCODE
+    # OpenDTF's own driver helper (no PowerShell script), with administrator
+    # rights: Windows asks once.
+    try {
+        $p = Start-Process $exe -ArgumentList '--driver-helper', 'install' -Verb RunAs -Wait -PassThru
+        $drv = $p.ExitCode
+    } catch {
+        $drv = 1223
+    }
     Say ''
     if ($drv -eq 0) {
         Say 'The printer now uses OpenDTF''s driver.'

@@ -752,6 +752,7 @@ fn scene_print_system_epson(s: &mut State) {
     s.prefs.prefs.sys_printers[0].mirror = false;
     one_design_sheet(s, "ride-local", 7.0);
     s.sheet_printer = Some("EPSON_ET_2800_Series".into());
+    s.refresh_roll();
     s.request_print();
 }
 
@@ -763,6 +764,7 @@ fn scene_print_system_split(s: &mut State) {
     // 10.5 in wide: two Letter pages side by side, mirrored.
     one_design_sheet(s, "made-of-sunshine", 10.5);
     s.sheet_printer = Some("EPSON_ET_2800_Series".into());
+    s.refresh_roll();
     s.request_print();
 }
 
@@ -812,6 +814,7 @@ fn seed_escp(s: &mut State) {
         use_usb: false,
         mirror: false,
         paper: String::new(),
+        ink: String::new(),
     }];
     s.escp.fake_status = Some(std::collections::HashMap::from([(
         "epson-et2800-1".to_string(),
@@ -2035,6 +2038,14 @@ pub const SCENES: &[Scene] = &[
     ("details-m1630-maintenance", scene_details_m1630_maintenance),
     ("details-computer", scene_details_computer),
     ("details-computer-driver", scene_details_computer_driver),
+    ("onboard-welcome", scene_onboard_welcome),
+    ("onboard-printers", scene_onboard_printers),
+    ("onboard-empty", scene_onboard_empty),
+    ("onboard-search", scene_onboard_search),
+    ("onboard-connect", scene_onboard_connect),
+    ("onboard-media", scene_onboard_media),
+    ("onboard-check", scene_onboard_check),
+    ("onboard-tour", scene_onboard_tour),
     ("prefs-escp", scene_prefs_escp),
     ("prefs-escp-add", scene_prefs_escp_add),
     ("prefs-escp-details", scene_prefs_escp_details),
@@ -2600,10 +2611,10 @@ fn scene_update_available(s: &mut State) {
 
 /// A made-up release, downloaded and verified (scenes never download).
 fn seed_ready_update(s: &mut State) {
-    s.scene_version = Some("1.13.0");
+    s.scene_version = Some("1.13.1");
     let r = crate::update::Release {
-        tag: "v1.13.1".into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.13.1".into(),
+        tag: "v1.13.2".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.13.2".into(),
         ..Default::default()
     };
     crate::update::seed(crate::update::Status::Available(r.clone()));
@@ -2624,13 +2635,13 @@ fn seed_ready_update(s: &mut State) {
     )));
 }
 
-/// Settings › Updates: OpenDTF 1.13.1 downloaded and ready.
+/// Settings › Updates: OpenDTF 1.13.2 downloaded and ready.
 fn scene_prefs_updates(s: &mut State) {
     prefs_page(s, crate::prefs::Page::Updates);
     seed_ready_update(s);
 }
 
-/// Settings › Updates with automatic updates off: OpenDTF 1.13.1 is out.
+/// Settings › Updates with automatic updates off: OpenDTF 1.13.2 is out.
 fn scene_prefs_updates_notice(s: &mut State) {
     scene_prefs_updates(s);
     s.updater.set(crate::updater::Stage::Idle);
@@ -2778,18 +2789,18 @@ fn scene_whats_new_ahead(s: &mut State) {
     }
 }
 
-/// The first launch after an update: "What's new in OpenDTF 1.13.1".
+/// The first launch after an update: "What's new in OpenDTF 1.13.2".
 fn scene_whats_new(s: &mut State) {
     scene_sheet(s);
     s.whats_new = Some(crate::updater::WhatsNew {
-        version: "1.13.1".into(),
-        from: "1.13.0".into(),
+        version: "1.13.2".into(),
+        from: "1.13.1".into(),
         notes: "## Fixes
                 - The queue keeps its order after a restart.
                 - Text tool: faster redraws for long lines.
-                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.13.0...v1.13.1"
+                **Full Changelog**: https://github.com/Astryx-Labs/opendtf/compare/v1.13.1...v1.13.2"
             .into(),
-        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.13.1".into(),
+        html_url: "https://github.com/Astryx-Labs/opendtf/releases/tag/v1.13.2".into(),
         ahead: false,
     });
 }
@@ -3071,6 +3082,93 @@ fn scene_prefs_search(s: &mut State) {
 /// you use?), M1630 Pro preselected.
 fn scene_welcome(s: &mut State) {
     s.welcome = Some(true);
+}
+
+/// Board 44: the onboarding's made-up first launch (an M1630 on USB, the
+/// ET-2803 and an HP on the network, a Canon on this computer).
+fn seed_onboard(s: &mut State) {
+    let f = |name: &str, ip: [u8; 4]| opendtf_protocol::netfind::Found {
+        name: name.into(),
+        model: name.into(),
+        addr: std::net::Ipv4Addr::from(ip),
+        services: vec!["_pdl-datastream._tcp".into()],
+        raw_port: Some(9100),
+    };
+    s.welcome = Some(true);
+    s.sys.fake = Some(vec![opendtf_rip::sysprint::os::SystemPrinter {
+        name: "Canon_G3070_series".into(),
+        description: "Canon G3070 series".into(),
+        default: true,
+        state: opendtf_rip::sysprint::os::PrinterState::Ready,
+    }]);
+    s.escp.fake_found = Some(vec![
+        f("EPSON ET-2800 Series", [192, 168, 1, 72]),
+        f("HP OfficeJet Pro 9015e", [192, 168, 1, 41]),
+    ]);
+    s.escp.fake_usb = Some(Vec::new());
+    s.escp.fake_status = Some(std::collections::HashMap::new());
+    s.open_onboarding_first();
+    if let Some(o) = s.onboard.as_mut() {
+        o.fake_m1630 = Some(true);
+    }
+}
+
+fn scene_onboard_welcome(s: &mut State) {
+    seed_onboard(s);
+}
+
+fn scene_onboard_printers(s: &mut State) {
+    seed_onboard(s);
+    s.onboard_next();
+}
+
+fn scene_onboard_empty(s: &mut State) {
+    seed_onboard(s);
+    s.sys.fake = Some(Vec::new());
+    s.escp.fake_found = Some(Vec::new());
+    if let Some(o) = s.onboard.as_mut() {
+        o.fake_m1630 = Some(false);
+    }
+    s.onboard_next();
+}
+
+fn scene_onboard_search(s: &mut State) {
+    scene_onboard_printers(s);
+    s.set_onboard_step(crate::onboard::Step::Search);
+    if let Some(o) = s.onboard.as_mut() {
+        o.query = rune::TextEdit::new("et-28");
+    }
+    s.onboard_pick("epson-et2800");
+}
+
+/// After Add 3 printers: Media & ink (then First check).
+fn scene_onboard_media(s: &mut State) {
+    scene_onboard_printers(s);
+    s.onboard_next();
+    s.set_onboard_step(crate::onboard::Step::Media);
+}
+
+fn scene_onboard_check(s: &mut State) {
+    scene_onboard_media(s);
+    s.set_onboard_step(crate::onboard::Step::Check);
+    s.message = Some("Would send 12 KB to EPSON ET-2800 Series at 192.168.1.72:9100.".into());
+}
+
+/// Connect, as Windows shows it for an M1630 on the Lancelot driver.
+fn scene_onboard_connect(s: &mut State) {
+    crate::driver::demo_with(|d| {
+        d.kind = Some(crate::driver::DriverKind::Lancelot);
+    });
+    scene_onboard_printers(s);
+    s.onboard_next();
+    s.set_onboard_step(crate::onboard::Step::Connect);
+}
+
+/// Done: the three-point tour over the window.
+fn scene_onboard_tour(s: &mut State) {
+    scene_sheet(s);
+    s.items.clear();
+    s.open_quick_tour();
 }
 
 /// The same with the original M1630 (alpha) chosen.

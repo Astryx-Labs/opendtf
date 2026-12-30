@@ -280,6 +280,12 @@ pub struct MotionSection {
     /// short. Hops only if absent.
     #[serde(default)]
     pub long_move_min_counts: Option<i32>,
+    /// The shortest move to a pre-roll, encoder counts: a shorter one goes
+    /// further in the same direction (more run-up), or with a detour at the
+    /// ends of the travel ([`crate::motion::short_move_plan`]). No minimum
+    /// if absent.
+    #[serde(default)]
+    pub preroll_min_counts: Option<i32>,
     /// Set bit 4 (0x10) in the 0x4108 values as Wellprint does on the
     /// original M1630. Its function isn't known: accepted but not used yet.
     #[serde(default)]
@@ -319,6 +325,8 @@ pub struct Maintenance {
     pub preroll_max_counts: Option<i32>,
     /// See [`MotionSection::long_move_min_counts`] (`None`: hops only).
     pub long_move_min_counts: Option<i32>,
+    /// See [`MotionSection::preroll_min_counts`] (`None`: no minimum).
+    pub preroll_min_counts: Option<i32>,
 }
 
 /// The M1630 Pro's: today's constants.
@@ -332,6 +340,7 @@ pub const PRO_MAINTENANCE: Maintenance = Maintenance {
     return_move: crate::motion::PROFILE_SLOW,
     preroll_max_counts: None,
     long_move_min_counts: None,
+    preroll_min_counts: None,
 };
 
 fn settle_max() -> u64 {
@@ -1130,6 +1139,14 @@ pub fn check(text: &str, source: Option<&str>) -> Result<(Printer, Vec<Note>), V
             Some(n) => err(
                 &mut notes,
                 format!("motion.long_move_min_counts {n}: 3000..=14000"),
+            ),
+            None => {}
+        }
+        match mo.preroll_min_counts {
+            Some(n) if (100..=2_000).contains(&n) => maintenance.preroll_min_counts = Some(n),
+            Some(n) => err(
+                &mut notes,
+                format!("motion.preroll_min_counts {n}: 100..=2000"),
             ),
             None => {}
         }

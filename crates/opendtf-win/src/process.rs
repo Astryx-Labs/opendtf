@@ -9,6 +9,12 @@
 //! no path then); `GetExtendedTcpTable(TCP_TABLE_OWNER_PID_LISTENER, IPv4)`
 //! for the listening ports' owners.
 //!
+//! Closing (for "Close Colorbox and install driver…", only after the user
+//! confirmed it): `EnumWindows` with `GetWindowThreadProcessId` and
+//! `IsWindowVisible` finds a process's top-level windows, `PostMessageW
+//! (WM_CLOSE)` asks each to close (as clicking X does); what is left is
+//! stopped with `OpenProcess(PROCESS_TERMINATE)` and `TerminateProcess`.
+//!
 //! Elsewhere every call fails with "not available".
 
 use std::io;
@@ -73,6 +79,34 @@ pub fn listeners(ports: &[u16]) -> io::Result<Vec<u32>> {
     }
 }
 
+/// Ask a process's visible top-level windows to close (`WM_CLOSE`, as
+/// clicking X does). The number of windows asked (0 elsewhere).
+pub fn close_windows(pid: u32) -> usize {
+    #[cfg(windows)]
+    {
+        imp::close_windows(pid)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        0
+    }
+}
+
+/// Stop a process at once (it can't save anything). A process running with
+/// more rights than this one refuses (access denied).
+pub fn terminate(pid: u32) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        imp::terminate(pid)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        Err(unavailable())
+    }
+}
+
 /// This process's id.
 pub fn current_pid() -> u32 {
     std::process::id()
@@ -98,6 +132,7 @@ mod imp {
         CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_FILES, GetLastError, HANDLE,
         INVALID_HANDLE_VALUE, NO_ERROR,
     };
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
     };
@@ -107,8 +142,11 @@ mod imp {
         TH32CS_SNAPPROCESS,
     };
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW,
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+        QueryFullProcessImageNameW, TerminateProcess,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
     };
 
     /// A handle, closed on drop.
@@ -177,6 +215,50 @@ mod imp {
             QueryFullProcessImageNameW(p.0, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut n)
         };
         (ok != 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..n as usize])))
+    }
+
+    /// What [`close_windows`]' callback reads and counts.
+    struct Closing {
+        pid: u32,
+        asked: usize,
+    }
+
+    unsafe extern "system" fn close_one(w: HWND, l: LPARAM) -> windows_sys::core::BOOL {
+        // SAFETY: `l` is the `&mut Closing` that `close_windows` passed to
+        // EnumWindows, alive for the whole enumeration.
+        let c = unsafe { &mut *(l as *mut Closing) };
+        let mut pid = 0u32;
+        // SAFETY: `w` is a window EnumWindows handed us; `pid` is writable.
+        unsafe { GetWindowThreadProcessId(w, &mut pid) };
+        // SAFETY: `w` as above; posting needs no memory of ours.
+        if pid == c.pid
+            && unsafe { IsWindowVisible(w) } != 0
+            && unsafe { PostMessageW(w, WM_CLOSE, 0, 0) } != 0
+        {
+            c.asked += 1;
+        }
+        1
+    }
+
+    pub fn close_windows(pid: u32) -> usize {
+        let mut c = Closing { pid, asked: 0 };
+        // SAFETY: the callback reads `c` only during this call.
+        unsafe { EnumWindows(Some(close_one), &mut c as *mut Closing as LPARAM) };
+        c.asked
+    }
+
+    pub fn terminate(pid: u32) -> io::Result<()> {
+        // SAFETY: rights and pid by value; a null result is checked.
+        let h = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+        if h.is_null() {
+            return Err(err("OpenProcess"));
+        }
+        let p = Handle(h);
+        // SAFETY: `p.0` was opened with PROCESS_TERMINATE.
+        if unsafe { TerminateProcess(p.0, 1) } == 0 {
+            return Err(err("TerminateProcess"));
+        }
+        Ok(())
     }
 
     pub fn listeners(ports: &[u16]) -> io::Result<Vec<u32>> {

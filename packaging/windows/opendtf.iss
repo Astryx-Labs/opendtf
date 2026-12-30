@@ -73,11 +73,12 @@ Name: "{autodesktop}\OpenDTF"; Filename: "{app}\OpenDTF.exe"; WorkingDir: "{%USE
 ; OpenDTF Settings > Printer, or the Start menu entry), or pre-installs it
 ; for when the printer is connected.
 #ifexist Stage + "\driver\wdi-simple.exe"
-; Run through install-driver.ps1 (setup is already elevated): it offers to close
-; Colorbox first (its driver keeps the printer busy, and the switch then only
-; stages the driver), removes old OpenDTF driver packages, and checks that the
-; printer really switched, saying so in a message.
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\driver\install-driver.ps1"""; WorkingDir: "{app}\driver"; StatusMsg: "Installing the printer's USB driver..."; Flags: runhidden waituntilterminated; Tasks: usbdriver
+; OpenDTF's own driver helper (setup is already elevated; no PowerShell): it
+; stops if Colorbox runs (its driver keeps the printer busy), gives a plugged-in
+; printer Windows' own WinUSB driver (wdi-simple from driver\ when that fails or
+; the printer isn't plugged in), checks that the printer really switched and
+; says so in a message. Logged to %ProgramData%\OpenDTF\driver.log.
+Filename: "{app}\OpenDTF.exe"; Parameters: "--driver-helper install --message"; WorkingDir: "{app}"; StatusMsg: "Installing the printer's USB driver..."; Flags: waituntilterminated; Tasks: usbdriver
 #endif
 Filename: "{app}\OpenDTF.exe"; Description: "{cm:LaunchProgram,OpenDTF}"; Flags: nowait postinstall skipifsilent
 
@@ -121,19 +122,31 @@ end;
 // Colorbox can print again (Yes is the default, and what a silent uninstall
 // does). Only uninstalling runs this: an update installs over OpenDTF
 // (setup /VERYSILENT) and never uninstalls, so it never changes the driver.
-// restore-vendor-driver.ps1 switches back by deleting OpenDTF's own driver
-// package (opendtf_printer.inf), never the Lancelot (CYUSB3) one, and logs to
-// %ProgramData%\OpenDTF\restore-vendor-driver.log.
+// OpenDTF's own driver helper (the uninstaller is elevated; no PowerShell)
+// puts the Lancelot (CYUSB3) driver back from Windows' driver store and
+// deletes OpenDTF's own old driver packages (opendtf_printer.inf), never the
+// Lancelot one. Logged to %ProgramData%\OpenDTF\driver.log.
 var
   DriverKept: Boolean;
   DriverNote: String;
 
-function RunRestoreScript(Args: String; var Code: Integer): Boolean;
+function RunDriverHelper(Args: String; var Code: Integer): Boolean;
 begin
-  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' +
-    ExpandConstant('{app}\driver\restore-vendor-driver.ps1') + '" ' + Args,
-    ExpandConstant('{app}\driver'), SW_HIDE, ewWaitUntilTerminated, Code);
+  Result := Exec(ExpandConstant('{app}\OpenDTF.exe'), '--driver-helper ' + Args,
+    ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+// The helper's result file: its first line is its message (then LOG lines
+// and EXIT).
+function FirstLine(S: String): String;
+var
+  I: Integer;
+begin
+  I := Pos(#10, S);
+  if I > 0 then
+    Result := Copy(S, 1, I - 1)
+  else
+    Result := S;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -142,14 +155,14 @@ var
   ResultFile: String;
   Output: AnsiString;
 begin
-  // usUninstall: before any file is removed, so the script is still there.
+  // usUninstall: before any file is removed, so OpenDTF.exe is still there.
   if CurUninstallStep = usUninstall then
   begin
-    if not FileExists(ExpandConstant('{app}\driver\restore-vendor-driver.ps1')) then
+    if not FileExists(ExpandConstant('{app}\OpenDTF.exe')) then
       Exit;
-    // Nothing to switch back: OpenDTF's driver isn't installed and the
-    // printer isn't on WinUSB (exit 10 means there is).
-    if not RunRestoreScript('-Check', Code) or (Code <> 10) then
+    // Nothing to switch back: no OpenDTF driver package and no port on
+    // WinUSB (exit 10 means there is).
+    if not RunDriverHelper('check', Code) or (Code <> 10) then
       Exit;
     if UninstallSilent then
       Answer := IDYES
@@ -159,16 +172,16 @@ begin
         mbConfirmation, MB_YESNO or MB_DEFBUTTON1);
     if Answer = IDYES then
     begin
-      ResultFile := ExpandConstant('{tmp}\restore-vendor-driver.txt');
+      ResultFile := ExpandConstant('{tmp}\driver-helper.txt');
       DeleteFile(ResultFile);
-      RunRestoreScript('-Quiet -ResultFile "' + ResultFile + '"', Code);
+      RunDriverHelper('restore --result "' + ResultFile + '"', Code);
       if Code <> 0 then
       begin
         DriverKept := True;
         if not LoadStringFromFile(ResultFile, Output) then
           Output := '';
         DriverNote := 'The printer couldn''t be switched back to the Lancelot driver (code ' +
-          IntToStr(Code) + '). ' + Trim(String(Output));
+          IntToStr(Code) + '). ' + Trim(FirstLine(String(Output)));
       end;
     end
     else

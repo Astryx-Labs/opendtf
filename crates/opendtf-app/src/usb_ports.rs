@@ -6,7 +6,7 @@
 //! plugged into (instance IDs `USB\VID_04B4&PID_00F1\5&<hub>&0&<port>`). With
 //! this setting on, the user picks which ports print with OpenDTF (WinUSB)
 //! and which with Colorbox (Lancelot's CyUSB3), and then moves the cable
-//! instead of switching drivers. The driver scripts' `-ThisPortOnly` mode
+//! instead of switching drivers. The driver helper's `--this-port` mode
 //! changes only the port the printer is in now; with the setting off, the
 //! switch works as before (one driver for the printer, any port).
 //!
@@ -150,61 +150,38 @@ pub fn port_label(location_info: &str, path: &str) -> String {
     }
 }
 
-/// The query's lines: `port<TAB>present<TAB>service<TAB>location info<TAB>path`.
-pub fn parse_ports(out: &str) -> Vec<Port> {
-    let mut v: Vec<Port> = out
-        .lines()
-        .filter_map(|l| {
-            let mut f = l.trim_end_matches('\r').split('\t');
-            if f.next()? != "port" {
-                return None;
-            }
-            let present = f.next()? == "1";
-            let svc = f.next().unwrap_or("").trim().to_ascii_lowercase();
-            let info = f.next().unwrap_or("").trim();
-            let path = f.next().unwrap_or("").trim();
-            if path.is_empty() {
-                return None;
-            }
+/// The printer's instances (one per port it has used) as ports, plugged in
+/// first; one without a location path is skipped.
+pub fn ports_from(list: &[opendtf_win::install::Instance]) -> Vec<Port> {
+    let mut v: Vec<Port> = list
+        .iter()
+        .filter(|i| !i.location_path.trim().is_empty())
+        .map(|i| {
+            let svc = i
+                .service
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
             let kind = match svc.as_str() {
                 "" => DriverKind::NoDriver,
                 "winusb" => DriverKind::OpenDtf,
                 s if s.starts_with("cyusb") => DriverKind::Lancelot,
                 s => DriverKind::Other(s.to_string()),
             };
-            Some(Port {
+            let path = i.location_path.trim();
+            Port {
                 path: path.to_string(),
-                label: port_label(info, path),
-                present,
+                label: port_label(i.location_info.trim(), path),
+                present: i.present,
                 kind,
-            })
+            }
         })
         .collect();
     // Plugged in first, then by label.
     v.sort_by(|a, b| b.present.cmp(&a.present).then(a.label.cmp(&b.label)));
     v.dedup_by(|a, b| a.path.eq_ignore_ascii_case(&b.path));
     v
-}
-
-/// Lists every port the printer has used (present or not) with its driver.
-/// Needs no administrator rights.
-const QUERY: &str = "$ErrorActionPreference='SilentlyContinue'; $ProgressPreference='SilentlyContinue'; \
-$d = Get-PnpDevice -InstanceId 'USB\\VID_04B4&PID_00F1*'; \
-if ($d) { \
-$props = $d | Get-PnpDeviceProperty -KeyName 'DEVPKEY_Device_Service','DEVPKEY_Device_LocationInfo','DEVPKEY_Device_LocationPaths'; \
-foreach ($x in $d) { $id = $x.InstanceId; $pp = $props | Where-Object { $_.InstanceId -eq $id }; \
-$p = if ($x.Present) { 1 } else { 0 }; \
-$svc = ($pp | Where-Object KeyName -eq 'DEVPKEY_Device_Service').Data; \
-$li = ($pp | Where-Object KeyName -eq 'DEVPKEY_Device_LocationInfo').Data; \
-$lp = @(($pp | Where-Object KeyName -eq 'DEVPKEY_Device_LocationPaths').Data)[0]; \
-\"port`t$p`t$svc`t$li`t$lp\" } }";
-
-/// PowerShell's `-EncodedCommand`: the script as UTF-16LE, base64. Passed
-/// this way, its quotes and backticks reach PowerShell exactly as written.
-pub fn encoded(script: &str) -> String {
-    use base64::Engine;
-    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
 /// How a listed port stands against its saved use.
@@ -234,7 +211,7 @@ pub fn status(use_for: Option<PortUse>, port: &Port) -> Status {
 // ── the background query ──────────────────────────────────────────────
 
 /// List the ports this often while the setting is on.
-/// (The listing takes about 2 s on Windows; it runs on its own thread.)
+/// (It runs on its own thread.)
 pub const POLL_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
 
 #[derive(Debug, Clone, Default)]
@@ -309,24 +286,12 @@ pub fn refresh(force: bool, wake: Option<rune::Waker>) {
     }
 }
 
+/// Every port the printer has used (plugged in or not) with its driver,
+/// from SetupAPI. Needs no administrator rights.
 fn query() -> Option<Vec<Port>> {
-    let mut c = std::process::Command::new("powershell.exe");
-    c.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-EncodedCommand",
-        &encoded(QUERY),
-    ]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        c.creation_flags(CREATE_NO_WINDOW);
-    }
-    let out = c.output().ok()?;
-    Some(parse_ports(&String::from_utf8_lossy(&out.stdout)))
+    opendtf_win::install::instances(0x04B4, 0x00F1)
+        .ok()
+        .map(|l| ports_from(&l))
 }
 
 // ── the app side ──────────────────────────────────────────────────────
@@ -498,15 +463,43 @@ pub fn demo_ports(port7: DriverKind) -> Vec<Port> {
 mod tests {
     use super::*;
 
-    const OUT: &str = "port\t0\tCYUSB3\tPort_#0003.Hub_#0001\tPCIROOT(0)#PCI(1400)#USBROOT(0)#USB(3)\r\n\
-port\t1\tWinUSB\tPort_#0007.Hub_#0001\tPCIROOT(0)#PCI(1400)#USBROOT(0)#USB(7)\r\n\
-port\t0\t\tPort_#0002.Hub_#0003\tPCIROOT(0)#PCI(1400)#USBROOT(0)#USB(1)#USB(2)\r\n\
-noise\r\nport\t0\tCYUSB3\tPort_#0003.Hub_#0001\t\r\n";
+    fn listed() -> Vec<Port> {
+        let i =
+            |present, svc: Option<&str>, info: &str, path: &str| opendtf_win::install::Instance {
+                id: format!("USB\\VID_04B4&PID_00F1\\{info}"),
+                present,
+                service: svc.map(str::to_string),
+                class: String::new(),
+                location_info: info.into(),
+                location_path: path.into(),
+            };
+        ports_from(&[
+            i(
+                false,
+                Some("CYUSB3"),
+                "Port_#0003.Hub_#0001",
+                "PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(3)",
+            ),
+            i(
+                true,
+                Some("WinUSB"),
+                "Port_#0007.Hub_#0001",
+                "PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(7)",
+            ),
+            i(
+                false,
+                None,
+                "Port_#0002.Hub_#0003",
+                "PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(1)#USB(2)",
+            ),
+            i(false, Some("CYUSB3"), "Port_#0003.Hub_#0001", ""),
+        ])
+    }
 
     #[test]
     fn ports_are_read_with_their_driver_plugged_in_first() {
-        let p = parse_ports(OUT);
-        assert_eq!(p.len(), 3, "no path → skipped; noise skipped");
+        let p = listed();
+        assert_eq!(p.len(), 3, "no path → skipped");
         assert_eq!(p[0].label, "Port 7");
         assert!(p[0].present);
         assert_eq!(p[0].kind, DriverKind::OpenDtf);
@@ -525,7 +518,7 @@ noise\r\nport\t0\tCYUSB3\tPort_#0003.Hub_#0001\t\r\n";
 
     #[test]
     fn status_compares_the_driver_with_the_use() {
-        let p = parse_ports(OUT);
+        let p = listed();
         let (here, away) = (&p[0], &p[2]);
         assert_eq!(status(None, here), Status::NotSet);
         assert_eq!(status(Some(PortUse::OpenDtf), here), Status::Ready);
@@ -635,12 +628,5 @@ noise\r\nport\t0\tCYUSB3\tPort_#0003.Hub_#0001\t\r\n";
         }
         // The listing: no printer, no lines, no failure.
         assert_eq!(query(), Some(vec![]));
-    }
-
-    #[test]
-    fn the_query_goes_to_powershell_encoded() {
-        // "ab" as UTF-16LE: 61 00 62 00.
-        assert_eq!(encoded("ab"), "YQBiAA==");
-        assert!(QUERY.contains("$ProgressPreference='SilentlyContinue'"));
     }
 }

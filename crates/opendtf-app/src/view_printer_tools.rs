@@ -191,6 +191,10 @@ fn updates_help() -> El {
 /// "Welcome to OpenDTF": shown once, on a new install's first launch. The
 /// printer question, then "Keep OpenDTF up to date automatically" (on).
 pub fn welcome(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    // The onboarding asks this itself.
+    if s.onboard.is_some() {
+        return;
+    }
     let Some(chosen) = s.welcome_card() else {
         return;
     };
@@ -353,7 +357,7 @@ pub fn close_colorbox_button(k: &Kit, key: &'static str) -> El {
 /// Windows: OpenDTF's USB driver isn't the printer's yet (it was left out
 /// in the installer, or the printer still uses the Lancelot driver), or
 /// Colorbox holds the printer. See [`crate::driver::tools_row`].
-fn windows_driver_row(k: &Kit) -> Option<El> {
+pub(crate) fn windows_driver_row(k: &Kit) -> Option<El> {
     use crate::driver::{self, RowAction};
     if !driver::shown() {
         return None;
@@ -429,7 +433,7 @@ pub fn close_colorbox_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
 
 /// Linux: the udev rule that lets you open the printer without sudo isn't
 /// installed. The app can't install it (it needs root): the command to run.
-fn linux_udev_row(k: &Kit) -> Option<El> {
+pub(crate) fn linux_udev_row(k: &Kit) -> Option<El> {
     if !cfg!(target_os = "linux") || State::udev_rule_installed() {
         return None;
     }

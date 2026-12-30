@@ -461,6 +461,16 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
         })
         .id("help-start")
         .menu("Help"),
+        MenuItem::new("Set up OpenDTF again…", |s: &mut State, _: &mut Tx| {
+            s.open_onboarding_again()
+        })
+        .id("help-setup")
+        .menu("Help"),
+        MenuItem::new("Quick tour", |s: &mut State, _: &mut Tx| {
+            s.open_quick_tour()
+        })
+        .id("help-tour")
+        .menu("Help"),
         MenuItem::new("Keyboard shortcuts", |s: &mut State, _: &mut Tx| {
             s.help = Some(Help::Shortcuts)
         })

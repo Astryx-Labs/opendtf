@@ -23,8 +23,16 @@
 #   3     Colorbox is running and wasn't closed: nothing was changed
 #   4     the driver is installed; the printer isn't connected
 #   5     -ThisPortOnly: the printer isn't plugged in, so no port to set
+#   6     an unexpected error stopped the script (its message is in the result file)
+#   7     wdi-simple.exe isn't next to this script (a damaged install)
+#   8     Windows wouldn't run wdi-simple.exe (Smart App Control, an
+#         application control policy or an antivirus blocked it)
 #   1223  Windows didn't get administrator rights (UAC declined): nothing changed
-#   other wdi-simple failed (its exit code)
+#   other wdi-simple failed (its exit code, a libwdi error such as -9)
+#
+# With -ResultFile, the messages and a last "EXIT <code>" line are written to
+# that file, also by the elevated run: Windows doesn't always hand an
+# elevated process's exit code back, so OpenDTF reads it there too.
 #
 #   powershell -ExecutionPolicy Bypass -File install-driver.ps1 [-Quiet] [-ResultFile <path>] [-ThisPortOnly]
 #
@@ -46,6 +54,12 @@ param(
     [switch]$ThisPortOnly
 )
 $ErrorActionPreference = 'Stop'
+
+# End with this code, recorded in the result file first ("EXIT <code>").
+function Exit-With([int]$code) {
+    if ($ResultFile) { try { Add-Content -LiteralPath $ResultFile -Value "EXIT $code" } catch { } }
+    exit $code
+}
 
 function Show-Message($text, $icon) {
     if ($Quiet -or $CheckColorbox -or $CloseColorbox) {
@@ -125,6 +139,34 @@ function Close-Colorbox {
 
 $colorboxBusy = "Colorbox is running and holds the printer. Close it, then try again."
 
+# Start wdi-simple; when Windows refuses to run it (Smart App Control and other
+# application control policies block unsigned programs, as can an
+# antivirus), say so and exit 8.
+function Start-Wdi($wdiArgs) {
+    try {
+        return Start-Process $exe -ArgumentList $wdiArgs -Wait -PassThru -WindowStyle Hidden
+    } catch {
+        $e = $_.Exception
+        $native = 0
+        if ($e -is [System.ComponentModel.Win32Exception]) { $native = $e.NativeErrorCode }
+        elseif ($e.InnerException -is [System.ComponentModel.Win32Exception]) { $native = $e.InnerException.NativeErrorCode }
+        # 4551 an application control policy (Smart App Control, WDAC), 1260
+        # a software restriction policy, 225/226 an antivirus.
+        if ($native -in 4551, 1260, 225, 226 -or $e.Message -match '(?i)polic|blocked|virus') {
+            Show-Message "Windows blocked OpenDTF's driver installer (wdi-simple.exe): $($e.Message)" 'Warning'
+            Exit-With 8
+        }
+        throw
+    }
+}
+
+# Any unexpected error: say what it was (in the result file too) and exit 6,
+# never a bare failure OpenDTF can't explain.
+trap {
+    Show-Message "The driver install stopped with an error: $($_.Exception.Message)" 'Warning'
+    Exit-With 6
+}
+
 # OpenDTF's own checks (no administrator rights, nothing installed).
 if ($CheckColorbox) {
     $busy = @(Get-ColorboxProcesses)
@@ -142,11 +184,14 @@ if ($CloseColorbox) {
 if ($ThisPortOnly -and -not (Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
         Where-Object { $_.InstanceId -like 'USB\VID_04B4&PID_00F1*' })) {
     Show-Message "Plug the printer into the USB port you want to set, then try again." 'Warning'
-    exit 5
+    Exit-With 5
 }
 
 $exe = Join-Path $PSScriptRoot 'wdi-simple.exe'
-if (-not (Test-Path $exe)) { throw "wdi-simple.exe not found next to $PSCommandPath" }
+if (-not (Test-Path $exe)) {
+    Show-Message "wdi-simple.exe is missing next to $PSCommandPath. Reinstall OpenDTF, then try again." 'Warning'
+    Exit-With 7
+}
 
 # 1. Colorbox holds the printer while it runs. -Quiet (OpenDTF): stop before
 #    asking for administrator rights, so the answer comes at once. Otherwise
@@ -156,7 +201,7 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 if ($Quiet -and @(Get-ColorboxProcesses).Count -gt 0) {
     Show-Message $colorboxBusy 'Warning'
-    exit 3
+    Exit-With 3
 }
 
 if (-not $admin) {
@@ -169,25 +214,39 @@ if (-not $admin) {
     } catch {
         # The UAC prompt was declined (or couldn't be shown).
         Show-Message "Windows didn't get permission; nothing changed. ($($_.Exception.Message))" 'Warning'
-        exit 1223
+        Exit-With 1223
     }
-    exit $p.ExitCode
+    # The elevated run wrote "EXIT <code>" last; its process exit code can
+    # come back empty, so that line counts first.
+    $code = $null
+    if ($ResultFile -and (Test-Path -LiteralPath $ResultFile)) {
+        $last = Get-Content -LiteralPath $ResultFile -ErrorAction SilentlyContinue |
+            Where-Object { $_ -match '^EXIT (-?\d+)$' } | Select-Object -Last 1
+        if ($last -match '^EXIT (-?\d+)$') { $code = [int]$Matches[1] }
+    }
+    if ($null -eq $code) {
+        if ($null -ne $p.ExitCode) { $code = [int]$p.ExitCode } else {
+            Show-Message "The elevated driver install ended without saying how. Try again; if it keeps happening, send the support bundle." 'Warning'
+            $code = 6
+        }
+    }
+    exit $code
 }
 
 $busy = @(Get-ColorboxProcesses)
 if ($busy.Count -gt 0) {
     if ($Quiet) {
         Show-Message $colorboxBusy 'Warning'
-        exit 3
+        Exit-With 3
     }
     Add-Type -AssemblyName PresentationFramework
     $answer = [System.Windows.MessageBox]::Show(
         "Colorbox is running and holds the printer.`n`nClose Colorbox now?",
         'OpenDTF', 'YesNo', 'Warning')
-    if ("$answer" -ne 'Yes') { exit 3 }
+    if ("$answer" -ne 'Yes') { Exit-With 3 }
     if (-not (Close-Colorbox)) {
         Show-Message "Colorbox didn't close. Close it yourself (and its driver in Task Manager), then try again." 'Warning'
-        exit 3
+        Exit-With 3
     }
 }
 
@@ -237,14 +296,14 @@ if ($ThisPortOnly) {
     $printer = Get-Printer
     if (-not $printer) {
         Show-Message "Plug the printer into the USB port you want to set, then try again." 'Warning'
-        exit 5
+        Exit-With 5
     }
     $oem = @(Get-OpenDtfPackages | Select-Object -Unique) | Select-Object -First 1
     if ($oem) {
         $code = Set-PresentPrinterDriver (Join-Path $env:windir "INF\$oem")
         if ($code -ne 0) {
             Show-Message "This port couldn't switch to OpenDTF's driver (Windows error $code). Close Colorbox, replug the printer and try again." 'Warning'
-            exit 2
+            Exit-With 2
         }
     } else {
         # No OpenDTF package yet: wdi-simple makes one and binds the printer
@@ -253,11 +312,11 @@ if ($ThisPortOnly) {
         $wdiArgs = @('--name', '"DTF printer (OpenDTF)"', '--manufacturer', '"OpenDTF"',
             '--vid', '0x04B4', '--pid', '0x00F1', '--type', '0', '--inf', 'opendtf_printer.inf',
             '--dest', "`"$dest`"", '--timeout', '120000', '--progressbar')
-        $p = Start-Process $exe -ArgumentList $wdiArgs -Wait -PassThru -WindowStyle Hidden
+        $p = Start-Wdi $wdiArgs
         Remove-Item -Recurse -Force $dest -ErrorAction SilentlyContinue
         if ($p.ExitCode -ne 0) {
             Show-Message "The printer driver could not be installed (code $($p.ExitCode)). Close Colorbox, plug in the printer and try again." 'Warning'
-            exit $p.ExitCode
+            Exit-With $p.ExitCode
         }
     }
     $service = ''
@@ -270,10 +329,10 @@ if ($ThisPortOnly) {
     } while ((Get-Date) -lt $deadline)
     if ($service -eq 'winusb') {
         Show-Message "This USB port now uses OpenDTF's driver. The printer's other ports keep theirs." 'Information'
-        exit 0
+        Exit-With 0
     }
     Show-Message "OpenDTF's driver is installed, but this port didn't switch. Close Colorbox, replug the printer and try again." 'Warning'
-    exit 2
+    Exit-With 2
 }
 
 # 2. Each run adds a new package to the driver store: remove old OpenDTF
@@ -300,11 +359,11 @@ $wdiArgs = @(
     '--timeout', '120000',
     '--progressbar'
 )
-$p = Start-Process $exe -ArgumentList $wdiArgs -Wait -PassThru -WindowStyle Hidden
+$p = Start-Wdi $wdiArgs
 Remove-Item -Recurse -Force $dest -ErrorAction SilentlyContinue
 if ($p.ExitCode -ne 0) {
     Show-Message "The printer driver couldn't be installed (code $($p.ExitCode)). Close Colorbox, plug in the printer and try again." 'Warning'
-    exit $p.ExitCode
+    Exit-With $p.ExitCode
 }
 
 # 4. Check what the printer really uses (Windows can take a few seconds).
@@ -319,11 +378,11 @@ do {
 
 if ($service -eq 'winusb') {
     Show-Message "The printer now uses OpenDTF's driver. To print from Colorbox again, switch back in Settings > Printers > M1630 > USB driver." 'Information'
-    exit 0
+    Exit-With 0
 }
 if (-not $printer) {
     Show-Message "OpenDTF's driver is installed. It's used when you plug in the printer." 'Information'
-    exit 4
+    Exit-With 4
 }
 Show-Message "OpenDTF's driver is installed, but the printer didn't switch. Close Colorbox, then use Settings > Printers > M1630 > USB driver > Use with OpenDTF." 'Warning'
-exit 2
+Exit-With 2

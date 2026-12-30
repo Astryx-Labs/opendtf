@@ -465,7 +465,7 @@ pub fn observe(s: &State) {
 
 // ── the OS ─────────────────────────────────────────────────────────────
 
-/// "macOS 15.2", "Windows 10.0.26100", "Ubuntu 24.04.1 LTS" (once).
+/// "macOS 15.2", "Windows 10.0.26100.1234", "Ubuntu 24.04.1 LTS" (once).
 pub fn os_version() -> String {
     static V: OnceLock<String> = OnceLock::new();
     V.get_or_init(|| {
@@ -480,14 +480,8 @@ pub fn os_version() -> String {
         };
         let v = match std::env::consts::OS {
             "macos" => run("sw_vers", &["-productVersion"]).map(|v| format!("macOS {v}")),
-            "windows" => run("cmd", &["/C", "ver"]).map(|v| {
-                v.trim_start_matches("Microsoft Windows")
-                    .trim()
-                    .trim_matches(['[', ']'])
-                    .replace("Version", "Windows")
-                    .trim()
-                    .to_string()
-            }),
+            // From the registry: no shell at start-up.
+            "windows" => opendtf_win::windows_version(),
             "linux" => fs::read_to_string("/etc/os-release").ok().and_then(|t| {
                 t.lines()
                     .find_map(|l| l.strip_prefix("PRETTY_NAME="))

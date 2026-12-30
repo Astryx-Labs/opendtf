@@ -72,6 +72,8 @@ pub struct Printer {
     pub(crate) always_reposition: bool,
     /// Tests: one move to a far pre-roll, as 1.12.6 did (no hops).
     pub(crate) no_preroll_hops: bool,
+    /// Tests: ignore the printer's shortest pre-roll move (1.13.0's way).
+    pub(crate) no_preroll_min: bool,
 }
 
 fn hexs(b: &[u8]) -> String {
@@ -138,6 +140,7 @@ impl Printer {
             model: opendtf_protocol::model::PrinterModel::Pro,
             always_reposition: false,
             no_preroll_hops: false,
+            no_preroll_min: false,
         };
         p.drain();
         Ok(p)
@@ -158,6 +161,7 @@ impl Printer {
             model: opendtf_protocol::model::PrinterModel::Pro,
             always_reposition: false,
             no_preroll_hops: false,
+            no_preroll_min: false,
         };
         p.drain();
         p

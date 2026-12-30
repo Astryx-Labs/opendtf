@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use opendtf_protocol::motion::Direction;
-use opendtf_protocol::pass::{DEFAULT_ORIGIN, Pass};
+use opendtf_protocol::pass::{DEFAULT_ORIGIN, Pass, margin_mm_to_origin};
 
 use crate::control::{JobControl, Phase};
 use crate::jog::mm_to_counts;
@@ -1859,6 +1859,88 @@ fn run_original_with(passes: Job, short: f64, print_short: Option<(f64, f64)>, h
     (r, lines, s.writes.iter().map(|w| (w.addr, w.val)).collect())
 }
 
+/// Ben's test chart (r7, 1.13.0): an away pass ends at 11 789 and the next,
+/// home-ward pass's window is a little wider, so its pre-roll (12 069) is
+/// 280 counts further out. The original doesn't run a move that short on
+/// the pre-roll setting: the carriage stayed at 11 789 and the job stopped
+/// ("carriage at 11789 but commanded 12069"). The pre-roll now goes 900
+/// counts out (more run-up), and the job prints.
+#[test]
+fn a_short_pre_roll_move_on_the_original_goes_far_enough_to_run() {
+    use opendtf_protocol::model::PrinterModel;
+    let mk = |x0: u32, x1: u32, direction| Pass {
+        x0,
+        x1,
+        direction,
+        origin: margin_mm_to_origin(92.0),
+        speed: PrintSpeed::High,
+        home_adjust: 0,
+        model: PrinterModel::Original,
+    };
+    let mut a = mk(1_266, 7_000, Direction::Away);
+    // Away run-out at 11 789.
+    let shift = 11_789 - a.run_out();
+    a.x1 = (a.x1 as i32 + shift) as u32;
+    assert_eq!(a.run_out(), 11_789);
+    let mut b = mk(1_266, a.x1, Direction::Toward);
+    let shift = 12_069 - b.pre_roll();
+    b.x1 = (b.x1 as i32 + shift) as u32;
+    assert_eq!(b.pre_roll(), 12_069);
+    let passes: Job = [a, b, a, b]
+        .into_iter()
+        .map(|p| {
+            let buf = p.empty_buffer();
+            (p, buf)
+        })
+        .collect();
+    let run = |min: bool| {
+        let geometry: Vec<Pass> = passes.iter().map(|g| g.0).collect();
+        let (mut p, sim) = sim_printer(13_900);
+        p.set_model(PrinterModel::Original);
+        {
+            let mut s = sim.lock().unwrap();
+            s.model = PrinterModel::Original;
+            // 280 counts = 527 steps never ran; Wellprint's shortest
+            // pre-roll move (1 690 steps) did.
+            s.dead_short_moves = Some((13_649_728, 1_000.0));
+        }
+        if !min {
+            p.no_preroll_min = true;
+        }
+        let mut it = passes.clone().into_iter();
+        let mut lines = Vec::new();
+        let r = p.print_stream_ctl(
+            &geometry,
+            &vec![202; geometry.len()],
+            &mut || it.next(),
+            &mut |l| lines.push(l.to_string()),
+            &JobControl::new(),
+        );
+        drop(p);
+        let s = sim.lock().unwrap();
+        assert!(s.violations.is_empty(), "{:#?}", s.violations);
+        (r, lines)
+    };
+    // 1.13.0: stops like Ben's printer.
+    let (r, lines) = run(false);
+    let e = format!("{r:?}");
+    assert!(
+        e.contains("carriage at 11789 but commanded 12069"),
+        "{e}\n{}",
+        lines.join("\n")
+    );
+    // Now: the pre-roll goes 900 counts out and the job prints.
+    let (r, lines) = run(true);
+    assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
+    assert!(
+        lines
+            .iter()
+            .any(|l| l == "pre-roll for pass 2: 12069 -> 12689 (moves of at least 900 counts)"),
+        "{}",
+        lines.join("\n")
+    );
+}
+
 /// A job like Ben's 100-pass one that printed (full-width passes from the
 /// home side, window 3157..11644, never repositioned) sends exactly the
 /// same writes with the hops as without.
@@ -1960,11 +2042,19 @@ fn a_far_first_pre_roll_on_the_original_is_one_print_setting_move() {
             lines.join("\n")
         );
         // A move under long_move_min_counts (7 500; pass 2's ~2 400 counts back)
-        // keeps its hops.
+        // keeps its hops, its pre-roll moved back so no hop is under 900
+        // counts (preroll_min_counts; ben-r7).
         assert!(
             lines
                 .iter()
-                .any(|l| l.starts_with("pre-roll 1276 reached in 3 hops")),
+                .any(|l| l == "pre-roll for pass 2: 1276 -> 814 (moves of at least 900 counts)"),
+            "{}",
+            lines.join("\n")
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("pre-roll 814 reached in 3 hops")),
             "{}",
             lines.join("\n")
         );
@@ -1985,10 +2075,24 @@ fn a_short_long_move_falls_back_to_checked_hops() {
         "{}",
         lines.join("\n")
     );
+    // The ~280 counts left after the short move would be a move the
+    // original doesn't run (ben-r7): the hop goes 900 counts instead.
+    let moved = lines
+        .iter()
+        .find(|l| l.starts_with("pre-roll 8077 moved to"))
+        .unwrap_or_else(|| panic!("{}", lines.join("\n")));
+    let to: i32 = moved
+        .trim_end_matches(" for a long enough move")
+        .rsplit(' ')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(to > 8_077, "{moved}");
     assert!(
         lines
             .iter()
-            .any(|l| l.starts_with("pre-roll 8077 reached in") && l.contains("hops")),
+            .any(|l| l.starts_with(&format!("pre-roll {to} reached in")) && l.contains("hops")),
         "{}",
         lines.join("\n")
     );

@@ -32,6 +32,7 @@ mod cost;
 mod daily;
 mod device;
 mod driver;
+mod driver_helper;
 mod edit;
 mod escp_ui;
 mod export;
@@ -52,6 +53,7 @@ mod look;
 mod lpi;
 mod media;
 mod menus;
+mod onboard;
 mod overlap;
 mod pan;
 mod panel;
@@ -104,6 +106,7 @@ mod view_halftone;
 mod view_kit;
 mod view_lpi;
 mod view_model;
+mod view_onboard;
 mod view_options;
 mod view_picker;
 mod view_prefs;
@@ -1743,6 +1746,8 @@ pub struct State {
     pub welcome_model: opendtf_protocol::model::PrinterModel,
     /// The welcome dialog's "Keep OpenDTF up to date automatically".
     pub welcome_updates: bool,
+    /// First-run onboarding (and Help › Set up OpenDTF again…, Quick tour).
+    pub onboard: Option<onboard::Onboard>,
     /// The automatic update's download and its stage (`updater.rs`).
     pub updater: updater::Updater,
     /// The download generation this state has seen.
@@ -1969,6 +1974,7 @@ impl Default for State {
             welcome: None,
             welcome_model: opendtf_protocol::model::PrinterModel::Pro,
             welcome_updates: true,
+            onboard: None,
             updater: updater::Updater::default(),
             updater_seen: 0,
             install_kind: update_install::Kind::NoticeOnly(update_install::NOTICE_DEV),
@@ -2162,6 +2168,7 @@ impl State {
             || self.export.open
             || self.proof.open
             || self.welcome.is_some()
+            || self.onboard.is_some()
             || self.whats_new.is_some()
     }
 
@@ -7115,6 +7122,11 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--self-test-update") {
         std::process::exit(updater::self_test_cli(args.get(i + 1).map(String::as_str)));
     }
+    // Windows: the printer driver switch, started elevated by OpenDTF (or by
+    // the setup): no window, no settings.
+    if let Some(i) = args.iter().position(|a| a == driver_helper::FLAG) {
+        std::process::exit(driver_helper::run_cli(&args[i + 1..]));
+    }
     if !headless() {
         support::init(project::settings_dir().as_deref());
     }
@@ -9756,10 +9768,7 @@ mod driver_switch_tests {
         assert!(!s.driver_close_confirm);
         settle(&mut s);
         assert_eq!(without_logs(&fake), ["close", "run OpenDtf", "query"]);
-        assert_eq!(
-            s.message.as_deref(),
-            Some("OpenDTF's driver is installed for when you plug in and switch on the printer.")
-        );
+        assert_eq!(s.message.as_deref(), Some(crate::driver::INSTALLED_PLUG_IN));
         // Staged: remembered, and the row stops offering the install.
         assert!(s.prefs.prefs.driver_staged);
         let row = driver::tools_row(&driver::peek()).unwrap();

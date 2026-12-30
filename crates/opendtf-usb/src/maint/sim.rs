@@ -117,6 +117,9 @@ pub struct Sim {
     pub short_long_moves: Option<(u32, f64, f64)>,
     /// A second (divider, steps, short) rule like `short_long_moves`.
     pub short_long_moves_2: Option<(u32, f64, f64)>,
+    /// A move on this divider shorter than `.1` steps doesn't run at all
+    /// (Ben's original M1630: a 280-count pre-roll move, r7).
+    pub dead_short_moves: Option<(u32, f64)>,
     // ── print path (used through `crate::sim_wire::SimWire`) ──────────
     /// Print jobs allowed: fire enables may be written and `410B=DE` is
     /// accepted at the job-start tray height (1900).
@@ -231,6 +234,7 @@ impl Sim {
             home_overshoot: -9.0,
             short_long_moves: None,
             short_long_moves_2: None,
+            dead_short_moves: None,
             print_mode: false,
             x_range: (-50.0, 3_500.0),
             latched: 2,
@@ -804,6 +808,12 @@ impl Sim {
                 if self.le32(0x405C) == div && len > steps {
                     d *= 1.0 - short;
                 }
+            }
+            if let Some((div, steps)) = self.dead_short_moves
+                && self.le32(0x405C) == div
+                && len < steps
+            {
+                d = 0.0;
             }
             let mut to = if away { self.x + d } else { self.x - d };
             if !away && fast_tab {
