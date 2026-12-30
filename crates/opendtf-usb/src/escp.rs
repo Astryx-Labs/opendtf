@@ -227,10 +227,15 @@ pub fn discover_at(
         }
         match sock.recv_from(&mut buf) {
             Ok((n, _)) => recs.extend(mdns_records(&buf[..n])),
+            // Windows reports an earlier query's "port unreachable" as a
+            // reset on the next receive; it says nothing about answers.
             Err(e)
                 if matches!(
                     e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionRefused
                 ) => {}
             Err(e) => return Err(e),
         }

@@ -931,6 +931,14 @@ fn scene_prefs_escp_details(s: &mut State) {
     s.open_escp_details("epson-et2800-1");
 }
 
+/// The Epson's Details… on Page & color with Mirror on (sublimation).
+fn scene_details_epson_mirror(s: &mut State) {
+    scene_prefs_escp_details(s);
+    if let Some(p) = s.prefs.prefs.escp_printers.first_mut() {
+        p.mirror = true;
+    }
+}
+
 /// Board 43: the Epson's Details… on General.
 fn scene_details_epson_general(s: &mut State) {
     scene_prefs_escp_details(s);
@@ -2019,6 +2027,7 @@ pub const SCENES: &[Scene] = &[
     ("toolbar-epson-printing", scene_toolbar_epson_printing),
     ("toolbar-canon", scene_toolbar_canon),
     ("toolbar-print-menu", scene_toolbar_print_menu),
+    ("details-epson-mirror", scene_details_epson_mirror),
     ("details-epson-general", scene_details_epson_general),
     ("details-epson-maintenance", scene_details_epson_maintenance),
     ("details-epson-no-paper", scene_details_epson_no_paper),
