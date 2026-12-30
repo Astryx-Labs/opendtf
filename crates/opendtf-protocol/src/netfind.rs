@@ -743,7 +743,7 @@ pub mod tests_support {
     #[cfg(test)]
     #[test]
     fn the_et2803s_real_reply_reads() {
-        let body = include_bytes!("fixtures/et2800-ipp-status.bin");
+        let body = include_bytes!("fixtures/et2800-ipp-status.ipp");
         let st = ipp_status_body(body).unwrap();
         assert_eq!(st.model.as_deref(), Some("EPSON ET-2800 Series"));
         assert_eq!(st.state, Some(3));
