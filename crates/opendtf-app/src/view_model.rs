@@ -1,6 +1,5 @@
 //! "Which printer is this?" when a printer connects and no model is set.
 
-use opendtf_protocol::model::PrinterModel;
 use rune::tok::type_;
 use rune::{Cursor, El, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit};
@@ -10,7 +9,7 @@ use crate::printer_model::Pick;
 use crate::view::{c, muted, txt};
 
 fn choice(s: &State, p: Pick, name: &str, tag: &str, tag_color: u32, desc: &str) -> El {
-    let on = s.model_pick == Some(p);
+    let on = s.model_pick_or_default() == p;
     let key = match p {
         Pick::Model(m) => format!("model-pick-{}", m.key()),
         Pick::NotListed => "model-pick-none".to_string(),
@@ -71,32 +70,24 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .gap(10.0)
         .child(
             text(
-                "A printer just connected over USB. Several printers use the same board, so \
-                 OpenDTF can't tell which one it is. Pick yours so it moves, pumps and cuts the \
-                 right way. Nothing moves until you choose.",
+                "A printer just connected over USB. The M1630 Pro and the original M1630 look \
+                 the same to OpenDTF, so pick yours: it moves, pumps and cuts the right way. \
+                 Nothing moves until you choose.",
             )
             .font(type_::BODY)
             .color(txt())
             .w_full()
             .wrap(),
         )
-        .child(choice(
-            s,
-            Pick::Model(PrinterModel::Pro),
-            "M1630 Pro",
-            "STABLE",
-            0x5fd08a,
-            "Lancelot M1630 Pro. Everything in OpenDTF is tested on it.",
+        .child(crate::view_m1630::cards(
+            "model-pick",
+            match s.model_pick_or_default() {
+                Pick::Model(m) => Some(m),
+                Pick::NotListed => None,
+            },
+            |s: &mut State, m| s.model_choose(Pick::Model(m)),
         ))
-        .child(choice(
-            s,
-            Pick::Model(PrinterModel::Original),
-            "M1630",
-            "ALPHA",
-            0xe7b04b,
-            "The original (non-Pro) M1630. Tested on a real M1630 by its owner; print quality \
-             is still being fine-tuned. Its cutter isn't driven.",
-        ))
+        .child(crate::view_m1630::help())
         .child(choice(
             s,
             Pick::NotListed,
@@ -111,17 +102,13 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .font(crate::view_kit::CAPTION)
                 .color(muted()),
         );
-    let label = match s.model_pick {
-        Some(Pick::Model(m)) => format!("Use {}", m.label()),
-        Some(Pick::NotListed) => "OK".to_string(),
-        None => "Choose one".to_string(),
+    let label = match s.model_pick_or_default() {
+        Pick::Model(m) => format!("Use {}", m.label()),
+        Pick::NotListed => "OK".to_string(),
     };
-    let mut go = Button::new(label).variant(ButtonVariant::Contrast);
-    go = if s.model_pick.is_some() {
-        go.on_press(|s: &mut State| s.model_confirm())
-    } else {
-        go.disabled(true)
-    };
+    let go = Button::new(label)
+        .variant(ButtonVariant::Contrast)
+        .on_press(|s: &mut State| s.model_confirm());
     let actions = row()
         .w_full()
         .gap(8.0)

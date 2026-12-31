@@ -158,9 +158,17 @@ impl State {
         self.model_pick = Some(p);
     }
 
+    /// The question's pick: the M1630 Pro until another is chosen (most
+    /// users have one; board 45).
+    pub fn model_pick_or_default(&self) -> Pick {
+        self.model_pick.unwrap_or(Pick::Model(PrinterModel::Pro))
+    }
+
     /// "Use …" in the question.
     pub fn model_confirm(&mut self) {
-        match self.model_pick.take() {
+        let pick = self.model_pick_or_default();
+        self.model_pick = None;
+        match Some(pick) {
             Some(Pick::Model(m)) => {
                 self.set_printer_model(m);
                 self.model_ask_dismissed = true;
@@ -633,6 +641,18 @@ mod tests {
             old.printer_model.unwrap().color_builtin(),
             ColorBuiltin::M1630Pro
         );
+    }
+
+    /// Board 45: the question's cards start with the M1630 Pro picked;
+    /// Use… without another pick sets the Pro.
+    #[test]
+    fn the_question_picks_the_pro_by_default() {
+        let mut s = State::new();
+        s.prefs.prefs.printer_model = None;
+        s.usb = Some(crate::device::SERIES_NAME.into());
+        assert_eq!(s.model_pick_or_default(), Pick::Model(PrinterModel::Pro));
+        s.model_confirm();
+        assert_eq!(s.prefs.prefs.printer_model, Some(PrinterModel::Pro));
     }
 
     #[test]

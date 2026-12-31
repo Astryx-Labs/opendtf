@@ -106,6 +106,7 @@ mod view_gang;
 mod view_halftone;
 mod view_kit;
 mod view_lpi;
+mod view_m1630;
 mod view_model;
 mod view_onboard;
 mod view_options;

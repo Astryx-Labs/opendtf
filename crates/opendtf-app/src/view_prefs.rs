@@ -889,7 +889,7 @@ fn link_status(s: &State) -> String {
 }
 
 /// A profile's status chip: STABLE green, BETA blue, ALPHA amber.
-fn status_chip(st: opendtf_protocol::printers::Status) -> El {
+pub(crate) fn status_chip(st: opendtf_protocol::printers::Status) -> El {
     use opendtf_protocol::printers::Status;
     let (t, col_) = match st {
         Status::Stable => ("STABLE", c(0x5fd08a)),
@@ -1065,8 +1065,24 @@ fn profile_change_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         return;
     }
     let chosen = s.prefs.prefs.printer_model;
-    let mut list = col().w_full().gap(2.0);
-    for m in PrinterModel::available() {
+    // The two M1630s as cards with their signs (board 45); loaded profiles
+    // below as rows.
+    let mut list = col().w_full().gap(2.0).child(
+        col()
+            .w_full()
+            .gap(8.0)
+            .pb(8.0)
+            .child(crate::view_m1630::cards(
+                "prefs-profile",
+                chosen.filter(|m| matches!(m, PrinterModel::Pro | PrinterModel::Original)),
+                |s: &mut State, m| s.set_printer_model(m),
+            ))
+            .child(crate::view_m1630::help()),
+    );
+    for m in PrinterModel::available()
+        .into_iter()
+        .filter(|m| !matches!(m, PrinterModel::Pro | PrinterModel::Original))
+    {
         let p = m.printer();
         let on = chosen == Some(m);
         let source = match p.source {

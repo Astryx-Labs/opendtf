@@ -187,7 +187,7 @@ irm https://github.com/Astryx-Labs/opendtf/releases/latest/download/install.ps1 
 
 **macOS.** Open the `.dmg` and drag OpenDTF to Applications. Signed and notarized by Apple.
 
-**Linux.** Use the `.AppImage`, the `.deb` or the tarball. The `.deb` and the tarball's `install.sh` set up USB access.
+**Linux.** Use the `.AppImage`, the `.deb` or the tarball. The `.deb` and the tarball's `install.sh` set up USB access; otherwise **Settings › Printers › Set up USB access…** does (your system asks for your password once).
 
 ### 2. First launch
 

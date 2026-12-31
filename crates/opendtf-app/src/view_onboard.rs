@@ -186,7 +186,7 @@ fn welcome(s: &State, k: &Kit) -> El {
 }
 
 /// Step 2: what was found.
-fn printers(s: &State, k: &Kit, pops: &mut Vec<El>) -> El {
+fn printers(s: &State, k: &Kit) -> El {
     let o = s.onboard.as_ref().expect("onboarding");
     let rows = s.onboard_rows();
     let looking = s
@@ -224,46 +224,6 @@ fn printers(s: &State, k: &Kit, pops: &mut Vec<El>) -> El {
                 .key(format!("onboard-check-{i}"))
         };
         let right: Option<El> = match &r.kind {
-            RowKind::M1630 => {
-                let names = ["M1630 Pro", "M1630"];
-                Some(
-                    Select::new("onboard-m1630-model", &names)
-                        .appearance(SelectAppearance::Field)
-                        .width(150.0)
-                        .current(Some(
-                            if o.m1630_model == opendtf_protocol::model::PrinterModel::Original {
-                                "M1630"
-                            } else {
-                                "M1630 Pro"
-                            },
-                        ))
-                        .open(o.select == Some("onboard-m1630-model"))
-                        .on_toggle(|s: &mut State| {
-                            if let Some(o) = s.onboard.as_mut() {
-                                o.select = if o.select.is_some() {
-                                    None
-                                } else {
-                                    Some("onboard-m1630-model")
-                                };
-                            }
-                        })
-                        .on_close(|s: &mut State| {
-                            if let Some(o) = s.onboard.as_mut() {
-                                o.select = None;
-                            }
-                        })
-                        .on_choose(|s: &mut State, v: &str, _| {
-                            if let Some(o) = s.onboard.as_mut() {
-                                o.m1630_model = if v == "M1630" {
-                                    opendtf_protocol::model::PrinterModel::Original
-                                } else {
-                                    opendtf_protocol::model::PrinterModel::Pro
-                                };
-                            }
-                        })
-                        .build(k, pops),
-                )
-            }
             RowKind::Unsupported => Some(link(
                 k,
                 "onboard-add-os",
@@ -305,6 +265,27 @@ fn printers(s: &State, k: &Kit, pops: &mut Vec<El>) -> El {
                 .children(right),
         );
     }
+    // The M1630 found on USB: which one (board 45), the Pro picked.
+    let m1630_choice = rows
+        .iter()
+        .any(|r| matches!(r.kind, RowKind::M1630))
+        .then(|| {
+            col()
+                .key("onboard-m1630-choice")
+                .w_full()
+                .gap(8.0)
+                .child(card_title(crate::view_m1630::QUESTION))
+                .child(crate::view_m1630::cards(
+                    "onboard-model",
+                    Some(o.m1630_model),
+                    |s: &mut State, m| {
+                        if let Some(o) = s.onboard.as_mut() {
+                            o.m1630_model = m;
+                        }
+                    },
+                ))
+                .child(crate::view_m1630::help())
+        });
     let found = if rows.is_empty() && !looking {
         col()
             .key("onboard-empty")
@@ -335,6 +316,7 @@ fn printers(s: &State, k: &Kit, pops: &mut Vec<El>) -> El {
         .child(title("Let's find your printers", ""))
         .child(state_line)
         .child(found)
+        .children(m1630_choice)
         .child(card_title("Don't see yours?"))
         .child(
             row()
@@ -952,7 +934,7 @@ pub fn sheet(s: &State, k: &Kit, layer: &mut Vec<El>, win: (f32, f32)) {
     let mut pops = Vec::new();
     let body = match o.step {
         Step::Welcome => welcome(s, k),
-        Step::Printers => printers(s, k, &mut pops),
+        Step::Printers => printers(s, k),
         Step::Search => search_page(s, k),
         Step::Connect => connect(s, k),
         Step::Media => media(s, k, &mut pops),
