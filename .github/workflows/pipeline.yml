@@ -589,7 +589,12 @@ jobs:
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -AcceptDisclaimer -NoDriver -NoLaunch -InstallDir $dir
           if ($LASTEXITCODE) { throw "install.ps1 exited $LASTEXITCODE" }
           if (-not (Test-Path (Join-Path $dir 'OpenDTF.exe'))) { throw 'OpenDTF.exe was not installed' }
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'uninstall.ps1')
+          # Since 1.13.2 the uninstaller is OpenDTF.exe itself (no uninstall.ps1).
+          $u = Start-Process (Join-Path $dir 'OpenDTF.exe') -ArgumentList '--uninstall','--quiet' -Wait -PassThru
+          if ($u.ExitCode) { throw "OpenDTF.exe --uninstall exited $($u.ExitCode)" }
+          $deadline = (Get-Date).AddSeconds(30)
+          while ((Test-Path (Join-Path $dir 'OpenDTF.exe')) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+          if (Test-Path (Join-Path $dir 'OpenDTF.exe')) { throw 'the uninstall left OpenDTF.exe behind' }
           Write-Host 'install from the release: OK'
 
   # End to end, as a user gets it: the previous stable release, installed
