@@ -32,8 +32,9 @@ reach the printer until you switch back. You can switch either way at any time:
     Lancelot (for Colorbox)". It shows which driver the printer uses now.
   * Start menu > "Install OpenDTF printer driver" or "Switch printer back to
     Lancelot driver".
-  * Or run driver\install-driver.ps1 / driver\restore-vendor-driver.ps1
-    (right-click > Run with PowerShell).
+  * Or in PowerShell (Windows blocks running the scripts directly):
+      powershell -NoProfile -ExecutionPolicy Bypass -File "<OpenDTF folder>\driver\install-driver.ps1"
+    (restore-vendor-driver.ps1 switches back the same way).
 
 Close Colorbox before you switch. While it holds the printer, Windows can't
 change the driver right away and asks you to restart the PC.
@@ -58,7 +59,7 @@ Settings are kept in %APPDATA%\OpenDTF. To uninstall, use Settings > Apps >
 OpenDTF (installer or install.ps1), or delete the folder (zip). If OpenDTF's
 printer driver is installed, uninstalling asks whether to switch the printer
 back to the Lancelot driver so Colorbox can print (Yes is the default; with the
-zip, run driver\restore-vendor-driver.ps1 before you delete the folder). See
+zip, use Switch back to Lancelot in OpenDTF before you delete the folder). See
 DISCLAIMER.txt.
 
 Safety: OpenDTF moves real hardware. Stay at the printer the first time you

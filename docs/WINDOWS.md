@@ -47,7 +47,7 @@ Download `OpenDTF-…-windows-x86_64-setup.exe` from the [latest release](https:
 
 ### Portable (.zip)
 
-Download `OpenDTF-…-windows-x86_64.zip`, unzip it anywhere and run `OpenDTF.exe`. Install the driver once: plug in the printer, then **Install driver…** in OpenDTF (or right-click `driver\install-driver.ps1` → **Run with PowerShell**).
+Download `OpenDTF-…-windows-x86_64.zip`, unzip it anywhere and run `OpenDTF.exe`. Install the driver once: plug in the printer, then **Install driver…** in OpenDTF. (From a terminal: `powershell -NoProfile -ExecutionPolicy Bypass -File "<OpenDTF folder>\driver\install-driver.ps1"`. Windows blocks running the script directly.)
 
 ## Download warnings (Edge and SmartScreen)
 
@@ -138,9 +138,9 @@ Go to **Settings → Apps → Installed apps → OpenDTF → Uninstall**, or **S
 
 If OpenDTF's driver is installed, it asks **Switch the printer back to the Lancelot driver so Colorbox can use it?**
 - **Yes** (the default): Colorbox can print again.
-- **No**: Colorbox can't print until you run `driver\restore-vendor-driver.ps1` from the OpenDTF Windows zip.
+- **No**: Colorbox can't print until you switch back: reinstall OpenDTF and use **Switch back to Lancelot (Colorbox)**, or run `powershell -NoProfile -ExecutionPolicy Bypass -File "<OpenDTF folder>\driver\restore-vendor-driver.ps1"` from the OpenDTF Windows zip.
 
-Portable zip: run `driver\restore-vendor-driver.ps1`, then delete the folder.
+Portable zip: switch back first (**Switch back to Lancelot (Colorbox)** in OpenDTF, or `powershell -NoProfile -ExecutionPolicy Bypass -File "<OpenDTF folder>\driver\restore-vendor-driver.ps1"`), then delete the folder.
 
 ## Small laptops (Intel N95, N100 and similar)
 

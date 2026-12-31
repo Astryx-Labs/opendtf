@@ -12,7 +12,8 @@ back. Close Colorbox first. Plug the printer in and turn it on. Both
 directions ask for administrator rights once:
 
   To OpenDTF:   OpenDTF Settings > Printers > M1630 > USB driver > Use with OpenDTF, or Start menu >
-                "Install OpenDTF printer driver", or install-driver.ps1 here.
+                "Install OpenDTF printer driver", or install-driver.ps1 here (see
+                below).
   To Lancelot:  OpenDTF Settings > Printers > M1630 > USB driver > Switch back to Lancelot, or Start
                 menu > "Switch printer back to Lancelot driver", or
                 restore-vendor-driver.ps1 here. If the Lancelot driver isn't
@@ -20,4 +21,7 @@ directions ask for administrator rights once:
                 (Colorbox's USB_Driver folder).
 
 Both scripts run OpenDTF.exe --driver-helper install (or restore) and show
-what happened. Each run is logged to %ProgramData%\OpenDTF\driver.log.
+what happened. Windows blocks running scripts directly, so run them as:
+
+  powershell -NoProfile -ExecutionPolicy Bypass -File "<OpenDTF folder>\driver\install-driver.ps1"
+ Each run is logged to %ProgramData%\OpenDTF\driver.log.

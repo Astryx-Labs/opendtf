@@ -2040,6 +2040,7 @@ pub const SCENES: &[Scene] = &[
     ("details-computer-driver", scene_details_computer_driver),
     ("onboard-welcome", scene_onboard_welcome),
     ("onboard-printers", scene_onboard_printers),
+    ("onboard-printers-m1630", scene_onboard_printers_m1630),
     ("onboard-empty", scene_onboard_empty),
     ("onboard-search", scene_onboard_search),
     ("onboard-connect", scene_onboard_connect),
@@ -3119,6 +3120,18 @@ fn scene_onboard_welcome(s: &mut State) {
 
 fn scene_onboard_printers(s: &mut State) {
     seed_onboard(s);
+    s.onboard_next();
+}
+
+/// The Printers step with only a Lancelot M1630 found over USB: "Which
+/// M1630 is it?" and its two cards (site screenshot; no network rows).
+fn scene_onboard_printers_m1630(s: &mut State) {
+    seed_onboard(s);
+    s.sys.fake = Some(Vec::new());
+    s.escp.fake_found = Some(Vec::new());
+    if let Some(o) = s.onboard.as_mut() {
+        o.fake_m1630 = Some(true);
+    }
     s.onboard_next();
 }
 
