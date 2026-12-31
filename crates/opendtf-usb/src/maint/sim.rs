@@ -153,6 +153,24 @@ pub struct Sim {
     pub feed_stops: u32,
     /// A stop request is ignored (a lost write): the move runs to its end.
     pub ignore_stops: bool,
+    /// The next this many film stop requests are lost (then they work).
+    pub drop_feed_stops: u32,
+    /// The real board's feed status and its re-arm (2026-12-31, M1630
+    /// Pro): 0x40A0 reads 0x06 while a stop decelerates and 0x07 after it;
+    /// a stop request while it is already stopping re-arms the program,
+    /// which runs on (its remaining steps) once idle.
+    pub board_feed: bool,
+    /// The board starts stopping the feed by itself at this time (ms).
+    pub self_stop_at: Option<u64>,
+    /// A re-armed program: its steps, started once the stop ends.
+    rearm: Option<u32>,
+    /// Programs that ran on after a re-arm.
+    pub rearms: u32,
+    /// The next this many feed go strobes don't start (seen right after a
+    /// hold program's natural end on the real board).
+    pub ignore_goes: u32,
+    /// The last feed ended by a stop (0x07), not its own end (0x09).
+    stopped: bool,
     /// Every film feed started (motor steps).
     pub feeds: Vec<u32>,
     /// Raster bytes received on EP 0x01.
@@ -251,6 +269,13 @@ impl Sim {
             x_stops: 0,
             feed_stops: 0,
             ignore_stops: false,
+            drop_feed_stops: 0,
+            board_feed: false,
+            self_stop_at: None,
+            rearm: None,
+            rearms: 0,
+            ignore_goes: 0,
+            stopped: false,
             feeds: Vec::new(),
             raster_bytes: 0,
             reverse_feeds: Vec::new(),
@@ -332,12 +357,6 @@ impl Sim {
         if self.cutter_on() {
             bad.push("cutter on".into());
         }
-        if self.reg(0x40A1) != 0x1A {
-            bad.push(format!(
-                "feed direction left at {:#04x} (not forward)",
-                self.reg(0x40A1)
-            ));
-        }
         if !self.capped_now() {
             bad.push(format!(
                 "not capped (carriage {}, tray {}, moving {})",
@@ -403,13 +422,12 @@ impl Sim {
             0x4138..=0x413B => b(self.fired, 0x4138),
             0x417C..=0x417F => b(self.latched as u32, 0x417C),
             0x410E => self.r410e,
-            0x40A0 => {
-                if self.feeding() {
-                    0x00
-                } else {
-                    0x09
-                }
-            }
+            0x40A0 => match (self.feeding(), self.board_feed) {
+                (true, true) if self.feed.is_some_and(|f| f.stopping) => 0x06,
+                (true, _) => 0x00,
+                (false, true) if self.stopped => 0x07,
+                (false, _) => 0x09,
+            },
             _ => return None,
         })
     }
@@ -498,7 +516,7 @@ impl Sim {
         }
         match dir {
             0x1A => {
-                if steps == 0 || steps > 28_665 {
+                if steps == 0 || steps > opendtf_protocol::motion::HOLD_MAX_STEPS {
                     self.violate(format!("feed of {steps} steps"));
                 }
                 self.feeds.push(steps);
@@ -507,12 +525,12 @@ impl Sim {
                 self.events.push(format!("feed {steps}"));
             }
             0x18 => {
-                // One reverse feed is at most 100 mm (a held film-back
+                // One reverse feed is at most 1 000 mm (a held film-back
                 // arrow; the cut's own pull-back is 60 mm and its tests
                 // check it pulls back at most what it fed). No cumulative
                 // limit: the film may go back as freely as forward.
-                if steps == 0 || steps > 28_665 {
-                    self.violate(format!("reverse feed of {steps} steps (> 100 mm)"));
+                if steps == 0 || steps > opendtf_protocol::motion::HOLD_MAX_STEPS {
+                    self.violate(format!("reverse feed of {steps} steps (> 1 000 mm)"));
                 }
                 self.reverse_run += steps;
                 self.reverse_feeds.push(steps);
@@ -527,6 +545,7 @@ impl Sim {
         self.film_base = self.film_pos();
         let dur = 40 + (steps as f64 * per) as u64;
         self.feed_until = Some(self.t + dur);
+        self.stopped = false;
         self.feed = Some(Feed {
             start: self.t,
             steps,
@@ -551,7 +570,13 @@ impl Sim {
     /// `40A4` = 04 while feeding: decelerate over ≈ 0.22 s (≈ 900 steps at
     /// the long-feed speed), then idle (CAPTURE014 §2.2).
     fn feed_stop(&mut self) {
-        let Some(mut f) = self.feed else { return };
+        let Some(f) = self.feed else { return };
+        if self.board_feed && self.feeding() && f.stopping {
+            // A stop request while already stopping: re-armed.
+            self.rearm = Some((f.steps as f64 - f.total).max(0.0) as u32 + 1);
+            self.events.push("feed re-armed".into());
+            return;
+        }
         if !self.feeding() || f.stopping {
             return;
         }
@@ -560,6 +585,18 @@ impl Sim {
         if self.ignore_stops {
             return;
         }
+        if self.drop_feed_stops > 0 {
+            self.drop_feed_stops -= 1;
+            return;
+        }
+        self.begin_feed_stop();
+    }
+
+    /// Decelerate the running feed to a stop (a stop request, or the board
+    /// on its own).
+    fn begin_feed_stop(&mut self) {
+        let Some(mut f) = self.feed else { return };
+        self.stopped = true;
         let made = ((self.t - f.start) as f64) * f.rate;
         let decel_ms = 220.0;
         f.total = (made + f.rate * decel_ms / 2.0).min(f.steps as f64);
@@ -698,9 +735,49 @@ impl Sim {
             left -= d;
             self.update_fire();
             self.settle();
+            self.board_feed_tick();
         }
         if ms == 0 {
             self.settle();
+        }
+    }
+
+    fn board_feed_tick(&mut self) {
+        if !self.board_feed {
+            return;
+        }
+        if let Some(t) = self.self_stop_at
+            && self.t >= t
+            && self.feeding()
+            && self.feed.is_some_and(|f| !f.stopping)
+        {
+            self.self_stop_at = None;
+            self.events.push("board stops the feed".into());
+            self.begin_feed_stop();
+        }
+        if !self.feeding()
+            && let Some(steps) = self.rearm.take()
+        {
+            // The re-armed program runs on: the film moves again.
+            self.rearms += 1;
+            let reverse = self.feed.is_some_and(|f| f.reverse);
+            self.film_base = self.film_pos();
+            let dur = 40 + (f64::from(steps) * 0.133) as u64;
+            self.feed_until = Some(self.t + dur);
+            self.stopped = false;
+            self.feed = Some(Feed {
+                start: self.t,
+                steps,
+                rate: f64::from(steps) / dur as f64,
+                reverse,
+                total: f64::from(steps),
+                stopping: false,
+            });
+            if reverse {
+                self.film_steps -= i64::from(steps);
+            } else {
+                self.film_steps += i64::from(steps);
+            }
         }
     }
 
@@ -900,6 +977,16 @@ impl Sim {
     }
 
     pub(crate) fn write_one(&mut self, a: u16, v: u8) {
+        // 0x40A1 only inside a feed's setup, right after 40A4=04 (the
+        // vendor never writes it on its own; 2026-12-31 runaway).
+        if a == 0x40A1
+            && self
+                .writes
+                .last()
+                .is_none_or(|w| (w.addr, w.val) != (0x40A4, 0x04))
+        {
+            self.violate(format!("lone 40A1={v:#04x} write"));
+        }
         self.writes.push(Rec {
             t: self.t,
             addr: a,
@@ -975,6 +1062,10 @@ impl Sim {
             // moves (CAPTURE014 §2.1).
             0x400B if v & 0x84 == 0x04 && before & 0x04 == 0 => self.x_stop(),
             0x410B if v == 0x01 || v == 0x11 => self.arm(v),
+            0x40A4 if v == 0x01 && self.ignore_goes > 0 => {
+                self.ignore_goes -= 1;
+                self.events.push("feed go not taken".into());
+            }
             0x40A4 if v == 0x01 => self.feed_go(),
             0x40A4 if v == 0x04 => self.feed_stop(),
             0x4008 if v == 0x51 => {

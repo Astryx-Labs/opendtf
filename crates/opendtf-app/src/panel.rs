@@ -15,8 +15,8 @@
 //! |--------|--------|
 //! | LEFT   | carriage AWAY: tap = the jog step, held = one fluid move to the travel limit until released |
 //! | RIGHT  | carriage toward home (only when away): tap = the jog step, held = until released; reaching home caps 1.5 s later |
-//! | DOWN   | film forward: tap = the feed step, held = until released (≤ 100 mm) |
-//! | UP     | film back (from home; as freely as forward): tap = the feed step, held = until released (≤ 100 mm per hold) |
+//! | DOWN   | film forward: tap = the feed step, held = until released |
+//! | UP     | film back (from home; as freely as forward): tap = the feed step, held = until released |
 //! | ENTER  | the OpenDTF panel menu |
 //! | RETURN | Home & cap when the carriage is away; nothing at home |
 //!
@@ -367,6 +367,9 @@ pub struct PanelKeys {
     /// still down) must be released before anything acts again; it never
     /// turns into tap steps.
     after_hold: bool,
+    /// A hold this panel asked for ran (it ends on the key's release):
+    /// nothing acts again until the key register reads idle.
+    need_idle: bool,
 }
 
 impl PanelKeys {
@@ -382,8 +385,11 @@ impl PanelKeys {
     /// panel asked for.
     pub fn lost(&mut self, ours: bool) {
         // After a hold the key that ran it never repeats as taps.
-        self.gate
-            .lost(ours && !std::mem::take(&mut self.after_hold));
+        let was_hold = std::mem::take(&mut self.after_hold);
+        self.gate.lost(ours && !was_hold);
+        // After a hold of ours the key must read idle before anything acts
+        // again: a key still down never chains into another hold.
+        self.need_idle |= ours && was_hold;
         self.regain = true;
         self.pending = None;
         self.shown = None;
@@ -435,6 +441,13 @@ impl PanelKeys {
         if self.pos.is_none() || self.last_refresh.is_none_or(|t| now - t >= REFRESH_EVERY) {
             self.pos = Some(p.position()?);
             self.last_refresh = Some(now);
+            // Nothing of ours runs: a feed motor that isn't idle is stopped.
+            if let Some(st) = p.stop_stray_feed()? {
+                crate::support::error(format!(
+                    "feed motor running with nothing of OpenDTF's running (40a0={st:#04x}): stop sent"
+                ));
+                self.panel.note("Film stopped", now);
+            }
             // Redraw (the panel falls back to "Offline Mode" if not refreshed).
             self.shown = None;
         }
@@ -454,7 +467,7 @@ impl PanelKeys {
                         self.gate.acted(k, now);
                         let cx = self.ctx(cfg);
                         action = hold_of(self.panel.key(k, &cx, now));
-                        self.after_hold = action.is_some();
+                        self.after_hold = matches!(action, Some(PanelAction::Hold(_)));
                     }
                 }
                 st => {
@@ -474,12 +487,25 @@ impl PanelKeys {
             }
         } else if action.is_none() && self.last_keys.is_none_or(|t| now - t >= KEY_EVERY) {
             self.last_keys = Some(now);
-            let gate = match p.poll_key_state()? {
-                KeyState::Pressed(k) => self.gate.see(Some(k), now),
-                KeyState::Idle => self.gate.see(None, now),
-                // Not a key code: never acknowledged, never acted on, and
-                // not idle either.
-                KeyState::Other(_) => Gate::Ignore,
+            let state = p.poll_key_state()?;
+            if state == KeyState::Idle {
+                self.need_idle = false;
+            }
+            let gate = if self.need_idle {
+                // After a hold of ours: only the idle read counts; it arms
+                // the next press.
+                match state {
+                    KeyState::Idle => self.gate.see(None, now),
+                    _ => Gate::Ignore,
+                }
+            } else {
+                match state {
+                    KeyState::Pressed(k) => self.gate.see(Some(k), now),
+                    KeyState::Idle => self.gate.see(None, now),
+                    // Not a key code: never acknowledged, never acted on,
+                    // and not idle either.
+                    KeyState::Other(_) => Gate::Ignore,
+                }
             };
             let act = match gate {
                 Gate::Press(k) => Some(k),
@@ -508,7 +534,7 @@ impl PanelKeys {
                     self.gate.acted(k, now);
                     let cx = self.ctx(cfg);
                     action = hold_of(self.panel.key(k, &cx, now));
-                    self.after_hold = action.is_some();
+                    self.after_hold = matches!(action, Some(PanelAction::Hold(_)));
                 } else {
                     self.gate.acted(k, now);
                     let cx = self.ctx(cfg);
@@ -542,7 +568,14 @@ impl PanelKeys {
 /// home first, …). `None` when the step itself is refused.
 fn hold_of(step: Option<PanelAction>) -> Option<PanelAction> {
     use crate::print::HoldMove;
-    Some(PanelAction::Hold(match step? {
+    let step = step?;
+    if !crate::print::FLUID_FILM_HOLDS
+        && matches!(step, PanelAction::Feed(_) | PanelAction::FeedBack(_))
+    {
+        // Held film: the bounded step again (it repeats while held).
+        return Some(step);
+    }
+    Some(PanelAction::Hold(match step {
         PanelAction::Jog(mm) if mm > 0.0 => HoldMove::CarriageAway,
         PanelAction::Jog(_) => HoldMove::CarriageHome,
         PanelAction::Feed(_) => HoldMove::FilmForward,
@@ -716,6 +749,49 @@ mod tests {
         run_manual(p, op, &mut |_| {}, &JobControl::new())
     }
 
+    /// What a held ↓ gives the app: the fluid hold when they're on, else
+    /// the bounded step. Returns the fluid hold, to test the worker's side.
+    fn film_hold(a: PanelAction) -> PanelAction {
+        use crate::print::{FLUID_FILM_HOLDS, HoldMove};
+        if FLUID_FILM_HOLDS {
+            assert_eq!(a, PanelAction::Hold(HoldMove::FilmForward));
+        } else {
+            assert_eq!(a, PanelAction::Feed(5.0), "the bounded step");
+        }
+        PanelAction::Hold(HoldMove::FilmForward)
+    }
+
+    /// Fluid film holds off: a held ↓ repeats the bounded step (each ends
+    /// by itself: no stop request at all) and stops stepping on release.
+    #[test]
+    fn with_fluid_film_holds_off_a_held_down_repeats_bounded_steps() {
+        if crate::print::FLUID_FILM_HOLDS {
+            return;
+        }
+        let (mut p, sim, mut k) = setup();
+        let c = cfg(false);
+        sim.lock().unwrap().hold_key(0x75);
+        let mut steps = 0;
+        for _ in 0..4 {
+            let a = run_ticks(&mut k, &mut p, &c, 40).expect("a step while held");
+            assert_eq!(a, PanelAction::Feed(5.0));
+            k.lost(true);
+            run_action(&mut p, a).unwrap();
+            steps += 1;
+        }
+        sim.lock().unwrap().release_key();
+        run_ticks(&mut k, &mut p, &c, 10);
+        assert_eq!(
+            run_ticks(&mut k, &mut p, &c, 40),
+            None,
+            "nothing after release"
+        );
+        let s = sim.lock().unwrap();
+        assert_eq!(steps, 4);
+        assert_eq!(s.feed_stops, 0, "no stop request needed");
+        assert!(s.violations.is_empty(), "{:?}", s.violations);
+    }
+
     fn setup() -> (Printer, SimHandle, PanelKeys) {
         let (mut p, sim) = sim_printer(13_000);
         let mut k = PanelKeys::new();
@@ -736,8 +812,7 @@ mod tests {
         k.lost(true);
         run_ticks(&mut k, &mut p, &c, 10);
         sim.lock().unwrap().hold_key(0x75);
-        let a = run_ticks(&mut k, &mut p, &c, 20).unwrap();
-        assert_eq!(a, PanelAction::Hold(crate::print::HoldMove::FilmForward));
+        let a = film_hold(run_ticks(&mut k, &mut p, &c, 20).unwrap());
         k.lost(true);
         let t = sim.lock().unwrap().t;
         sim.lock().unwrap().key_release_at = Some(t + 800);
@@ -747,6 +822,78 @@ mod tests {
         let mm = s.film_steps as f64 / opendtf_protocol::motion::Y_STEPS_PER_MM;
         assert!(mm > 3.0 && mm < 60.0, "{mm}");
         assert!(s.violations.is_empty(), "{:?}", s.violations);
+    }
+
+    /// The printer's own behavior (and Colorbox's): film keeps feeding for
+    /// as long as ↓ is held, however long, and stops on release.
+    #[test]
+    fn down_held_for_30_s_feeds_the_whole_time_and_stops_on_release() {
+        let (mut p, sim, mut k) = setup();
+        let c = cfg(false);
+        sim.lock().unwrap().hold_key(0x75);
+        let a = film_hold(run_ticks(&mut k, &mut p, &c, 20).unwrap());
+        k.lost(true);
+        let t = sim.lock().unwrap().t;
+        let release = t + 30_000;
+        sim.lock().unwrap().key_release_at = Some(release);
+        run_action(&mut p, a).unwrap();
+        let s = sim.lock().unwrap();
+        let mm = s.film_steps as f64 / opendtf_protocol::motion::Y_STEPS_PER_MM;
+        // ≈ 28 mm/s for 30 s, in bounded segments one after the other.
+        assert!(mm > 600.0, "fed the whole time: {mm}");
+        assert_eq!(s.feeds.len(), 1, "one smooth program");
+        assert_eq!(s.feed_stops, 1, "one stop, at the release");
+        // Release seen within a poll, then the ≈ 0.22 s stop.
+        assert!(
+            s.t - release < 800,
+            "stopped {} ms after release",
+            s.t - release
+        );
+        assert!(s.violations.is_empty(), "{:?}", s.violations);
+    }
+
+    /// A release that shows for one read only (the key pressed again right
+    /// after) still stops the film.
+    #[test]
+    fn a_brief_release_still_stops_the_film() {
+        let (mut p, sim, mut k) = setup();
+        let c = cfg(false);
+        sim.lock().unwrap().hold_key(0x75);
+        let a = film_hold(run_ticks(&mut k, &mut p, &c, 20).unwrap());
+        k.lost(true);
+        let t = sim.lock().unwrap().t;
+        let release = t + 2_000;
+        {
+            let mut s = sim.lock().unwrap();
+            s.key_release_at = Some(release);
+            s.press_at = Some((release + 70, 0x75));
+        }
+        run_action(&mut p, a).unwrap();
+        let s = sim.lock().unwrap();
+        assert_eq!(s.feed_stops, 1);
+        assert!(
+            s.t - release < 800,
+            "stopped {} ms after release",
+            s.t - release
+        );
+        assert!(s.violations.is_empty(), "{:?}", s.violations);
+    }
+
+    /// Anything that is not a key code (not the idle 0x60 either) reads as
+    /// released: the film stops at once.
+    #[test]
+    fn a_value_that_is_no_key_stops_the_film() {
+        let (mut p, sim, mut k) = setup();
+        let c = cfg(false);
+        sim.lock().unwrap().hold_key(0x75);
+        let a = film_hold(run_ticks(&mut k, &mut p, &c, 20).unwrap());
+        k.lost(true);
+        let t = sim.lock().unwrap().t;
+        sim.lock().unwrap().press_at = Some((t + 1_500, 0x64));
+        run_action(&mut p, a).unwrap();
+        let s = sim.lock().unwrap();
+        assert_eq!(s.feed_stops, 1);
+        assert!(s.t - t < 2_400, "{}", s.t - t);
     }
 
     #[test]
@@ -808,8 +955,7 @@ mod tests {
         k.lost(true);
         sim.lock().unwrap().hold_key(0x75);
         run_action(&mut p, a).unwrap();
-        let a = run_ticks(&mut k, &mut p, &c, 20).unwrap();
-        assert_eq!(a, PanelAction::Hold(crate::print::HoldMove::FilmForward));
+        let a = film_hold(run_ticks(&mut k, &mut p, &c, 20).unwrap());
         k.lost(true);
         let t = sim.lock().unwrap().t;
         sim.lock().unwrap().key_release_at = Some(t + 800);
@@ -956,7 +1102,7 @@ mod tests {
         assert_eq!(s.reverse_feeds.len(), 4);
         assert!(s.reverse_feeds.iter().all(|&n| n <= 17_199));
         assert!(s.violations.is_empty(), "{:?}", s.violations);
-        assert_eq!(s.reg(0x40A1), 0x1A, "direction forward again");
+        assert_eq!(s.reg(0x40A1), 0x18, "no lone direction write after");
         drop(s);
         // Forward again works as before.
         sim.lock().unwrap().press_key(0x75);

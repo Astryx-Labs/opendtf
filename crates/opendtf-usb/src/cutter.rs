@@ -31,8 +31,8 @@ use std::time::Duration;
 
 use opendtf_protocol::motion::{
     Direction, FeedDirection, Limits, MEDIA_FEED_MAX_STEPS, MEDIA_RETRACT_MAX_STEPS, Profile,
-    TRAVEL_CEILING, X_STEPS_PER_COUNT, XMove, Y_DIR_REG, Y_STATUS, Y_STEPS_PER_MM, YFeed,
-    plan_media_feed, x_move_writes,
+    TRAVEL_CEILING, X_STEPS_PER_COUNT, XMove, Y_STATUS, Y_STEPS_PER_MM, YFeed, plan_media_feed,
+    x_move_writes,
 };
 
 use crate::control::JobControl;
@@ -202,6 +202,12 @@ impl Printer {
                 "the feed motor is busy (40a0={st:#04x}): not feeding"
             )));
         }
+        // Stopped on any error from the first write on (a failed write, a
+        // timeout): never left running.
+        self.feed_guarded(|p| p.run_media_feed_started(f))
+    }
+
+    fn run_media_feed_started(&mut self, f: &YFeed) -> Result<(), PassError> {
         for g in opendtf_protocol::motion::y_feed_writes(f) {
             self.write(&g)?;
         }
@@ -225,15 +231,6 @@ impl Printer {
             }
             self.sleep(Duration::from_millis(20));
         }
-    }
-
-    /// Put the sticky feed direction back to forward (`40A1 = 0x1A`) once
-    /// the feed motor is idle. Only the direction register is written (no
-    /// `40A4` strobe), so this cannot start a feed.
-    fn restore_feed_forward(&mut self) -> Result<(), PassError> {
-        self.wait_reg(Y_STATUS, MEDIA_FEED_TIMEOUT, |v| FEED_IDLE.contains(&v))?;
-        self.write(&[(Y_DIR_REG, FeedDirection::Forward.reg())])?;
-        Ok(())
     }
 
     /// The checks every cutter operation and reverse feed start with: pump
@@ -306,11 +303,10 @@ impl Printer {
             f.steps as f64 / Y_STEPS_PER_MM,
             f.table_len
         ));
-        let r = self.run_media_feed(&f);
-        let back = self.restore_feed_forward();
-        r?;
-        back?;
-        log("feed done; feed direction forward");
+        // No 0x40A1 write after it: the vendor leaves 0x18 after a back
+        // feed (CAPTURE009 §5.3) and every feed writes it in its setup.
+        self.run_media_feed(&f)?;
+        log("feed done");
         Ok(f.steps)
     }
 
@@ -402,9 +398,6 @@ impl Printer {
                 ));
                 if let Err(e2) = self.abort(0x10) {
                     log(&format!("abort also failed: {e2}. Switch the printer off."));
-                }
-                if let Err(e2) = self.restore_feed_forward() {
-                    log(&format!("could not restore the feed direction: {e2}"));
                 }
                 Err(e)
             }
@@ -539,8 +532,7 @@ impl Printer {
                 .map_err(|e| PassError::Check(e.to_string()))?;
             self.run_media_feed(&r)?;
         }
-        // 9. Forward again, idle motor back, cap.
-        self.restore_feed_forward()?;
+        // 9. Idle motor back, cap (0x40A1 left as the vendor leaves it).
         self.write(&self.idle_restore())?;
         self.cap()?;
         log("[100%] cut: done, head capped");
@@ -627,14 +619,14 @@ mod tests {
         assert!(at("x away 22417") < at("cutter off"));
         assert!(at("cutter off") < at("x home"));
         assert!(at("x home") < at("feed reverse 17199"));
-        // 401E only ever 00 / 10 here; 40A1 back to 1A.
+        // 401E only ever 00 / 10 here; 40A1 left at 18 (as the vendor).
         assert!(
             s.writes
                 .iter()
                 .filter(|w| w.addr == 0x401E)
                 .all(|w| w.val == 0x00 || w.val == 0x10)
         );
-        assert_eq!(s.reg(0x40A1), 0x1A);
+        assert_eq!(s.reg(0x40A1), 0x18);
     }
 
     #[test]
@@ -760,7 +752,7 @@ mod tests {
         );
         {
             let s = sim.lock().unwrap();
-            assert_eq!(s.reg(0x40A1), 0x1A, "forward again");
+            assert_eq!(s.reg(0x40A1), 0x18, "no lone write after it");
             assert_eq!(s.reverse_feeds, vec![17_199]);
             assert!(s.violations.is_empty(), "{:?}", s.violations);
         }

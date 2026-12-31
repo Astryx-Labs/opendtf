@@ -675,6 +675,9 @@ pub struct Prefs {
     /// Settings › Maintenance: keep the computer awake from 30 minutes
     /// before a scheduled run until it's done (on by default).
     pub keep_awake: bool,
+    /// Where the window was when OpenDTF last closed (reopened there:
+    /// `window_fit::restore_plan`). `None`: open centered.
+    pub window: Option<crate::window_fit::SavedWindow>,
     /// Settings › Maintenance › Waste ink bottle (`waste.rs`).
     pub waste: crate::waste::Waste,
     /// Settings › M1630: printers on the computer's own driver, added
@@ -856,6 +859,7 @@ impl Default for Prefs {
             daily_offer: true,
             daily_offered: 0,
             keep_awake: true,
+            window: None,
             waste: crate::waste::Waste::default(),
             sys_printers: Vec::new(),
             escp_printers: Vec::new(),
@@ -1585,6 +1589,15 @@ mod tests {
             daily_offer: false,
             daily_offered: 1_798_000_000,
             keep_awake: false,
+            window: Some(crate::window_fit::SavedWindow {
+                position: (-1200, 40),
+                size: (1600, 1000),
+                scale: 1.5,
+                maximized: true,
+                full_screen: false,
+                restore: Some(((-1100, 80), (1400, 900))),
+                display: Some(((-1920, 0), (1920, 1080))),
+            }),
             waste: crate::waste::Waste {
                 since: 1_798_000_000,
                 cleans: 3,

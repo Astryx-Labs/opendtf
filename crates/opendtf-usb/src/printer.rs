@@ -18,6 +18,13 @@ pub const EP_CMD_OUT: u8 = 0x02;
 pub const EP_CMD_IN: u8 = 0x82;
 const TIMEOUT: Duration = Duration::from_secs(2);
 
+/// `0x40A0` says the feed motor runs: anything but stopping (0x06),
+/// idle after a stop (0x07), decelerating to its end (0x08) or idle after
+/// its end (0x09). The vendor's hold reads 0x00 (CAPTURE014 §1.2).
+pub fn feed_running(st: u8) -> bool {
+    !matches!(st, 0x06..=0x09)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum PrinterError {
     #[error(transparent)]
@@ -330,6 +337,11 @@ impl Printer {
         if st != Y_IDLE && st != 0x07 {
             return Err(PrinterError::FeedBusy(st));
         }
+        self.feed_guarded(|p| p.execute_feed_started(f))
+    }
+
+    /// [`Self::execute_feed`] from the first write on (stopped on any error).
+    fn execute_feed_started(&mut self, f: &YFeed) -> Result<bool, PrinterError> {
         for group in y_feed_writes(f) {
             self.write(&group)?;
         }
@@ -347,6 +359,80 @@ impl Printer {
                 return Err(PrinterError::FeedTimeout(timeout, st));
             }
         }
+    }
+
+    /// The film feed stop (`40A4` 04 → 00 without go, twice 50 ms apart;
+    /// CAPTURE014 §2.2), without waiting for the motor.
+    /// The idle watchdog: with nothing of ours feeding, `0x40A0` must read
+    /// idle (0x07 / 0x09). Anything else is returned for the log; a running
+    /// motor (0x00) gets the film stop. Never starts anything.
+    pub fn stop_stray_feed(&mut self) -> Result<Option<u8>, PrinterError> {
+        let st = self.read(&[opendtf_protocol::motion::Y_STATUS])?[0];
+        if st == 0x07 || st == 0x09 {
+            return Ok(None);
+        }
+        // Sent only while it runs (stop_feed_writes checks again).
+        self.stop_feed_writes()?;
+        Ok(Some(st))
+    }
+
+    pub(crate) fn stop_feed_writes(&mut self) -> Result<(), PrinterError> {
+        // Only while the motor RUNS (0x40A0 = 0x00): a stop request sent
+        // while it is already stopping (0x06) or decelerating (0x08) re-arms
+        // the loaded program, which starts again once idle (2026-12-31, M1630
+        // Pro: 0x06 → our stop → 0x07 → 0x00, the film running on).
+        for i in 0..2 {
+            if i > 0 {
+                self.sleep(Duration::from_millis(50));
+            }
+            let st = self.read(&[opendtf_protocol::motion::Y_STATUS])?[0];
+            if !feed_running(st) {
+                return Ok(());
+            }
+            self.read(&[0x40A4])?;
+            self.write(&[(0x40A4, 0x04)])?;
+            self.read(&[0x40A2, 0x40A4])?;
+            self.write(&[(0x40A4, 0x00)])?;
+        }
+        Ok(())
+    }
+
+    /// Run `f`, which programs and watches a film feed; on ANY error (a
+    /// failed programming write, a read, a timeout, a check) the feed is
+    /// stopped before the error is returned, so a feed never runs on after
+    /// the code that started it gave up. Best effort: a stop that fails too
+    /// leaves the feed to end at its programmed length.
+    pub(crate) fn feed_guarded<T, E>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let r = f(self);
+        if r.is_err() {
+            let _ = self.stop_feed_writes();
+        }
+        r
+    }
+
+    /// The carriage stop request (`0x400B` bit 2 without go: R, R|4, R,
+    /// R|4, then R; CAPTURE014 §2.1), without waiting for the motor.
+    pub(crate) fn stop_x_writes(&mut self) -> Result<(), PrinterError> {
+        let r = crate::one_pass::idle_400b(self.read(&[0x400B])?[0]);
+        for v in [r, r | 0x04, r, r | 0x04, r] {
+            self.write(&[(0x400B, v)])?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::feed_guarded`] for a carriage move.
+    pub(crate) fn x_guarded<T, E>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let r = f(self);
+        if r.is_err() {
+            let _ = self.stop_x_writes();
+        }
+        r
     }
 
     /// Write the four front-panel lines (the panel shows "Offline Mode"

@@ -1547,6 +1547,21 @@ pub enum HoldMove {
 }
 
 impl HoldMove {
+    /// A film hold (not the carriage).
+    pub fn film(self) -> bool {
+        matches!(self, HoldMove::FilmForward | HoldMove::FilmBack)
+    }
+
+    /// For the log: "film forward".
+    pub fn label(self) -> &'static str {
+        match self {
+            HoldMove::CarriageAway => "carriage away",
+            HoldMove::CarriageHome => "carriage home",
+            HoldMove::FilmForward => "film forward",
+            HoldMove::FilmBack => "film back",
+        }
+    }
+
     pub fn running(self) -> &'static str {
         match self {
             HoldMove::CarriageAway => "Moving the carriage away from home (release to stop)",
@@ -1663,25 +1678,38 @@ pub fn run_manual(
         ManualOp::PanelHold(m) => {
             use opendtf_usb::keys::KeyState;
             // Held = the key register still reports a key after each
-            // acknowledge; the first idle read (0x60) is the release, as the
-            // vendor (CAPTURE014). A value that is neither (seen mid-move on
-            // some boards) is not a release by itself: only if it lasts
-            // PANEL_OTHER_GRACE, so a glitch can't cut a hold short.
-            let mut other_since: Option<std::time::Duration> = None;
+            // acknowledge (the board latches the key until acknowledged and
+            // latches it again while it stays down); anything else, the
+            // idle 0x60 or any other value, is the release: stop at once.
+            // The last key register value read (for the log line).
+            let last = std::cell::Cell::new(None::<u8>);
             let mut keep = |p: &mut opendtf_usb::printer::Printer| {
                 if ctl.cancel_requested() {
                     return false;
                 }
                 match p.poll_key_state() {
-                    Ok(KeyState::Pressed(_)) => {
-                        other_since = None;
+                    Ok(KeyState::Pressed(k)) => {
+                        last.set(Some(k.code()));
+                        if opendtf_usb::jog::HOLD_TRACE {
+                            crate::support::info(format!("trace key 400d={:02x} (held)", k.code()));
+                        }
                         true
                     }
-                    Ok(KeyState::Other(_)) => {
-                        let now = p.now();
-                        now - *other_since.get_or_insert(now) < PANEL_OTHER_GRACE
+                    // Anything but a key code is a release (stop now).
+                    Ok(KeyState::Other(v)) => {
+                        last.set(Some(v));
+                        crate::support::info(format!("trace key 400d={v:02x} (release)"));
+                        false
                     }
-                    Ok(KeyState::Idle) | Err(_) => false,
+                    Ok(KeyState::Idle) => {
+                        last.set(Some(opendtf_usb::keys::KEY_IDLE));
+                        crate::support::info("trace key 400d=60 (release)");
+                        false
+                    }
+                    Err(e) => {
+                        crate::support::warn(format!("trace key read failed ({e}): release"));
+                        false
+                    }
                 }
             };
             // During the auto-cap wait only a FRESH press counts as "another
@@ -1702,7 +1730,25 @@ pub fn run_manual(
                     Err(_) => true,
                 }
             };
-            return hold_with(printer, m, None, &mut keep, &mut interrupt, log);
+            crate::support::info(format!("panel hold: {} started", m.label()));
+            let r = hold_with(printer, m, None, &mut keep, &mut interrupt, log);
+            let reg = last
+                .get()
+                .map_or_else(|| "not read".to_string(), |v| format!("{v:#04x}"));
+            crate::support::info(format!(
+                "panel hold: {} ended ({}; key register {reg})",
+                m.label(),
+                match (&r, last.get()) {
+                    (Err(e), _) => format!("error: {e}"),
+                    _ if ctl.cancel_requested() => "canceled".into(),
+                    (Ok(()), Some(opendtf_usb::keys::KEY_IDLE)) => "released".into(),
+                    (Ok(()), Some(v)) if opendtf_usb::keys::is_key_code(v) => {
+                        "at the end of its travel".into()
+                    }
+                    (Ok(()), _) => "released (the key register read neither a key nor idle)".into(),
+                }
+            ));
+            return r;
         }
         ManualOp::MeasureTravel => {
             return measure_travel(&mut StoppableTravel { p: printer, ctl }, log);
@@ -1731,14 +1777,27 @@ pub fn run_hold(
 ) -> Result<(), String> {
     let mut keep = |_: &mut opendtf_usb::printer::Printer| signal.keep() && !ctl.cancel_requested();
     let mut interrupt = |_: &mut opendtf_usb::printer::Printer| ctl.cancel_requested();
-    hold_with(
+    crate::support::info(format!("screen hold: {} started", m.label()));
+    let r = hold_with(
         printer,
         m,
         Some(opendtf_usb::jog::HOLD_X_MAX_MM),
         &mut keep,
         &mut interrupt,
         log,
-    )
+    );
+    crate::support::info(format!(
+        "screen hold: {} ended ({})",
+        m.label(),
+        match &r {
+            Err(e) => format!("error: {e}"),
+            Ok(()) if signal.released() => "released".into(),
+            Ok(()) if ctl.cancel_requested() => "canceled".into(),
+            Ok(()) if !signal.keep() => "the window stopped answering".into(),
+            Ok(()) => "at the end of its travel".into(),
+        }
+    ));
+    r
 }
 
 /// The shared hold: carriage or film, the reverse budget, and the auto-cap
@@ -1779,15 +1838,33 @@ fn hold_with(
             Ok(())
         }
         HoldMove::FilmForward | HoldMove::FilmBack => {
+            // As long as the arrow is held: bounded segments, one after the
+            // other (a lost connection or a crash stops within one), each
+            // stopped as soon as the hold ends; no total.
             let back = m == HoldMove::FilmBack;
-            let (end, mm) = printer
-                .feed_hold(back, HOLD_FEED_MAX_MM, keep, log)
-                .map_err(|e| e.to_string())?;
-            if end == HoldEnd::Cap {
-                // Bounded per hold (a lost stop moves at most one segment):
-                // say so, instead of stopping silently.
+            let t0 = printer.now();
+            let mut warned = false;
+            let mut total = 0.0;
+            loop {
+                let (end, mm) = printer
+                    .feed_hold(back, HOLD_FEED_MAX_MM, keep, log)
+                    .map_err(|e| e.to_string())?;
+                total += mm;
+                if end != HoldEnd::Cap || !keep(printer) {
+                    break;
+                }
+                if !warned && printer.now() - t0 >= HOLD_LONG_WARN {
+                    warned = true;
+                    crate::support::info(format!(
+                        "film {}: still held after {} s ({total:.0} mm): feeding on",
+                        if back { "back" } else { "forward" },
+                        HOLD_LONG_WARN.as_secs()
+                    ));
+                }
+            }
+            if total > HOLD_FEED_MAX_MM {
                 log(&format!(
-                    "Film {}: limit reached ({mm:.0} mm). Hold again to keep going.",
+                    "Film {} {total:.0} mm.",
                     if back { "back" } else { "forward" }
                 ));
             }
@@ -1796,9 +1873,15 @@ fn hold_with(
     }
 }
 
-/// A front-panel hold: how long the key register may read something that is
-/// neither a key nor idle before that counts as a release.
-const PANEL_OTHER_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
+/// Fluid film holds: one smooth feed program (bounded at 1 000 mm, then the
+/// next) that runs until the key or arrow is let go, as the vendor does.
+/// Off, a held panel ↓/↑ repeats the bounded step (each ends by itself)
+/// and the on-screen film arrow is click-only.
+pub const FLUID_FILM_HOLDS: bool = true;
+
+/// A film hold still held this long is logged (it keeps feeding: the key
+/// or the arrow decides).
+const HOLD_LONG_WARN: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Start a hold on the print worker (claims the same busy flag as a job).
 pub fn start_hold(
@@ -1816,7 +1899,11 @@ pub fn start_hold(
             if let Some(w) = &printer.profile_warning {
                 log(&format!("WARNING: {w}"));
             }
-            let r = run_hold(&mut printer, m, &signal, log, ctl);
+            let mut flog = |l: &str| {
+                crate::support::info(format!("hold: {l}"));
+                log(l)
+            };
+            let r = run_hold(&mut printer, m, &signal, &mut flog, ctl);
             drop(printer);
             r
         },
@@ -1864,7 +1951,13 @@ pub fn start_manual(
             if let Some(w) = &printer.profile_warning {
                 log(&format!("WARNING: {w}"));
             }
-            let r = run_manual(&mut printer, op, log, ctl);
+            // Every line of a manual move goes to the file log too (film
+            // stops and their checks included).
+            let mut flog = |l: &str| {
+                crate::support::info(format!("manual: {l}"));
+                log(l)
+            };
+            let r = run_manual(&mut printer, op, &mut flog, ctl);
             drop(printer);
             r
         },
@@ -1987,6 +2080,31 @@ mod tests {
         assert!(!s.keep(), "a release is final");
     }
 
+    /// A film hold held for `ms` of the simulator's time (the on-screen
+    /// heartbeat runs on the wall clock, too fast a test would never see).
+    fn film_hold_for(
+        p: &mut opendtf_usb::printer::Printer,
+        back: bool,
+        ms: u64,
+        log: &mut dyn FnMut(&str),
+    ) {
+        let until = p.now() + std::time::Duration::from_millis(ms);
+        let m = if back {
+            HoldMove::FilmBack
+        } else {
+            HoldMove::FilmForward
+        };
+        hold_with(
+            p,
+            m,
+            None,
+            &mut |p: &mut opendtf_usb::printer::Printer| p.now() < until,
+            &mut |_: &mut opendtf_usb::printer::Printer| false,
+            log,
+        )
+        .unwrap();
+    }
+
     #[test]
     fn a_home_ward_hold_to_the_limit_caps_and_film_back_runs_freely() {
         use opendtf_usb::sim_wire::sim_printer;
@@ -2006,43 +2124,28 @@ mod tests {
         .unwrap();
         assert!(sim.lock().unwrap().capped_now(), "auto-capped");
         // Film back right after (parked at home): no cumulative budget, as
-        // in Colorbox. Each hold is bounded at 100 mm and says so at the
-        // bound; holding again keeps going.
-        for _ in 0..3 {
-            let mut lines = Vec::new();
-            run_hold(
-                &mut p,
-                HoldMove::FilmBack,
-                &HoldSignal::default(),
-                &mut |l| lines.push(l.to_string()),
-                &ctl,
-            )
-            .unwrap();
-            assert!(
-                lines
-                    .last()
-                    .is_some_and(|l| l.starts_with("Film back: limit reached")),
-                "{lines:?}"
-            );
-        }
+        // in Colorbox. Held 45 s: one 1 000 mm program, then the next, for
+        // as long as it's held.
+        let mut lines = Vec::new();
+        film_hold_for(&mut p, true, 45_000, &mut |l| lines.push(l.to_string()));
+        assert!(
+            lines.last().is_some_and(|l| l.starts_with("Film back ")),
+            "{lines:?}"
+        );
         {
             let s = sim.lock().unwrap();
-            assert_eq!(s.reverse_feeds.len(), 3);
+            assert!(s.reverse_feeds.len() >= 2, "{:?}", s.reverse_feeds);
             assert!(
-                s.reverse_feeds.iter().all(|&st| st <= 28_665),
+                s.reverse_feeds
+                    .iter()
+                    .all(|&st| st <= opendtf_protocol::motion::HOLD_MAX_STEPS),
                 "{:?}",
                 s.reverse_feeds
             );
+            assert_eq!(s.feed_stops, 1, "stopped once, at the release");
         }
         // Forward still works the same.
-        run_hold(
-            &mut p,
-            HoldMove::FilmForward,
-            &HoldSignal::default(),
-            &mut log,
-            &ctl,
-        )
-        .unwrap();
+        film_hold_for(&mut p, false, 2_000, &mut log);
         let s = sim.lock().unwrap();
         assert!(s.violations.is_empty(), "{:?}", s.violations);
         assert!(s.pump_runs.is_empty());
@@ -2078,15 +2181,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(sim.lock().unwrap().x, far);
-        // Film: one held forward feed, up to the cap.
-        run_hold(
-            &mut p,
-            HoldMove::FilmForward,
-            &HoldSignal::default(),
-            &mut log,
-            &ctl,
-        )
-        .unwrap();
+        // Film: held forward for 5 s (two segments and a stop).
+        film_hold_for(&mut p, false, 5_000, &mut log);
         let s = sim.lock().unwrap();
         assert!(s.violations.is_empty(), "{:?}", s.violations);
         assert!(s.pump_runs.is_empty(), "the pump never runs");

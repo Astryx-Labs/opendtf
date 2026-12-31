@@ -1619,6 +1619,9 @@ pub struct State {
     /// The printer was ready at the last tick (the offer waits for the
     /// moment it becomes ready).
     pub daily_was_ready: bool,
+    /// The window's last placement, saved to the preferences once it has
+    /// stayed put for a moment (window_fit::SavedWindow).
+    pub placement_pending: Option<(window_fit::SavedWindow, std::time::Instant)>,
     /// The sleep block while a scheduled run is near (`keep_awake.rs`).
     pub awake: Option<keep_awake::Awake>,
     pub awake_checked: Option<Instant>,
@@ -1917,6 +1920,7 @@ impl Default for State {
             daily_open: false,
             daily_was_ready: false,
             awake: None,
+            placement_pending: None,
             awake_checked: None,
             battery_warn: None,
             waste_answer: None,
@@ -2622,6 +2626,9 @@ impl State {
     /// moving until it's released (see [`print::start_hold`]).
     pub fn begin_hold(&mut self, m: print::HoldMove) {
         self.end_hold();
+        if m.film() && !print::FLUID_FILM_HOLDS {
+            return;
+        }
         let signal = std::sync::Arc::new(print::HoldSignal::default());
         if let Err(e) = self.manual_ready() {
             // A click's step still running (tap, then hold): wait for it,
@@ -7118,6 +7125,37 @@ fn sync_text() -> bool {
     headless() || (cfg!(test) && !TEXT_ASYNC_IN_TESTS.with(|c| c.get()))
 }
 
+/// `App::on_placement`: the launch check (window_fit), then remember the
+/// placement; it's saved once the window has stayed put for a moment.
+fn on_placement(s: &mut State, p: rune::WindowPlacement, tx: &mut Tx) -> bool {
+    window_fit::on_placement(s, p, tx);
+    if let Some(w) = window_fit::SavedWindow::from_placement(&p) {
+        s.placement_pending = Some((w, std::time::Instant::now()));
+        tx.wake_after(PLACEMENT_SAVE_AFTER);
+    }
+    false
+}
+
+/// A moved or resized window is saved this long after it stops changing.
+const PLACEMENT_SAVE_AFTER: std::time::Duration = std::time::Duration::from_millis(800);
+
+impl State {
+    /// Save the window's placement once it has settled (`now`: also at
+    /// quit).
+    pub fn save_placement(&mut self, now: bool) {
+        let Some((w, at)) = self.placement_pending else {
+            return;
+        };
+        if !now && at.elapsed() < PLACEMENT_SAVE_AFTER {
+            return;
+        }
+        self.placement_pending = None;
+        if self.prefs.prefs.window != Some(w) {
+            self.set_prefs_quiet(|p| p.window = Some(w));
+        }
+    }
+}
+
 fn main() {
     // The release pipeline: this build's own updater, end to end except
     // installing (no window, no settings, no printer).
@@ -7194,6 +7232,7 @@ fn main() {
         poll: Some(|s: &mut State, _, tx: &mut Tx| {
             let mut changed = s.poll_jobs();
             changed |= s.tick_caret(tx);
+            s.save_placement(false);
             s.tick_hold(tx);
             changed |= s.poll_print();
             // Right after the worker's result: the run's next step starts
@@ -7248,7 +7287,7 @@ fn main() {
         // Open inside the screen's work area (never under the taskbar),
         // then shrink or move it there if it still doesn't fit (window_fit).
         .centered()
-        .on_placement(window_fit::on_placement)
+        .on_placement(on_placement)
         .color_scheme(launch_prefs.theme.scheme())
         // The app draws its own titlebar: the toolbar. macOS puts the traffic
         // lights in that band's vertical middle, in line with the logo.
@@ -7260,6 +7299,16 @@ fn main() {
         } else {
             rune::Titlebar::new(view_edit::MENU_H)
         });
+    // Reopen where it was closed (checked against today's screens; else
+    // centered as above). Never for headless runs or tests.
+    let app = match launch_prefs
+        .window
+        .filter(|_| !headless())
+        .and_then(|w| window_fit::restore_plan(&w, &window_fit::screens(&rune::displays())))
+    {
+        Some(p) => app.window_placement(p),
+        None => app,
+    };
     menus::install(app.handle(), &init);
     LAUNCH_STATE.with(|l| *l.borrow_mut() = Some(init));
     app.run();

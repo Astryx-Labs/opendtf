@@ -1499,6 +1499,8 @@ pub fn on_quit_request(s: &mut State, _: &mut Tx) -> QuitResponse {
 
 /// A clean exit leaves no recovery file behind.
 pub fn on_quit(s: &mut State, _: &mut Tx) {
+    // Where the window is now, for the next launch.
+    s.save_placement(true);
     // A print still running: keep its pass count for the next session.
     let live = s.passes_since_clean();
     if live != s.prefs.prefs.passes_since_clean {

@@ -277,9 +277,200 @@ fn apply(fit: Fit, placement: &rune::WindowPlacement, screens: &[Screen], tx: &m
     }
 }
 
+// ── reopening where it was closed ────────────────────────────────────
+
+/// The window's place, saved in the preferences when it moves or resizes
+/// (debounced) and at quit: Rune's [`rune::WindowPlacement`] in physical
+/// desktop pixels, with the display it was on. Never minimized (a
+/// minimized window reopens normally).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedWindow {
+    /// The outer frame's top-left.
+    pub position: (i32, i32),
+    /// The content size.
+    pub size: (u32, u32),
+    pub scale: f64,
+    pub maximized: bool,
+    pub full_screen: bool,
+    /// While maximized or full screen: the frame it returns to (Windows).
+    pub restore: Option<((i32, i32), (u32, u32))>,
+    /// The display it was on: position and size.
+    pub display: Option<((i32, i32), (u32, u32))>,
+}
+
+impl SavedWindow {
+    /// What to save for a placement (`None` while minimized: keep the last).
+    pub fn from_placement(p: &rune::WindowPlacement) -> Option<SavedWindow> {
+        if p.minimized || p.content_size.0 == 0 || p.content_size.1 == 0 {
+            return None;
+        }
+        Some(SavedWindow {
+            position: p.position,
+            size: p.content_size,
+            scale: p.scale,
+            maximized: p.maximized,
+            full_screen: p.full_screen,
+            restore: p.restore,
+            display: p.display,
+        })
+    }
+
+    fn placement(&self) -> rune::WindowPlacement {
+        rune::WindowPlacement {
+            position: self.position,
+            content_position: self.position,
+            content_size: self.size,
+            scale: self.scale,
+            maximized: self.maximized,
+            minimized: false,
+            full_screen: self.full_screen,
+            restore: self.restore,
+            display: self.display,
+            work_area: None,
+        }
+    }
+}
+
+/// How to reopen a saved window on today's `screens` (`None`: open as a
+/// new window does, centered by window_fit):
+/// - the display it was on is gone or changed resolution: `None`;
+/// - smaller than [`MIN_SIZE`] at its scale: `None`;
+/// - not fully inside a work area (off-screen, under the taskbar or the
+///   menu bar): moved and shrunk into the work area of the screen it is
+///   mostly on ([`fit_restored`]), or maximized when that is below the
+///   minimum;
+/// - maximized or full screen: reopens that way (on the saved frame);
+/// - `screens` unknown (empty, before any window exists): as saved; the
+///   first placement check ([`on_placement`]) still fits it after it shows.
+pub fn restore_plan(saved: &SavedWindow, screens: &[Screen]) -> Option<rune::WindowPlacement> {
+    let (mw, mh) = to_physical(MIN_SIZE, saved.scale);
+    let (frame_pos, frame_size) = match (saved.maximized || saved.full_screen, saved.restore) {
+        (true, Some(r)) => r,
+        _ => (saved.position, saved.size),
+    };
+    if frame_size.0 < mw || frame_size.1 < mh {
+        return None;
+    }
+    let mut p = saved.placement();
+    if screens.is_empty() {
+        return Some(p);
+    }
+    if let Some((dp, ds)) = saved.display
+        && !screens
+            .iter()
+            .any(|s| s.monitor == Rect::new(dp.0, dp.1, ds.0, ds.1))
+    {
+        return None;
+    }
+    let frame = Rect::new(frame_pos.0, frame_pos.1, frame_size.0, frame_size.1);
+    match fit_restored(frame, MIN_SIZE, screens) {
+        Fit::Keep => {}
+        Fit::Frame(r) => {
+            p.position = (r.x, r.y);
+            p.content_position = (r.x, r.y);
+            p.content_size = (r.w, r.h);
+            p.restore = None;
+        }
+        Fit::Maximize => p.maximized = true,
+    }
+    Some(p)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn saved(pos: (i32, i32), size: (u32, u32), display: Rect) -> SavedWindow {
+        SavedWindow {
+            position: pos,
+            size,
+            scale: 1.0,
+            maximized: false,
+            full_screen: false,
+            restore: None,
+            display: Some(((display.x, display.y), (display.w, display.h))),
+        }
+    }
+
+    #[test]
+    fn a_window_reopens_where_it_was() {
+        let s = hd_bottom_taskbar();
+        let w = saved((100, 50), (1400, 900), s.monitor);
+        let p = restore_plan(&w, &[s]).unwrap();
+        assert_eq!((p.position, p.content_size), ((100, 50), (1400, 900)));
+        assert!(!p.minimized);
+    }
+
+    #[test]
+    fn a_window_under_the_taskbar_or_off_screen_is_pulled_in() {
+        let s = hd_bottom_taskbar();
+        // Bottom under the 48 px taskbar: moved up, same size.
+        let p = restore_plan(&saved((100, 200), (1400, 900), s.monitor), &[s]).unwrap();
+        assert_eq!((p.position, p.content_size), ((100, 132), (1400, 900)));
+        // Taller than the work area: shrunk to it.
+        let p = restore_plan(&saved((0, 0), (1900, 1080), s.monitor), &[s]).unwrap();
+        assert!(s.work.contains(Rect::new(
+            p.position.0,
+            p.position.1,
+            p.content_size.0,
+            p.content_size.1
+        )));
+    }
+
+    #[test]
+    fn a_gone_display_or_a_new_resolution_opens_it_as_new() {
+        let s = hd_bottom_taskbar();
+        // Saved on a second monitor that's unplugged now.
+        let gone = Rect::new(1920, 0, 2560, 1440);
+        assert_eq!(
+            restore_plan(&saved((2000, 100), (1400, 900), gone), &[s]),
+            None
+        );
+        // The same monitor at another resolution.
+        let old = Rect::new(0, 0, 2560, 1440);
+        assert_eq!(
+            restore_plan(&saved((100, 100), (1400, 900), old), &[s]),
+            None
+        );
+    }
+
+    #[test]
+    fn too_small_maximized_full_screen_and_unknown_screens() {
+        let s = hd_bottom_taskbar();
+        // Below the minimum: as new.
+        assert_eq!(
+            restore_plan(&saved((10, 10), (800, 500), s.monitor), &[s]),
+            None
+        );
+        // Maximized reopens maximized, its restore frame checked.
+        let mut m = saved((0, 0), (1920, 1032), s.monitor);
+        m.maximized = true;
+        m.restore = Some(((100, 50), (1400, 900)));
+        let p = restore_plan(&m, &[s]).unwrap();
+        assert!(p.maximized && !p.full_screen);
+        let mut f = m;
+        f.maximized = false;
+        f.full_screen = true;
+        assert!(restore_plan(&f, &[s]).unwrap().full_screen);
+        // No screens known yet: as saved (the first placement check fits it).
+        let w = saved((5000, 5000), (1400, 900), s.monitor);
+        assert_eq!(restore_plan(&w, &[]).unwrap().position, (5000, 5000));
+    }
+
+    #[test]
+    fn a_minimized_placement_is_never_saved() {
+        let p = rune::WindowPlacement {
+            content_size: (1400, 900),
+            minimized: true,
+            ..Default::default()
+        };
+        assert_eq!(SavedWindow::from_placement(&p), None);
+        let p = rune::WindowPlacement {
+            content_size: (1400, 900),
+            ..Default::default()
+        };
+        assert!(SavedWindow::from_placement(&p).is_some());
+    }
 
     const REQUESTED: (f32, f32) = (1440.0, 900.0);
 

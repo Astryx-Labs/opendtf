@@ -338,6 +338,15 @@ fn move_button(
     b
 }
 
+/// How the film arrows answer a click and a hold.
+fn film_hold_help() -> &'static str {
+    if print::FLUID_FILM_HOLDS {
+        "Click for one step, hold to keep feeding."
+    } else {
+        "Click for one step."
+    }
+}
+
 /// The toolbar's quick moves beside the printer button (not while printing):
 /// film forward, carriage away / toward home, Home & cap. The same checked
 /// moves and step sizes as the Printer menu.
@@ -356,9 +365,12 @@ pub(crate) fn quick_moves(s: &State) -> Vec<El> {
             s,
             "quick-feed",
             &icons::FEED_FWD,
-            format!("Feed the film forward {feed:.0} mm. Click for one step, hold to keep feeding. Step size: Printer menu.{why}"),
+            format!(
+                "Feed the film forward {feed:.0} mm. {} Step size: Printer menu.{why}",
+                film_hold_help()
+            ),
             ok,
-            Some(print::HoldMove::FilmForward),
+            print::FLUID_FILM_HOLDS.then_some(print::HoldMove::FilmForward),
             |s| s.manual(print::ManualOp::Feed(s.feed_mm())),
         ))
         .label("Feed film forward"),
@@ -367,7 +379,9 @@ pub(crate) fn quick_moves(s: &State) -> Vec<El> {
             s,
             "quick-jog-left",
             &icons::LEFT,
-            format!("Carriage {jog:.0} mm away from home. Click for one step, hold to keep moving.{why}"),
+            format!(
+                "Carriage {jog:.0} mm away from home. Click for one step, hold to keep moving.{why}"
+            ),
             ok,
             Some(print::HoldMove::CarriageAway),
             |s| s.manual(print::ManualOp::Jog(s.jog_mm())),
@@ -378,7 +392,9 @@ pub(crate) fn quick_moves(s: &State) -> Vec<El> {
             s,
             "quick-jog-right",
             &icons::RIGHT,
-            format!("Carriage {jog:.0} mm toward home. Click for one step, hold to keep moving.{why}"),
+            format!(
+                "Carriage {jog:.0} mm toward home. Click for one step, hold to keep moving.{why}"
+            ),
             ok,
             Some(print::HoldMove::CarriageHome),
             |s| s.manual(print::ManualOp::Jog(-s.jog_mm())),
@@ -461,10 +477,11 @@ pub(crate) fn m1630_menu_body(s: &State, k: &Kit) -> El {
             "feed-fwd",
             &icons::FEED_FWD,
             format!(
-                "Feed the film forward {feed:.0} mm. Click for one step, hold to keep feeding. {CHECKED}"
+                "Feed the film forward {feed:.0} mm. {} {CHECKED}",
+                film_hold_help()
             ),
             ok,
-            Some(print::HoldMove::FilmForward),
+            print::FLUID_FILM_HOLDS.then_some(print::HoldMove::FilmForward),
             |s| {
                 s.jog_open = false;
                 s.manual(print::ManualOp::Feed(s.feed_mm()))

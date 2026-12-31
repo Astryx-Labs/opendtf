@@ -445,12 +445,17 @@ pub fn plan_media_feed(steps: u32, direction: FeedDirection) -> Result<YFeed, Fe
     })
 }
 
-/// Plan one held-arrow film move (CAPTURE014 §4: the vendor's hold is the
-/// media profile with an open length; the same profile both ways). Bounded
-/// here at [`MEDIA_FEED_MAX_STEPS`] (100 mm) in **either** direction, so a
-/// lost stop moves at most one segment; the user holds again to go on.
+/// Longest held-arrow film program: 1 000 mm (≈ 36 s at the hold speed).
+/// The vendor's is open-ended; this bounds a lost stop.
+pub const HOLD_MAX_STEPS: u32 = 286_650;
+
+/// Plan one held-arrow film move (CAPTURE014 §4: the vendor's hold is ONE
+/// program, the media profile with an open length, stopped on release; the
+/// same both ways). The same single smooth program here, but bounded at
+/// [`HOLD_MAX_STEPS`] (1 000 mm) in either direction, so a lost stop ends at
+/// the program's end.
 pub fn plan_media_hold(steps: u32, direction: FeedDirection) -> Result<YFeed, FeedError> {
-    if !(2..=MEDIA_FEED_MAX_STEPS).contains(&steps) {
+    if !(2..=HOLD_MAX_STEPS).contains(&steps) {
         return Err(FeedError::MediaOutOfRange(
             steps as f64 / Y_STEPS_PER_MM,
             direction,
