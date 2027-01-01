@@ -1662,6 +1662,13 @@ mod tests {
     }
 
     #[test]
+    fn a_file_with_a_key_this_build_lacks_still_loads() {
+        // A file from a build with View › Overview: the key is ignored.
+        let p: Prefs = serde_json::from_str(r#"{"overview":false,"rulers":false}"#).unwrap();
+        assert!(!p.rulers);
+    }
+
+    #[test]
     fn the_staged_driver_is_remembered() {
         // Older files: not staged.
         let old: Prefs = serde_json::from_str(r#"{"version":1}"#).unwrap();

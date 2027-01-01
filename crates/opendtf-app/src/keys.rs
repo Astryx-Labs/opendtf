@@ -149,6 +149,8 @@ pub fn action(ev: &KeyEvent) -> Option<Action> {
     let plain = !(m.cmd || m.ctrl || m.alt || m.logo);
     Some(match &ev.key {
         Key::Command(c) => match (c.to_ascii_lowercase(), m.shift) {
+            // ⌥⌘O (Ctrl+Alt+O) is not ⌘O: never Add artwork.
+            ('o', false) if m.alt => return None,
             ('o', false) => Action::AddArtwork,
             ('o', true) => Action::OpenProject,
             ('n', false) => Action::NewProject,
@@ -495,6 +497,21 @@ mod tests {
         }
         // Chords that aren't ours pass through.
         assert_eq!(action(&cmd('q')), None);
+        // ⌥⌘O / Ctrl+Alt+O don't fall through to ⌘O (Add artwork).
+        assert_eq!(
+            action(&ev(Key::Command('o'), |m| {
+                m.cmd = true;
+                m.alt = true
+            })),
+            None
+        );
+        assert_eq!(
+            action(&ev(Key::Command('o'), |m| {
+                m.ctrl = true;
+                m.alt = true
+            })),
+            None
+        );
         assert_eq!(action(&ev(Key::Text("v".into()), |m| m.alt = true)), None);
         assert_eq!(action(&ev(Key::Backspace, |m| m.cmd = true)), None);
         assert_eq!(action(&ev(Key::Text(" ".into()), |m| m.cmd = true)), None);
