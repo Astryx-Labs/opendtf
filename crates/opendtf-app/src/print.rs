@@ -1419,18 +1419,39 @@ pub fn start_maint(op: MaintOp, wake: Option<rune::Waker>) -> Result<Arc<Mutex<P
             }
         },
         move |log, _| {
-            log("opening the printer");
-            let mut printer = open_printer()?;
-            let r = match op {
-                MaintOp::Clean => printer.clean(log).map_err(|e| e.to_string()),
-                MaintOp::PowerFlush => printer.power_flush(log).map_err(|e| e.to_string()),
-                MaintOp::LoadInk => printer.load_ink(log).map_err(|e| e.to_string()),
-                MaintOp::Cut => printer
-                    .cut(log, &JobControl::new())
-                    .map(|_| ())
-                    .map_err(|e| e.to_string()),
+            // Every step line goes to the file log too, off the printer's
+            // thread (the moves keep their timing): the support bundle shows
+            // each step.
+            let (tx, rx) = std::sync::mpsc::channel::<String>();
+            let writer = std::thread::spawn(move || {
+                for l in rx {
+                    crate::support::info(format!("maint: {l}"));
+                }
+            });
+            let mut flog = |l: &str| {
+                let _ = tx.send(l.to_string());
+                log(l)
             };
-            drop(printer);
+            flog("opening the printer");
+            let r = (|| {
+                let mut printer = open_printer()?;
+                let r = match op {
+                    MaintOp::Clean => printer.clean(&mut flog).map_err(|e| e.to_string()),
+                    MaintOp::PowerFlush => {
+                        printer.power_flush(&mut flog).map_err(|e| e.to_string())
+                    }
+                    MaintOp::LoadInk => printer.load_ink(&mut flog).map_err(|e| e.to_string()),
+                    MaintOp::Cut => printer
+                        .cut(&mut flog, &JobControl::new())
+                        .map(|_| ())
+                        .map_err(|e| e.to_string()),
+                };
+                drop(printer);
+                r
+            })();
+            drop(flog);
+            drop(tx);
+            let _ = writer.join();
             r
         },
     )

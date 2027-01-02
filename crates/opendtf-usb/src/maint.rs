@@ -318,6 +318,8 @@ pub struct Maint<'a, L: MaintIo + ?Sized> {
     idle_stopped: bool,
     /// The pre-checks passed (an error after this runs the abort).
     started: bool,
+    /// The last motion step that ended as expected (for the failure line).
+    last_ok: String,
 }
 
 impl<L: MaintIo + ?Sized> Drop for Maint<'_, L> {
@@ -351,6 +353,67 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
             pump_limit_ms: PUMP_MAX_TOTAL_MS,
             idle_stopped: false,
             started: false,
+            last_ok: String::new(),
+        }
+    }
+
+    /// The operation's name for the step lines ("clean", "load ink", …).
+    fn op(&self) -> &'static str {
+        match self.title {
+            "Clean..." => "clean",
+            "Load Ink" => "load ink",
+            "Move Tray" => "tray",
+            _ => "maintenance",
+        }
+    }
+
+    /// A motion step's log lines (no register access: the values it was
+    /// given were read by the step anyway). `ok`: it ended as expected.
+    #[allow(clippy::too_many_arguments)]
+    fn motion_log(
+        &mut self,
+        what: &str,
+        ok: bool,
+        carriage: (Option<i32>, Option<i32>),
+        before: (Option<u8>, Option<u8>),
+        after: Option<(u8, u8)>,
+        ms: u64,
+    ) {
+        let op = self.op();
+        let end = match after {
+            Some((f, _)) => match f {
+                0x19 => "natural end 0x19".to_string(),
+                0x13 => "sensor stop 0x13".to_string(),
+                0x12 => "sensor 0x12".to_string(),
+                0x17 => "stopped 0x17".to_string(),
+                v => format!("400F={v:#04x}"),
+            },
+            None => "timeout".to_string(),
+        };
+        let after_s = match (after, carriage.1) {
+            (Some((f, a)), c) => format!(
+                "after 400F={f:#04x} 4A0C={a:#04x}{}",
+                c.map_or(String::new(), |c| format!(" carriage {c}"))
+            ),
+            (None, _) => "after: none (timeout)".to_string(),
+        };
+        let hex = |v: Option<u8>| v.map_or("?".to_string(), |v| format!("{v:#04x}"));
+        let line = format!(
+            "{op}: {what}: carriage {}; before 400F={} 4A0C={}; {after_s}; {end}; {ms} ms",
+            carriage.0.map_or("?".to_string(), |c| c.to_string()),
+            hex(before.0),
+            hex(before.1)
+        );
+        if ok {
+            self.say(&line);
+            self.last_ok = format!("{op}: {what}");
+        } else {
+            let last = if self.last_ok.is_empty() {
+                "none".to_string()
+            } else {
+                self.last_ok.clone()
+            };
+            self.say(&format!("FAILED {line}; last good step: {last}"));
         }
     }
 
@@ -481,7 +544,7 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
     /// Tray down to its sensor (allowed in any state). Verifies `0x400F ==
     /// 0x13`, `0x4A0C` bit 1 clear and `0x4A0E == 0`.
     pub fn tray_down(&mut self) -> R<()> {
-        self.wait_idle(3_000)?;
+        let st0 = self.wait_idle(3_000)?;
         let (a, e, c) = (
             self.io.rd(0x4A0C)?,
             self.io.rd(0x4A0E)?,
@@ -491,9 +554,35 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
             "tray down to the sensor (4A0C={a:02X} 4A0E={e:02X} 40C0={c:02X})"
         ));
         self.h = None;
+        let t0 = self.io.now_ms();
         self.tray_trigger(TRAY_DOWN_LEN, 0x38)?;
-        let f = self.wait_motion(3_000)?;
-        let (a, e) = (self.io.rd(0x4A0C)?, self.io.rd(0x4A0E)?);
+        let f = match self.wait_motion(3_000) {
+            Ok(f) => f,
+            Err(e) => {
+                let ms = self.io.now_ms() - t0;
+                self.motion_log(
+                    "tray down to the sensor",
+                    false,
+                    (None, None),
+                    (Some(st0), Some(a)),
+                    None,
+                    ms,
+                );
+                return Err(e);
+            }
+        };
+        let (a1, e) = (self.io.rd(0x4A0C)?, self.io.rd(0x4A0E)?);
+        let ms = self.io.now_ms() - t0;
+        let good = f == 0x13 && a1 & 0x02 == 0 && e == 0;
+        self.motion_log(
+            &format!("tray down to the sensor ({TRAY_DOWN_LEN} steps)"),
+            good,
+            (None, None),
+            (Some(st0), Some(a)),
+            Some((f, a1)),
+            ms,
+        );
+        let a = a1;
         if f != 0x13 || a & 0x02 != 0 || e != 0 {
             return Err(MaintError::Check(format!(
                 "tray did not reach its sensor (400F={f:#04x} 4A0C={a:#04x} 4A0E={e:#04x})"
@@ -510,8 +599,9 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
         if !TRAY_HEIGHTS.contains(&h) || h > TRAY_MAX {
             return Err(MaintError::Refused(format!("tray height {h} not allowed")));
         }
-        self.wait_idle(3_000)?;
-        if self.tray_off_sensor()? {
+        let st0 = self.wait_idle(3_000)?;
+        let a0 = self.io.rd(0x4A0C)?;
+        if a0 & 0x02 != 0 {
             return Err(MaintError::Refused(format!(
                 "tray up {h}: the tray is not on its sensor"
             )));
@@ -530,9 +620,34 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
         }
         self.say(&format!("tray up {h} (carriage at {p})"));
         self.h = None;
+        let t0 = self.io.now_ms();
         self.tray_trigger(h, 0x3A)?;
-        let f = self.wait_motion(2_500)?;
+        let f = match self.wait_motion(2_500) {
+            Ok(f) => f,
+            Err(e) => {
+                let ms = self.io.now_ms() - t0;
+                self.motion_log(
+                    &format!("tray up {h}"),
+                    false,
+                    (Some(p), None),
+                    (Some(st0), Some(a0)),
+                    None,
+                    ms,
+                );
+                return Err(e);
+            }
+        };
         let a = self.io.rd(0x4A0C)?;
+        let ms = self.io.now_ms() - t0;
+        let good = f == 0x19 && a & 0x02 != 0;
+        self.motion_log(
+            &format!("tray up {h} ({h} steps)"),
+            good,
+            (Some(p), None),
+            (Some(st0), Some(a0)),
+            Some((f, a)),
+            ms,
+        );
         if f != 0x19 || a & 0x02 == 0 {
             return Err(MaintError::Check(format!(
                 "tray up {h} did not end as expected (400F={f:#04x} 4A0C={a:#04x})"
@@ -552,8 +667,9 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
         wipe: bool,
         timeout_ms: u64,
     ) -> R<i32> {
-        self.wait_idle(4_000)?;
-        let off = self.tray_off_sensor()?;
+        let st0 = self.wait_idle(4_000)?;
+        let a0 = self.io.rd(0x4A0C)?;
+        let off = a0 & 0x02 != 0;
         if wipe {
             if !(off && self.h == Some(TRAY_WIPE)) {
                 return Err(MaintError::Refused(format!(
@@ -592,10 +708,55 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
         self.wr(&profile_writes(profile, steps))?;
         self.wr(&[(0x400B, 0x44 | dbit)])?;
         self.wr(&[(0x400B, 0x41 | dbit)])?;
+        let t0 = self.io.now_ms();
         self.wr(&[(0x400B, 0x40 | dbit)])?;
-        self.wait_motion(timeout_ms)?;
-        let got = self.settled()?;
+        let what = format!(
+            "carriage {} {steps} steps{}",
+            if dbit != 0 { "away" } else { "home" },
+            if wipe { " (wipe)" } else { "" }
+        );
+        let f = match self.wait_motion(timeout_ms) {
+            Ok(f) => f,
+            Err(e) => {
+                let ms = self.io.now_ms() - t0;
+                self.motion_log(
+                    &what,
+                    false,
+                    (Some(from), None),
+                    (Some(st0), Some(a0)),
+                    None,
+                    ms,
+                );
+                return Err(e);
+            }
+        };
+        let got = match self.settled() {
+            Ok(g) => g,
+            Err(e) => {
+                let ms = self.io.now_ms() - t0;
+                self.motion_log(
+                    &what,
+                    false,
+                    (Some(from), None),
+                    (Some(st0), Some(a0)),
+                    Some((f, a0)),
+                    ms,
+                );
+                return Err(e);
+            }
+        };
         self.say(&format!("carriage at {got}"));
+        let ms = self.io.now_ms() - t0;
+        // The tray sensor isn't read again (no extra register reads): the
+        // carriage doesn't move the tray.
+        self.motion_log(
+            &what,
+            true,
+            (Some(from), Some(got)),
+            (Some(st0), Some(a0)),
+            Some((f, a0)),
+            ms,
+        );
         Ok(got)
     }
 
@@ -697,7 +858,7 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
                 self.h
             )));
         }
-        self.wait_idle(3_000)?;
+        let st0 = self.wait_idle(3_000)?;
         let p = self.io.pos()?;
         if p.abs() > HOME_TOL {
             return Err(MaintError::Refused(format!(
@@ -707,9 +868,34 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
         let by = TRAY_CAP - TRAY_CLEAN;
         self.say(&format!("tray up {by} more, to the cap (carriage at {p})"));
         self.h = None;
+        let t0 = self.io.now_ms();
         self.tray_trigger(by, 0x3A)?;
-        let f = self.wait_motion(2_500)?;
+        let f = match self.wait_motion(2_500) {
+            Ok(f) => f,
+            Err(e) => {
+                let ms = self.io.now_ms() - t0;
+                self.motion_log(
+                    &format!("tray up {by} to the cap"),
+                    false,
+                    (Some(p), None),
+                    (Some(st0), None),
+                    None,
+                    ms,
+                );
+                return Err(e);
+            }
+        };
         let a = self.io.rd(0x4A0C)?;
+        let ms = self.io.now_ms() - t0;
+        let good = f == 0x19 && a & 0x02 != 0;
+        self.motion_log(
+            &format!("tray up {by} to the cap ({by} steps)"),
+            good,
+            (Some(p), None),
+            (Some(st0), None),
+            Some((f, a)),
+            ms,
+        );
         if f != 0x19 || a & 0x02 == 0 {
             return Err(MaintError::Check(format!(
                 "tray to the cap did not end as expected (400F={f:#04x} 4A0C={a:#04x})"

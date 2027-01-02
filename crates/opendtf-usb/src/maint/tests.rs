@@ -1139,3 +1139,40 @@ fn maintenance_sends_exactly_what_1_8_5_sent() {
         )
     );
 }
+
+/// Emily (2027-01-01): a tray that ran its steps but never left its sensor
+/// (400F=0x19, 4A0C=0x00). The log says where the carriage was, the tray
+/// sensor and motor state before and after, and the last step that worked.
+#[test]
+fn a_failing_tray_up_logs_the_carriage_and_the_sensor_before_and_after() {
+    let mut sim = Sim::capped();
+    let mut lines = Vec::new();
+    {
+        let mut log = |l: &str| lines.push(l.to_string());
+        let mut m = Maint::new(&mut sim, &mut log);
+        m.title = "Clean...";
+        m.tray_down().unwrap();
+        m.io.tray_stuck = true;
+        assert!(m.tray_up(TRAY_CLEAN).is_err());
+    }
+    let ok = lines
+        .iter()
+        .find(|l| l.starts_with("clean: tray down to the sensor"))
+        .unwrap_or_else(|| panic!("{lines:#?}"));
+    assert!(ok.contains("sensor stop 0x13"), "{ok}");
+    let fail = lines
+        .iter()
+        .find(|l| l.starts_with("FAILED clean: tray up 2000"))
+        .unwrap_or_else(|| panic!("{lines:#?}"));
+    for want in [
+        "carriage 2",
+        "before 400F=",
+        "4A0C=0x00",
+        "after 400F=0x19 4A0C=0x00",
+        "natural end 0x19",
+        " ms",
+        "last good step: clean: tray down to the sensor",
+    ] {
+        assert!(fail.contains(want), "{want:?} in {fail}");
+    }
+}
