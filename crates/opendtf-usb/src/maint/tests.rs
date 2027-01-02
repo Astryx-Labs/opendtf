@@ -1140,7 +1140,7 @@ fn maintenance_sends_exactly_what_1_8_5_sent() {
     );
 }
 
-/// Emily (2027-01-01): a tray that ran its steps but never left its sensor
+/// A field report (2027-01-01): a tray that ran its steps but never left its sensor
 /// (400F=0x19, 4A0C=0x00). The log says where the carriage was, the tray
 /// sensor and motor state before and after, and the last step that worked.
 #[test]
