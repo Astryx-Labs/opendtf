@@ -299,6 +299,10 @@ pub fn run(
     on_event: &mut dyn FnMut(Event),
 ) -> Result<Report, StartupError> {
     validate(script)?;
+    // The start-up moves the station too: never while it is latched.
+    if let Some(why) = crate::station::refusal() {
+        return Err(StartupError::Cap(why));
+    }
     let t0 = Instant::now();
     let n = printer.drain();
     if n > 0 {

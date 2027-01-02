@@ -104,6 +104,9 @@ pub struct Sim {
     pub dead_from: Option<usize>,
     /// The tray motor does nothing (stuck).
     pub tray_stuck: bool,
+    /// The tray's bottom sensor always reads "at the bottom" (ink or debris
+    /// on it): 0x4A0C bit 1 never sets, and a down-to-sensor stops at once.
+    pub sensor_home: bool,
     /// The white-ink timing the driver was given ([`MaintIo::loop_on_writes`]).
     pub white_ink: super::WhiteTiming,
     /// Fail the transfer carrying the `n`th (0-based) write of `(addr, val)`
@@ -247,6 +250,7 @@ impl Sim {
             ops: 0,
             dead_from: None,
             tray_stuck: false,
+            sensor_home: false,
             white_ink: super::WhiteTiming::default(),
             fail_write: None,
             home_overshoot: -9.0,
@@ -860,8 +864,18 @@ impl Sim {
             if self.armed.is_some() {
                 self.violate("tray move with a pass armed".into());
             }
-            let to = if self.tray_stuck { self.tray } else { to };
-            let code = if self.tray_stuck { 0x19 } else { code };
+            let to = if self.tray_stuck || (self.sensor_home && !up) {
+                self.tray
+            } else {
+                to
+            };
+            let code = if self.tray_stuck {
+                0x19
+            } else if self.sensor_home && !up {
+                0x13
+            } else {
+                code
+            };
             let dur = 30 + ((to - self.tray).abs() * 0.4) as u64;
             self.events
                 .push(format!("tray {} {len}", if up { "up" } else { "down" }));
@@ -870,7 +884,12 @@ impl Sim {
                 from: self.tray,
                 to,
                 start: self.t,
-                end: self.t + dur.max(300),
+                end: self.t
+                    + if self.sensor_home && !up {
+                        40
+                    } else {
+                        dur.max(300)
+                    },
                 code,
                 origin: self.tray,
                 stopping: false,
@@ -1150,7 +1169,11 @@ impl MaintIo for Sim {
             0x4A0D => self.reg(0x4A0D) | if self.cut_level { 0x20 } else { 0 },
             0x40B3 => self.reg(0x40B3) | if self.cut_level { 0x10 } else { 0 },
             0x4A0C => {
-                if self.at(Axis::Tray) > 0.5 || self.motion.is_some_and(|m| m.axis == Axis::Tray) {
+                if self.sensor_home {
+                    0x00
+                } else if self.at(Axis::Tray) > 0.5
+                    || self.motion.is_some_and(|m| m.axis == Axis::Tray)
+                {
                     0x02
                 } else {
                     0x00

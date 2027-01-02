@@ -562,6 +562,9 @@ impl Printer {
     /// start does this from capped (3350) to 1900 and holds it there during
     /// the 5 s head block. Waits for the profile to end (0x400F bit 0).
     pub fn tray_lower_by(&mut self, len: u32) -> Result<(), PassError> {
+        if let Some(why) = crate::station::refusal() {
+            return Err(PassError::Check(why));
+        }
         self.wait_profile_done()?;
         self.write(&[(0x400B, 0xC0)])?;
         let mut w: Vec<(u16, u8)> = le32(0x4050, PROFILE_SEEK.table_len as u32)
@@ -588,6 +591,9 @@ impl Printer {
     /// `0x4A0C` bit 1 (tray off sensor) is clear. The vendor only moves the
     /// carriage with the tray down (150/150 X moves, except the wipe).
     pub fn tray_down(&mut self) -> Result<(), PassError> {
+        if let Some(why) = crate::station::refusal() {
+            return Err(PassError::Check(why));
+        }
         self.wait_profile_done()?;
         self.write(&[(0x400B, 0xC0)])?;
         let mut w: Vec<(u16, u8)> = le32(0x4050, PROFILE_SEEK.table_len as u32)
@@ -626,6 +632,9 @@ impl Printer {
     }
 
     fn cap_with(&mut self, confirm: bool) -> Result<CapEnd, PassError> {
+        if let Some(why) = crate::station::refusal() {
+            return Err(PassError::Check(why));
+        }
         self.wait_profile_done()?;
         let p = self.wait_settled(Duration::from_millis(200), Duration::from_secs(5))?;
         if !(-15..=15).contains(&p) {
@@ -678,6 +687,18 @@ impl Printer {
         // Not confirmed in time: what `cap` does (it waited this long too).
         let left = end.saturating_sub(self.now());
         self.idle(left.as_millis() as u64)?;
+        // The tray still on its bottom sensor after a 3350-step rise: it
+        // didn't move (only read when the rise wasn't confirmed).
+        if self.read(&[0x4A0C])?[0] & 0x02 == 0 {
+            let f = self.read(&[0x400F])?[0];
+            let what =
+                format!("cap: tray up 3350 never left the bottom sensor (400F={f:#04x} 4A0C=0x00)");
+            crate::station::set_fault(what.clone());
+            return Err(PassError::Check(format!(
+                "{}: {what}",
+                crate::station::MESSAGE
+            )));
+        }
         Ok(CapEnd::Waited)
     }
 

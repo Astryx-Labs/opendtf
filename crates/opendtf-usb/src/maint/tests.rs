@@ -1176,3 +1176,90 @@ fn a_failing_tray_up_logs_the_carriage_and_the_sensor_before_and_after() {
         assert!(fail.contains(want), "{want:?} in {fail}");
     }
 }
+
+/// Tray moves the simulator saw.
+fn tray_moves(sim: &Sim) -> usize {
+    sim.events.iter().filter(|e| e.starts_with("tray")).count()
+}
+
+/// A station whose tray runs its steps but doesn't move: one failed move,
+/// then every later clean, tray test and cap is refused without moving
+/// anything, until the user tries it again.
+#[test]
+fn a_tray_that_doesnt_move_is_stopped_after_one_move_and_stays_stopped() {
+    crate::station::clear_fault();
+    let mut sim = Sim::capped();
+    sim.tray_stuck = true;
+    let (r, _) = run_clean(&mut sim);
+    let e = r.unwrap_err().to_string();
+    assert!(e.contains("cleaning station didn't move"), "{e}");
+    assert!(crate::station::fault().is_some());
+    let n = tray_moves(&sim);
+    assert_eq!(n, 1, "one try: {:?}", motions(&sim));
+    // The printer power-cycled (a new session of the board, same app):
+    // still refused, nothing moves.
+    let mut sim = Sim::capped();
+    sim.tray_stuck = true;
+    let (r, _) = run_clean(&mut sim);
+    assert!(r.unwrap_err().to_string().contains("cleaning station"));
+    assert_eq!(tray_moves(&sim), 0, "{:?}", motions(&sim));
+    assert!(tray_test(&mut sim, TRAY_JOB, &mut |_| {}).is_err());
+    assert_eq!(tray_moves(&sim), 0);
+    assert!(!sim.pump_on());
+    // Tried again on purpose, fixed: the clean runs.
+    crate::station::clear_fault();
+    let mut sim = Sim::capped();
+    let (r, lines) = run_clean(&mut sim);
+    r.unwrap_or_else(|e| panic!("{e}\n{}", lines.join("\n")));
+    assert!(sim.capped_now());
+}
+
+/// A field report's case: the bottom sensor reads "at the bottom" while the tray is
+/// capped. The clean takes it at its word once (there's nothing else to
+/// read), its first rise fails, and nothing moves the station again.
+#[test]
+fn a_sensor_stuck_at_the_bottom_is_refused_after_one_failed_rise() {
+    crate::station::clear_fault();
+    let mut sim = Sim::capped();
+    sim.sensor_home = true;
+    let (r, _) = run_clean(&mut sim);
+    assert!(r.is_err());
+    assert!(crate::station::fault().is_some());
+    let ups = sim
+        .events
+        .iter()
+        .filter(|e| e.starts_with("tray up"))
+        .count();
+    assert_eq!(ups, 1, "one rise only: {:?}", motions(&sim));
+    let before = tray_moves(&sim);
+    let (r, _) = run_clean(&mut sim);
+    assert!(r.is_err());
+    assert_eq!(tray_moves(&sim), before, "nothing more");
+    crate::station::clear_fault();
+}
+
+/// A bottom sensor that trips at once while the tray comes down from the
+/// cap: the down is implausibly quick, so no rise follows.
+#[test]
+fn a_sensor_that_trips_too_early_is_refused_before_any_rise() {
+    crate::station::clear_fault();
+    let mut sim = Sim::capped();
+    let mut lines = Vec::new();
+    {
+        let mut log = |l: &str| lines.push(l.to_string());
+        let mut m = Maint::new(&mut sim, &mut log);
+        m.title = "Clean...";
+        m.h = Some(TRAY_CAP);
+        m.io.sensor_home = true;
+        let e = m.tray_down().unwrap_err().to_string();
+        assert!(e.contains("cleaning station didn't move"), "{e}");
+        assert!(m.tray_up(TRAY_CLEAN).is_err());
+    }
+    assert!(crate::station::fault().is_some());
+    assert!(
+        !sim.events.iter().any(|e| e.starts_with("tray up")),
+        "{:?}",
+        sim.events
+    );
+    crate::station::clear_fault();
+}

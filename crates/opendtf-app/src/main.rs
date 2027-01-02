@@ -7125,6 +7125,25 @@ fn sync_text() -> bool {
     headless() || (cfg!(test) && !TEXT_ASYNC_IN_TESTS.with(|c| c.get()))
 }
 
+impl State {
+    /// Printer › Try the cleaning station again: the user checked the
+    /// station; the next clean or start-up moves it once more (and stops
+    /// again if it still doesn't move).
+    pub fn station_retry(&mut self) {
+        match opendtf_usb::station::fault() {
+            Some(what) => {
+                crate::support::info(format!("station: retry asked (was: {what})"));
+                opendtf_usb::station::clear_fault();
+                self.message = Some(
+                    "The cleaning station will be tried once more at the next clean or start-up."
+                        .into(),
+                );
+            }
+            None => self.message = Some("The cleaning station isn't stopped.".into()),
+        }
+    }
+}
+
 /// `App::on_placement`: the launch check (window_fit), then remember the
 /// placement; it's saved once the window has stayed put for a moment.
 fn on_placement(s: &mut State, p: rune::WindowPlacement, tx: &mut Tx) -> bool {

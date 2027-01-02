@@ -13,6 +13,7 @@ pub mod one_pass;
 pub mod printer;
 pub mod sim_wire;
 pub mod startup;
+pub mod station;
 pub mod travel;
 
 use std::io::{BufRead, Write};

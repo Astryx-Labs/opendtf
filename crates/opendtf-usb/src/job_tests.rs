@@ -1508,7 +1508,12 @@ fn the_confirmed_cap_never_waits_longer_than_the_fixed_one() {
         opendtf_protocol::motion::print_limits(13_000),
     );
     p.tray_down().unwrap();
-    assert_eq!(p.cap_confirmed().unwrap(), CapEnd::Waited);
+    // A tray that never reads off its sensor after the wait: the station
+    // didn't rise, so it is latched (after waiting no longer than the
+    // fixed cap).
+    let r = p.cap_confirmed();
+    assert!(r.is_err() && crate::station::fault().is_some(), "{r:?}");
+    crate::station::clear_fault();
     let t_conf = {
         let t0 = trigger(&sim2);
         sim2.lock().unwrap().t - t0
@@ -1525,8 +1530,9 @@ fn the_confirmed_cap_never_waits_longer_than_the_fixed_one() {
         let t0 = trigger(&sim3);
         sim3.lock().unwrap().t - t0
     };
+    // (+ the two reads that check the station after the wait.)
     assert!(
-        t_conf <= t_fixed,
+        t_conf <= t_fixed + 5,
         "confirmed {t_conf} ms, fixed {t_fixed} ms"
     );
     assert!(
@@ -2131,4 +2137,37 @@ fn a_normal_job_never_touches_the_flash_guard() {
     let (r, lines, w) = run_original(far_job(), 0.0, true);
     assert!(r.is_ok(), "{r:?}\n{}", lines.join("\n"));
     assert!(w.iter().all(|&(a, _)| !opendtf_protocol::regs::is_flash(a)));
+}
+
+/// A latched station fault stops the start-up and a job's cap before they
+/// move anything (a power cycle doesn't clear it; only the user's retry).
+#[test]
+fn a_latched_station_blocks_the_start_up_and_the_cap() {
+    crate::station::clear_fault();
+    crate::station::set_fault("clean: tray up 1550 (test)");
+    let (mut p, sim) = crate::sim_wire::sim_printer(13_000);
+    let r = crate::startup::run(
+        &mut p,
+        &crate::startup::builtin(),
+        crate::startup::RunOptions::builtin(),
+        &mut |_| {},
+    );
+    assert!(
+        r.as_ref()
+            .is_err_and(|e| e.to_string().contains("cleaning station")),
+        "{r:?}"
+    );
+    assert!(p.cap().is_err());
+    assert!(p.tray_down().is_err());
+    assert!(
+        !sim.lock()
+            .unwrap()
+            .events
+            .iter()
+            .any(|e| e.starts_with("tray")),
+        "nothing moved"
+    );
+    crate::station::clear_fault();
+    p.tray_down().unwrap();
+    p.cap().unwrap();
 }

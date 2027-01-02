@@ -1298,7 +1298,7 @@ fn banner(s: &State, k: &Kit) -> Option<El> {
             .child(
                 text(s.banner_title.clone())
                     .font(type_::TITLE)
-                    .color(c(0xffb4b4)),
+                    .color(c(0xff8a7a)),
             )
             .child(
                 text(msg.clone())
@@ -4609,6 +4609,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         ))
         .children(startup_banner(s, &k))
         .children(far_guard_banner(s, &k))
+        .children(station_banner(s, &k))
         .children(waste_paused_banner(s, &k))
         .children(crate::view_queue::safety_banner(s, &k).filter(|_| s.printer_tools()))
         .children(banner(s, &k))
@@ -4941,6 +4942,47 @@ fn drop_sizes_row(s: &State) -> Option<El> {
 
 /// The one-time 1.12.4 notice about the far-side film guard (the start-up
 /// banner's information style).
+/// The cap and wiper station stopped after a move that failed: it stays
+/// still (cleans, start-up, prints) until the user tries it again.
+fn station_banner(s: &State, k: &Kit) -> Option<El> {
+    if !s.printer_tools() {
+        return None;
+    }
+    opendtf_usb::station::fault()?;
+    Some(
+        row()
+            .key("station-banner")
+            .w_full()
+            .gap(12.0)
+            .px(14.0)
+            .py(10.0)
+            .center_y()
+            .fill(c(0x3a2626))
+            .border_sides([0.0, 0.0, 1.0, 0.0], c(0x5a3434))
+            .child(
+                text("Cleaning station stopped")
+                    .font(type_::TITLE)
+                    .color(c(0xff8a7a)),
+            )
+            .child(
+                text(opendtf_usb::station::MESSAGE)
+                    .role("alert")
+                    .font(type_::LABEL)
+                    .color(txt())
+                    .grow(1.0)
+                    .shrink()
+                    .wrap(),
+            )
+            .child(
+                Button::new("Try the cleaning station again")
+                    .variant(ButtonVariant::Contrast)
+                    .on_press(|s: &mut State| s.station_retry())
+                    .build(k)
+                    .key("station-retry"),
+            ),
+    )
+}
+
 fn far_guard_banner(s: &State, k: &Kit) -> Option<El> {
     if !s.far_guard_notice() {
         return None;

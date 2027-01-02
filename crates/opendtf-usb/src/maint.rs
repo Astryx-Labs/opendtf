@@ -531,6 +531,14 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
     /// Tray trigger, vendor order: `R 400B; W 400B=R|80; profile; W 40C0;
     /// W 400B = b|4, b|1, b`.
     fn tray_trigger(&mut self, len: u32, ctrl: u8) -> R<()> {
+        // A station that failed stays still until the user tries it again.
+        if let Some(why) = crate::station::refusal() {
+            self.say(&format!(
+                "{}: station move refused: latched fault",
+                self.op()
+            ));
+            return Err(MaintError::Refused(why));
+        }
         let r = self.io.rd(0x400B)?;
         let b = 0xC0 | (r & 0x02);
         self.wr(&[(0x400B, b)])?;
@@ -553,6 +561,8 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
         self.say(&format!(
             "tray down to the sensor (4A0C={a:02X} 4A0E={e:02X} 40C0={c:02X})"
         ));
+        // Where it comes down from, when known (and raised).
+        let from = self.h.filter(|h| *h > 0);
         self.h = None;
         let t0 = self.io.now_ms();
         self.tray_trigger(TRAY_DOWN_LEN, 0x38)?;
@@ -568,12 +578,18 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
                     None,
                     ms,
                 );
+                if matches!(e, MaintError::Check(_)) {
+                    crate::station::set_fault(format!("{}: tray move timed out: {e}", self.op()));
+                }
                 return Err(e);
             }
         };
         let (a1, e) = (self.io.rd(0x4A0C)?, self.io.rd(0x4A0E)?);
         let ms = self.io.now_ms() - t0;
-        let good = f == 0x13 && a1 & 0x02 == 0 && e == 0;
+        // From a known height, a stop far quicker than the move takes is the
+        // sensor tripping before the bottom.
+        let early = from.is_some_and(|h| !crate::station::down_plausible(h, ms));
+        let good = f == 0x13 && a1 & 0x02 == 0 && e == 0 && !early;
         self.motion_log(
             &format!("tray down to the sensor ({TRAY_DOWN_LEN} steps)"),
             good,
@@ -583,7 +599,21 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
             ms,
         );
         let a = a1;
+        if early {
+            let what = format!(
+                "tray down from {} stopped after {ms} ms (400F={f:#04x} 4A0C={a:#04x})",
+                from.unwrap_or(0)
+            );
+            crate::station::set_fault(what.clone());
+            return Err(MaintError::Check(format!(
+                "{}: {what}",
+                crate::station::MESSAGE
+            )));
+        }
         if f != 0x13 || a & 0x02 != 0 || e != 0 {
+            crate::station::set_fault(format!(
+                "tray down to the sensor (400F={f:#04x} 4A0C={a:#04x})"
+            ));
             return Err(MaintError::Check(format!(
                 "tray did not reach its sensor (400F={f:#04x} 4A0C={a:#04x} 4A0E={e:#04x})"
             )));
@@ -634,6 +664,9 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
                     None,
                     ms,
                 );
+                if matches!(e, MaintError::Check(_)) {
+                    crate::station::set_fault(format!("{}: tray move timed out: {e}", self.op()));
+                }
                 return Err(e);
             }
         };
@@ -649,8 +682,11 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
             ms,
         );
         if f != 0x19 || a & 0x02 == 0 {
+            let what = format!("tray up {h} did not end as expected (400F={f:#04x} 4A0C={a:#04x})");
+            crate::station::set_fault(what.clone());
             return Err(MaintError::Check(format!(
-                "tray up {h} did not end as expected (400F={f:#04x} 4A0C={a:#04x})"
+                "{}: {what}",
+                crate::station::MESSAGE
             )));
         }
         self.h = Some(h);
@@ -882,6 +918,9 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
                     None,
                     ms,
                 );
+                if matches!(e, MaintError::Check(_)) {
+                    crate::station::set_fault(format!("{}: tray move timed out: {e}", self.op()));
+                }
                 return Err(e);
             }
         };
@@ -897,8 +936,12 @@ impl<'a, L: MaintIo + ?Sized> Maint<'a, L> {
             ms,
         );
         if f != 0x19 || a & 0x02 == 0 {
+            let what =
+                format!("tray to the cap did not end as expected (400F={f:#04x} 4A0C={a:#04x})");
+            crate::station::set_fault(what.clone());
             return Err(MaintError::Check(format!(
-                "tray to the cap did not end as expected (400F={f:#04x} 4A0C={a:#04x})"
+                "{}: {what}",
+                crate::station::MESSAGE
             )));
         }
         self.h = Some(TRAY_CAP);

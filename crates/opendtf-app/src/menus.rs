@@ -396,6 +396,12 @@ pub fn items(s: &State, native: bool) -> Vec<MenuItem<State>> {
         .id("printer-clean")
         .menu("Printer")
         .enabled(native || usb_ok),
+        MenuItem::new(
+            "Try the cleaning station again",
+            |s: &mut State, _: &mut Tx| s.station_retry(),
+        )
+        .id("printer-station-retry")
+        .menu("Printer"),
         MenuItem::new("Power flush…", |s: &mut State, _: &mut Tx| {
             s.request_maint(crate::print::MaintOp::PowerFlush)
         })
